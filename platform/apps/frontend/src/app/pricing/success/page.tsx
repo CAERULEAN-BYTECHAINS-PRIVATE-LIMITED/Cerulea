@@ -6,7 +6,7 @@ import CheckCircleOutlineIcon from '@mui/icons-material/CheckCircleOutline';
 import { useSession } from 'next-auth/react';
 
 export default function PricingSuccessPage() {
-  const { update } = useSession();
+  const { status, update } = useSession();
   const [returnUrl, setReturnUrl] = useState('');
   const [refreshed, setRefreshed] = useState(false);
 
@@ -14,9 +14,20 @@ export default function PricingSuccessPage() {
     // Read return URL client-side to avoid useSearchParams() Suspense requirement at build time
     const params = new URLSearchParams(window.location.search);
     setReturnUrl(params.get('return') || '');
-    // Force JWT to re-fetch plan from DB so middleware sees the new subscription
-    update().then(() => setRefreshed(true)).catch(() => setRefreshed(true));
   }, []);
+
+  useEffect(() => {
+    if (status === 'loading' || refreshed) return;
+    if (status === 'unauthenticated') {
+      setRefreshed(true);
+      return;
+    }
+    // Wait until session is hydrated before calling update() so NextAuth's jwt({ trigger: 'update' })
+    // callback re-fetches the active plan from SQLite and writes the updated session cookie.
+    update({ refreshPlan: true })
+      .then(() => setRefreshed(true))
+      .catch(() => setRefreshed(true));
+  }, [status, refreshed, update]);
 
   const handleContinue = () => {
     if (returnUrl) {
