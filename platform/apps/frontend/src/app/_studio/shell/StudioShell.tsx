@@ -12,7 +12,7 @@ import dynamic from 'next/dynamic';
 const SmartContractsScreen = dynamic(() => import('@/components/SmartContractsScreen'), { ssr: false });
 const ProjectTrackBar = dynamic(() => import('@/components/studio/ProjectTrackBar'), { ssr: false });
 
-const STEP_SECTION_KEYS = ['type', 'blueprint', 'data', 'economics', 'integrations', 'deploy'];
+const STEP_SECTION_KEYS = ['type', 'blueprint', 'data', 'economics', 'integrations', 'interface', 'deploy'];
 
 /* ---- Error Boundary so a broken step shows an error, not a blank page ---- */
 class StepErrorBoundary extends Component<

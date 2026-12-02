@@ -74,11 +74,9 @@ export async function middleware(req: NextRequest) {
     return NextResponse.redirect(loginUrl);
   }
 
-  // Admin subdomain: only allow test@cerulea.app / isTestAccount
+  // Admin subdomain: only allow operator role
   if (isAdminHost) {
-    const isAdminUser =
-      (token.email as string) === 'test@cerulea.app' ||
-      (token.isTestAccount as boolean) === true;
+    const isAdminUser = (token.role as string) === 'operator';
 
     if (!isAdminUser) {
       // Redirect non-admin users back to main site
@@ -101,20 +99,14 @@ export async function middleware(req: NextRequest) {
     return NextResponse.rewrite(url);
   }
 
-  // Test accounts bypass pricing gate
-  if (!(token.isTestAccount as boolean)) {
-    const plan = token.plan as string | undefined;
-    if ((!plan || plan === 'free') && pathname !== '/pricing') {
-      const pricingUrl = req.nextUrl.clone();
-      // Only redirect to the main domain in production where AUTH_COOKIE_DOMAIN shares
-      // the session cookie cross-subdomain. In dev, stay on the same host so the cookie
-      // remains readable and the user sees their account info on the pricing page.
-      if (isStudioHost && process.env.NODE_ENV === 'production') {
-        pricingUrl.host = host.replace(/^studio\./, '');
-      }
-      pricingUrl.pathname = '/pricing';
-      return NextResponse.redirect(pricingUrl);
+  const plan = token.plan as string | undefined;
+  if ((!plan || plan === 'free') && pathname !== '/pricing') {
+    const pricingUrl = req.nextUrl.clone();
+    if (isStudioHost && process.env.NODE_ENV === 'production') {
+      pricingUrl.host = host.replace(/^studio\./, '');
     }
+    pricingUrl.pathname = '/pricing';
+    return NextResponse.redirect(pricingUrl);
   }
 
   // Apply studio subdomain rewrite AFTER auth/pricing checks pass

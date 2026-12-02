@@ -26,31 +26,31 @@ export const STEP_REGISTRY: StepMeta[] = [
   },
   {
     id: 2,
-    label: '',
+    label: 'Data & Logic',
     path: 'common',
     loader: () => import('@/components/studio/steps/step2'),
   },
   {
     id: 3,
-    label: '',
+    label: 'Consensus & Governance',
     path: 'common',
     loader: () => import('@/components/studio/steps/step3'),
   },
   {
     id: 4,
-    label: '',
+    label: 'Integrations',
     path: 'common',
     loader: () => import('@/components/studio/steps/step4'),
   },
-  /*{
-    id: 5,
-    label: '',
-    path: 'common',
-    loader: () => import('@/components/studio/steps/step5'),
-  }, */
   {
     id: 5,
-    label: '',
+    label: 'Interface Builder',
+    path: 'common',
+    loader: () => import('@/components/studio/steps/step5'),
+  },
+  {
+    id: 6,
+    label: 'Verify & Deploy',
     path: 'common',
     loader: () => import('@/components/studio/steps/step6'),
   },

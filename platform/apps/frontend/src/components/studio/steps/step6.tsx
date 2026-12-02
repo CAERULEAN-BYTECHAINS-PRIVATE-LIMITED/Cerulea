@@ -260,6 +260,7 @@ export default function Step6({ goPrev, projectId: propProjectId }: { goPrev?: (
   const [nodeChain, setNodeChain] = useState<string | null>(null);
   const [generatedChain, setGeneratedChain] = useState<GeneratedChainProject | null>(null);
   const [deployedSlug, setDeployedSlug] = useState<string | null>(null);
+  const [manifestView, setManifestView] = useState<'summary' | 'atomic' | 'comparison'>('summary');
   
   // Metrics State
   const [metricsActive, setMetricsActive] = useState(false);
@@ -482,7 +483,7 @@ export default function Step6({ goPrev, projectId: propProjectId }: { goPrev?: (
 
          <Box sx={{ position: 'absolute', top: 24, left: '50%', transform: 'translateX(-50%)', zIndex: 10, pointerEvents: 'none' }}>
             <StepPill>
-               <Typography variant="overline" fontWeight={800} color="primary" sx={{ letterSpacing: 1, lineHeight: 1 }}>STEP 6 OF 6</Typography>
+               <Typography variant="overline" fontWeight={800} color="primary" sx={{ letterSpacing: 1, lineHeight: 1 }}>STEP 7 OF 7</Typography>
                <Divider orientation="vertical" flexItem sx={{ height: 14, my: 'auto', opacity: 0.5 }} />
                <Typography variant="subtitle2" fontWeight={700}>Review & Deploy</Typography>
             </StepPill>
@@ -525,6 +526,64 @@ export default function Step6({ goPrev, projectId: propProjectId }: { goPrev?: (
                            </Stack>
                         </Box>
                      )}
+
+                     {/* Deployment Manifest (STU-107 - STU-123) */}
+                     <Box sx={{ p: 2, borderRadius: 2, bgcolor: alpha(theme.palette.background.default, 0.5), mb: 2, border: (t) => `1px solid ${t.palette.divider}` }}>
+                        <Stack direction="row" alignItems="center" justifyContent="space-between" mb={1.25}>
+                           <Typography variant="caption" fontWeight={800} color="text.secondary" sx={{ letterSpacing: 0.5 }}>
+                              DEPLOYMENT MANIFEST
+                           </Typography>
+                           <Stack direction="row" spacing={0.5}>
+                              {(['summary', 'atomic', 'comparison'] as const).map((v) => (
+                                 <Button
+                                    key={v}
+                                    size="small"
+                                    variant={manifestView === v ? 'contained' : 'text'}
+                                    onClick={() => setManifestView(v)}
+                                    sx={{ minWidth: 0, px: 1, py: 0.25, fontSize: '0.68rem', textTransform: 'capitalize', borderRadius: 1 }}
+                                 >
+                                    {v}
+                                 </Button>
+                              ))}
+                           </Stack>
+                        </Stack>
+
+                        {manifestView === 'summary' && (
+                           <Stack spacing={0.5}>
+                              <Typography variant="caption" color="text.secondary">
+                                 Modules: <b>{(selectedModules || []).length}</b> · Target: <b>{nodeChain || 'cerulea-node'}</b>
+                              </Typography>
+                              <Typography variant="caption" color="text.secondary">
+                                 Consensus: <b>DCF (6,000 ms block interval)</b> · Node: <b>{nodeOnline ? 'Online' : 'Offline'}</b>
+                              </Typography>
+                           </Stack>
+                        )}
+
+                        {manifestView === 'atomic' && (
+                           <Stack spacing={0.5} sx={{ fontFamily: 'monospace', fontSize: '0.7rem' }}>
+                              <Typography variant="caption" fontFamily="monospace">
+                                 • Core Crates: {generatedChain?.corePallets.length ?? 0} | Optional: {generatedChain?.optionalPallets.length ?? 0}
+                              </Typography>
+                              <Typography variant="caption" fontFamily="monospace">
+                                 • Thresholds: Routine 51% / Financial 67% / Structural 80% / Constitutional 90%
+                              </Typography>
+                              <Typography variant="caption" fontFamily="monospace">
+                                 • Modules: {(selectedModules || []).join(', ') || 'core-only'}
+                              </Typography>
+                           </Stack>
+                        )}
+
+                        {manifestView === 'comparison' && (
+                           <Stack spacing={0.5}>
+                              <Typography variant="caption" color="text.secondary">
+                                 Draft Blueprint ({appMetadata?.appName || 'New Project'}) vs. Live Node ({nodeChain || 'local'})
+                              </Typography>
+                              <Typography variant="caption" color="primary.main" fontWeight={700}>
+                                 + Install {(selectedModules || []).length} module(s) &amp; register on-chain manifest via cerulea_installBlueprint
+                              </Typography>
+                           </Stack>
+                        )}
+                     </Box>
 
                      {!deploying && (
                         <Box sx={{ p: 2, borderRadius: 2, bgcolor: (t) => t.palette.mode === 'light' ? 'rgba(0,0,0,0.04)' : 'rgba(255,255,255,0.06)', mb: 2, border: (t) => `1px solid ${t.palette.divider}` }}>

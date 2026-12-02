@@ -204,7 +204,7 @@ export default function Step0({ goNext }: { goNext: () => void }) {
     network: 'cerulea-testnet', tokenFocus: [] as string[], royalties: 5, monetization: [] as string[], emailSender: '',
   });
   const [chainDetails, setChainDetails] = React.useState({
-    consensus: 'PoA', region: 'apac-south', initialValidators: 2, nativeToken: { symbol: 'CER', decimals: 18 }, feeModel: { baseGas: 1, burnPct: 0.2, validatorSharePct: 0.8 },
+    blockIntervalMs: 6000, historyRetentionBlocks: 10000, region: 'apac-south', initialValidators: 3,
   });
 
   /* ---- Effects ---- */
@@ -373,7 +373,7 @@ export default function Step0({ goNext }: { goNext: () => void }) {
         steps={[
           { first: 'Pick a project type', next: 'Select "dApp" for public blockchain applications or "Private Blockchain" for enterprise deployments.' },
           { first: 'Browse templates', next: 'Choose a starting template that matches your use case (DEX, NFT Marketplace, Governance, etc.).' },
-          { first: 'Configure basics', next: 'Enter your project name and set up foundational parameters like consensus and token details.' },
+          { first: 'Configure basics', next: 'Enter your project name and set up foundational parameters like block interval, retention, and validator count.' },
         ]}
         tip="Not sure which to pick? dApp is for consumer-facing products. Private Blockchain is for internal enterprise systems with custom governance."
       />
@@ -442,7 +442,7 @@ export default function Step0({ goNext }: { goNext: () => void }) {
                       <Box sx={{ p: 3, mb: 3, borderRadius: '50%', bgcolor: alpha(theme.palette.secondary.main, 0.1), color: 'secondary.main' }}><LanIcon sx={{ fontSize: 64 }} /></Box>
                       <Typography variant="h4" fontWeight={800} gutterBottom>Private Blockchain</Typography>
                       <Typography variant="body1" color="text.secondary" align="center" sx={{ px: 4 }}>
-                        A fully owned, sovereign blockchain network with your own consensus, validators, and token. You control who participates.
+                        A fully owned, sovereign blockchain network powered by Dynamic Consensus Framework (DCF) with your own validators and governance. You control who participates.
                       </Typography>
                       <Typography variant="caption" color="text.secondary" sx={{ mt: 2, opacity: 0.7 }}>e.g. Supply chain ledger, CBDC, enterprise settlement network</Typography>
                    </PortalCard>
@@ -739,20 +739,45 @@ function DappDetails({ value, onChange }: { value: any, onChange: (v: any) => vo
 function ChainDetails({ value, onChange }: { value: any, onChange: (v: any) => void }) {
    return (
       <Stack spacing={4}>
-         <FormControl fullWidth>
-            <InputLabel>Consensus Mechanism</InputLabel>
-            <Select value={value.consensus} label="Consensus Mechanism" onChange={e => onChange({...value, consensus: e.target.value})} MenuProps={OPAQUE_MENU_PROPS as any}>
-               <MenuItem value="PoA">Proof of Authority (Dev/Test)</MenuItem>
-               <MenuItem value="PoS">Proof of Stake (Production)</MenuItem>
-            </Select>
-         </FormControl>
          <Stack direction="row" spacing={2}>
-            <TextField label="Native Token" fullWidth value={value.nativeToken.symbol} onChange={e => onChange({...value, nativeToken: {...value.nativeToken, symbol: e.target.value}})} />
-            <TextField type="number" label="Decimals" fullWidth value={value.nativeToken.decimals} onChange={e => onChange({...value, nativeToken: {...value.nativeToken, decimals: Number(e.target.value)}})} />
+            <TextField
+              type="number"
+              label="Block Interval (ms)"
+              fullWidth
+              value={value.blockIntervalMs ?? 6000}
+              onChange={e => onChange({ ...value, blockIntervalMs: Math.max(2000, Math.min(30000, Number(e.target.value) || 6000)) })}
+              helperText="Target block time (2,000 – 30,000 ms)"
+            />
+            <TextField
+              type="number"
+              label="History Retention (blocks)"
+              fullWidth
+              value={value.historyRetentionBlocks ?? 10000}
+              onChange={e => onChange({ ...value, historyRetentionBlocks: Math.max(256, Number(e.target.value) || 10000) })}
+              helperText="Pruned state history depth"
+            />
          </Stack>
          <Stack direction="row" spacing={2}>
-            <TextField type="number" label="Validators" fullWidth value={value.initialValidators} onChange={e => onChange({...value, initialValidators: Number(e.target.value)})} />
-            <TextField type="number" label="Base Gas" fullWidth value={value.feeModel.baseGas} onChange={e => onChange({...value, feeModel: {...value.feeModel, baseGas: Number(e.target.value)}})} />
+            <TextField
+              type="number"
+              label="Initial Validators"
+              fullWidth
+              value={value.initialValidators ?? 3}
+              onChange={e => onChange({ ...value, initialValidators: Math.max(1, Number(e.target.value) || 1) })}
+            />
+            <FormControl fullWidth>
+               <InputLabel>Region</InputLabel>
+               <Select
+                 value={value.region || 'apac-south'}
+                 label="Region"
+                 onChange={e => onChange({ ...value, region: e.target.value })}
+                 MenuProps={OPAQUE_MENU_PROPS as any}
+               >
+                  <MenuItem value="apac-south">APAC South</MenuItem>
+                  <MenuItem value="us-east">US East</MenuItem>
+                  <MenuItem value="eu-west">EU West</MenuItem>
+               </Select>
+            </FormControl>
          </Stack>
       </Stack>
    );

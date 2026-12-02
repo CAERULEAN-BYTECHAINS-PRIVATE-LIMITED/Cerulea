@@ -3,7 +3,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import {
   Box, Stack, Paper, Typography, TextField, Button, IconButton,
-  Divider, Select, MenuItem, Tooltip, Fade, Chip, Switch,
+  Divider, Select, MenuItem, Tooltip, Fade, Chip, Switch, FormControl,
   Table, TableBody, TableCell, TableContainer, TableHead, TableRow,
   Dialog, DialogTitle, DialogContent, DialogActions, InputAdornment,
   Accordion, AccordionSummary, AccordionDetails,
@@ -39,7 +39,6 @@ import MODULES_SEED_RAW from "@/data/modules.seed.json";
 // Internal Components
 import RelationshipCanvas, { RelationshipDef as Relationship } from "../logic/RelationshipCanvas";
 import LogicCanvas from "../logic/LogicCanvas";
-import CustomScriptPanel from "../custom/CustomScriptPanel";
 
 /* ------------------------------------------------------------------ */
 /* Types                                                               */
@@ -322,6 +321,29 @@ export default function Step2({ goPrev, goNext }: { goPrev?: () => void; goNext?
   const [relationships, setRelationships] = useState<Relationship[]>([]);
   const [logicMode, setLogicMode] = useState<'visual' | 'code'>('visual');
   const [isHelpOpen, setIsHelpOpen] = useState(false);
+  const [accessManifests, setAccessManifests] = useState<
+    Record<string, { reads: string[]; writes: string[]; txClass: 'routine' | 'financial' | 'structural' | 'constitutional' }>
+  >(() => {
+    try {
+      const saved = typeof window !== 'undefined' ? localStorage.getItem('cerulea.step2.accessManifests') : null;
+      return saved ? JSON.parse(saved) : {};
+    } catch {
+      return {};
+    }
+  });
+  const updateAccessManifest = (
+    key: string,
+    patch: Partial<{ reads: string[]; writes: string[]; txClass: 'routine' | 'financial' | 'structural' | 'constitutional' }>
+  ) => {
+    setAccessManifests((prev) => {
+      const existing = prev[key] || { reads: [], writes: [], txClass: 'routine' as const };
+      const next = { ...prev, [key]: { ...existing, ...patch } };
+      try {
+        localStorage.setItem('cerulea.step2.accessManifests', JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  };
 
   /* ---------- derived ---------- */
   const allEntities = useMemo(
@@ -1214,6 +1236,41 @@ export default function Step2({ goPrev, goNext }: { goPrev?: () => void; goNext?
                                   <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5, lineHeight: 1.4 }}>{t.description}</Typography>
                                 </Box>
                               </Stack>
+                              {/* Access Manifest (AMF-007) */}
+                              {(() => {
+                                const mKey = `${mod.id}:${t.action}`;
+                                const entityName = (moduleEntities[mod.id]?.[0]?.name || mod.label).toLowerCase().replace(/\s+/g, '_');
+                                const manifest = accessManifests[mKey] || {
+                                  reads: [`${entityName}.state`],
+                                  writes: [`${entityName}.records`],
+                                  txClass: 'routine' as const,
+                                };
+                                return (
+                                  <Stack direction="row" alignItems="center" justifyContent="space-between" flexWrap="wrap" gap={1} sx={{ mt: 1.5, pt: 1.25, borderTop: '1px dashed', borderColor: 'divider' }}>
+                                    <Stack direction="row" alignItems="center" flexWrap="wrap" gap={0.75}>
+                                      <Typography variant="caption" fontWeight={800} color="text.secondary">ACCESS MANIFEST:</Typography>
+                                      {manifest.reads.map((r) => (
+                                        <Chip key={`r-${r}`} label={`READ: ${r}`} size="small" variant="outlined" color="info" sx={{ height: 20, fontSize: '0.68rem', fontFamily: 'monospace' }} />
+                                      ))}
+                                      {manifest.writes.map((w) => (
+                                        <Chip key={`w-${w}`} label={`WRITE: ${w}`} size="small" variant="outlined" color="warning" sx={{ height: 20, fontSize: '0.68rem', fontFamily: 'monospace' }} />
+                                      ))}
+                                    </Stack>
+                                    <FormControl size="small" sx={{ minWidth: 145 }}>
+                                      <Select
+                                        value={manifest.txClass}
+                                        onChange={(e) => updateAccessManifest(mKey, { ...manifest, txClass: e.target.value as any })}
+                                        sx={{ fontSize: '0.72rem', height: 26 }}
+                                      >
+                                        <MenuItem value="routine">Routine (51%)</MenuItem>
+                                        <MenuItem value="financial">Financial (67%)</MenuItem>
+                                        <MenuItem value="structural">Structural (80%)</MenuItem>
+                                        <MenuItem value="constitutional">Constitutional (90%)</MenuItem>
+                                      </Select>
+                                    </FormControl>
+                                  </Stack>
+                                );
+                              })()}
                             </Paper>
                           ))}
                         </Stack>
@@ -1230,11 +1287,6 @@ export default function Step2({ goPrev, goNext }: { goPrev?: () => void; goNext?
                     {mode === 'visual' && (
                       <Box sx={{ height: 380 }}>
                         <LogicCanvas />
-                      </Box>
-                    )}
-                    {mode === 'code' && (
-                      <Box sx={{ height: 380, bgcolor: theme.palette.mode === 'dark' ? '#0d0d0f' : '#1e1e1e' }}>
-                        <CustomScriptPanel projectId="" />
                       </Box>
                     )}
                   </Box>

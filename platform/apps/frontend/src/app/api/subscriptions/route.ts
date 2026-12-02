@@ -16,13 +16,6 @@ export async function GET() {
   const session = await getSession();
   if (!session?.user?.id) return NextResponse.json({ ok: false, error: 'Unauthorized' }, { status: 401 });
 
-  if (session.user.isTestAccount) {
-    return NextResponse.json({
-      ok: true,
-      subscription: { plan: 'pro', status: 'active', isTestAccount: true },
-    });
-  }
-
   const [sub] = await db
     .select()
     .from(subscriptions)

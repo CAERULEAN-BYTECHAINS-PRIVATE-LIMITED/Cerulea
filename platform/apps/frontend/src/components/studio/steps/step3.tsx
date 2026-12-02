@@ -208,11 +208,12 @@ export default function Step3({ goPrev, goNext, projectId }: { goPrev?: () => vo
     blockGasLimit: 30000000, elasticity: 2, targetBlockFullness: 50,
     feeRecipient: 'validator'
   });
-  const [chainStaking, setChainStaking] = useState({
-    minStake: 3200, unbondTime: 21, slashing: true, 
-    jailTime: 24, maxValidators: 100,
-    delegationEnabled: true, minDelegation: 1, rewardsCycle: 24,
-    doubleSignSlash: 5, downtimeSlash: 0.1
+  const [dcfAnswers, setDcfAnswers] = useState({
+    participantTrust: 'permissioned',
+    finalityTarget: 'fast',
+    auditability: 'public-proof',
+    throughputProfile: 'balanced',
+    upgradeControl: 'supermajority',
   });
   const [chainGov, setChainGov] = useState({
     model: 'token', quorum: 4, passThreshold: 66,
@@ -251,10 +252,9 @@ export default function Step3({ goPrev, goNext, projectId }: { goPrev?: () => vo
        return list.filter(x => !x.hidden);
     } else {
        return [
-          { key: 'tok', label: 'Tokenomics', icon: <PieChartIcon fontSize="small" /> },
-          { key: 'fees', label: 'Gas Policy', icon: <ShowChartIcon fontSize="small" /> },
-          { key: 'stk', label: 'Staking', icon: <VerifiedUserIcon fontSize="small" /> },
+          { key: 'dcf', label: 'DCF Profile Solver', icon: <VerifiedUserIcon fontSize="small" /> },
           { key: 'gov', label: 'Governance', icon: <AccountBalanceIcon fontSize="small" /> },
+          { key: 'comp', label: 'Compliance', icon: <GavelIcon fontSize="small" /> },
        ];
     }
   }, [projectType, hasErc20, hasNft]);
@@ -280,11 +280,10 @@ export default function Step3({ goPrev, goNext, projectId }: { goPrev?: () => vo
       }
     } else {
       switch(activeTab) {
-        case 'tok': return { title: 'Network Tokenomics', text: 'The lifeblood of your chain. Inflation incentivizes security. Vesting locks tokens for early backers. Distribution balances power.' };
-        case 'fees': return { title: 'Gas & Fees', text: 'Control the cost of blockspace. EIP-1559 burns base fees to counter inflation. Elasticity manages congestion spikes.' };
-        case 'stk': return { title: 'PoS Staking', text: 'Security parameters. Bonding locks capital to prevent attacks. Slashing punishes bad behavior. Jailing removes offline nodes.' };
-        case 'gov': return { title: 'On-Chain Governance', text: 'Decentralized decision making. Timelocks prevent flash attacks. Emergency DAOs provide a safety halt switch.' };
-        default: return { title: 'Economics', text: 'Configure the financial engine.' };
+        case 'dcf': return { title: 'DCF Profile Solver', text: 'Answer 5 operational questions to select a bounded Dynamic Consensus Framework profile and validator quorum thresholds.' };
+        case 'gov': return { title: 'On-Chain Governance', text: 'Configure class thresholds (51% routine, 67% financial, 80% structural, 90% constitutional) and review stages.' };
+        case 'comp': return { title: 'Legal & Compliance', text: 'Manage regulatory requirements, geo-fencing, and KYC verification rules.' };
+        default: return { title: 'Economics & Governance', text: 'Configure billing, compliance, and governance.' };
       }
     }
   };
@@ -688,190 +687,6 @@ export default function Step3({ goPrev, goNext, projectId }: { goPrev?: () => vo
 
   // --- CHAIN RENDERERS ---
 
-  const renderChainTokenomics = () => {
-    const total = chainToken.dist.validators + chainToken.dist.treasury + chainToken.dist.community;
-    const isError = total !== 100;
-
-    return (
-      <Stack spacing={4}>
-         <Box>
-            <Typography variant="h4" fontWeight={900} gutterBottom>Tokenomics Engine</Typography>
-            <Typography variant="body1" color="text.secondary">Configure supply, distribution, and vesting schedules.</Typography>
-         </Box>
-
-         {/* Set 1: Core Asset */}
-         <SectionCard>
-            <Typography variant="h6" fontWeight={800} mb={3}>1. Core Asset</Typography>
-            <Stack direction="row" spacing={3}>
-               <TextField label="Token Name" fullWidth value={chainToken.name} onChange={e => setChainToken(p => ({...p, name: e.target.value}))} />
-               <TextField label="Symbol" value={chainToken.symbol} onChange={e => setChainToken(p => ({...p, symbol: e.target.value}))} />
-               <FormControl sx={{ minWidth: 200 }}>
-                  <InputLabel>Supply Model</InputLabel>
-                  <Select value={chainToken.model} label="Supply Model" onChange={e => setChainToken(p => ({...p, model: e.target.value}))} MenuProps={OPAQUE_MENU_PROPS as any}>
-                     <MenuItem value="inflationary">Inflationary</MenuItem>
-                     <MenuItem value="deflationary">Deflationary</MenuItem>
-                     <MenuItem value="fixed">Fixed</MenuItem>
-                  </Select>
-               </FormControl>
-            </Stack>
-         </SectionCard>
-
-         {/* Set 2: Genesis Distribution */}
-         <SectionCard>
-            <Stack direction="row" justifyContent="space-between" alignItems="center" mb={3}>
-               <Typography variant="h6" fontWeight={800}>2. Genesis Distribution</Typography>
-               {isError && <Chip icon={<WarningAmberIcon />} label={`Total: ${total}% (Must be 100%)`} color="error" variant="outlined" />}
-            </Stack>
-            
-            <Stack spacing={4}>
-               <Box>
-                  <Typography variant="caption" gutterBottom>VALIDATORS ({chainToken.dist.validators}%)</Typography>
-                  <Slider value={chainToken.dist.validators} onChange={(_, v) => setChainToken(p => ({...p, dist: {...p.dist, validators: v as number}}))} />
-               </Box>
-               <Box>
-                  <Typography variant="caption" gutterBottom>TREASURY ({chainToken.dist.treasury}%)</Typography>
-                  <Slider value={chainToken.dist.treasury} onChange={(_, v) => setChainToken(p => ({...p, dist: {...p.dist, treasury: v as number}}))} color="secondary" />
-               </Box>
-               <Box>
-                  <Typography variant="caption" gutterBottom>COMMUNITY / AIRDROP ({chainToken.dist.community}%)</Typography>
-                  <Slider value={chainToken.dist.community} onChange={(_, v) => setChainToken(p => ({...p, dist: {...p.dist, community: v as number}}))} sx={{ color: 'success.main' }} />
-               </Box>
-            </Stack>
-         </SectionCard>
-
-         {/* Set 3: Vesting Rules */}
-         <SectionCard>
-            <Typography variant="h6" fontWeight={800} mb={3}>3. Vesting & Inflation</Typography>
-            <Grid container spacing={3}>
-               <Grid xs={12} md={6}>
-                  <TextField label="Cliff Period (Months)" type="number" fullWidth value={chainToken.vestingCliff} onChange={e => setChainToken(p => ({...p, vestingCliff: safeNum(e.target.value)}))} />
-               </Grid>
-               <Grid xs={12} md={6}>
-                  <TextField label="Vesting Duration (Months)" type="number" fullWidth value={chainToken.vestingDuration} onChange={e => setChainToken(p => ({...p, vestingDuration: safeNum(e.target.value)}))} />
-               </Grid>
-               <Grid xs={12}>
-                  <TextField label="Annual Inflation %" type="number" fullWidth value={chainToken.inflation} onChange={e => setChainToken(p => ({...p, inflation: safeNum(e.target.value)}))} helperText="New tokens minted annually for staking rewards" />
-               </Grid>
-            </Grid>
-         </SectionCard>
-      </Stack>
-    );
-  };
-
-  const renderChainFees = () => (
-    <Stack spacing={4}>
-       <Box>
-          <Typography variant="h4" fontWeight={900} gutterBottom>Gas & Fees</Typography>
-          <Typography variant="body1" color="text.secondary">Configure transaction costs and burn mechanisms.</Typography>
-       </Box>
-
-       {/* Set 1: Gas Model */}
-       <SectionCard>
-          <Typography variant="h6" fontWeight={800} mb={3}>1. Gas Model</Typography>
-          <Grid container spacing={3}>
-             <Grid xs={12} md={6}>
-                <TextField label="Base Fee (Gwei)" type="number" fullWidth value={chainFees.baseFee} onChange={e => setChainFees(p => ({...p, baseFee: safeNum(e.target.value)}))} />
-             </Grid>
-             <Grid xs={12} md={6}>
-                <FormControlLabel control={<Switch checked={chainFees.dynamic} onChange={e => setChainFees(p => ({...p, dynamic: e.target.checked}))} />} label="Dynamic EIP-1559" />
-             </Grid>
-             <Grid xs={12} md={6}>
-                <FormControlLabel control={<Switch checked={chainFees.priorityTip} onChange={e => setChainFees(p => ({...p, priorityTip: e.target.checked}))} />} label="Enable Priority Tips" />
-             </Grid>
-          </Grid>
-       </SectionCard>
-
-       {/* Set 2: Block Economics */}
-       <SectionCard>
-          <Typography variant="h6" fontWeight={800} mb={3}>2. Block Economics</Typography>
-          <Grid container spacing={3}>
-             <Grid xs={12} md={4}>
-                <TextField label="Block Gas Limit" type="number" fullWidth value={chainFees.blockGasLimit} onChange={e => setChainFees(p => ({...p, blockGasLimit: safeNum(e.target.value)}))} />
-             </Grid>
-             <Grid xs={12} md={4}>
-                <TextField label="Elasticity Multiplier" type="number" fullWidth value={chainFees.elasticity} onChange={e => setChainFees(p => ({...p, elasticity: safeNum(e.target.value)}))} helperText="Max gas price spike" />
-             </Grid>
-             <Grid xs={12} md={4}>
-                <TextField label="Target Fullness %" type="number" fullWidth value={chainFees.targetBlockFullness} onChange={e => setChainFees(p => ({...p, targetBlockFullness: safeNum(e.target.value)}))} />
-             </Grid>
-          </Grid>
-       </SectionCard>
-
-       {/* Set 3: Fee Distribution */}
-       <SectionCard>
-          <Typography variant="h6" fontWeight={800} mb={3}>3. Fee Distribution</Typography>
-          <Grid container spacing={3}>
-             <Grid xs={12} md={6}>
-                <TextField label="Burn % (Deflationary)" type="number" fullWidth value={chainFees.burnPct} onChange={e => setChainFees(p => ({...p, burnPct: safeNum(e.target.value)}))} />
-             </Grid>
-             <Grid xs={12} md={6}>
-                <FormControl fullWidth>
-                   <InputLabel>Remainder Recipient</InputLabel>
-                   <Select value={chainFees.feeRecipient} label="Remainder Recipient" onChange={e => setChainFees(p => ({...p, feeRecipient: e.target.value}))} MenuProps={OPAQUE_MENU_PROPS as any}>
-                      <MenuItem value="validator">Block Proposer (Validator)</MenuItem>
-                      <MenuItem value="treasury">Community Treasury</MenuItem>
-                   </Select>
-                </FormControl>
-             </Grid>
-          </Grid>
-       </SectionCard>
-    </Stack>
-  );
-
-  const renderChainStaking = () => (
-    <Stack spacing={4}>
-       <Box>
-          <Typography variant="h4" fontWeight={900} gutterBottom>Staking & Security</Typography>
-          <Typography variant="body1" color="text.secondary">Set validator requirements and slashing conditions.</Typography>
-       </Box>
-
-       {/* Set 1: Requirements */}
-       <SectionCard>
-          <Typography variant="h6" fontWeight={800} mb={3}>1. Validator Requirements</Typography>
-          <Grid container spacing={3}>
-             <Grid xs={12} md={6}>
-                <TextField label="Min Self-Stake" type="number" fullWidth value={chainStaking.minStake} onChange={e => setChainStaking(p => ({...p, minStake: safeNum(e.target.value)}))} />
-             </Grid>
-             <Grid xs={12} md={6}>
-                <TextField label="Max Validator Count" type="number" fullWidth value={chainStaking.maxValidators} onChange={e => setChainStaking(p => ({...p, maxValidators: safeNum(e.target.value)}))} />
-             </Grid>
-          </Grid>
-       </SectionCard>
-
-       {/* Set 2: Delegation */}
-       <SectionCard>
-          <Typography variant="h6" fontWeight={800} mb={3}>2. Delegation Rules</Typography>
-          <Grid container spacing={3}>
-             <Grid xs={12} md={4}>
-                <FormControlLabel control={<Switch checked={chainStaking.delegationEnabled} onChange={e => setChainStaking(p => ({...p, delegationEnabled: e.target.checked}))} />} label="Delegation Enabled" />
-             </Grid>
-             <Grid xs={12} md={4}>
-                <TextField label="Min Delegation" type="number" fullWidth value={chainStaking.minDelegation} onChange={e => setChainStaking(p => ({...p, minDelegation: safeNum(e.target.value)}))} disabled={!chainStaking.delegationEnabled} />
-             </Grid>
-             <Grid xs={12} md={4}>
-                <TextField label="Unbonding Period (Days)" type="number" fullWidth value={chainStaking.unbondTime} onChange={e => setChainStaking(p => ({...p, unbondTime: safeNum(e.target.value)}))} disabled={!chainStaking.delegationEnabled} />
-             </Grid>
-          </Grid>
-       </SectionCard>
-
-       {/* Set 3: Slashing */}
-       <SectionCard>
-          <Typography variant="h6" fontWeight={800} mb={3}>3. Slashing & Penalties</Typography>
-          <Grid container spacing={3}>
-             <Grid xs={12} md={4}>
-                <TextField label="Double Sign Slash %" type="number" fullWidth value={chainStaking.doubleSignSlash} onChange={e => setChainStaking(p => ({...p, doubleSignSlash: safeNum(e.target.value)}))} />
-             </Grid>
-             <Grid xs={12} md={4}>
-                <TextField label="Downtime Slash %" type="number" fullWidth value={chainStaking.downtimeSlash} onChange={e => setChainStaking(p => ({...p, downtimeSlash: safeNum(e.target.value)}))} />
-             </Grid>
-             <Grid xs={12} md={4}>
-                <TextField label="Jail Time (Hours)" type="number" fullWidth value={chainStaking.jailTime} onChange={e => setChainStaking(p => ({...p, jailTime: safeNum(e.target.value)}))} helperText="Ban duration" />
-             </Grid>
-          </Grid>
-       </SectionCard>
-    </Stack>
-  );
-
   const renderChainGov = () => (
     <Stack spacing={4}>
        <Box>
@@ -940,15 +755,15 @@ export default function Step3({ goPrev, goNext, projectId }: { goPrev?: () => vo
     <Box sx={{ width: '100%', position: 'fixed', inset: 0, top: 64, bgcolor: 'background.default', display: 'flex', flexDirection: 'column' }}>
       <StepGuidance
         stepKey="step3"
-        title="Token Economics"
+        title="Consensus & Governance"
         subtitle="STEP 4 OF 7"
-        description="Configure the economic model for your application: token supply, staking rules, governance parameters, and fee structures. These settings define how value flows through your system."
+        description="Configure your deterministic consensus profile (DCF) using the 5-question solver and set multi-class governance thresholds for routine, financial, structural, and constitutional actions."
         steps={[
-          { first: 'Set up your token', next: 'Configure name, symbol, total supply, and whether the token is mintable or has a burn mechanism.' },
-          { first: 'Configure staking', next: 'Set APY rates, lock-up periods, and slashing conditions if your app involves validators or stakers.' },
-          { first: 'Set governance rules', next: 'Define quorum percentages, voting periods, and proposal thresholds for on-chain governance.' },
+          { first: 'Solve DCF Profile', next: 'Answer the 5 consensus questions to derive finality targets, committee weights, and auditability.' },
+          { first: 'Configure governance rules', next: 'Define quorum percentages, voting periods, and proposal thresholds for on-chain governance.' },
+          { first: 'Review compliance', next: 'Verify regulatory and custody parameters before moving to integrations.' },
         ]}
-        tip={"If you're not sure about exact numbers, use the suggested defaults. These can be adjusted before deployment via a governance proposal."}
+        tip={"If you're not sure about exact numbers, use the suggested DCF defaults. These can be adjusted before deployment."}
       />
 
        {/* Background */}
@@ -960,9 +775,9 @@ export default function Step3({ goPrev, goNext, projectId }: { goPrev?: () => vo
        {/* Step Indicator */}
        <Box sx={{ position: 'absolute', top: 24, left: '50%', transform: 'translateX(-50%)', zIndex: 10, pointerEvents: 'none' }}>
           <StepPill>
-             <Typography variant="overline" fontWeight={800} color="primary" sx={{ letterSpacing: 1, lineHeight: 1 }}>STEP 4 OF 6</Typography>
+             <Typography variant="overline" fontWeight={800} color="primary" sx={{ letterSpacing: 1, lineHeight: 1 }}>STEP 4 OF 7</Typography>
              <Divider orientation="vertical" flexItem sx={{ height: 14, my: 'auto', opacity: 0.5 }} />
-             <Typography variant="subtitle2" fontWeight={700}>Economics</Typography>
+             <Typography variant="subtitle2" fontWeight={700}>Consensus &amp; Governance</Typography>
           </StepPill>
        </Box>
 
@@ -975,7 +790,7 @@ export default function Step3({ goPrev, goNext, projectId }: { goPrev?: () => vo
                <Typography variant="subtitle1" fontWeight={800}>Economics</Typography>
                <Typography variant="caption" color="text.secondary">
                  {projectType === 'blockchain'
-                   ? 'Define your token, staking rules, gas policy, and governance model.'
+                   ? 'Define your DCF consensus profile, governance thresholds, and compliance.'
                    : 'Set up monetization, payments, asset configuration, and compliance.'}
                </Typography>
              </Box>
@@ -999,9 +814,65 @@ export default function Step3({ goPrev, goNext, projectId }: { goPrev?: () => vo
                    {activeTab === 'pay' && renderDappPayments()}
                    {activeTab === 'comp' && renderDappCompliance()}
                    
-                   {activeTab === 'tok' && renderChainTokenomics()}
-                   {activeTab === 'fees' && projectType === 'blockchain' && renderChainFees()}
-                   {activeTab === 'stk' && renderChainStaking()}
+                   {activeTab === 'dcf' && (
+                     <Stack spacing={3}>
+                       <Box>
+                         <Typography variant="h4" fontWeight={900} gutterBottom>DCF Profile Solver</Typography>
+                         <Typography variant="body1" color="text.secondary">
+                           5 operational questions to derive your Dynamic Consensus Framework profile (no external tokens or gas).
+                         </Typography>
+                       </Box>
+                       <Paper variant="outlined" sx={{ p: 3, borderRadius: 3 }}>
+                         <Stack spacing={2.5}>
+                           <FormControl fullWidth size="small">
+                             <InputLabel>1. Participant Trust Model</InputLabel>
+                             <Select label="1. Participant Trust Model" value={dcfAnswers.participantTrust} onChange={e => setDcfAnswers(p => ({ ...p, participantTrust: e.target.value }))}>
+                               <MenuItem value="permissioned">Permissioned Consortium</MenuItem>
+                               <MenuItem value="hybrid">Hybrid Institutional + Public Read</MenuItem>
+                               <MenuItem value="public">Open Public Committee</MenuItem>
+                             </Select>
+                           </FormControl>
+                           <FormControl fullWidth size="small">
+                             <InputLabel>2. Finality Target</InputLabel>
+                             <Select label="2. Finality Target" value={dcfAnswers.finalityTarget} onChange={e => setDcfAnswers(p => ({ ...p, finalityTarget: e.target.value }))}>
+                               <MenuItem value="instant">Deterministic (6s block, 2/3 committee)</MenuItem>
+                               <MenuItem value="fast">Fast Balanced (6s block, PoS + PoI)</MenuItem>
+                               <MenuItem value="archival">High-Audit (12s block, full custody checks)</MenuItem>
+                             </Select>
+                           </FormControl>
+                           <FormControl fullWidth size="small">
+                             <InputLabel>3. Auditability & Privacy</InputLabel>
+                             <Select label="3. Auditability & Privacy" value={dcfAnswers.auditability} onChange={e => setDcfAnswers(p => ({ ...p, auditability: e.target.value }))}>
+                               <MenuItem value="public-proof">Public Merkle Proofs</MenuItem>
+                               <MenuItem value="selective">Selective Disclosure (Role-gated)</MenuItem>
+                             </Select>
+                           </FormControl>
+                           <FormControl fullWidth size="small">
+                             <InputLabel>4. Throughput Profile</InputLabel>
+                             <Select label="4. Throughput Profile" value={dcfAnswers.throughputProfile} onChange={e => setDcfAnswers(p => ({ ...p, throughputProfile: e.target.value }))}>
+                               <MenuItem value="balanced">Balanced (Routine + Financial)</MenuItem>
+                               <MenuItem value="high">High-Throughput Batching</MenuItem>
+                             </Select>
+                           </FormControl>
+                           <FormControl fullWidth size="small">
+                             <InputLabel>5. Upgrade Authority</InputLabel>
+                             <Select label="5. Upgrade Authority" value={dcfAnswers.upgradeControl} onChange={e => setDcfAnswers(p => ({ ...p, upgradeControl: e.target.value }))}>
+                               <MenuItem value="supermajority">Supermajority Governance (67% / 80% / 90%)</MenuItem>
+                               <MenuItem value="council">Multi-org Council</MenuItem>
+                             </Select>
+                           </FormControl>
+                         </Stack>
+                       </Paper>
+                       <Paper variant="outlined" sx={{ p: 2.5, borderRadius: 3, bgcolor: alpha(theme.palette.primary.main, 0.04) }}>
+                         <Typography variant="subtitle2" fontWeight={800} gutterBottom>
+                           Resolved DCF Profile: {dcfAnswers.participantTrust === 'permissioned' ? 'Enterprise Consortium' : 'Public Adaptive'} ({dcfAnswers.finalityTarget})
+                         </Typography>
+                         <Typography variant="caption" color="text.secondary">
+                           Class Thresholds: Routine 51% · Financial 67% · Structural 80% · Constitutional 90% · Block Interval 6,000 ms
+                         </Typography>
+                       </Paper>
+                     </Stack>
+                   )}
                    {activeTab === 'gov' && renderChainGov()}
                 </Box>
              </Fade>
