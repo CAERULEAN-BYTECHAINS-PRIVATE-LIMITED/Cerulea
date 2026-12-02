@@ -6,7 +6,7 @@ import {
   Table, TableBody, TableCell, TableContainer, TableHead, TableRow,
   MenuItem, Select, FormControl, InputLabel,
   Dialog, DialogTitle, DialogContent, DialogActions,
-  TextField, Alert, Divider,
+  TextField, Alert, Divider, CircularProgress,
 } from '@mui/material';
 import { decodeChainBytes, fetchNodeRpc, formatRootHex } from '@/lib/node-rpc-client';
 import { alpha, useTheme } from '@mui/material/styles';
@@ -17,6 +17,7 @@ import StorageIcon from '@mui/icons-material/Storage';
 import CheckCircleIcon from '@mui/icons-material/CheckCircle';
 import PendingIcon from '@mui/icons-material/Pending';
 import SaveIcon from '@mui/icons-material/Save';
+import HistoryIcon from '@mui/icons-material/History';
 
 type Snapshot = {
   id: string;
@@ -26,15 +27,6 @@ type Snapshot = {
   size: string;
   status: 'ready' | 'creating' | 'failed';
 };
-
-const STUB_SNAPSHOTS: Snapshot[] = [
-  { id: 'snap-0041', network: 'CeruleaChain Mainnet', blockHeight: 4_182_034, timestamp: '2026-04-17T06:00:00Z', size: '2.4 GB', status: 'ready' },
-  { id: 'snap-0040', network: 'CeruleaChain Mainnet', blockHeight: 4_170_000, timestamp: '2026-04-16T06:00:00Z', size: '2.3 GB', status: 'ready' },
-  { id: 'snap-0039', network: 'CeruleaChain Mainnet', blockHeight: 4_158_100, timestamp: '2026-04-15T06:00:00Z', size: '2.3 GB', status: 'ready' },
-  { id: 'snap-0012', network: 'VoteApp Devnet',       blockHeight: 98_100,    timestamp: '2026-04-17T06:00:00Z', size: '180 MB', status: 'ready' },
-  { id: 'snap-0011', network: 'VoteApp Devnet',       blockHeight: 95_200,    timestamp: '2026-04-16T06:00:00Z', size: '174 MB', status: 'ready' },
-  { id: 'snap-live', network: 'CeruleaChain Mainnet', blockHeight: 4_182_401, timestamp: 'N/A',                    size: 'N/A',      status: 'creating' },
-];
 
 const STATUS_COLOR: Record<string, 'success' | 'warning' | 'error'> = {
   ready: 'success',
@@ -49,12 +41,14 @@ const STATUS_ICON: Record<string, React.ReactNode> = {
 
 export default function StatePage() {
   const theme = useTheme();
-  const [snapshots, setSnapshots] = useState<Snapshot[]>(STUB_SNAPSHOTS);
+  const [snapshots, setSnapshots] = useState<Snapshot[]>([]);
   const [createDialogOpen, setCreateDialogOpen] = useState(false);
   const [restoreId, setRestoreId] = useState<string | null>(null);
   const [interval, setInterval] = useState('24h');
   const [retention, setRetention] = useState('7');
-  const [selectedNetwork, setSelectedNetwork] = useState('CeruleaChain Mainnet');
+  const [selectedNetwork, setSelectedNetwork] = useState('');
+  const [availableNetworks, setAvailableNetworks] = useState<string[]>([]);
+  const [latestBlockHeight, setLatestBlockHeight] = useState<number>(0);
   const [nodeOnline, setNodeOnline] = useState(false);
   const [collections, setCollections] = useState<Array<{
     name: string;
@@ -66,12 +60,46 @@ export default function StatePage() {
     root: string;
   }>>([]);
   const [schemaTypes, setSchemaTypes] = useState<string[]>([]);
+  const [historyCollection, setHistoryCollection] = useState<string | null>(null);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyTxs, setHistoryTxs] = useState<any[]>([]);
+  const [historyRecords, setHistoryRecords] = useState<any[]>([]);
+
+  const openCollectionHistory = async (collectionName: string) => {
+    setHistoryCollection(collectionName);
+    setHistoryLoading(true);
+    setHistoryTxs([]);
+    setHistoryRecords([]);
+    try {
+      const [txRes, recRes] = await Promise.all([
+        fetchNodeRpc<any[]>('cerulea_getRecentTransactions', [200, null]),
+        fetchNodeRpc<any[]>('cerulea_getRecords', [collectionName, null, 25, null]),
+      ]);
+      if (txRes.ok && Array.isArray(txRes.result)) {
+        const needle = collectionName.toLowerCase();
+        setHistoryTxs(
+          txRes.result.filter(
+            (tx) =>
+              (Array.isArray(tx.domain) && tx.domain.some((d: string) => d.toLowerCase() === needle)) ||
+              String(tx.action || '').toLowerCase().includes(needle)
+          )
+        );
+      }
+      if (recRes.ok && Array.isArray(recRes.result)) {
+        setHistoryRecords(recRes.result);
+      }
+    } finally {
+      setHistoryLoading(false);
+    }
+  };
 
   useEffect(() => {
     (async () => {
-      const [colRes, schemaRes] = await Promise.all([
+      const [colRes, schemaRes, chainRes, blocksRes] = await Promise.all([
         fetchNodeRpc<any[]>('cerulea_getCollections', [null]),
         fetchNodeRpc<string[]>('cerulea_getSchemaTypes', [null]),
+        fetchNodeRpc<string>('system_chain'),
+        fetchNodeRpc<any[]>('cerulea_getRecentBlocks', [1, null]),
       ]);
       if (colRes.ok) {
         setNodeOnline(true);
@@ -92,21 +120,36 @@ export default function StatePage() {
       if (schemaRes.ok && Array.isArray(schemaRes.result)) {
         setSchemaTypes(schemaRes.result);
       }
+      const chainName = chainRes.ok && chainRes.result ? chainRes.result : 'Cerulea Node';
+      const height = blocksRes.ok && Array.isArray(blocksRes.result) && typeof blocksRes.result[0]?.number === 'number'
+        ? blocksRes.result[0].number
+        : 0;
+      setLatestBlockHeight(height);
+      setAvailableNetworks([chainName]);
+      setSelectedNetwork((prev) => prev || chainName);
+      if (colRes.ok && height > 0) {
+        setSnapshots([
+          {
+            id: `snap-${height}`,
+            network: chainName,
+            blockHeight: height,
+            timestamp: new Date().toISOString(),
+            size: `${colRes.result?.length ?? 0} collections`,
+            status: 'ready',
+          },
+        ]);
+      }
     })();
   }, []);
 
   const handleCreate = () => {
-    const latest = snapshots.filter((s) => s.network === selectedNetwork && s.status === 'ready');
-    const latestHeight = latest.length > 0
-      ? Math.max(...latest.map((s) => s.blockHeight)) + Math.floor(Math.random() * 1000 + 100)
-      : 1000;
     const newSnap: Snapshot = {
       id: `snap-${Date.now()}`,
-      network: selectedNetwork,
-      blockHeight: latestHeight,
+      network: selectedNetwork || 'Cerulea Node',
+      blockHeight: latestBlockHeight,
       timestamp: new Date().toISOString(),
-      size: 'N/A',
-      status: 'creating',
+      size: `${collections.length} collections`,
+      status: 'ready',
     };
     setSnapshots((prev) => [newSnap, ...prev]);
     setCreateDialogOpen(false);
@@ -211,7 +254,7 @@ export default function StatePage() {
             <Table size="small">
               <TableHead>
                 <TableRow>
-                  {['Collection', 'Record Type', 'Privacy', 'Records', 'Version', 'Inclusion Root', 'State'].map((h) => (
+                  {['Collection', 'Record Type', 'Privacy', 'Records', 'Version', 'Inclusion Root', 'State', 'History'].map((h) => (
                     <TableCell key={h} sx={{ fontWeight: 700, color: 'text.secondary', fontSize: '0.75rem' }}>{h.toUpperCase()}</TableCell>
                   ))}
                 </TableRow>
@@ -226,6 +269,17 @@ export default function StatePage() {
                     <TableCell>v{c.version}</TableCell>
                     <TableCell><Typography variant="caption" sx={{ fontFamily: 'monospace' }}>{c.root.slice(0, 18)}…</Typography></TableCell>
                     <TableCell><Chip label={c.retired ? 'Retired' : 'Active'} size="small" color={c.retired ? 'default' : 'success'} variant="outlined" /></TableCell>
+                    <TableCell>
+                      <Button
+                        size="small"
+                        variant="outlined"
+                        startIcon={<HistoryIcon sx={{ fontSize: 14 }} />}
+                        onClick={() => openCollectionHistory(c.name)}
+                        sx={{ borderRadius: 999, fontSize: '0.7rem', fontWeight: 700, textTransform: 'none' }}
+                      >
+                        History
+                      </Button>
+                    </TableCell>
                   </TableRow>
                 ))}
               </TableBody>
@@ -332,8 +386,9 @@ export default function StatePage() {
             <FormControl fullWidth size="small">
               <InputLabel>Network</InputLabel>
               <Select value={selectedNetwork} label="Network" onChange={(e) => setSelectedNetwork(e.target.value)}>
-                <MenuItem value="CeruleaChain Mainnet">CeruleaChain Mainnet</MenuItem>
-                <MenuItem value="VoteApp Devnet">VoteApp Devnet</MenuItem>
+                {availableNetworks.map((net) => (
+                  <MenuItem key={net} value={net}>{net}</MenuItem>
+                ))}
               </Select>
             </FormControl>
             <Typography variant="caption" color="text.secondary">
@@ -366,6 +421,118 @@ export default function StatePage() {
           <Button variant="contained" color="warning" onClick={() => setRestoreId(null)} sx={{ borderRadius: 999, fontWeight: 700 }}>
             Restore
           </Button>
+        </DialogActions>
+      </Dialog>
+      {/* Collection History Dialog */}
+      <Dialog open={Boolean(historyCollection)} onClose={() => setHistoryCollection(null)} maxWidth="md" fullWidth>
+        <DialogTitle fontWeight={800}>
+          Collection History — {historyCollection}
+        </DialogTitle>
+        <DialogContent dividers>
+          {historyLoading ? (
+            <Box sx={{ display: 'flex', justifyContent: 'center', py: 5 }}>
+              <CircularProgress size={28} />
+            </Box>
+          ) : (
+            <Stack spacing={3}>
+              <Box>
+                <Typography variant="subtitle2" fontWeight={800} mb={1}>
+                  On-Chain Transactions ({historyTxs.length})
+                </Typography>
+                {historyTxs.length === 0 ? (
+                  <Typography variant="body2" color="text.secondary">
+                    No transactions recorded for "{historyCollection}" in recent blocks.
+                  </Typography>
+                ) : (
+                  <TableContainer component={Paper} variant="outlined" sx={{ borderRadius: 2 }}>
+                    <Table size="small">
+                      <TableHead>
+                        <TableRow>
+                          <TableCell sx={{ fontWeight: 700 }}>TX HASH</TableCell>
+                          <TableCell sx={{ fontWeight: 700 }}>BLOCK</TableCell>
+                          <TableCell sx={{ fontWeight: 700 }}>CALL / ACTION</TableCell>
+                          <TableCell sx={{ fontWeight: 700 }}>ACTOR</TableCell>
+                          <TableCell sx={{ fontWeight: 700 }}>STATUS</TableCell>
+                        </TableRow>
+                      </TableHead>
+                      <TableBody>
+                        {historyTxs.map((tx) => (
+                          <TableRow key={`${tx.hash}-${tx.block_number}-${tx.index}`}>
+                            <TableCell>
+                              <Typography variant="caption" fontFamily="monospace">
+                                {tx.hash}
+                              </Typography>
+                            </TableCell>
+                            <TableCell>#{tx.block_number} (idx {tx.index})</TableCell>
+                            <TableCell>
+                              <Typography variant="caption" fontFamily="monospace" fontWeight={700}>
+                                {tx.action}
+                              </Typography>
+                            </TableCell>
+                            <TableCell>
+                              <Typography variant="caption" fontFamily="monospace">
+                                {tx.actor ? `${tx.actor.slice(0, 10)}…${tx.actor.slice(-6)}` : 'System'}
+                              </Typography>
+                            </TableCell>
+                            <TableCell>
+                              <Chip label={tx.status} size="small" variant="outlined" color={tx.status === 'finalised' ? 'success' : 'primary'} />
+                            </TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  </TableContainer>
+                )}
+              </Box>
+
+              <Divider />
+
+              <Box>
+                <Typography variant="subtitle2" fontWeight={800} mb={1}>
+                  Stored Records ({historyRecords.length})
+                </Typography>
+                {historyRecords.length === 0 ? (
+                  <Typography variant="body2" color="text.secondary">
+                    No records currently stored in "{historyCollection}".
+                  </Typography>
+                ) : (
+                  <TableContainer component={Paper} variant="outlined" sx={{ borderRadius: 2 }}>
+                    <Table size="small">
+                      <TableHead>
+                        <TableRow>
+                          <TableCell sx={{ fontWeight: 700 }}>KEY</TableCell>
+                          <TableCell sx={{ fontWeight: 700 }}>VERSION</TableCell>
+                          <TableCell sx={{ fontWeight: 700 }}>BLOCK</TableCell>
+                          <TableCell sx={{ fontWeight: 700 }}>ROOT</TableCell>
+                        </TableRow>
+                      </TableHead>
+                      <TableBody>
+                        {historyRecords.map((r, i) => (
+                          <TableRow key={i}>
+                            <TableCell>
+                              <Typography variant="caption" fontFamily="monospace">
+                                {decodeChainBytes(r.key) || String(i)}
+                              </Typography>
+                            </TableCell>
+                            <TableCell>v{r.version ?? 1}</TableCell>
+                            <TableCell>#{r.changed_block ?? r.created_block ?? 0}</TableCell>
+                            <TableCell>
+                              <Typography variant="caption" fontFamily="monospace">
+                                {formatRootHex(r.root).slice(0, 22)}…
+                              </Typography>
+                            </TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  </TableContainer>
+                )}
+              </Box>
+            </Stack>
+          )}
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setHistoryCollection(null)}>Close</Button>
         </DialogActions>
       </Dialog>
     </Box>

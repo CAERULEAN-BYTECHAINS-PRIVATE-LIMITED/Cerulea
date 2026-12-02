@@ -26,14 +26,14 @@ type Integration = {
   logoColor: string;
 };
 
-const STUB_INTEGRATIONS: Integration[] = [
+const DEFAULT_INTEGRATIONS: Integration[] = [
   {
     id: 'stripe',
     name: 'Stripe',
     description: 'Accept payments and manage subscriptions within your dApp.',
     category: 'Payments',
-    enabled: true,
-    endpoint: 'https://api.cerulea.app/hooks/stripe/****...****a3f2',
+    enabled: false,
+    endpoint: undefined,
     logoChar: 'S',
     logoColor: '#6772e5',
   },
@@ -42,8 +42,8 @@ const STUB_INTEGRATIONS: Integration[] = [
     name: 'Sumsub',
     description: 'KYC/AML identity verification for compliant dApps.',
     category: 'KYC / Identity',
-    enabled: true,
-    endpoint: 'https://api.cerulea.app/hooks/sumsub/****...****b9d1',
+    enabled: false,
+    endpoint: undefined,
     logoChar: 'K',
     logoColor: '#00b16a',
   },
@@ -69,13 +69,7 @@ const STUB_INTEGRATIONS: Integration[] = [
   },
 ];
 
-const STUB_WEBHOOK = {
-  url: 'https://api.cerulea.app/webhooks/****...****c7e8',
-  secret: 'whsec_****...****d4f9',
-  events: ['project.deployed', 'snapshot.created', 'node.status_changed', 'proposal.finalized'],
-};
-
-const REST_ENDPOINT = 'https://rpc.cerulea.app/v1/****...****e1b2/mainnet';
+const REST_ENDPOINT = 'http://127.0.0.1:9944';
 
 function CopyButton({ value }: { value: string }) {
   const [copied, setCopied] = useState(false);
@@ -97,7 +91,7 @@ function CopyButton({ value }: { value: string }) {
 
 export default function IntegrationsPage() {
   const theme = useTheme();
-  const [integrations, setIntegrations] = useState(STUB_INTEGRATIONS);
+  const [integrations, setIntegrations] = useState(DEFAULT_INTEGRATIONS);
   const [reConfigId, setReConfigId] = useState<string | null>(null);
 
   const toggle = (id: string) => {
@@ -263,30 +257,9 @@ export default function IntegrationsPage() {
               Receive real-time event notifications at your endpoint.
             </Typography>
             <Stack spacing={1.5}>
-              <Box>
-                <Typography variant="caption" color="text.secondary" fontWeight={700}>WEBHOOK URL</Typography>
-                <Stack direction="row" alignItems="center" spacing={0.5}
-                  sx={{ mt: 0.5, px: 1.5, py: 0.75, borderRadius: 2, border: `1px solid ${theme.palette.divider}` }}>
-                  <Typography variant="caption" sx={{ fontFamily: 'monospace', flex: 1 }} noWrap>{STUB_WEBHOOK.url}</Typography>
-                  <CopyButton value={STUB_WEBHOOK.url} />
-                </Stack>
-              </Box>
-              <Box>
-                <Typography variant="caption" color="text.secondary" fontWeight={700}>SIGNING SECRET</Typography>
-                <Stack direction="row" alignItems="center" spacing={0.5}
-                  sx={{ mt: 0.5, px: 1.5, py: 0.75, borderRadius: 2, border: `1px solid ${theme.palette.divider}` }}>
-                  <Typography variant="caption" sx={{ fontFamily: 'monospace', flex: 1 }} noWrap>{STUB_WEBHOOK.secret}</Typography>
-                  <CopyButton value={STUB_WEBHOOK.secret} />
-                </Stack>
-              </Box>
-              <Box>
-                <Typography variant="caption" color="text.secondary" fontWeight={700}>SUBSCRIBED EVENTS</Typography>
-                <Stack direction="row" spacing={0.5} flexWrap="wrap" mt={0.5}>
-                  {STUB_WEBHOOK.events.map((e) => (
-                    <Chip key={e} label={e} size="small" variant="outlined" sx={{ fontWeight: 600, fontSize: '0.65rem', height: 20, my: 0.25 }} />
-                  ))}
-                </Stack>
-              </Box>
+              <Typography variant="body2" color="text.secondary">
+                No webhook endpoint configured yet. Configure webhooks in Studio Step 5 (Integrations).
+              </Typography>
             </Stack>
           </Paper>
         </Grid>

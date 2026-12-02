@@ -21,19 +21,6 @@ type LogEntry = {
   status: 'success' | 'failure' | 'warning';
 };
 
-const STUB_LOGS: LogEntry[] = [
-  { id: 'log-001', timestamp: '2026-04-17T09:14:32Z', actor: 'aswin@cerulea.app', action: 'API_KEY_CREATED', resource: 'Production Backend', category: 'keys', status: 'success' },
-  { id: 'log-002', timestamp: '2026-04-17T08:52:11Z', actor: 'system', action: 'SNAPSHOT_CREATED', resource: 'CeruleaChain Mainnet / #4182034', category: 'snapshot', status: 'success' },
-  { id: 'log-003', timestamp: '2026-04-17T07:30:00Z', actor: 'aswin@cerulea.app', action: 'PROJECT_DEPLOYED', resource: 'VoteApp Devnet', category: 'deployment', status: 'success' },
-  { id: 'log-004', timestamp: '2026-04-16T22:18:44Z', actor: 'ci-pipeline', action: 'DEPLOY_FAILED', resource: 'SupplyChain Staging', category: 'deployment', status: 'failure' },
-  { id: 'log-005', timestamp: '2026-04-16T18:05:00Z', actor: 'aswin@cerulea.app', action: 'PROPOSAL_VOTED', resource: 'prop-002', category: 'governance', status: 'success' },
-  { id: 'log-006', timestamp: '2026-04-16T15:43:21Z', actor: 'aswin@cerulea.app', action: 'NODE_KEY_ROTATED', resource: 'node-val-02', category: 'nodes', status: 'success' },
-  { id: 'log-007', timestamp: '2026-04-16T11:22:08Z', actor: 'system', action: 'LOGIN_ATTEMPT_BLOCKED', resource: 'auth', category: 'auth', status: 'failure' },
-  { id: 'log-008', timestamp: '2026-04-15T20:00:00Z', actor: 'aswin@cerulea.app', action: 'INTEGRATION_UPDATED', resource: 'Alchemy / mainnet', category: 'integrations', status: 'success' },
-  { id: 'log-009', timestamp: '2026-04-15T14:33:50Z', actor: 'aswin@cerulea.app', action: 'API_KEY_REVOKED', resource: 'Old Test Key', category: 'keys', status: 'warning' },
-  { id: 'log-010', timestamp: '2026-04-15T10:10:10Z', actor: 'system', action: 'AUTO_SNAPSHOT_SCHEDULED', resource: 'CeruleaChain Mainnet', category: 'snapshot', status: 'success' },
-];
-
 const CATEGORIES = ['all', 'keys', 'snapshot', 'deployment', 'governance', 'nodes', 'auth', 'integrations'];
 
 const STATUS_COLOR: Record<string, 'success' | 'error' | 'warning'> = {
@@ -68,7 +55,7 @@ function exportCSV(logs: LogEntry[]) {
 
 export default function AuditPage() {
   const theme = useTheme();
-  const [logs, setLogs] = useState<LogEntry[]>(STUB_LOGS);
+  const [logs, setLogs] = useState<LogEntry[]>([]);
   const [nodeOnline, setNodeOnline] = useState(false);
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState('all');

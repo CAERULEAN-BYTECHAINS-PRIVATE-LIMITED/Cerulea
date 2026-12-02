@@ -15,6 +15,7 @@ import StorageIcon from '@mui/icons-material/Storage';
 import SpeedIcon from '@mui/icons-material/Speed';
 import HubIcon from '@mui/icons-material/Hub';
 import NetworkCheckIcon from '@mui/icons-material/NetworkCheck';
+import { fetchNodeRpc } from '@/lib/node-rpc-client';
 
 type Network = {
   id: string;
@@ -27,15 +28,6 @@ type Network = {
   region: string;
   consensusHealth: number;
 };
-
-const TEST_NETWORKS: Network[] = [
-  { id: 'net-001', name: 'CeruleaChain Mainnet', type: 'L1', status: 'live', blockHeight: 4_182_034, tps: 142, lastBlock: '2 sec ago', region: 'us-east-1', consensusHealth: 99.8 },
-  { id: 'net-002', name: 'VoteApp Devnet', type: 'dApp', status: 'live', blockHeight: 98_201, tps: 8, lastBlock: '11 sec ago', region: 'eu-west-1', consensusHealth: 100 },
-  { id: 'net-003', name: 'SupplyChain Staging', type: 'dApp', status: 'deploying', blockHeight: 0, tps: 0, lastBlock: 'N/A', region: 'ap-southeast-1', consensusHealth: 0 },
-  { id: 'net-004', name: 'TradeFi Private L1', type: 'L1', status: 'live', blockHeight: 1_045_892, tps: 67, lastBlock: '5 sec ago', region: 'eu-central-1', consensusHealth: 98.4 },
-  { id: 'net-005', name: 'NFT Marketplace Chain', type: 'dApp', status: 'live', blockHeight: 312_801, tps: 23, lastBlock: '8 sec ago', region: 'us-west-2', consensusHealth: 99.1 },
-  { id: 'net-006', name: 'CBDC Pilot Network', type: 'L1', status: 'paused', blockHeight: 78_100, tps: 0, lastBlock: '3 days ago', region: 'ap-northeast-1', consensusHealth: 0 },
-];
 
 const STATUS_COLOR: Record<string, 'success' | 'warning' | 'default'> = {
   live: 'success',
@@ -73,43 +65,71 @@ export default function NetworksPage() {
   const [networks, setNetworks] = useState<Network[]>([]);
   const [loading, setLoading] = useState(true);
 
-  const isTestAccount = session?.user?.email === 'test@cerulea.app';
-
   useEffect(() => {
     if (!session) return;
-    if (isTestAccount) {
-      setNetworks(TEST_NETWORKS);
-      setLoading(false);
-      return;
-    }
-    // For regular users: derive networks from their deployed projects
+    let cancelled = false;
     (async () => {
       try {
-        const res = await fetch('/api/projects');
-        if (!res.ok) { setLoading(false); return; }
-        const j = await res.json();
+        const [projRes, blocksRes, chainRes, healthRes, validatorsRes] = await Promise.all([
+          fetch('/api/projects'),
+          fetchNodeRpc<any[]>('cerulea_getRecentBlocks', [5, null]),
+          fetchNodeRpc<string>('system_chain'),
+          fetchNodeRpc<{ peers: number; isSyncing: boolean }>('system_health'),
+          fetchNodeRpc<any[]>('cerulea_getValidatorDetails'),
+        ]);
+        if (!projRes.ok) return;
+        const j = await projRes.json();
         const userProjects: Project[] = j.projects || [];
+
+        const blocks = blocksRes.ok && Array.isArray(blocksRes.result) ? blocksRes.result : [];
+        const latestBlock = blocks[0];
+        const blockHeight = typeof latestBlock?.number === 'number' ? latestBlock.number : 0;
+
+        let lastBlock = 'N/A';
+        if (typeof latestBlock?.sealedAt === 'number' && latestBlock.sealedAt > 0) {
+          const diffSec = Math.max(0, Math.floor((Date.now() - latestBlock.sealedAt) / 1000));
+          lastBlock = diffSec < 60 ? `${diffSec} sec ago` : `${Math.floor(diffSec / 60)} min ago`;
+        } else if (blockHeight > 0) {
+          lastBlock = `#${blockHeight}`;
+        }
+
+        let tps = 0;
+        if (blocks.length >= 2) {
+          const totalTx = blocks.reduce((sum, b) => sum + (Number(b?.transactionCount) || 0), 0);
+          const newestMs = Number(blocks[0]?.sealedAt) || 0;
+          const oldestMs = Number(blocks[blocks.length - 1]?.sealedAt) || 0;
+          const elapsedSec = Math.max(1, (newestMs - oldestMs) / 1000);
+          tps = Number((totalTx / elapsedSec).toFixed(2));
+        }
+
+        const chainLabel = chainRes.ok && chainRes.result ? chainRes.result : 'local-node';
+        const nodeUp = healthRes.ok;
+        const activeValidators =
+          validatorsRes.ok && Array.isArray(validatorsRes.result) ? validatorsRes.result.length : 0;
+        const consensusHealth = !nodeUp ? 0 : activeValidators > 0 || blockHeight > 0 ? 100 : 0;
+
         const derived: Network[] = userProjects
           .filter((p) => p.status === 'active' || p.status === 'deploying')
-          .map((p, i) => ({
+          .map((p) => ({
             id: `net-${p.id}`,
             name: p.name,
             type: p.projectType === 'blockchain' ? 'L1' : 'dApp',
-            status: p.status === 'active' ? 'live' : 'deploying',
-            blockHeight: p.status === 'active' ? Math.floor(Math.random() * 100_000) + 1000 : 0,
-            tps: p.status === 'active' ? Math.floor(Math.random() * 30) + 1 : 0,
-            lastBlock: p.status === 'active' ? `${i * 3 + 2} sec ago` : 'N/A',
-            region: ['us-east-1', 'eu-west-1', 'ap-southeast-1'][i % 3],
-            consensusHealth: p.status === 'active' ? 99.0 + Math.random() * 0.9 : 0,
+            status: p.status === 'deploying' ? 'deploying' : nodeUp ? 'live' : 'paused',
+            blockHeight: p.status === 'active' && nodeUp ? blockHeight : 0,
+            tps: p.status === 'active' && nodeUp ? tps : 0,
+            lastBlock: p.status === 'active' && nodeUp ? lastBlock : 'N/A',
+            region: chainLabel,
+            consensusHealth: p.status === 'active' ? consensusHealth : 0,
           }));
-        setNetworks(derived);
+        if (!cancelled) setNetworks(derived);
       } catch {
-        // silent
+        // leave empty if request fails
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     })();
-  }, [session, isTestAccount]);
+    return () => { cancelled = true; };
+  }, [session]);
 
   const liveNets = networks.filter((n) => n.status === 'live');
   const totalTPS = liveNets.reduce((s, n) => s + n.tps, 0);

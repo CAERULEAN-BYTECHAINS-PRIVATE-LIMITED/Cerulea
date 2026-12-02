@@ -65,19 +65,6 @@ async function fetchNodeRpc<T = unknown>(method: string, params: unknown[] = [])
   return (await res.json()) as { ok: boolean; result?: T };
 }
 
-const TEST_NODES: Node[] = [
-  { id: 'node-val-01', role: 'Validator', status: 'Active',  region: 'us-east-1',      uptime: 99.94, network: 'CeruleaChain Mainnet',  cpuPct: 34, memPct: 51 },
-  { id: 'node-val-02', role: 'Validator', status: 'Active',  region: 'eu-west-1',      uptime: 99.81, network: 'CeruleaChain Mainnet',  cpuPct: 29, memPct: 48 },
-  { id: 'node-val-03', role: 'Validator', status: 'Down',    region: 'ap-southeast-1', uptime: 71.2,  network: 'CeruleaChain Mainnet',  cpuPct: 0,  memPct: 0 },
-  { id: 'node-val-04', role: 'Validator', status: 'Active',  region: 'eu-central-1',   uptime: 100,   network: 'TradeFi Private L1',    cpuPct: 22, memPct: 44 },
-  { id: 'node-val-05', role: 'Validator', status: 'Active',  region: 'us-west-2',      uptime: 99.97, network: 'TradeFi Private L1',    cpuPct: 27, memPct: 46 },
-  { id: 'node-rpc-01', role: 'RPC',       status: 'Active',  region: 'us-east-1',      uptime: 100,   network: 'VoteApp Devnet',         cpuPct: 18, memPct: 38 },
-  { id: 'node-rpc-02', role: 'RPC',       status: 'Active',  region: 'eu-west-1',      uptime: 99.99, network: 'VoteApp Devnet',         cpuPct: 21, memPct: 40 },
-  { id: 'node-rpc-03', role: 'RPC',       status: 'Syncing', region: 'ap-northeast-1', uptime: 98.1,  network: 'NFT Marketplace Chain', cpuPct: 55, memPct: 67 },
-  { id: 'node-arc-01', role: 'Archival',  status: 'Active',  region: 'us-west-2',      uptime: 99.55, network: 'CeruleaChain Mainnet',  cpuPct: 12, memPct: 72 },
-  { id: 'node-arc-02', role: 'Archival',  status: 'Active',  region: 'eu-west-2',      uptime: 99.8,  network: 'TradeFi Private L1',    cpuPct: 9,  memPct: 68 },
-];
-
 const ROLE_COLOR: Record<string, string> = { Validator: 'secondary', RPC: 'primary', Archival: 'info' };
 const STATUS_COLORS: Record<string, string> = { Active: 'success.main', Down: 'error.main', Syncing: 'warning.main' };
 
@@ -110,13 +97,10 @@ export default function NodesPage() {
   const [profile, setProfile] = useState<ConsensusProfile | null>(null);
   const [recentBlocks, setRecentBlocks] = useState<BlockDetail[]>([]);
 
-  const isTestAccount = session?.user?.email === 'test@cerulea.app';
-
   useEffect(() => {
     if (!session) return;
     (async () => {
       try {
-        // 1. Try live cerulea-node RPCs first
         const [healthRes, chainRes, validatorsRes, profileRes, blocksRes] = await Promise.all([
           fetchNodeRpc<{ peers: number; isSyncing: boolean }>('system_health'),
           fetchNodeRpc<string>('system_chain'),
@@ -149,37 +133,15 @@ export default function NodesPage() {
               missedSlots: v.missedSlots,
             }));
             setNodes(liveNodes);
-            setLoading(false);
-            return;
           }
         }
-
-        if (isTestAccount) {
-          setNodes(TEST_NODES);
-          setLoading(false);
-          return;
-        }
-
-        // 2. Fallback: derive nodes from user's deployed projects when live node is offline
-        const res = await fetch('/api/projects');
-        if (!res.ok) { setLoading(false); return; }
-        const j = await res.json();
-        const userProjects = (j.projects || []).filter((p: any) => p.status === 'active');
-        const derived: Node[] = [];
-        userProjects.forEach((p: any) => {
-          derived.push(
-            { id: `node-val-${p.id.slice(0, 6)}`, role: 'Validator', status: 'Active', region: 'us-east-1', uptime: 99.9, network: p.name, cpuPct: 25, memPct: 45 },
-            { id: `node-rpc-${p.id.slice(0, 6)}`, role: 'RPC', status: 'Active', region: 'eu-west-1', uptime: 100, network: p.name, cpuPct: 18, memPct: 38 },
-          );
-        });
-        setNodes(derived);
       } catch {
-        // silent
+        // leave empty if node unreachable
       } finally {
         setLoading(false);
       }
     })();
-  }, [session, isTestAccount]);
+  }, [session]);
 
   const activeNodes = nodes.filter((n) => n.status === 'Active');
   const downNodes = nodes.filter((n) => n.status === 'Down');

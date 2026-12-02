@@ -28,6 +28,7 @@ import ErrorOutlineIcon from '@mui/icons-material/ErrorOutline';
 import SpeedIcon from '@mui/icons-material/Speed';
 import StorageIcon from '@mui/icons-material/Storage';
 import Link from 'next/link';
+import { fetchNodeRpc } from '@/lib/node-rpc-client';
 
 type Project = {
   id: string;
@@ -105,13 +106,20 @@ export default function DashboardPage() {
   const [search, setSearch] = useState('');
   const [deleteTarget, setDeleteTarget] = useState<Project | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [blockHeight, setBlockHeight] = useState<number | null>(null);
 
   const firstName = (session?.user?.name || 'Builder')?.split(' ')[0];
   const user = session?.user as any;
 
   const loadProjects = useCallback(async () => {
     try {
-      const res = await fetch('/api/projects');
+      const [res, blocksRes] = await Promise.all([
+        fetch('/api/projects'),
+        fetchNodeRpc<any[]>('cerulea_getRecentBlocks', [1, null]),
+      ]);
+      if (blocksRes.ok && Array.isArray(blocksRes.result) && typeof blocksRes.result[0]?.number === 'number') {
+        setBlockHeight(blocksRes.result[0].number);
+      }
       if (!res.ok) { setErr('Failed to load projects'); return; }
       const j = await res.json();
       setProjects(j.projects || []);
@@ -261,9 +269,9 @@ export default function DashboardPage() {
             icon: <HexagonOutlinedIcon sx={{ fontSize: 24 }} />,
           },
           {
-            label: 'RPC Requests',
-            value: loading ? '...' : '12.4K',
-            sub: 'Today',
+            label: 'Block Height',
+            value: loading ? '...' : blockHeight !== null ? `#${blockHeight.toLocaleString()}` : 'Offline',
+            sub: blockHeight !== null ? 'cerulea-node live' : 'Node offline',
             color: '#06b6d4',
             icon: <SpeedIcon sx={{ fontSize: 24 }} />,
           },

@@ -18,6 +18,7 @@ import KeyIcon from '@mui/icons-material/Key';
 import AccountBalanceIcon from '@mui/icons-material/AccountBalance';
 import HexagonOutlinedIcon from '@mui/icons-material/HexagonOutlined';
 import DescriptionIcon from '@mui/icons-material/Description';
+import HistoryIcon from '@mui/icons-material/History';
 import SaveIcon from '@mui/icons-material/Save';
 import HubIcon from '@mui/icons-material/Hub';
 import SettingsIcon from '@mui/icons-material/Settings';
@@ -38,6 +39,7 @@ const NAV_ITEMS = [
   { label: 'Governance', href: '/dashboard/governance', icon: <AccountBalanceIcon fontSize="small" /> },
   { label: 'Smart Contracts', href: '/dashboard/contracts', icon: <HexagonOutlinedIcon fontSize="small" /> },
   { label: 'Audit Logs', href: '/dashboard/audit', icon: <DescriptionIcon fontSize="small" /> },
+  { label: 'History', href: '/dashboard/history', icon: <HistoryIcon fontSize="small" /> },
   { label: 'State Snapshots', href: '/dashboard/state', icon: <SaveIcon fontSize="small" /> },
   { label: 'Integrations', href: '/dashboard/integrations', icon: <HubIcon fontSize="small" /> },
   { label: 'Settings', href: '/dashboard/settings', icon: <SettingsIcon fontSize="small" /> },

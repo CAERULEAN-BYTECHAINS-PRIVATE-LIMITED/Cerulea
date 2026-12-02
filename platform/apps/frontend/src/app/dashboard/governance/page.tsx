@@ -45,24 +45,6 @@ type HistoryEntry = {
   result: string;
 };
 
-const STUB_PROPOSALS: Proposal[] = [
-  { id: 'prop-001', title: 'Increase block gas limit to 30M', description: 'Proposal to raise the gas limit per block to improve throughput on high-load periods.', votesFor: 7812, votesAgainst: 1204, deadline: '2026-04-25', status: 'active' },
-  { id: 'prop-002', title: 'Add validator node in ap-northeast-1', description: 'Deploy an additional validator node in Tokyo region to reduce latency for Asian users.', votesFor: 5400, votesAgainst: 3200, deadline: '2026-04-30', status: 'active' },
-  { id: 'prop-003', title: 'Reduce epoch duration from 6400 to 3200', description: 'Faster epoch rotation for improved finality in testnets.', votesFor: 2100, votesAgainst: 6800, deadline: '2026-05-05', status: 'active' },
-];
-
-const STUB_MULTISIG: MultiSigTx[] = [
-  { id: 'msig-001', to: '0xDeF1...3A7c', value: '50,000 CRL', description: 'Treasury allocation for Q2 grants', threshold: 3, approvals: 2, status: 'pending' },
-  { id: 'msig-002', to: '0x9bC3...fF10', value: '12,500 CRL', description: 'Infrastructure vendor payment', threshold: 2, approvals: 2, status: 'executed' },
-  { id: 'msig-003', to: '0x4aE8...2D9b', value: '200 CRL', description: 'Bug bounty payout', threshold: 2, approvals: 1, status: 'pending' },
-];
-
-const STUB_HISTORY: HistoryEntry[] = [
-  { id: 'h-1', proposal: 'Enable EVM compatibility layer', vote: 'For', date: '2026-02-14', result: 'Passed' },
-  { id: 'h-2', proposal: 'Reduce validator stake to 1000 CRL', vote: 'Against', date: '2026-01-28', result: 'Rejected' },
-  { id: 'h-3', proposal: 'Deploy fee-burning mechanism', vote: 'For', date: '2025-12-10', result: 'Passed' },
-];
-
 const STATUS_ICON: Record<string, React.ReactNode> = {
   active: <PendingIcon fontSize="small" />,
   passed: <CheckCircleIcon fontSize="small" />,
@@ -83,16 +65,31 @@ export default function GovernancePage() {
   const theme = useTheme();
   const [tab, setTab] = useState(0);
   const [hasBlockchain, setHasBlockchain] = useState<boolean | null>(null);
-  const [proposals, setProposals] = useState<Proposal[]>(STUB_PROPOSALS);
+  const [proposals, setProposals] = useState<Proposal[]>([]);
   const [liveNodeProposals, setLiveNodeProposals] = useState(false);
+  const [historyEntries, setHistoryEntries] = useState<HistoryEntry[]>([]);
+  const [multisigTxs] = useState<MultiSigTx[]>([]);
 
   useEffect(() => {
     Promise.all([
       fetch('/api/projects').then((r) => r.json()).catch(() => ({ projects: [] })),
       fetchNodeRpc<any[]>('cerulea_listProposals', [20, null]),
-    ]).then(([projJson, propRes]) => {
+      fetchNodeRpc<any[]>('cerulea_getExecutedChanges', [20, null]),
+    ]).then(([projJson, propRes, execRes]) => {
       const projects: any[] = projJson.projects || [];
       setHasBlockchain(projects.some((p) => p.projectType === 'blockchain'));
+
+      if (execRes.ok && Array.isArray(execRes.result)) {
+        setHistoryEntries(
+          execRes.result.map((e: any, idx: number) => ({
+            id: String(e?.id ?? `exec-${idx}`),
+            proposal: String(e?.summary || e?.title || e?.change || `Executed change #${idx + 1}`),
+            vote: 'For',
+            date: String(e?.block ? `Block #${e.block}` : 'On-chain'),
+            result: 'Passed',
+          }))
+        );
+      }
 
       if (propRes.ok && Array.isArray(propRes.result)) {
         setLiveNodeProposals(true);
@@ -223,7 +220,7 @@ export default function GovernancePage() {
             <Typography variant="h4" fontWeight={900}>Governance</Typography>
             <Chip
               size="small"
-              label={liveNodeProposals ? 'Live Node Proposals' : 'Demo Proposals'}
+              label={liveNodeProposals ? 'Live Node Proposals' : 'Node Offline'}
               color={liveNodeProposals ? 'success' : 'default'}
               variant="outlined"
               sx={{ fontWeight: 700 }}
@@ -336,7 +333,16 @@ export default function GovernancePage() {
                     </TableRow>
                   </TableHead>
                   <TableBody>
-                    {STUB_HISTORY.map((h) => (
+                    {historyEntries.length === 0 ? (
+                      <TableRow>
+                        <TableCell colSpan={4}>
+                          <Typography variant="body2" color="text.secondary">
+                            No executed governance changes on-chain yet.
+                          </Typography>
+                        </TableCell>
+                      </TableRow>
+                    ) : (
+                      historyEntries.map((h) => (
                       <TableRow key={h.id} sx={{ '&:hover': { bgcolor: alpha(theme.palette.action.hover, 0.5) } }}>
                         <TableCell>
                           <Typography variant="body2" fontWeight={600}>{h.proposal}</Typography>
@@ -362,7 +368,8 @@ export default function GovernancePage() {
                           />
                         </TableCell>
                       </TableRow>
-                    ))}
+                    ))
+                    )}
                   </TableBody>
                 </Table>
               </TableContainer>
@@ -395,7 +402,16 @@ export default function GovernancePage() {
                 </TableRow>
               </TableHead>
               <TableBody>
-                {STUB_MULTISIG.map((tx) => (
+                {multisigTxs.length === 0 ? (
+                  <TableRow>
+                    <TableCell colSpan={7}>
+                      <Typography variant="body2" color="text.secondary">
+                        No multi-sig transactions queued on-chain.
+                      </Typography>
+                    </TableCell>
+                  </TableRow>
+                ) : (
+                  multisigTxs.map((tx) => (
                   <TableRow key={tx.id} sx={{ '&:hover': { bgcolor: alpha(theme.palette.action.hover, 0.5) } }}>
                     <TableCell>
                       <Typography variant="body2" sx={{ fontFamily: 'monospace', color: 'text.secondary' }}>
@@ -445,7 +461,8 @@ export default function GovernancePage() {
                       </Button>
                     </TableCell>
                   </TableRow>
-                ))}
+                  ))
+                )}
               </TableBody>
             </Table>
           </TableContainer>

@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Box, Typography, Paper, Stack, Chip, Button,
   Table, TableBody, TableCell, TableContainer, TableHead, TableRow,
@@ -8,6 +8,7 @@ import {
   TextField, IconButton, Tooltip, Alert, Divider,
 } from '@mui/material';
 import { alpha, useTheme } from '@mui/material/styles';
+import { fetchNodeRpc } from '@/lib/node-rpc-client';
 import AddIcon from '@mui/icons-material/Add';
 import ContentCopyIcon from '@mui/icons-material/ContentCopy';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
@@ -31,18 +32,6 @@ type ValidatorKey = {
   network: string;
   added: string;
 };
-
-const STUB_API_KEYS: ApiKey[] = [
-  { id: 'ak-1', name: 'Production Backend', scopes: ['read', 'write'], created: '2025-11-01', lastUsed: '2 hours ago', preview: 'ck_live_****...****a3f2' },
-  { id: 'ak-2', name: 'Analytics Service', scopes: ['read'], created: '2025-12-15', lastUsed: 'Yesterday', preview: 'ck_live_****...****9b1d' },
-  { id: 'ak-3', name: 'CI/CD Pipeline', scopes: ['deploy', 'read'], created: '2026-01-08', lastUsed: '3 days ago', preview: 'ck_live_****...****c7e8' },
-];
-
-const STUB_VALIDATOR_KEYS: ValidatorKey[] = [
-  { id: 'vk-1', address: '0x3d5a****...****fe29', type: 'BLS-12381', network: 'CeruleaChain Mainnet', added: '2025-11-01' },
-  { id: 'vk-2', address: '0x8f2b****...****aa41', type: 'BLS-12381', network: 'CeruleaChain Mainnet', added: '2025-11-01' },
-  { id: 'vk-3', address: '0x1c9e****...****3d80', type: 'Ed25519', network: 'VoteApp Devnet', added: '2025-12-20' },
-];
 
 const SCOPE_COLOR: Record<string, 'primary' | 'success' | 'warning' | 'error'> = {
   read: 'primary',
@@ -69,21 +58,46 @@ function CopyButton({ value }: { value: string }) {
 
 export default function KeysPage() {
   const theme = useTheme();
-  const [apiKeys, setApiKeys] = useState<ApiKey[]>(STUB_API_KEYS);
+  const [apiKeys, setApiKeys] = useState<ApiKey[]>([]);
+  const [validatorKeys, setValidatorKeys] = useState<ValidatorKey[]>([]);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [newKeyName, setNewKeyName] = useState('');
   const [generatedKey, setGeneratedKey] = useState<string | null>(null);
   const [revokeId, setRevokeId] = useState<string | null>(null);
 
+  useEffect(() => {
+    (async () => {
+      const [keysRes, chainRes] = await Promise.all([
+        fetchNodeRpc<any[]>('cerulea_getValidatorKeys'),
+        fetchNodeRpc<string>('system_chain'),
+      ]);
+      const net = chainRes.ok && chainRes.result ? chainRes.result : 'Cerulea Node';
+      if (keysRes.ok && Array.isArray(keysRes.result)) {
+        setValidatorKeys(
+          keysRes.result.map((vk: any, idx: number) => ({
+            id: `vk-${idx}`,
+            address: String(vk?.account || vk?.drawKey || vk?.address || `validator-${idx}`),
+            type: vk?.sealKey ? 'Ed25519 / Seal' : 'Ed25519',
+            network: net,
+            added: 'On-chain',
+          }))
+        );
+      }
+    })();
+  }, []);
+
   const handleGenerate = () => {
-    const key = `ck_live_${Math.random().toString(36).slice(2, 10)}...${Math.random().toString(36).slice(2, 6)}`;
+    const bytes = new Uint8Array(16);
+    crypto.getRandomValues(bytes);
+    const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+    const key = `ck_live_${hex}`;
     const newKey: ApiKey = {
       id: `ak-${Date.now()}`,
       name: newKeyName || 'New API Key',
       scopes: ['read'],
       created: new Date().toISOString().slice(0, 10),
       lastUsed: 'Never',
-      preview: `ck_live_****...****${Math.random().toString(36).slice(2, 6)}`,
+      preview: `ck_live_****...****${hex.slice(-4)}`,
     };
     setApiKeys((prev) => [...prev, newKey]);
     setGeneratedKey(key);
@@ -186,7 +200,7 @@ export default function KeysPage() {
                     </Tooltip>
                   </TableCell>
                 </TableRow>
-              ))}
+                ))}
             </TableBody>
           </Table>
         </TableContainer>
@@ -198,7 +212,7 @@ export default function KeysPage() {
           <Stack direction="row" alignItems="center" gap={1} mb={0.5}>
             <LockIcon fontSize="small" sx={{ color: 'secondary.main' }} />
             <Typography variant="h6" fontWeight={800}>Validator Keys</Typography>
-            <Chip label={STUB_VALIDATOR_KEYS.length} size="small" sx={{ fontWeight: 700, ml: 0.5 }} />
+            <Chip label={validatorKeys.length} size="small" sx={{ fontWeight: 700, ml: 0.5 }} />
           </Stack>
           <Typography variant="body2" color="text.secondary" sx={{ maxWidth: 640 }}>
             Validator keys are cryptographic signing keys assigned to nodes that participate in your network's consensus process. These keys sign blocks and attestations to prove the node's identity and vote weight. BLS-12381 keys are standard for PoS validators; Ed25519 keys are used in faster finality chains. Never share private validator keys; compromise leads to slashing penalties or network forks.
@@ -216,7 +230,16 @@ export default function KeysPage() {
               </TableRow>
             </TableHead>
             <TableBody>
-              {STUB_VALIDATOR_KEYS.map((vk) => (
+              {validatorKeys.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={5}>
+                    <Typography variant="body2" color="text.secondary">
+                      No active validator keys returned by cerulea-node.
+                    </Typography>
+                  </TableCell>
+                </TableRow>
+              ) : (
+                validatorKeys.map((vk) => (
                 <TableRow key={vk.id} sx={{ '&:hover': { bgcolor: alpha(theme.palette.action.hover, 0.5) } }}>
                   <TableCell>
                     <Stack direction="row" alignItems="center" spacing={0.5}>
@@ -247,7 +270,8 @@ export default function KeysPage() {
                     </Button>
                   </TableCell>
                 </TableRow>
-              ))}
+                ))
+              )}
             </TableBody>
           </Table>
         </TableContainer>
