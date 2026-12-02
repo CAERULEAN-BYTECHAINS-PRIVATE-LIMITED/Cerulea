@@ -55,15 +55,8 @@ type BlockDetail = {
   finalised: boolean;
 };
 
-async function fetchNodeRpc<T = unknown>(method: string, params: unknown[] = []): Promise<{ ok: boolean; result?: T }> {
-  const res = await fetch('/api/node/rpc', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ method, params }),
-  });
-  if (!res.ok) return { ok: false };
-  return (await res.json()) as { ok: boolean; result?: T };
-}
+import { fetchNodeRpc } from '@/lib/node-rpc-client';
+import { useDashboardProject } from '@/context/DashboardProjectContext';
 
 const ROLE_COLOR: Record<string, string> = { Validator: 'secondary', RPC: 'primary', Archival: 'info' };
 const STATUS_COLORS: Record<string, string> = { Active: 'success.main', Down: 'error.main', Syncing: 'warning.main' };
@@ -89,6 +82,7 @@ function FaultCard({ label, value, sub, color, icon }: {
 export default function NodesPage() {
   const theme = useTheme();
   const { data: session } = useSession();
+  const { selectedRpcUrl } = useDashboardProject();
   const [nodes, setNodes] = useState<Node[]>([]);
   const [loading, setLoading] = useState(true);
   const [nodeOnline, setNodeOnline] = useState(false);
@@ -101,12 +95,13 @@ export default function NodesPage() {
     if (!session) return;
     (async () => {
       try {
+        const rpc = selectedRpcUrl ?? undefined;
         const [healthRes, chainRes, validatorsRes, profileRes, blocksRes] = await Promise.all([
-          fetchNodeRpc<{ peers: number; isSyncing: boolean }>('system_health'),
-          fetchNodeRpc<string>('system_chain'),
-          fetchNodeRpc<ValidatorDetail[]>('cerulea_getValidatorDetails'),
-          fetchNodeRpc<ConsensusProfile>('cerulea_getConsensusProfile'),
-          fetch('/api/chain/blocks?limit=5').then((r) => (r.ok ? r.json() : null)).catch(() => null),
+          fetchNodeRpc<{ peers: number; isSyncing: boolean }>('system_health', [], rpc),
+          fetchNodeRpc<string>('system_chain', [], rpc),
+          fetchNodeRpc<ValidatorDetail[]>('cerulea_getValidatorDetails', [], rpc),
+          fetchNodeRpc<ConsensusProfile>('cerulea_getConsensusProfile', [], rpc),
+          fetchNodeRpc<BlockDetail[]>('cerulea_getRecentBlocks', [5, null], rpc),
         ]);
 
         if (healthRes.ok) {
@@ -114,8 +109,8 @@ export default function NodesPage() {
           setPeers(healthRes.result?.peers ?? 0);
           setChainName(chainRes.ok && chainRes.result ? chainRes.result : 'Cerulea Node');
           if (profileRes.ok && profileRes.result) setProfile(profileRes.result);
-          if (blocksRes?.nodeOnline && Array.isArray(blocksRes.blocks)) {
-            setRecentBlocks(blocksRes.blocks);
+          if (blocksRes.ok && Array.isArray(blocksRes.result)) {
+            setRecentBlocks(blocksRes.result);
           }
 
           if (validatorsRes.ok && Array.isArray(validatorsRes.result) && validatorsRes.result.length > 0) {
@@ -141,7 +136,7 @@ export default function NodesPage() {
         setLoading(false);
       }
     })();
-  }, [session]);
+  }, [session, selectedRpcUrl]);
 
   const activeNodes = nodes.filter((n) => n.status === 'Active');
   const downNodes = nodes.filter((n) => n.status === 'Down');

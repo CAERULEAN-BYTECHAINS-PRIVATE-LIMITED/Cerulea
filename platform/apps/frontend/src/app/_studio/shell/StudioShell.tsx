@@ -321,8 +321,13 @@ export default function StudioShell({
 
       {/* Project Progress TrackBar — floats in the NavBar strip (above all step overlays) */}
       {!contractsOpen && (
-        <Box sx={{ position: 'fixed', top: 14, left: '50%', transform: 'translateX(-50%)', zIndex: 1400, pointerEvents: 'none' }}>
-          <ProjectTrackBar currentStepKey={STEP_SECTION_KEYS[stepIndex] || 'type'} />
+        <Box sx={{ position: 'fixed', top: 10, left: '50%', transform: 'translateX(-50%)', zIndex: 1400, pointerEvents: 'none' }}>
+          <ProjectTrackBar
+            currentStepKey={STEP_SECTION_KEYS[stepIndex] || 'type'}
+            onSelectStep={(idx) => {
+              if (idx >= 0 && idx < currentWorkflow.length) setStepIndex(idx);
+            }}
+          />
         </Box>
       )}
 

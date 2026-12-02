@@ -31,6 +31,8 @@ interface PlanFeature {
 
 interface Plan {
   id: 'developer' | 'pro' | 'enterprise';
+  key: string;
+  division: 'dApps' | 'Enterprise Private Chain' | 'Governments & Banks';
   label: string;
   price: string;
   period: string;
@@ -43,50 +45,114 @@ interface Plan {
 const PLANS: Plan[] = [
   {
     id: 'developer',
-    label: 'DEVELOPER',
-    price: '₹14,999',
+    key: 'dapp-starter',
+    division: 'dApps',
+    label: 'DAPP STARTER',
+    price: '$30',
     period: 'per month',
-    tagline: 'For individuals and small teams building public dApps and executing production pilots.',
+    tagline: 'Single public-access dApp with Blueprint schema & collection storage.',
     cta: 'Start 14-Day Free Trial',
     popular: false,
     features: [
-      { text: 'Access to Cerulea Studio', included: true },
-      { text: 'Deploy to Cerulea Public L1', included: true },
-      { text: '100,000 RPC requests per day', included: true },
-      { text: 'Standard community governance', included: true },
-      { text: 'Community Discord support', included: true },
+      { text: 'Access to Cerulea Studio & Blueprint Engine', included: true },
+      { text: 'Deploy to Cerulea Public-Access Chain', included: true },
+      { text: 'Hosted /app/[slug] + REST API', included: true },
+    ],
+  },
+  {
+    id: 'developer',
+    key: 'dapp-builder',
+    division: 'dApps',
+    label: 'DAPP BUILDER',
+    price: '$40',
+    period: 'per month',
+    tagline: 'Multi-module dApps with Workflows, Interface Builder & Access Manifests.',
+    cta: 'Start 14-Day Free Trial',
+    popular: true,
+    features: [
+      { text: 'Everything in dApp Starter', included: true },
+      { text: 'Automated Workflows & Access Manifests', included: true },
+      { text: 'API Key & Request Telemetry', included: true },
     ],
   },
   {
     id: 'pro',
-    label: 'PRO',
-    price: '₹55,000',
+    key: 'dapp-scale',
+    division: 'dApps',
+    label: 'DAPP SCALE',
+    price: '$60',
     period: 'per month',
-    tagline: 'For scaling applications requiring dedicated indexing and staging environments.',
+    tagline: 'High-throughput public dApps with priority indexing and audit snapshots.',
     cta: 'Start 14-Day Free Trial',
-    popular: true,
+    popular: false,
     features: [
-      { text: 'Everything in Developer', included: true },
-      { text: 'Unlimited RPC requests', included: true },
-      { text: 'Dedicated indexing nodes', included: true },
-      { text: 'Staging and testnet environments', included: true },
-      { text: 'Priority email support', included: true },
+      { text: 'Everything in dApp Builder', included: true },
+      { text: 'Dedicated indexing & Merkle proof verification', included: true },
+      { text: 'Priority support & SLA', included: true },
     ],
   },
   {
     id: 'enterprise',
-    label: 'ENTERPRISE',
-    price: 'Custom',
-    period: 'yearly licensing',
-    tagline: 'For organizations deploying sovereign Private Chains with strict compliance rules.',
+    key: 'ent-core',
+    division: 'Enterprise Private Chain',
+    label: 'PRIVATE CHAIN CORE',
+    price: '$6,000',
+    period: 'per month',
+    tagline: 'Dedicated single-org Private Chain with isolated node & Chain Terminal.',
     cta: 'Contact Sales',
     popular: false,
     features: [
-      { text: 'Sovereign Private Chain deployment', included: true },
-      { text: 'Bring your own cloud (AWS, GCP)', included: true },
-      { text: 'Custom compliance and RBAC modules', included: true },
-      { text: 'Node architecture review', included: true },
-      { text: '24/7 dedicated engineering SLA', included: true },
+      { text: 'Isolated Sovereign Private Chain', included: true },
+      { text: 'Private Trust Score & Governance Admission', included: true },
+      { text: 'Dedicated Chain Terminal & Explorer', included: true },
+    ],
+  },
+  {
+    id: 'enterprise',
+    key: 'ent-growth',
+    division: 'Enterprise Private Chain',
+    label: 'PRIVATE CHAIN CONSORTIUM',
+    price: '$18,000',
+    period: 'per month',
+    tagline: 'Multi-validator consortium network with custom compliance & custody rules.',
+    cta: 'Contact Sales',
+    popular: false,
+    features: [
+      { text: 'Multi-validator DCF committee', included: true },
+      { text: 'BYOC (AWS, GCP, On-Prem)', included: true },
+      { text: '24/7 engineering SLA', included: true },
+    ],
+  },
+  {
+    id: 'enterprise',
+    key: 'ent-scale',
+    division: 'Enterprise Private Chain',
+    label: 'PRIVATE CHAIN GLOBAL',
+    price: '$30,000',
+    period: 'per month',
+    tagline: 'Global multi-region sovereign chain with dedicated architecture & add-ons.',
+    cta: 'Contact Sales',
+    popular: false,
+    features: [
+      { text: 'Multi-region validator topology', included: true },
+      { text: '35 optional enterprise add-on modules', included: true },
+      { text: 'Dedicated solution architect', included: true },
+    ],
+  },
+  {
+    id: 'enterprise',
+    key: 'govt-sovereign',
+    division: 'Governments & Banks',
+    label: 'GOVS & BANKS SOVEREIGN',
+    price: '$12,000',
+    period: 'per month',
+    tagline: 'Regulated institutional network aligned with ISO 27001 & NIST 800-53.',
+    cta: 'Contact Sales',
+    popular: false,
+    features: [
+      { text: 'Selective disclosure & custody proofs', included: true },
+      { text: 'Immutable on-chain audit & compliance', included: true },
+      { text: 'Institutional governance admission', included: true },
     ],
   },
 ];
@@ -311,9 +377,10 @@ export default function PricingPage() {
 
       {/* Plan cards */}
       <Stack
-        direction={{ xs: 'column', md: 'row' }}
-        spacing={3}
-        sx={{ width: '100%', maxWidth: 1100, alignItems: 'stretch' }}
+        direction="row"
+        flexWrap="wrap"
+        gap={3}
+        sx={{ width: '100%', maxWidth: 1180, alignItems: 'stretch', justifyContent: 'center' }}
       >
         {PLANS.map((plan) => {
           const isPopular = plan.popular;
@@ -321,10 +388,11 @@ export default function PricingPage() {
 
           return (
             <Card
-              key={plan.id}
+              key={plan.key}
               elevation={0}
               sx={{
-                flex: 1,
+                flex: '1 1 300px',
+                maxWidth: 360,
                 borderRadius: 3,
                 border: isPopular
                   ? `2px solid ${theme.palette.primary.main}`

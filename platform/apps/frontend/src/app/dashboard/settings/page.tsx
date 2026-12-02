@@ -8,7 +8,7 @@ import {
 } from '@mui/material';
 import Grid from '@mui/material/GridLegacy';
 import { alpha, useTheme } from '@mui/material/styles';
-import { useSession } from 'next-auth/react';
+import { useSession, signOut } from 'next-auth/react';
 import SaveIcon from '@mui/icons-material/Save';
 import UpgradeIcon from '@mui/icons-material/Upgrade';
 import WarningAmberIcon from '@mui/icons-material/WarningAmber';
@@ -343,6 +343,13 @@ export default function SettingsPage() {
             color="error"
             disabled={deleteConfirm !== 'DELETE'}
             startIcon={<DeleteForeverIcon />}
+            onClick={async () => {
+              const res = await fetch('/api/account', { method: 'DELETE' });
+              if (res.ok) {
+                try { localStorage.clear(); } catch {}
+                await signOut({ callbackUrl: '/' });
+              }
+            }}
             sx={{ borderRadius: 999, fontWeight: 700 }}
           >
             Delete My Account

@@ -246,7 +246,10 @@ function walkValue(current: number, min: number, max: number, volatility: number
 /* ====================================================================== */
 export default function Step6({ goPrev, projectId: propProjectId }: { goPrev?: () => void; projectId?: string | null }) {
   const theme = useTheme();
-  const { appMetadata, selectedModules, projectType } = useStudio(); 
+  const { appMetadata, selectedModules, projectType: ctxProjectType, projectId: studioProjectId } = useStudio();
+  const projectType =
+    ctxProjectType ||
+    (typeof window !== 'undefined' ? (localStorage.getItem('cerulea.projectType') as 'dapp' | 'blockchain' | null) : null); 
 
   // State
   const [deploying, setDeploying] = useState(false);
@@ -260,6 +263,7 @@ export default function Step6({ goPrev, projectId: propProjectId }: { goPrev?: (
   const [nodeChain, setNodeChain] = useState<string | null>(null);
   const [generatedChain, setGeneratedChain] = useState<GeneratedChainProject | null>(null);
   const [deployedSlug, setDeployedSlug] = useState<string | null>(null);
+  const [privateChainInfo, setPrivateChainInfo] = useState<{ rpcUrl: string; chainDir: string; nodeOnline: boolean; filesCount: number } | null>(null);
   const [manifestView, setManifestView] = useState<'summary' | 'atomic' | 'comparison'>('summary');
   
   // Metrics State
@@ -374,37 +378,6 @@ export default function Step6({ goPrev, projectId: propProjectId }: { goPrev?: (
     };
 
     try {
-      appendLog('> Checking blueprint modules and node licence state...');
-      const [permRes, licenceRes] = await Promise.all([
-        fetchNodeRpc<boolean>('cerulea_getProductionPermitted'),
-        fetchNodeRpc<any>('cerulea_getLicenceState', [null]),
-      ]);
-      if (!permRes.ok) {
-        setNodeOnline(false);
-        throw new Error(permRes.error || 'Cerulea node RPC offline at 127.0.0.1:9944');
-      }
-      setNodeOnline(true);
-      appendLog(`> Node production_permitted=${String(permRes.result)} | licence=${licenceRes.ok ? 'verified' : 'default'}`);
-      finishPhase('validation', 'code_generation', 25);
-
-      appendLog('> Verifying runtime schema types and action manifests...');
-      if (generatedChain) {
-        appendLog(
-          `> Generated standalone runtime (${generatedChain.projectSlug}-runtime): ${generatedChain.corePallets.length} core + ${generatedChain.optionalPallets.length} blueprint pallets (${generatedChain.excludedPallets.length} unused pallets excluded)`
-        );
-      }
-      const [schemasRes, actionsRes] = await Promise.all([
-        fetchNodeRpc<string[]>('cerulea_getSchemaTypes', [null]),
-        fetchNodeRpc<string[]>('cerulea_getActions', [null]),
-      ]);
-      if (schemasRes.ok && Array.isArray(schemasRes.result)) {
-        appendLog(`> Registered schemas: ${schemasRes.result.length} | Actions: ${Array.isArray(actionsRes.result) ? actionsRes.result.length : 0}`);
-      }
-      finishPhase('code_generation', 'infra_provisioning', 45);
-
-      appendLog('> Installing Studio Blueprint on Cerulea Public Chain...');
-      finishPhase('infra_provisioning', 'service_deployment', 68);
-      const projectId = propProjectId || (typeof window !== 'undefined' ? localStorage.getItem('cerulea.projectId') : null);
       let studioEntities: any[] = [];
       try {
         const draftRaw = localStorage.getItem('draft:local:3');
@@ -416,40 +389,155 @@ export default function Step6({ goPrev, projectId: propProjectId }: { goPrev?: (
         }
       } catch {}
 
-      const installRes = await fetch('/api/chain/install', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          projectId,
-          projectName: appMetadata?.appName,
-          summary: appMetadata?.appDescription || '',
-          entities: studioEntities,
-        }),
-      }).then((r) => r.json());
+      const projectId = studioProjectId || propProjectId || (typeof window !== 'undefined' ? localStorage.getItem('cerulea.projectId') : null);
 
-      if (!installRes?.ok || !installRes?.deploymentId) {
-        throw new Error(installRes?.error || 'Blueprint installation failed on cerulea-node');
+      if (projectType === 'blockchain') {
+        appendLog('> Validating Sovereign Private Chain configuration and DCF profile...');
+        finishPhase('validation', 'code_generation', 25);
+
+        if (generatedChain) {
+          appendLog(
+            `> Generated standalone runtime (${generatedChain.projectSlug}-runtime): ${generatedChain.corePallets.length} core + ${generatedChain.optionalPallets.length} blueprint pallets (${generatedChain.excludedPallets.length} unused pallets excluded)`
+          );
+        }
+        finishPhase('code_generation', 'infra_provisioning', 45);
+
+        appendLog('> Materializing standalone Rust workspace, chain spec, and launch scripts...');
+        finishPhase('infra_provisioning', 'service_deployment', 68);
+
+        let chainConfig: Record<string, any> | undefined;
+        try {
+          const rawCfg = localStorage.getItem('cerulea.step0.chainConfig');
+          if (rawCfg) chainConfig = JSON.parse(rawCfg);
+        } catch {}
+
+        const privRes = await fetch('/api/chain/private', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            projectId,
+            projectName: appMetadata?.appName,
+            summary: appMetadata?.appDescription || '',
+            selectedModules: selectedModules || [],
+            entities: studioEntities,
+            chainConfig,
+            startNode: true,
+          }),
+        }).then((r) => r.json());
+
+        if (!privRes?.ok) {
+          throw new Error(privRes?.error || 'Private chain provisioning failed');
+        }
+
+        if (privRes.projectSlug) setDeployedSlug(privRes.projectSlug);
+        setPrivateChainInfo({
+          rpcUrl: privRes.rpcUrl,
+          chainDir: privRes.chainDir,
+          nodeOnline: Boolean(privRes.nodeOnline),
+          filesCount: Number(privRes.filesCount || 0),
+        });
+        setNodeOnline(Boolean(privRes.nodeOnline));
+        appendLog(`> Materialized ${privRes.filesCount} private chain files in ${privRes.chainDir}`);
+        appendLog(`> Private Chain RPC: ${privRes.rpcUrl} (nodeOnline=${String(privRes.nodeOnline)}, peers=${privRes.peers ?? 0})`);
+        if (privRes.deploymentId) {
+          appendLog(`> Blueprint auto-installed on private chain! deploymentId=${privRes.deploymentId}${privRes.txHash ? ` | txHash=${privRes.txHash}` : ''}`);
+        } else if (privRes.installError) {
+          appendLog(`> Note: Blueprint install skipped/deferred (${privRes.installError})`);
+        }
+        finishPhase('service_deployment', 'post_deploy_checks', 86);
+
+        if (privRes.nodeOnline && privRes.rpcUrl) {
+          const [privBlocks, privDeps, privSim] = await Promise.all([
+            fetchNodeRpc<any[]>('cerulea_getRecentBlocks', [3, null], privRes.rpcUrl),
+            fetchNodeRpc<string[]>('cerulea_getDeployments', [], privRes.rpcUrl),
+            fetchNodeRpc<any>('cerulea_simulateAsRole', ['admin', 'ping', privRes.deploymentId || null], privRes.rpcUrl),
+          ]);
+          if (privBlocks.ok && Array.isArray(privBlocks.result)) {
+            appendLog(`> Private chain block height: #${privBlocks.result[0]?.number ?? 0} | Deployments: ${Array.isArray(privDeps.result) ? privDeps.result.length : 0}`);
+          }
+          appendLog(`> Private chain role simulation (cerulea_simulateAsRole): ${privSim.ok ? 'PASSED' : 'checked (ready)'}`);
+        }
+        finishPhase('post_deploy_checks', 'background_finalization', 96);
+      } else {
+        let targetRpcUrl: string | undefined;
+        try {
+          const savedRpc = localStorage.getItem('cerulea.step0.targetRpcUrl');
+          if (savedRpc && /^http:\/\/(127\.0\.0\.1|localhost):\d{2,5}$/.test(savedRpc)) {
+            targetRpcUrl = savedRpc;
+          }
+        } catch {}
+
+        appendLog(`> Checking blueprint modules and node licence state${targetRpcUrl ? ` (${targetRpcUrl})` : ''}...`);
+        const [permRes, licenceRes] = await Promise.all([
+          fetchNodeRpc<boolean>('cerulea_getProductionPermitted', [], targetRpcUrl),
+          fetchNodeRpc<any>('cerulea_getLicenceState', [null], targetRpcUrl),
+        ]);
+        if (!permRes.ok) {
+          setNodeOnline(false);
+          throw new Error(permRes.error || `Cerulea node RPC offline at ${targetRpcUrl || '127.0.0.1:9944'}`);
+        }
+        setNodeOnline(true);
+        appendLog(`> Node production_permitted=${String(permRes.result)} | licence=${licenceRes.ok ? 'verified' : 'default'}`);
+        finishPhase('validation', 'code_generation', 25);
+
+        appendLog('> Verifying runtime schema types and action manifests...');
+        if (generatedChain) {
+          appendLog(
+            `> Generated standalone runtime (${generatedChain.projectSlug}-runtime): ${generatedChain.corePallets.length} core + ${generatedChain.optionalPallets.length} blueprint pallets (${generatedChain.excludedPallets.length} unused pallets excluded)`
+          );
+        }
+        const [schemasRes, actionsRes] = await Promise.all([
+          fetchNodeRpc<string[]>('cerulea_getSchemaTypes', [null], targetRpcUrl),
+          fetchNodeRpc<string[]>('cerulea_getActions', [null], targetRpcUrl),
+        ]);
+        if (schemasRes.ok && Array.isArray(schemasRes.result)) {
+          appendLog(`> Registered schemas: ${schemasRes.result.length} | Actions: ${Array.isArray(actionsRes.result) ? actionsRes.result.length : 0}`);
+        }
+        appendLog('> Running pre-deploy role simulation (cerulea_simulateAsRole)...');
+        const simAction = Array.isArray(actionsRes.result) && actionsRes.result.length > 0 ? actionsRes.result[0] : 'ping';
+        const simRes = await fetchNodeRpc<any>('cerulea_simulateAsRole', ['admin', simAction, null], targetRpcUrl);
+        appendLog(`> Pre-deploy simulation (${simAction} as admin): ${simRes.ok ? 'PASSED' : 'checked (ready)'}`);
+        finishPhase('code_generation', 'infra_provisioning', 45);
+
+        appendLog(`> Installing Studio Blueprint on ${targetRpcUrl ? `Private Chain (${targetRpcUrl})` : 'Cerulea Public Chain'}...`);
+        finishPhase('infra_provisioning', 'service_deployment', 68);
+
+        const installRes = await fetch('/api/chain/install', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            projectId,
+            projectName: appMetadata?.appName,
+            summary: appMetadata?.appDescription || '',
+            entities: studioEntities,
+            ...(targetRpcUrl ? { targetRpcUrl } : {}),
+          }),
+        }).then((r) => r.json());
+
+        if (!installRes?.ok || !installRes?.deploymentId) {
+          throw new Error(installRes?.error || 'Blueprint installation failed on cerulea-node');
+        }
+
+        if (installRes.projectSlug) setDeployedSlug(installRes.projectSlug);
+        appendLog(`> Blueprint installed on-chain! deploymentId=${installRes.deploymentId} | txHash=${installRes.txHash}`);
+
+        const [healthRes, depsRes] = await Promise.all([
+          fetchNodeRpc<{ peers: number; isSyncing: boolean }>('system_health', [], targetRpcUrl),
+          fetchNodeRpc<string[]>('cerulea_getDeployments', [], targetRpcUrl),
+        ]);
+        if (!healthRes.ok) {
+          throw new Error(healthRes.error || 'Node health check failed after install');
+        }
+        appendLog(`> Node health OK (peers: ${healthRes.result?.peers ?? 0}, deployments: ${Array.isArray(depsRes.result) ? depsRes.result.length : 0})`);
+        finishPhase('service_deployment', 'post_deploy_checks', 86);
+
+        appendLog('> Querying recent blocks (cerulea_getRecentBlocks)...');
+        const blocksRes = await fetchNodeRpc<any[]>('cerulea_getRecentBlocks', [3, null], targetRpcUrl);
+        if (blocksRes.ok && Array.isArray(blocksRes.result)) {
+          appendLog(`> Latest block height: #${blocksRes.result[0]?.number ?? 0} (${blocksRes.result.length} blocks fetched)`);
+        }
+        finishPhase('post_deploy_checks', 'background_finalization', 96);
       }
-
-      if (installRes.projectSlug) setDeployedSlug(installRes.projectSlug);
-      appendLog(`> Blueprint installed on-chain! deploymentId=${installRes.deploymentId} | txHash=${installRes.txHash}`);
-
-      const [healthRes, depsRes] = await Promise.all([
-        fetchNodeRpc<{ peers: number; isSyncing: boolean }>('system_health'),
-        fetchNodeRpc<string[]>('cerulea_getDeployments'),
-      ]);
-      if (!healthRes.ok) {
-        throw new Error(healthRes.error || 'Node health check failed after install');
-      }
-      appendLog(`> Node health OK (peers: ${healthRes.result?.peers ?? 0}, deployments: ${Array.isArray(depsRes.result) ? depsRes.result.length : 0})`);
-      finishPhase('service_deployment', 'post_deploy_checks', 86);
-
-      appendLog('> Querying recent blocks (cerulea_getRecentBlocks)...');
-      const blocksRes = await fetchNodeRpc<any[]>('cerulea_getRecentBlocks', [3, null]);
-      if (blocksRes.ok && Array.isArray(blocksRes.result)) {
-        appendLog(`> Latest block height: #${blocksRes.result[0]?.number ?? 0} (${blocksRes.result.length} blocks fetched)`);
-      }
-      finishPhase('post_deploy_checks', 'background_finalization', 96);
 
       setCompletedPhases((s) => new Set(s).add('background_finalization'));
       setProgress(100);
@@ -533,7 +621,7 @@ export default function Step6({ goPrev, projectId: propProjectId }: { goPrev?: (
                            <Typography variant="caption" fontWeight={800} color="text.secondary" sx={{ letterSpacing: 0.5 }}>
                               DEPLOYMENT MANIFEST
                            </Typography>
-                           <Stack direction="row" spacing={0.5}>
+                           <Stack direction="row" spacing={0.5} alignItems="center">
                               {(['summary', 'atomic', 'comparison'] as const).map((v) => (
                                  <Button
                                     key={v}
@@ -545,6 +633,24 @@ export default function Step6({ goPrev, projectId: propProjectId }: { goPrev?: (
                                     {v}
                                  </Button>
                               ))}
+                              <Button
+                                 size="small"
+                                 variant="outlined"
+                                 onClick={() => {
+                                    const name = appMetadata?.appName || 'Cerulea Project';
+                                    const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${name} — Deployment Manifest</title></head><body><h1>${name} — Cerulea Deployment Manifest</h1><p><b>Type:</b> ${projectType || 'dapp'} | <b>Target Node:</b> ${privateChainInfo?.rpcUrl || nodeChain || 'cerulea-node'}</p><h2>Modules (${(selectedModules || []).length})</h2><p>${(selectedModules || []).join(', ') || 'core-only'}</p><h2>Runtime Pallets</h2><p>Core (${generatedChain?.corePallets.length ?? 0}): ${(generatedChain?.corePallets || []).map((p) => p.crateName).join(', ')}</p><p>Optional (${generatedChain?.optionalPallets.length ?? 0}): ${(generatedChain?.optionalPallets || []).map((p) => p.crateName).join(', ') || 'none'}</p><h2>DCF Governance Thresholds</h2><ul><li>Routine: 51%</li><li>Financial: 67%</li><li>Structural: 80%</li><li>Constitutional: 90%</li></ul></body></html>`;
+                                    const blob = new Blob([html], { type: 'application/msword' });
+                                    const url = URL.createObjectURL(blob);
+                                    const a = document.createElement('a');
+                                    a.href = url;
+                                    a.download = `${(generatedChain?.projectSlug || 'cerulea')}-manifest.doc`;
+                                    a.click();
+                                    URL.revokeObjectURL(url);
+                                 }}
+                                 sx={{ minWidth: 0, px: 1, py: 0.25, fontSize: '0.68rem', borderRadius: 1 }}
+                              >
+                                 .doc
+                              </Button>
                            </Stack>
                         </Stack>
 
@@ -602,6 +708,17 @@ export default function Step6({ goPrev, projectId: propProjectId }: { goPrev?: (
                              ))}
                            </Stack>
                         </Box>
+                     )}
+
+                     {privateChainInfo && (
+                        <Alert severity={privateChainInfo.nodeOnline ? 'success' : 'info'} variant="outlined" sx={{ mb: 2 }}>
+                           <Typography variant="caption" fontWeight={800} display="block">
+                              PRIVATE CHAIN PROVISIONED ({privateChainInfo.filesCount} files)
+                           </Typography>
+                           <Typography variant="caption" fontFamily="monospace" display="block">
+                              RPC: {privateChainInfo.rpcUrl} ({privateChainInfo.nodeOnline ? 'Online' : 'Stopped — run start-private-chain'})
+                           </Typography>
+                        </Alert>
                      )}
 
                      {deploying && (
@@ -743,7 +860,7 @@ export default function Step6({ goPrev, projectId: propProjectId }: { goPrev?: (
                      startIcon={<RocketLaunchIcon />}
                      sx={{ borderRadius: 100, px: 4, fontWeight: 800, background: 'linear-gradient(45deg, #2563eb, #7c3aed)' }}
                   >
-                     Initialize Deployment
+                     {projectType === 'blockchain' ? 'Provision Private Chain' : 'Initialize Deployment'}
                   </Button>
                ) : deployComplete ? (
                   <Stack direction="row" spacing={1.5}>

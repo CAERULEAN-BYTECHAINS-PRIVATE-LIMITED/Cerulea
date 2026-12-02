@@ -2,8 +2,10 @@ export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
 
 import { NextResponse } from 'next/server';
+import fs from 'fs/promises';
+import path from 'path';
 import { db } from '@/db/client';
-import { projects, drafts } from '@/db/schema';
+import { projects, drafts, smartContracts, aiThreads, apiKeys, apiRequests } from '@/db/schema';
 import { eq, and } from 'drizzle-orm';
 import { getSession } from '@/lib/auth';
 
@@ -30,15 +32,16 @@ function inferCurrentStep(row: any): number {
   return 1;
 }
 
-export async function GET(req: Request, { params }: { params: { id: string } }) {
+export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
+    const { id } = await params;
     const session = await getSession();
     if (!session?.user?.id) return NextResponse.json({ ok: false, error: 'Unauthorized' }, { status: 401 });
 
     const [row] = await db
       .select()
       .from(projects)
-      .where(and(eq(projects.id as any, params.id), eq(projects.userId as any, session.user.id)))
+      .where(and(eq(projects.id as any, id), eq(projects.userId as any, session.user.id)))
       .limit(1);
 
     if (!row) return NextResponse.json({ ok: false, error: 'Not found' }, { status: 404 });
@@ -67,15 +70,16 @@ export async function GET(req: Request, { params }: { params: { id: string } }) 
   }
 }
 
-export async function PATCH(req: Request, { params }: { params: { id: string } }) {
+export async function PATCH(req: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
+    const { id } = await params;
     const session = await getSession();
     if (!session?.user?.id) return NextResponse.json({ ok: false, error: 'Unauthorized' }, { status: 401 });
 
     const [row] = await db
       .select()
       .from(projects)
-      .where(and(eq(projects.id as any, params.id), eq(projects.userId as any, session.user.id)))
+      .where(and(eq(projects.id as any, id), eq(projects.userId as any, session.user.id)))
       .limit(1);
 
     if (!row) return NextResponse.json({ ok: false, error: 'Not found' }, { status: 404 });
@@ -89,7 +93,7 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
     await db
       .update(projects)
       .set({ blueprint: JSON.stringify(bp) as any })
-      .where(eq(projects.id as any, params.id));
+      .where(eq(projects.id as any, id));
 
     return NextResponse.json({ ok: true, currentStep: inferCurrentStep({ ...(row as any), blueprint: bp }) });
   } catch (err: any) {
@@ -97,21 +101,31 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
   }
 }
 
-export async function DELETE(req: Request, { params }: { params: { id: string } }) {
+export async function DELETE(req: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
+    const { id } = await params;
     const session = await getSession();
     if (!session?.user?.id) return NextResponse.json({ ok: false, error: 'Unauthorized' }, { status: 401 });
 
     const [existing] = await db
-      .select({ id: projects.id })
+      .select({ id: projects.id, slug: projects.slug })
       .from(projects)
-      .where(and(eq(projects.id as any, params.id), eq(projects.userId as any, session.user.id)))
+      .where(and(eq(projects.id as any, id), eq(projects.userId as any, session.user.id)))
       .limit(1);
 
     if (!existing) return NextResponse.json({ ok: false, error: 'Not found' }, { status: 404 });
 
-    await db.delete(drafts).where(eq(drafts.projectId as any, params.id));
-    await db.delete(projects).where(eq(projects.id as any, params.id));
+    await db.delete(drafts).where(eq(drafts.projectId as any, id));
+    await db.delete(smartContracts).where(eq(smartContracts.projectId as any, id));
+    await db.update(aiThreads).set({ projectId: null as any }).where(eq(aiThreads.projectId as any, id));
+    await db.update(apiKeys).set({ projectId: null as any }).where(eq(apiKeys.projectId as any, id));
+    await db.update(apiRequests).set({ projectId: null as any }).where(eq(apiRequests.projectId as any, id));
+    await db.delete(projects).where(and(eq(projects.id as any, id), eq(projects.userId as any, session.user.id)));
+
+    if ((existing as any).slug) {
+      const privDir = path.join(process.cwd(), '.data', 'private-chains', String((existing as any).slug));
+      await fs.rm(privDir, { recursive: true, force: true }).catch(() => {});
+    }
 
     return NextResponse.json({ ok: true });
   } catch (err: any) {

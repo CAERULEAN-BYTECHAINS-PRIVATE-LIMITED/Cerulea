@@ -17,8 +17,11 @@ import {
 } from '@mui/material';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import { fetchNodeRpc } from '@/lib/node-rpc-client';
+import { useDashboardProject } from '@/context/DashboardProjectContext';
 
 export default function ValidatorsPage() {
+  const { selectedProject, selectedRpcUrl } = useDashboardProject();
+  const isPrivateChain = selectedProject?.projectType === 'blockchain';
   const [validators, setValidators] = useState<any[]>([]);
   const [consensus, setConsensus] = useState<any>(null);
   const [nodeOnline, setNodeOnline] = useState<boolean | null>(null);
@@ -27,9 +30,10 @@ export default function ValidatorsPage() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
+      const rpc = selectedRpcUrl ?? undefined;
       const [valRes, consRes] = await Promise.all([
-        fetchNodeRpc<any[]>('cerulea_getValidatorDetails', []),
-        fetchNodeRpc<any>('cerulea_getConsensusProfile', []),
+        fetchNodeRpc<any[]>('cerulea_getValidatorDetails', [], rpc),
+        fetchNodeRpc<any>('cerulea_getConsensusProfile', [], rpc),
       ]);
       setNodeOnline(valRes.ok || consRes.ok);
       if (valRes.ok && Array.isArray(valRes.result)) setValidators(valRes.result);
@@ -37,7 +41,7 @@ export default function ValidatorsPage() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [selectedRpcUrl]);
 
   useEffect(() => {
     load();
@@ -64,6 +68,24 @@ export default function ValidatorsPage() {
           Refresh
         </Button>
       </Stack>
+
+      {isPrivateChain && (
+        <Paper variant="outlined" sx={{ p: 2.5, borderRadius: 3 }}>
+          <Stack direction="row" justifyContent="space-between" alignItems="center" flexWrap="wrap" gap={1} mb={1.5}>
+            <Typography variant="subtitle2" fontWeight={800}>
+              Private Chain Trust Score &amp; Admission (SRS §8–9)
+            </Typography>
+            <Chip label="Governance Admission · Licence Attested" size="small" color="secondary" variant="outlined" />
+          </Stack>
+          <Stack direction="row" flexWrap="wrap" gap={1}>
+            <Chip label="Role Weight: 35%" size="small" variant="outlined" />
+            <Chip label="Credential Attestation: 25%" size="small" variant="outlined" />
+            <Chip label="Operational Performance: 25%" size="small" variant="outlined" />
+            <Chip label="Custody Proof: 15%" size="small" variant="outlined" />
+            <Chip label="Public Registrar: Absent" size="small" color="default" variant="outlined" />
+          </Stack>
+        </Paper>
+      )}
 
       {consensus && (
         <Paper variant="outlined" sx={{ p: 2.5, borderRadius: 3 }}>

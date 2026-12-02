@@ -15,6 +15,7 @@ import { useTheme, styled, alpha } from '@mui/material/styles';
 // Icons
 import AutoAwesomeMosaicIcon from '@mui/icons-material/AutoAwesomeMosaic';
 import LanIcon from '@mui/icons-material/Lan';
+import AccountBalanceIcon from '@mui/icons-material/AccountBalance';
 import ArrowBackIcon from '@mui/icons-material/KeyboardArrowLeft';
 import ArrowForwardIcon from '@mui/icons-material/KeyboardArrowRight';
 import AddIcon from '@mui/icons-material/Add';
@@ -201,7 +202,7 @@ export default function Step0({ goNext }: { goNext: () => void }) {
 
   // Deep Config
   const [dappDetails, setDappDetails] = React.useState({
-    network: 'cerulea-testnet', tokenFocus: [] as string[], royalties: 5, monetization: [] as string[], emailSender: '',
+    network: 'cerulea-public', tokenFocus: [] as string[], royalties: 5, monetization: [] as string[], emailSender: '',
   });
   const [chainDetails, setChainDetails] = React.useState({
     blockIntervalMs: 6000, historyRetentionBlocks: 10000, region: 'apac-south', initialValidators: 3,
@@ -228,8 +229,33 @@ export default function Step0({ goNext }: { goNext: () => void }) {
   }, []);
 
   React.useEffect(() => {
+    if (typeof window !== 'undefined' && session) {
+      const div = new URLSearchParams(window.location.search).get('division');
+      if (div === 'dapps' && phase === 'choose-type') {
+        proceedToGallery('dapp');
+        return;
+      }
+      if (div === 'enterprise' && phase === 'choose-type') {
+        proceedToGallery('blockchain');
+        return;
+      }
+      if (div === 'govt' && phase === 'choose-type') {
+        setChainDetails((p) => ({ ...p, blockIntervalMs: 12000, historyRetentionBlocks: 100000, initialValidators: 4 }));
+        try {
+          localStorage.setItem('cerulea.step3.dcfAnswers', JSON.stringify({
+            participantTrust: 'permissioned',
+            finalityTarget: 'archival',
+            auditability: 'selective',
+            throughputProfile: 'balanced',
+            upgradeControl: 'council',
+          }));
+        } catch {}
+        proceedToGallery('blockchain');
+        return;
+      }
+    }
     if (dType && phase === 'gallery' && templates.length === 0) loadTemplates(dType);
-  }, [dType, phase]);
+  }, [dType, phase, session]);
 
   React.useEffect(() => { if (!slugDirty) setSlug(slugify(name)); }, [name, slugDirty]);
 
@@ -246,6 +272,26 @@ export default function Step0({ goNext }: { goNext: () => void }) {
     }
     setPhase('gallery');
     loadTemplates(ptype);
+  };
+
+  const chooseDivision = (div: 'dapps' | 'enterprise' | 'govt') => {
+    if (div === 'dapps') {
+      chooseType('dapp');
+      return;
+    }
+    if (div === 'govt') {
+      setChainDetails((p) => ({ ...p, blockIntervalMs: 12000, historyRetentionBlocks: 100000, initialValidators: 4 }));
+      try {
+        localStorage.setItem('cerulea.step3.dcfAnswers', JSON.stringify({
+          participantTrust: 'permissioned',
+          finalityTarget: 'archival',
+          auditability: 'selective',
+          throughputProfile: 'balanced',
+          upgradeControl: 'council',
+        }));
+      } catch {}
+    }
+    chooseType('blockchain');
   };
 
   const chooseType = (ptype: ProjectType) => {
@@ -307,11 +353,21 @@ export default function Step0({ goNext }: { goNext: () => void }) {
       const res = await fetch('/api/projects', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) });
       if (!res.ok) { alert('Failed to create project'); return; }
       const proj = await res.json();
-      setStudioState({ projectId: proj.id, slug: proj.slug, appMetadata: { appName: name, appDescription: description } });
+      setStudioState({ projectId: proj.id, slug: proj.slug, projectType: dType, appMetadata: { appName: name, appDescription: description } });
 
       // Seed Step 1
       if (typeof window !== 'undefined') {
         localStorage.removeItem('cerulea.step1.graph');
+        localStorage.setItem('cerulea.projectId', proj.id);
+        localStorage.setItem('cerulea.projectType', dType);
+        if (dType === 'dapp' && typeof dappDetails.network === 'string' && dappDetails.network.startsWith('http')) {
+          localStorage.setItem('cerulea.step0.targetRpcUrl', dappDetails.network);
+        } else {
+          localStorage.removeItem('cerulea.step0.targetRpcUrl');
+        }
+        if (dType === 'blockchain') {
+          localStorage.setItem('cerulea.step0.chainConfig', JSON.stringify(chainDetails));
+        }
         let modulesToLoad: string[] = [];
         if (selectedTemplate && selectedTemplate !== 'scratch') {
            const tpl = templates.find(t => t.id === selectedTemplate);
@@ -418,33 +474,42 @@ export default function Step0({ goNext }: { goNext: () => void }) {
         pb: 2 
       }}>
         
-        {/* PHASE 1: CHOOSE TYPE */}
+        {/* PHASE 1: CHOOSE DIVISION */}
         {phase === 'choose-type' && (
            <Fade in mountOnEnter unmountOnExit timeout={400}>
-             <Stack spacing={6} alignItems="center" justifyContent="center" sx={{ width: '100%', maxWidth: 1000, px: 4, my: 'auto' }}>
+             <Stack spacing={5} alignItems="center" justifyContent="center" sx={{ width: '100%', maxWidth: 1180, px: 4, my: 'auto' }}>
                 <Stack spacing={1} textAlign="center">
-                   <Typography variant="overline" fontWeight={800} color="primary" sx={{ letterSpacing: 1 }}>STEP 1 OF 6: PROJECT FOUNDATION</Typography>
+                   <Typography variant="overline" fontWeight={800} color="primary" sx={{ letterSpacing: 1 }}>STEP 1 OF 7: CHOOSE DIVISION</Typography>
                    <Typography variant="h3" fontWeight={900} sx={{ letterSpacing: -1 }}>What are you building?</Typography>
-                   <Typography variant="h6" color="text.secondary" fontWeight={400}>This determines the modules, templates, and infrastructure available to you.</Typography>
+                   <Typography variant="h6" color="text.secondary" fontWeight={400}>Select your Cerulea division to configure modules, consensus, and infrastructure.</Typography>
                 </Stack>
 
-                <Stack direction={{ xs: 'column', md: 'row' }} spacing={4} width="100%" justifyContent="center">
-                   <PortalCard onClick={() => chooseType('dapp')}>
-                      <Box sx={{ p: 3, mb: 3, borderRadius: '50%', bgcolor: alpha(theme.palette.primary.main, 0.1), color: 'primary.main' }}><AutoAwesomeMosaicIcon sx={{ fontSize: 64 }} /></Box>
-                      <Typography variant="h4" fontWeight={800} gutterBottom>dApp</Typography>
-                      <Typography variant="body1" color="text.secondary" align="center" sx={{ px: 4 }}>
-                        A decentralised application that runs on a shared public blockchain. Users own their data and assets via wallets.
+                <Stack direction={{ xs: 'column', md: 'row' }} spacing={3} width="100%" justifyContent="center">
+                   <PortalCard onClick={() => chooseDivision('dapps')} sx={{ maxWidth: 360 }}>
+                      <Box sx={{ p: 2.5, mb: 2.5, borderRadius: '50%', bgcolor: alpha(theme.palette.primary.main, 0.1), color: 'primary.main' }}><AutoAwesomeMosaicIcon sx={{ fontSize: 52 }} /></Box>
+                      <Typography variant="h5" fontWeight={800} gutterBottom>dApp</Typography>
+                      <Typography variant="body2" color="text.secondary" align="center" sx={{ px: 2.5 }}>
+                        An application running on the Cerulea Public-Access Chain or your Private Chain, powered by the 12-section Blueprint interpreter and Access Manifests.
                       </Typography>
-                      <Typography variant="caption" color="text.secondary" sx={{ mt: 2, opacity: 0.7 }}>e.g. NFT marketplace, DeFi platform, DAO voting app</Typography>
+                      <Typography variant="caption" color="text.secondary" sx={{ mt: 2, opacity: 0.7 }}>e.g. Registry portal, Document notary, Supply tracker</Typography>
                    </PortalCard>
 
-                   <PortalCard onClick={() => chooseType('blockchain')}>
-                      <Box sx={{ p: 3, mb: 3, borderRadius: '50%', bgcolor: alpha(theme.palette.secondary.main, 0.1), color: 'secondary.main' }}><LanIcon sx={{ fontSize: 64 }} /></Box>
-                      <Typography variant="h4" fontWeight={800} gutterBottom>Private Blockchain</Typography>
-                      <Typography variant="body1" color="text.secondary" align="center" sx={{ px: 4 }}>
-                        A fully owned, sovereign blockchain network powered by Dynamic Consensus Framework (DCF) with your own validators and governance. You control who participates.
+                   <PortalCard onClick={() => chooseDivision('enterprise')} sx={{ maxWidth: 360 }}>
+                      <Box sx={{ p: 2.5, mb: 2.5, borderRadius: '50%', bgcolor: alpha(theme.palette.secondary.main, 0.1), color: 'secondary.main' }}><LanIcon sx={{ fontSize: 52 }} /></Box>
+                      <Typography variant="h5" fontWeight={800} gutterBottom>Private Blockchain</Typography>
+                      <Typography variant="body2" color="text.secondary" align="center" sx={{ px: 2.5 }}>
+                        A dedicated, sovereign network powered by Dynamic Consensus Framework (DCF) with organization governance admission and isolated Chain Terminal.
                       </Typography>
-                      <Typography variant="caption" color="text.secondary" sx={{ mt: 2, opacity: 0.7 }}>e.g. Supply chain ledger, CBDC, enterprise settlement network</Typography>
+                      <Typography variant="caption" color="text.secondary" sx={{ mt: 2, opacity: 0.7 }}>e.g. Consortium ledger, Enterprise settlement, Asset custody</Typography>
+                   </PortalCard>
+
+                   <PortalCard onClick={() => chooseDivision('govt')} sx={{ maxWidth: 360 }}>
+                      <Box sx={{ p: 2.5, mb: 2.5, borderRadius: '50%', bgcolor: alpha(theme.palette.warning.main, 0.12), color: 'warning.main' }}><AccountBalanceIcon sx={{ fontSize: 52 }} /></Box>
+                      <Typography variant="h5" fontWeight={800} gutterBottom>Governments &amp; Banks</Typography>
+                      <Typography variant="body2" color="text.secondary" align="center" sx={{ px: 2.5 }}>
+                        High-assurance institutional network aligned with ISO 27001 &amp; NIST SP 800-53, featuring Selective Disclosure, High-Audit finality, and TOTP 2FA.
+                      </Typography>
+                      <Typography variant="caption" color="text.secondary" sx={{ mt: 2, opacity: 0.7 }}>e.g. Central bank CBDC, Regulatory registry, Interbank clearing</Typography>
                    </PortalCard>
                 </Stack>
              </Stack>
@@ -456,7 +521,7 @@ export default function Step0({ goNext }: { goNext: () => void }) {
            <Fade in mountOnEnter unmountOnExit timeout={400}>
              <Stack spacing={6} alignItems="center" justifyContent="center" sx={{ width: '100%', maxWidth: 760, px: 4, my: 'auto' }}>
                 <Stack spacing={1} textAlign="center">
-                   <Typography variant="overline" fontWeight={800} color="primary" sx={{ letterSpacing: 1 }}>STEP 1 OF 6: PRIVATE BLOCKCHAIN</Typography>
+                   <Typography variant="overline" fontWeight={800} color="primary" sx={{ letterSpacing: 1 }}>STEP 1 OF 7: PRIVATE BLOCKCHAIN</Typography>
                    {legacyStep === 'has-legacy' ? (
                      <>
                        <Typography variant="h3" fontWeight={900} sx={{ letterSpacing: -1 }}>Existing Systems?</Typography>
@@ -715,23 +780,36 @@ export default function Step0({ goNext }: { goNext: () => void }) {
 
 /* ---------------- Sub-Forms ---------------- */
 function DappDetails({ value, onChange }: { value: any, onChange: (v: any) => void }) {
+   const [privateChains, setPrivateChains] = React.useState<Array<{ id: string; name: string; rpcUrl: string }>>([]);
+   React.useEffect(() => {
+      fetch('/api/projects')
+         .then((r) => (r.ok ? r.json() : null))
+         .then((data) => {
+            const list = Array.isArray(data?.projects) ? data.projects : [];
+            const found: Array<{ id: string; name: string; rpcUrl: string }> = [];
+            for (const p of list) {
+               if (p.projectType === 'blockchain' && p.blueprint?.rpcUrl) {
+                  found.push({ id: p.id, name: p.name, rpcUrl: String(p.blueprint.rpcUrl) });
+               }
+            }
+            setPrivateChains(found);
+         })
+         .catch(() => {});
+   }, []);
+
    return (
       <Stack spacing={4}>
          <FormControl fullWidth>
             <InputLabel>Target Network</InputLabel>
             <Select value={value.network} label="Target Network" onChange={e => onChange({...value, network: e.target.value})} MenuProps={OPAQUE_MENU_PROPS as any}>
-               <MenuItem value="cerulea-testnet">Cerulea Testnet</MenuItem>
-               <MenuItem value="cerulea-mainnet">Cerulea Mainnet</MenuItem>
-               <MenuItem value="ethereum">Ethereum Mainnet</MenuItem>
+               <MenuItem value="cerulea-public">Cerulea Public-Access Chain (127.0.0.1:9944)</MenuItem>
+               {privateChains.map((c) => (
+                  <MenuItem key={c.id} value={c.rpcUrl}>
+                     Private Chain: {c.name} ({c.rpcUrl})
+                  </MenuItem>
+               ))}
             </Select>
          </FormControl>
-         <FormControl fullWidth>
-            <InputLabel>Token Standards</InputLabel>
-            <Select multiple value={value.tokenFocus} label="Token Standards" onChange={e => onChange({...value, tokenFocus: e.target.value})} MenuProps={OPAQUE_MENU_PROPS as any}>
-               {['erc20','erc721','erc1155'].map(t => <MenuItem key={t} value={t}>{t.toUpperCase()}</MenuItem>)}
-            </Select>
-         </FormControl>
-         <TextField type="number" label="Royalties (%)" value={value.royalties} onChange={e => onChange({...value, royalties: Number(e.target.value)})} />
       </Stack>
    );
 }

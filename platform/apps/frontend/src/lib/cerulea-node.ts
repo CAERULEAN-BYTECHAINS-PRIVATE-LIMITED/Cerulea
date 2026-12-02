@@ -27,6 +27,11 @@ export const ALLOWED_READ_RPC_METHODS = new Set<string>([
   'cerulea_getAuditLog',
   'cerulea_getAuditLength',
   'cerulea_getWorkflows',
+  'cerulea_getWorkflowInstance',
+  'cerulea_getVersions',
+  'cerulea_getRollbackWindows',
+  'cerulea_getCollectionRoot',
+  'cerulea_verifyRecordProof',
   'cerulea_getLicenceState',
   'cerulea_getProductionPermitted',
   'cerulea_getSchemaTypes',
@@ -63,15 +68,17 @@ let nodeOfflineUntil = 0;
 export async function callNodeRpc<T = unknown>(
   method: string,
   params: unknown[] = [],
-  timeoutMs = 400
+  timeoutMs = 1500,
+  rpcUrlOverride?: string
 ): Promise<NodeRpcResponse<T>> {
-  if (Date.now() < nodeOfflineUntil) {
+  const targetUrl = rpcUrlOverride || getNodeRpcUrl();
+  if (!rpcUrlOverride && Date.now() < nodeOfflineUntil) {
     return { ok: false, error: 'Node RPC offline (cached)' };
   }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetch(getNodeRpcUrl(), {
+    const res = await fetch(targetUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({

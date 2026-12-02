@@ -14,6 +14,7 @@ import AddIcon from '@mui/icons-material/Add';
 import FolderOpenIcon from '@mui/icons-material/FolderOpen';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
+import { useDashboardProject } from '@/context/DashboardProjectContext';
 
 type Project = {
   id: string;
@@ -69,16 +70,26 @@ export default function ProjectsPage() {
 
   useEffect(() => { loadProjects(); }, []);
 
+  const { refreshProjects } = useDashboardProject();
+
   const handleDelete = async () => {
     if (!deleteTarget) return;
     setDeleting(true);
+    setError(null);
     try {
       const res = await fetch(`/api/projects/${deleteTarget.id}`, { method: 'DELETE' });
+      const data = await res.json().catch(() => ({}));
       if (res.ok) {
         setProjects((prev) => prev.filter((p) => p.id !== deleteTarget.id));
+        try {
+          if (localStorage.getItem('cerulea.projectId') === deleteTarget.id) {
+            localStorage.removeItem('cerulea.projectId');
+          }
+        } catch {}
         setDeleteTarget(null);
+        await refreshProjects();
       } else {
-        setError('Failed to delete project');
+        setError(data?.error || 'Failed to delete project');
       }
     } catch {
       setError('Failed to delete project');

@@ -23,12 +23,15 @@ import HistoryIcon from '@mui/icons-material/History';
 import SaveIcon from '@mui/icons-material/Save';
 import HubIcon from '@mui/icons-material/Hub';
 import SettingsIcon from '@mui/icons-material/Settings';
+import TerminalIcon from '@mui/icons-material/Terminal';
 import VerifiedUserIcon from '@mui/icons-material/VerifiedUser';
 import AccountTreeIcon from '@mui/icons-material/AccountTree';
 import LayersIcon from '@mui/icons-material/Layers';
 import ReceiptLongIcon from '@mui/icons-material/ReceiptLong';
 import SupportAgentIcon from '@mui/icons-material/SupportAgent';
 import TravelExploreIcon from '@mui/icons-material/TravelExplore';
+import SecurityIcon from '@mui/icons-material/Security';
+import SpeedIcon from '@mui/icons-material/Speed';
 import AddCircleOutlineIcon from '@mui/icons-material/AddCircleOutline';
 import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
 import ChevronRightIcon from '@mui/icons-material/ChevronRight';
@@ -42,13 +45,16 @@ const NAV_ITEMS = [
   { label: 'Projects', href: '/dashboard/projects', icon: <FolderOpenIcon fontSize="small" /> },
   { label: 'Networks', href: '/dashboard/networks', icon: <NetworkCheckIcon fontSize="small" /> },
   { label: 'Nodes', href: '/dashboard/nodes', icon: <DnsIcon fontSize="small" /> },
+  { label: 'Chain Terminal', href: '/dashboard/terminal', icon: <TerminalIcon fontSize="small" /> },
   { label: 'Validators', href: '/dashboard/validators', icon: <VerifiedUserIcon fontSize="small" /> },
+  { label: 'Consensus', href: '/dashboard/consensus', icon: <SpeedIcon fontSize="small" /> },
   { label: 'Keys & Access', href: '/dashboard/keys', icon: <KeyIcon fontSize="small" /> },
   { label: 'Governance', href: '/dashboard/governance', icon: <AccountBalanceIcon fontSize="small" /> },
   { label: 'Workflows', href: '/dashboard/workflows', icon: <AccountTreeIcon fontSize="small" /> },
   { label: 'Versions', href: '/dashboard/versions', icon: <LayersIcon fontSize="small" /> },
   { label: 'Smart Contracts', href: '/dashboard/contracts', icon: <HexagonOutlinedIcon fontSize="small" /> },
   { label: 'Audit Logs', href: '/dashboard/audit', icon: <DescriptionIcon fontSize="small" /> },
+  { label: 'Security & 2FA', href: '/dashboard/security', icon: <SecurityIcon fontSize="small" /> },
   { label: 'History', href: '/dashboard/history', icon: <HistoryIcon fontSize="small" /> },
   { label: 'State Snapshots', href: '/dashboard/state', icon: <SaveIcon fontSize="small" /> },
   { label: 'Block Explorer', href: '/explorer', icon: <TravelExploreIcon fontSize="small" /> },
@@ -84,14 +90,22 @@ function ProjectSwitcher() {
 }
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
+  return (
+    <DashboardProjectProvider>
+      <DashboardLayoutInner>{children}</DashboardLayoutInner>
+    </DashboardProjectProvider>
+  );
+}
+
+function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
   const theme = useTheme();
   const pathname = usePathname();
   const [collapsed, setCollapsed] = useState(false);
+  const { selectedRpcUrl } = useDashboardProject();
 
   const drawerWidth = collapsed ? DRAWER_COLLAPSED : DRAWER_WIDTH;
 
   return (
-    <DashboardProjectProvider>
       <Box sx={{ display: 'flex', minHeight: 'calc(100vh - 64px)', bgcolor: 'background.default' }}>
       {/* Sidebar */}
       <Box
@@ -179,12 +193,16 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
               item.href === '/dashboard'
                 ? pathname === '/dashboard'
                 : pathname?.startsWith(item.href);
+            const href =
+              item.href === '/explorer' && selectedRpcUrl
+                ? `/explorer?rpc=${encodeURIComponent(selectedRpcUrl)}`
+                : item.href;
             return (
               <Tooltip key={item.href} title={collapsed ? item.label : ''} placement="right">
                 <ListItem disablePadding>
                   <ListItemButton
                     component={Link}
-                    href={item.href}
+                    href={href}
                     selected={isActive}
                     sx={{
                       mx: 1,
@@ -249,6 +267,5 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         {children}
       </Box>
     </Box>
-    </DashboardProjectProvider>
   );
 }

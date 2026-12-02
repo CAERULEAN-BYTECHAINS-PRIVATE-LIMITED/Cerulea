@@ -27,7 +27,11 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const rpcUrl = process.env.CERULEA_NODE_RPC_URL || 'http://127.0.0.1:9944';
+    const requestedRpc = typeof body?.targetRpcUrl === 'string' ? body.targetRpcUrl.trim() : '';
+    const rpcUrl =
+      /^http:\/\/(127\.0\.0\.1|localhost):\d{2,5}$/.test(requestedRpc)
+        ? requestedRpc
+        : process.env.CERULEA_NODE_RPC_URL || 'http://127.0.0.1:9944';
     let projectName = String(body?.projectName || body?.slug || '');
     let summary = String(body?.summary || '');
     let entities: any[] = Array.isArray(body?.entities) ? body.entities : [];
@@ -102,6 +106,7 @@ export async function POST(req: NextRequest) {
           status: 'active',
           blueprint: JSON.stringify({
             ...existingBlueprint,
+            rpcUrl,
             deploymentId: parsed.deploymentId,
             txHash: parsed.txHash,
             collections: parsed.collections || [],

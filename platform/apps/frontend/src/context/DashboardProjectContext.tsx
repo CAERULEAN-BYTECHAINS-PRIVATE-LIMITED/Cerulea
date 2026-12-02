@@ -17,6 +17,7 @@ type DashboardProjectContextValue = {
   setSelectedProjectId: (id: string) => void;
   selectedProject: DashboardProject | null;
   selectedDeploymentId: string | null;
+  selectedRpcUrl: string | null;
   refreshProjects: () => Promise<void>;
 };
 
@@ -26,6 +27,7 @@ const DashboardProjectContext = createContext<DashboardProjectContextValue>({
   setSelectedProjectId: () => {},
   selectedProject: null,
   selectedDeploymentId: null,
+  selectedRpcUrl: null,
   refreshProjects: async () => {},
 });
 
@@ -56,8 +58,19 @@ export function DashboardProjectProvider({ children }: { children: React.ReactNo
     setSelectedProjectIdState(id);
     try {
       localStorage.setItem('cerulea.dashboardProjectId', id);
+      const proj = id !== 'all' ? projects.find((p) => p.id === id) : null;
+      const bp = proj?.blueprint
+        ? typeof proj.blueprint === 'string'
+          ? JSON.parse(proj.blueprint)
+          : proj.blueprint
+        : null;
+      if (bp?.rpcUrl) {
+        localStorage.setItem('cerulea.dashboardRpcUrl', String(bp.rpcUrl));
+      } else {
+        localStorage.removeItem('cerulea.dashboardRpcUrl');
+      }
     } catch {}
-  }, []);
+  }, [projects]);
 
   const selectedProject =
     selectedProjectId !== 'all'
@@ -65,6 +78,7 @@ export function DashboardProjectProvider({ children }: { children: React.ReactNo
       : null;
 
   let selectedDeploymentId: string | null = null;
+  let selectedRpcUrl: string | null = null;
   if (selectedProject?.blueprint) {
     try {
       const bp =
@@ -72,8 +86,19 @@ export function DashboardProjectProvider({ children }: { children: React.ReactNo
           ? JSON.parse(selectedProject.blueprint)
           : selectedProject.blueprint;
       if (bp?.deploymentId) selectedDeploymentId = String(bp.deploymentId);
+      if (bp?.rpcUrl) selectedRpcUrl = String(bp.rpcUrl);
     } catch {}
   }
+
+  useEffect(() => {
+    try {
+      if (selectedRpcUrl) {
+        localStorage.setItem('cerulea.dashboardRpcUrl', selectedRpcUrl);
+      } else {
+        localStorage.removeItem('cerulea.dashboardRpcUrl');
+      }
+    } catch {}
+  }, [selectedRpcUrl]);
 
   return (
     <DashboardProjectContext.Provider
@@ -83,6 +108,7 @@ export function DashboardProjectProvider({ children }: { children: React.ReactNo
         setSelectedProjectId,
         selectedProject,
         selectedDeploymentId,
+        selectedRpcUrl,
         refreshProjects,
       }}
     >

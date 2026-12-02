@@ -63,7 +63,7 @@ type Project = { id: string; name: string; projectType: string; status: string }
 export default function NetworksPage() {
   const theme = useTheme();
   const { data: session } = useSession();
-  const { selectedProjectId } = useDashboardProject();
+  const { selectedProjectId, selectedRpcUrl } = useDashboardProject();
   const [networks, setNetworks] = useState<Network[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -72,12 +72,13 @@ export default function NetworksPage() {
     let cancelled = false;
     (async () => {
       try {
+        const rpc = selectedRpcUrl ?? undefined;
         const [projRes, blocksRes, chainRes, healthRes, validatorsRes] = await Promise.all([
           fetch('/api/projects'),
-          fetchNodeRpc<any[]>('cerulea_getRecentBlocks', [5, null]),
-          fetchNodeRpc<string>('system_chain'),
-          fetchNodeRpc<{ peers: number; isSyncing: boolean }>('system_health'),
-          fetchNodeRpc<any[]>('cerulea_getValidatorDetails'),
+          fetchNodeRpc<any[]>('cerulea_getRecentBlocks', [5, null], rpc),
+          fetchNodeRpc<string>('system_chain', [], rpc),
+          fetchNodeRpc<{ peers: number; isSyncing: boolean }>('system_health', [], rpc),
+          fetchNodeRpc<any[]>('cerulea_getValidatorDetails', [], rpc),
         ]);
         if (!projRes.ok) return;
         const j = await projRes.json();
@@ -131,7 +132,7 @@ export default function NetworksPage() {
       }
     })();
     return () => { cancelled = true; };
-  }, [session, selectedProjectId]);
+  }, [session, selectedProjectId, selectedRpcUrl]);
 
   const liveNets = networks.filter((n) => n.status === 'live');
   const totalTPS = liveNets.reduce((s, n) => s + n.tps, 0);

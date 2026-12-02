@@ -8,7 +8,11 @@ import {
   Chip,
   Container,
   Divider,
+  FormControl,
+  InputLabel,
+  MenuItem,
   Paper,
+  Select,
   Stack,
   Tab,
   Table,
@@ -45,6 +49,17 @@ type BlockDetail = {
 
 export default function ExplorerPage() {
   const [tab, setTab] = useState<'blocks' | 'tx' | 'proof'>('blocks');
+  const [targetRpc, setTargetRpc] = useState<string>(() => {
+    if (typeof window !== 'undefined') {
+      const paramRpc = new URLSearchParams(window.location.search).get('rpc');
+      if (paramRpc) return paramRpc;
+      try {
+        return localStorage.getItem('cerulea.dashboardRpcUrl') || '';
+      } catch {}
+    }
+    return '';
+  });
+  const [rpcOptions, setRpcOptions] = useState<Array<{ label: string; rpcUrl: string }>>([]);
   const [blocks, setBlocks] = useState<BlockDetail[]>([]);
   const [selectedBlock, setSelectedBlock] = useState<BlockDetail | null>(null);
   const [nodeOnline, setNodeOnline] = useState<boolean | null>(null);
@@ -64,21 +79,42 @@ export default function ExplorerPage() {
   const [proofValid, setProofValid] = useState<boolean | null>(null);
   const [proofError, setProofError] = useState<string | null>(null);
 
+  useEffect(() => {
+    fetch('/api/projects')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        const list = Array.isArray(data?.projects) ? data.projects : [];
+        const opts: Array<{ label: string; rpcUrl: string }> = [];
+        for (const p of list) {
+          try {
+            const bp = typeof p.blueprint === 'string' ? JSON.parse(p.blueprint) : p.blueprint;
+            if (bp?.rpcUrl) {
+              opts.push({ label: `${p.name} (${bp.rpcUrl})`, rpcUrl: String(bp.rpcUrl) });
+            }
+          } catch {}
+        }
+        setRpcOptions(opts);
+      })
+      .catch(() => {});
+  }, []);
+
   const loadBlocks = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetchNodeRpc<BlockDetail[]>('cerulea_getRecentBlocks', [20, null]);
+      const rpc = targetRpc || undefined;
+      const res = await fetchNodeRpc<BlockDetail[]>('cerulea_getRecentBlocks', [20, null], rpc);
       setNodeOnline(res.ok && Array.isArray(res.result) ? true : Boolean(res.nodeOnline));
       if (res.ok && Array.isArray(res.result)) {
         setBlocks(res.result);
-        if (!selectedBlock && res.result.length > 0) {
-          setSelectedBlock(res.result[0]);
-        }
+        setSelectedBlock(res.result[0] ?? null);
+      } else {
+        setBlocks([]);
+        setSelectedBlock(null);
       }
     } finally {
       setLoading(false);
     }
-  }, [selectedBlock]);
+  }, [targetRpc]);
 
   useEffect(() => {
     loadBlocks();
@@ -88,7 +124,7 @@ export default function ExplorerPage() {
     setTxError(null);
     setTxResult(null);
     if (!txHash.trim()) return;
-    const res = await fetchNodeRpc<any>('cerulea_getTransaction', [txHash.trim()]);
+    const res = await fetchNodeRpc<any>('cerulea_getTransaction', [txHash.trim()], targetRpc || undefined);
     if (res.ok && res.result) {
       setTxResult(res.result);
     } else {
@@ -101,9 +137,10 @@ export default function ExplorerPage() {
     setRecordResult(null);
     if (!collection.trim() || !recordKey.trim()) return;
     const dep = deploymentId.trim() ? deploymentId.trim() : null;
+    const rpc = targetRpc || undefined;
     const [recRes, rootRes] = await Promise.all([
-      fetchNodeRpc<any>('cerulea_getRecord', [collection.trim(), recordKey.trim(), dep]),
-      fetchNodeRpc<string>('cerulea_getCollectionRoot', [collection.trim(), dep]),
+      fetchNodeRpc<any>('cerulea_getRecord', [collection.trim(), recordKey.trim(), dep], rpc),
+      fetchNodeRpc<string>('cerulea_getCollectionRoot', [collection.trim(), dep], rpc),
     ]);
     if (recRes.ok) {
       setRecordResult(recRes.result);
@@ -122,7 +159,7 @@ export default function ExplorerPage() {
       setProofError('Provide both proof hex and 32-byte collection root hex.');
       return;
     }
-    const res = await fetchNodeRpc<boolean>('cerulea_verifyRecordProof', [proofHex.trim(), rootHex.trim()]);
+    const res = await fetchNodeRpc<boolean>('cerulea_verifyRecordProof', [proofHex.trim(), rootHex.trim()], targetRpc || undefined);
     if (res.ok && typeof res.result === 'boolean') {
       setProofValid(res.result);
     } else {
@@ -149,9 +186,24 @@ export default function ExplorerPage() {
             Inspect live blocks, transactions, on-chain collection records, and Merkle inclusion proofs.
           </Typography>
         </Box>
-        <Button variant="outlined" startIcon={<RefreshIcon />} onClick={loadBlocks} disabled={loading} sx={{ borderRadius: 999 }}>
-          Refresh
-        </Button>
+        <Stack direction="row" spacing={1.5} alignItems="center">
+          <FormControl size="small" sx={{ minWidth: 260 }}>
+            <InputLabel>Target Chain / RPC</InputLabel>
+            <Select
+              label="Target Chain / RPC"
+              value={targetRpc}
+              onChange={(e) => setTargetRpc(String(e.target.value))}
+            >
+              <MenuItem value="">Default Node (127.0.0.1:9944)</MenuItem>
+              {rpcOptions.map((o) => (
+                <MenuItem key={o.rpcUrl} value={o.rpcUrl}>{o.label}</MenuItem>
+              ))}
+            </Select>
+          </FormControl>
+          <Button variant="outlined" startIcon={<RefreshIcon />} onClick={loadBlocks} disabled={loading} sx={{ borderRadius: 999 }}>
+            Refresh
+          </Button>
+        </Stack>
       </Stack>
 
       <Tabs value={tab} onChange={(_, v) => setTab(v)} sx={{ mb: 3, borderBottom: 1, borderColor: 'divider' }}>

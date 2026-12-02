@@ -21,7 +21,11 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: false, error: 'deploymentId and action are required' }, { status: 400 });
     }
 
-    const rpcUrl = process.env.CERULEA_NODE_RPC_URL || 'http://127.0.0.1:9944';
+    const requestedRpc = typeof body?.targetRpcUrl === 'string' ? body.targetRpcUrl.trim() : '';
+    const rpcUrl =
+      /^http:\/\/(127\.0\.0\.1|localhost):\d{2,5}$/.test(requestedRpc)
+        ? requestedRpc
+        : process.env.CERULEA_NODE_RPC_URL || 'http://127.0.0.1:9944';
     const { parsed } = await runCeruleaBridge(
       [
         'execute-action',
