@@ -418,6 +418,45 @@ export default function DeployedAppPage() {
           </TableContainer>
         )}
       </Paper>
+      {deploymentId && (
+        <Paper variant="outlined" sx={{ p: 3, borderRadius: 3, mt: 4 }}>
+          <Stack direction="row" alignItems="center" justifyContent="space-between" mb={1.5}>
+            <Typography variant="h6" fontWeight={800}>
+              External Frontend API
+            </Typography>
+            <Chip label="REST + CORS" size="small" color="primary" variant="outlined" />
+          </Stack>
+          <Typography variant="body2" color="text.secondary" mb={2}>
+            Use your API key from <strong>Dashboard → Keys &amp; Access</strong> to call this deployment from any external website or backend.
+          </Typography>
+          <Box
+            component="pre"
+            sx={{
+              p: 2,
+              borderRadius: 2,
+              bgcolor: 'action.hover',
+              fontFamily: 'monospace',
+              fontSize: '0.78rem',
+              overflowX: 'auto',
+              m: 0,
+            }}
+          >{`// 1. Discover schema & actions
+GET /api/v1/deployments/${deploymentId}/schema
+
+// 2. Read on-chain records
+GET /api/v1/deployments/${deploymentId}/records?collection=${selectedCollection || 'user'}
+
+// 3. Execute "${activeAction?.id || 'create_user'}" from your own site
+await fetch("${typeof window !== 'undefined' ? window.location.origin : 'http://localhost:3000'}/api/v1/deployments/${deploymentId}/actions/${activeAction?.id || 'create_user'}", {
+  method: "POST",
+  headers: {
+    "Content-Type": "application/json",
+    "Authorization": "Bearer YOUR_CERULEA_API_KEY"
+  },
+  body: JSON.stringify({ args: { ${activeAction?.parameters?.map((p) => `${p.name}: "..."`).join(', ') || 'id: "1"'} } })
+});`}</Box>
+        </Paper>
+      )}
     </Container>
   );
 }

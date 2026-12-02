@@ -16,3 +16,8 @@ logs/
 node_output_*
 *.pdf
 Cerulea-SRS.pdf
+platform/apps/frontend/.data/
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+tsconfig.tsbuildinfo

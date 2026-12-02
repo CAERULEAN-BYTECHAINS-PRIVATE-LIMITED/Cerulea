@@ -9,6 +9,7 @@ import {
   TextField, Alert, Divider, CircularProgress,
 } from '@mui/material';
 import { decodeChainBytes, fetchNodeRpc, formatRootHex } from '@/lib/node-rpc-client';
+import { useDashboardProject } from '@/context/DashboardProjectContext';
 import { alpha, useTheme } from '@mui/material/styles';
 import AddIcon from '@mui/icons-material/Add';
 import RestoreIcon from '@mui/icons-material/Restore';
@@ -41,6 +42,7 @@ const STATUS_ICON: Record<string, React.ReactNode> = {
 
 export default function StatePage() {
   const theme = useTheme();
+  const { selectedProjectId, selectedDeploymentId } = useDashboardProject();
   const [snapshots, setSnapshots] = useState<Snapshot[]>([]);
   const [createDialogOpen, setCreateDialogOpen] = useState(false);
   const [restoreId, setRestoreId] = useState<string | null>(null);
@@ -71,9 +73,10 @@ export default function StatePage() {
     setHistoryTxs([]);
     setHistoryRecords([]);
     try {
+      const depArg = selectedProjectId !== 'all' ? selectedDeploymentId : null;
       const [txRes, recRes] = await Promise.all([
         fetchNodeRpc<any[]>('cerulea_getRecentTransactions', [200, null]),
-        fetchNodeRpc<any[]>('cerulea_getRecords', [collectionName, null, 25, null]),
+        fetchNodeRpc<any[]>('cerulea_getRecords', [collectionName, null, 25, depArg]),
       ]);
       if (txRes.ok && Array.isArray(txRes.result)) {
         const needle = collectionName.toLowerCase();
@@ -95,9 +98,15 @@ export default function StatePage() {
 
   useEffect(() => {
     (async () => {
+      if (selectedProjectId !== 'all' && !selectedDeploymentId) {
+        setCollections([]);
+        setSchemaTypes([]);
+        return;
+      }
+      const depArg = selectedProjectId !== 'all' ? selectedDeploymentId : null;
       const [colRes, schemaRes, chainRes, blocksRes] = await Promise.all([
-        fetchNodeRpc<any[]>('cerulea_getCollections', [null]),
-        fetchNodeRpc<string[]>('cerulea_getSchemaTypes', [null]),
+        fetchNodeRpc<any[]>('cerulea_getCollections', [depArg]),
+        fetchNodeRpc<string[]>('cerulea_getSchemaTypes', [depArg]),
         fetchNodeRpc<string>('system_chain'),
         fetchNodeRpc<any[]>('cerulea_getRecentBlocks', [1, null]),
       ]);
@@ -140,7 +149,7 @@ export default function StatePage() {
         ]);
       }
     })();
-  }, []);
+  }, [selectedProjectId, selectedDeploymentId]);
 
   const handleCreate = () => {
     const newSnap: Snapshot = {

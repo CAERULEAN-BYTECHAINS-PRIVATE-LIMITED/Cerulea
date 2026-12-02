@@ -1,6 +1,6 @@
 'use client';
 
-import { Box, useTheme } from '@mui/material';
+import { useTheme } from '@mui/material';
 
 export default function Background() {
   const theme = useTheme();
@@ -15,14 +15,14 @@ export default function Background() {
          radial-gradient(at 52% 99%, hsla(355, 98%, 76%, 0.1) 0px, transparent 50%)`;
 
   return (
-    <Box
-      sx={{
+    <div
+      style={{
         position: 'fixed',
         top: 0,
         left: 0,
         width: '100vw',
         height: '100vh',
-        zIndex: -1, // Sits behind all other content
+        zIndex: -1,
         backgroundColor: theme.palette.background.default,
         backgroundImage: backgroundGradient,
         transition: 'background-color 0.3s ease-in-out',

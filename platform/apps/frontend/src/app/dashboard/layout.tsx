@@ -3,11 +3,12 @@
 import React, { useState } from 'react';
 import {
   Box, List, ListItem, ListItemButton, ListItemIcon, ListItemText,
-  Typography, IconButton, Tooltip, Paper,
+  Typography, IconButton, Tooltip, Paper, FormControl, Select, MenuItem, InputLabel,
 } from '@mui/material';
 import { alpha, useTheme } from '@mui/material/styles';
 import { usePathname } from 'next/navigation';
 import Link from 'next/link';
+import { DashboardProjectProvider, useDashboardProject } from '@/context/DashboardProjectContext';
 
 // Icons
 import DashboardIcon from '@mui/icons-material/Dashboard';
@@ -45,6 +46,31 @@ const NAV_ITEMS = [
   { label: 'Settings', href: '/dashboard/settings', icon: <SettingsIcon fontSize="small" /> },
 ];
 
+function ProjectSwitcher() {
+  const { projects, selectedProjectId, setSelectedProjectId } = useDashboardProject();
+  return (
+    <Box sx={{ px: 2, pb: 1.5 }}>
+      <FormControl fullWidth size="small">
+        <InputLabel id="dashboard-project-label">Project Scope</InputLabel>
+        <Select
+          labelId="dashboard-project-label"
+          label="Project Scope"
+          value={selectedProjectId}
+          onChange={(e) => setSelectedProjectId(String(e.target.value))}
+          sx={{ fontSize: '0.78rem', fontWeight: 700, borderRadius: 2 }}
+        >
+          <MenuItem value="all">All Projects ({projects.length})</MenuItem>
+          {projects.map((p) => (
+            <MenuItem key={p.id} value={p.id}>
+              {p.name} ({p.status === 'active' ? 'Live' : 'Draft'})
+            </MenuItem>
+          ))}
+        </Select>
+      </FormControl>
+    </Box>
+  );
+}
+
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
   const theme = useTheme();
   const pathname = usePathname();
@@ -53,7 +79,8 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const drawerWidth = collapsed ? DRAWER_COLLAPSED : DRAWER_WIDTH;
 
   return (
-    <Box sx={{ display: 'flex', minHeight: 'calc(100vh - 64px)', bgcolor: 'background.default' }}>
+    <DashboardProjectProvider>
+      <Box sx={{ display: 'flex', minHeight: 'calc(100vh - 64px)', bgcolor: 'background.default' }}>
       {/* Sidebar */}
       <Box
         component="nav"
@@ -129,6 +156,9 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
             </Paper>
           </Box>
         )}
+
+        {/* Active Project Switcher */}
+        {!collapsed && <ProjectSwitcher />}
 
         {/* Nav Items */}
         <List sx={{ flex: 1, overflowY: 'auto', py: 0.5 }}>
@@ -207,5 +237,6 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         {children}
       </Box>
     </Box>
+    </DashboardProjectProvider>
   );
 }

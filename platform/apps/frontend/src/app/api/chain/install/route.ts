@@ -53,14 +53,16 @@ export async function POST(req: NextRequest) {
             ? (row as any).blueprint
             : {};
     } catch {}
-    if (entities.length === 0 && (row as any).schemaJson) {
-      const parsedSchema =
-        typeof (row as any).schemaJson === 'string'
-          ? JSON.parse((row as any).schemaJson)
-          : (row as any).schemaJson;
-      if (Array.isArray(parsedSchema?.entities)) {
-        entities = parsedSchema.entities;
-      }
+    if ((row as any).schemaJson) {
+      try {
+        const parsedSchema =
+          typeof (row as any).schemaJson === 'string'
+            ? JSON.parse((row as any).schemaJson)
+            : (row as any).schemaJson;
+        if (Array.isArray(parsedSchema?.entities) && parsedSchema.entities.length > 0) {
+          entities = parsedSchema.entities;
+        }
+      } catch {}
     }
 
     const payloadToWrite =

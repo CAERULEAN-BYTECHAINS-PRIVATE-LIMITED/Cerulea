@@ -28,6 +28,7 @@ import HistoryIcon from '@mui/icons-material/History';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import SearchIcon from '@mui/icons-material/Search';
 import { fetchNodeRpc } from '@/lib/node-rpc-client';
+import { useDashboardProject } from '@/context/DashboardProjectContext';
 
 type TxDetail = {
   hash: string;
@@ -44,6 +45,7 @@ type TxDetail = {
 
 export default function HistoryPage() {
   const theme = useTheme();
+  const { selectedProjectId, selectedProject } = useDashboardProject();
   const [txs, setTxs] = useState<TxDetail[]>([]);
   const [loading, setLoading] = useState(true);
   const [nodeOnline, setNodeOnline] = useState(false);
@@ -78,7 +80,27 @@ export default function HistoryPage() {
     }
   };
 
+  const projectCollections: string[] = (() => {
+    if (selectedProjectId === 'all' || !selectedProject?.blueprint) return [];
+    try {
+      const bp =
+        typeof selectedProject.blueprint === 'string'
+          ? JSON.parse(selectedProject.blueprint)
+          : selectedProject.blueprint;
+      return Array.isArray(bp?.collections) ? bp.collections.map((c: any) => String(c).toLowerCase()) : [];
+    } catch {
+      return [];
+    }
+  })();
+
   const filtered = txs.filter((t) => {
+    if (selectedProjectId !== 'all') {
+      if (projectCollections.length === 0) return false;
+      const matchesProject =
+        (t.domain || []).some((d) => projectCollections.includes(d.toLowerCase())) ||
+        projectCollections.some((c) => t.action.toLowerCase().includes(c));
+      if (!matchesProject) return false;
+    }
     if (!search.trim()) return true;
     const q = search.toLowerCase();
     return (

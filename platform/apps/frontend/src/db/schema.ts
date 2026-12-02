@@ -120,3 +120,15 @@ export const userPlanSelections = sqliteTable("userPlanSelections", {
   selectedPlan: text("selectedPlan").notNull(), // developer|pro|enterprise
   selectedAt: text("selectedAt").default(sql`datetime('now')`).notNull(),
 });
+
+export const apiKeys = sqliteTable("apiKeys", {
+  id: text("id").primaryKey(),
+  userId: text("userId").notNull(),
+  projectId: text("projectId"),
+  name: text("name").notNull(),
+  keyHash: text("keyHash").notNull(),
+  preview: text("preview").notNull(),
+  scopes: text("scopes").notNull().default('["read","write"]'),
+  createdAt: text("createdAt").default(sql`datetime('now')`).notNull(),
+  lastUsedAt: text("lastUsedAt"),
+});

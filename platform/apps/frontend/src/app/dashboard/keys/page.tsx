@@ -9,6 +9,7 @@ import {
 } from '@mui/material';
 import { alpha, useTheme } from '@mui/material/styles';
 import { fetchNodeRpc } from '@/lib/node-rpc-client';
+import { useDashboardProject } from '@/context/DashboardProjectContext';
 import AddIcon from '@mui/icons-material/Add';
 import ContentCopyIcon from '@mui/icons-material/ContentCopy';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
@@ -58,6 +59,7 @@ function CopyButton({ value }: { value: string }) {
 
 export default function KeysPage() {
   const theme = useTheme();
+  const { selectedProjectId } = useDashboardProject();
   const [apiKeys, setApiKeys] = useState<ApiKey[]>([]);
   const [validatorKeys, setValidatorKeys] = useState<ValidatorKey[]>([]);
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -67,10 +69,14 @@ export default function KeysPage() {
 
   useEffect(() => {
     (async () => {
-      const [keysRes, chainRes] = await Promise.all([
+      const [apiRes, keysRes, chainRes] = await Promise.all([
+        fetch('/api/keys').then((r) => (r.ok ? r.json() : null)).catch(() => null),
         fetchNodeRpc<any[]>('cerulea_getValidatorKeys'),
         fetchNodeRpc<string>('system_chain'),
       ]);
+      if (apiRes?.ok && Array.isArray(apiRes.keys)) {
+        setApiKeys(apiRes.keys);
+      }
       const net = chainRes.ok && chainRes.result ? chainRes.result : 'Cerulea Node';
       if (keysRes.ok && Array.isArray(keysRes.result)) {
         setValidatorKeys(
@@ -86,25 +92,26 @@ export default function KeysPage() {
     })();
   }, []);
 
-  const handleGenerate = () => {
-    const bytes = new Uint8Array(16);
-    crypto.getRandomValues(bytes);
-    const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
-    const key = `ck_live_${hex}`;
-    const newKey: ApiKey = {
-      id: `ak-${Date.now()}`,
-      name: newKeyName || 'New API Key',
-      scopes: ['read'],
-      created: new Date().toISOString().slice(0, 10),
-      lastUsed: 'Never',
-      preview: `ck_live_****...****${hex.slice(-4)}`,
-    };
-    setApiKeys((prev) => [...prev, newKey]);
-    setGeneratedKey(key);
-    setNewKeyName('');
+  const handleGenerate = async () => {
+    const res = await fetch('/api/keys', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: newKeyName || 'New API Key',
+        projectId: selectedProjectId !== 'all' ? selectedProjectId : null,
+        scopes: ['read', 'write'],
+      }),
+    });
+    const data = await res.json().catch(() => null);
+    if (res.ok && data?.ok && data.key) {
+      setApiKeys((prev) => [data.key, ...prev]);
+      setGeneratedKey(data.rawKey);
+      setNewKeyName('');
+    }
   };
 
-  const handleRevoke = (id: string) => {
+  const handleRevoke = async (id: string) => {
+    await fetch(`/api/keys/${id}`, { method: 'DELETE' });
     setApiKeys((prev) => prev.filter((k) => k.id !== id));
     setRevokeId(null);
   };

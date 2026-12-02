@@ -16,6 +16,7 @@ import SpeedIcon from '@mui/icons-material/Speed';
 import HubIcon from '@mui/icons-material/Hub';
 import NetworkCheckIcon from '@mui/icons-material/NetworkCheck';
 import { fetchNodeRpc } from '@/lib/node-rpc-client';
+import { useDashboardProject } from '@/context/DashboardProjectContext';
 
 type Network = {
   id: string;
@@ -62,6 +63,7 @@ type Project = { id: string; name: string; projectType: string; status: string }
 export default function NetworksPage() {
   const theme = useTheme();
   const { data: session } = useSession();
+  const { selectedProjectId } = useDashboardProject();
   const [networks, setNetworks] = useState<Network[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -109,7 +111,7 @@ export default function NetworksPage() {
         const consensusHealth = !nodeUp ? 0 : activeValidators > 0 || blockHeight > 0 ? 100 : 0;
 
         const derived: Network[] = userProjects
-          .filter((p) => p.status === 'active' || p.status === 'deploying')
+          .filter((p) => (p.status === 'active' || p.status === 'deploying') && (selectedProjectId === 'all' || p.id === selectedProjectId))
           .map((p) => ({
             id: `net-${p.id}`,
             name: p.name,
@@ -129,7 +131,7 @@ export default function NetworksPage() {
       }
     })();
     return () => { cancelled = true; };
-  }, [session]);
+  }, [session, selectedProjectId]);
 
   const liveNets = networks.filter((n) => n.status === 'live');
   const totalTPS = liveNets.reduce((s, n) => s + n.tps, 0);

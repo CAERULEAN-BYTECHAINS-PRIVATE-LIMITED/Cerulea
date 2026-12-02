@@ -207,6 +207,20 @@ CREATE TABLE IF NOT EXISTS userPlanSelections (
   FOREIGN KEY(userId) REFERENCES users(id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS idx_userPlanSelections_userId ON userPlanSelections(userId);
+
+CREATE TABLE IF NOT EXISTS apiKeys (
+  id TEXT PRIMARY KEY,
+  userId TEXT NOT NULL,
+  projectId TEXT,
+  name TEXT NOT NULL,
+  keyHash TEXT NOT NULL UNIQUE,
+  preview TEXT NOT NULL,
+  scopes TEXT NOT NULL DEFAULT '["read","write"]',
+  createdAt TEXT NOT NULL DEFAULT (datetime('now')),
+  lastUsedAt TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_apiKeys_userId ON apiKeys(userId);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_apiKeys_keyHash ON apiKeys(keyHash);
 `);
 
 // Backfill status for older rows
