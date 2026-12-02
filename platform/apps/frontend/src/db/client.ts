@@ -11,8 +11,14 @@ const DB_PATH =
 
 fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
 
-const sqlite = new Database(DB_PATH);
-sqlite.pragma("journal_mode = WAL");
+const sqlite = new Database(DB_PATH, { timeout: 10000 });
+sqlite.pragma("busy_timeout = 10000");
+try {
+  sqlite.pragma("journal_mode = WAL");
+} catch (err: any) {
+  // Multiple Next.js build workers can race on initial WAL switch; ignore SQLITE_BUSY here.
+  if (err?.code !== "SQLITE_BUSY") throw err;
+}
 sqlite.pragma("synchronous = NORMAL");
 sqlite.pragma("foreign_keys = ON");
 
@@ -123,7 +129,11 @@ function ensureColumn(table: string, colName: string, colTypeWithDefault: string
   const info = sqlite.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
   const exists = info.some((c) => c.name === colName);
   if (!exists) {
-    sqlite.exec(`ALTER TABLE ${table} ADD COLUMN ${colName} ${colTypeWithDefault}`);
+    try {
+      sqlite.exec(`ALTER TABLE ${table} ADD COLUMN ${colName} ${colTypeWithDefault}`);
+    } catch (err: any) {
+      if (!String(err?.message).includes("duplicate column name")) throw err;
+    }
   }
 }
 
@@ -143,10 +153,10 @@ ensureColumn("projects", "legacyMode", "TEXT DEFAULT 'none'");
   const hasPwdHash = info.some((c) => c.name === "passwordHash");
   const hasHashedPwd = info.some((c) => c.name === "hashedPassword");
   if (hasPwdHash && !hasHashedPwd) {
-    sqlite.exec(`ALTER TABLE users ADD COLUMN hashedPassword TEXT`);
-    sqlite.exec(`UPDATE users SET hashedPassword = passwordHash`);
+    ensureColumn("users", "hashedPassword", "TEXT");
+    sqlite.exec(`UPDATE users SET hashedPassword = passwordHash WHERE hashedPassword IS NULL`);
   } else if (!hasHashedPwd) {
-    sqlite.exec(`ALTER TABLE users ADD COLUMN hashedPassword TEXT`);
+    ensureColumn("users", "hashedPassword", "TEXT");
   }
 }
 ensureColumn("users", "isTestAccount", `TEXT DEFAULT 'false'`);

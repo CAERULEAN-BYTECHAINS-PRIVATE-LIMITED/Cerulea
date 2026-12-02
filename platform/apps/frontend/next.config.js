@@ -9,6 +9,13 @@ const nextConfig = {
   // (serverExternalPackages is Next.js 15+; use experimental key for 14.x)
   experimental: {
     serverComponentsExternalPackages: ['bcrypt'],
+    optimizePackageImports: [
+      '@mui/material',
+      '@mui/icons-material',
+      'framer-motion',
+      'reactflow',
+      '@xyflow/react',
+    ],
   },
 
   output: 'standalone',

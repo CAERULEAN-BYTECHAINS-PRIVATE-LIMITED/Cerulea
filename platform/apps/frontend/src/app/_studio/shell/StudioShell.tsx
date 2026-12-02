@@ -12,7 +12,7 @@ import dynamic from 'next/dynamic';
 const SmartContractsScreen = dynamic(() => import('@/components/SmartContractsScreen'), { ssr: false });
 const ProjectTrackBar = dynamic(() => import('@/components/studio/ProjectTrackBar'), { ssr: false });
 
-const STEP_SECTION_KEYS = ['type', 'blueprint', 'data', 'economics', 'integrations', 'ui', 'deploy'];
+const STEP_SECTION_KEYS = ['type', 'blueprint', 'data', 'economics', 'integrations', 'deploy'];
 
 /* ---- Error Boundary so a broken step shows an error, not a blank page ---- */
 class StepErrorBoundary extends Component<
@@ -136,11 +136,78 @@ export default function StudioShell({
     return ALL_STEPS.filter((s) => s.path === projectType || s.path === 'common');
   }, [projectType]);
 
-  const [stepIndex, setStepIndex] = useState(() =>
-    Math.max(0, Math.min(initialStep, currentWorkflow.length - 1))
-  );
-  const [projectId] = useState<string | null>(initialProjectId);
+  const [stepIndex, setStepIndex] = useState(() => {
+    if (typeof window !== 'undefined') {
+      const sp = new URLSearchParams(window.location.search);
+      const stepParam = sp.get('step');
+      if (stepParam !== null && Number.isFinite(Number(stepParam))) {
+        return Math.max(0, Math.min(Number(stepParam), currentWorkflow.length - 1));
+      }
+      if (sp.get('project')) {
+        return Math.min(1, currentWorkflow.length - 1);
+      }
+    }
+    return Math.max(0, Math.min(initialStep, currentWorkflow.length - 1));
+  });
+  const [projectId, setProjectId] = useState<string | null>(() => {
+    if (typeof window !== 'undefined') {
+      return new URLSearchParams(window.location.search).get('project') || initialProjectId;
+    }
+    return initialProjectId;
+  });
   const [contractsOpen, setContractsOpen] = useState(false);
+
+  // Hydrate saved project when opening ?project=<id> or refreshing
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const sp = new URLSearchParams(window.location.search);
+    const urlProjectId = sp.get('project') || projectId;
+    if (!urlProjectId) return;
+
+    setProjectId(urlProjectId);
+    try {
+      localStorage.setItem('cerulea.projectId', urlProjectId);
+    } catch {}
+
+    fetch(`/api/projects/${urlProjectId}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        const proj = data?.project;
+        if (!proj) return;
+        const bp = typeof proj.blueprint === 'string' ? JSON.parse(proj.blueprint) : proj.blueprint;
+        const modules = Array.isArray(bp?.modules) ? bp.modules : [];
+        if (bp?.graph) {
+          try {
+            localStorage.setItem('cerulea.step1.graph', JSON.stringify(bp.graph));
+          } catch {}
+        }
+        if (proj.projectType) {
+          try {
+            localStorage.setItem('cerulea.projectType', proj.projectType);
+          } catch {}
+        }
+        studio.setStudioState({
+          projectType: proj.projectType || 'dapp',
+          selectedModules: modules,
+          appMetadata: {
+            appName: proj.name || '',
+            appDescription: proj.description || '',
+          },
+        } as any);
+
+        // If no explicit ?step= was provided, jump to the step persisted on the project
+        if (!sp.get('step')) {
+          if (typeof proj.currentStep === 'number' && Number.isFinite(proj.currentStep)) {
+            setStepIndex(Math.max(0, Math.min(TOTAL_STEPS - 1, proj.currentStep)));
+          } else {
+            const schemaObj = typeof proj.schemaJson === 'string' ? JSON.parse(proj.schemaJson) : proj.schemaJson;
+            const hasSchema = Array.isArray(schemaObj?.entities) && schemaObj.entities.length > 0;
+            setStepIndex(hasSchema ? 2 : 1);
+          }
+        }
+      })
+      .catch(() => {});
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Clamp index if workflow changes
   useEffect(() => {
@@ -154,11 +221,41 @@ export default function StudioShell({
   const StepView = useMemo(() => makeLazy(step), [step]);
 
   // Navigation (no shell buttons; kept for page-level use + keyboard)
-  const goPrev = useCallback(() => setStepIndex((i) => Math.max(0, i - 1)), []);
-  const goNext = useCallback(
-    () => setStepIndex((i) => Math.min(TOTAL_STEPS - 1, i + 1)),
-    [TOTAL_STEPS]
-  );
+  const goToStep = useCallback((nextIndex: number) => {
+    const clamped = Math.max(0, Math.min(TOTAL_STEPS - 1, nextIndex));
+    setStepIndex(clamped);
+    if (typeof window !== 'undefined') {
+      const url = new URL(window.location.href);
+      url.searchParams.set('step', String(clamped));
+      window.history.pushState({ studioStep: clamped }, '', url.toString());
+    }
+    const activeProjectId =
+      projectId || (typeof window !== 'undefined' ? localStorage.getItem('cerulea.projectId') : null);
+    if (activeProjectId) {
+      fetch(`/api/projects/${activeProjectId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ lastStep: clamped }),
+      }).catch(() => {});
+    }
+  }, [TOTAL_STEPS, projectId]);
+
+  const goPrev = useCallback(() => goToStep(stepIndex - 1), [goToStep, stepIndex]);
+  const goNext = useCallback(() => goToStep(stepIndex + 1), [goToStep, stepIndex]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onPopState = (e: PopStateEvent) => {
+      const stateStep = typeof e.state?.studioStep === 'number' ? e.state.studioStep : null;
+      const paramStep = new URLSearchParams(window.location.search).get('step');
+      const parsed = stateStep ?? (paramStep !== null ? Number(paramStep) : 0);
+      if (Number.isFinite(parsed)) {
+        setStepIndex(Math.max(0, Math.min(TOTAL_STEPS - 1, parsed)));
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [TOTAL_STEPS]);
 
   // Keyboard nav remains (hint is shown in footer)
   useEffect(() => {

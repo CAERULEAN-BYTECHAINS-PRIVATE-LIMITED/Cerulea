@@ -8,6 +8,7 @@ import {
 import Grid from '@mui/material/GridLegacy';
 import { useTheme, styled, alpha } from "@mui/material/styles";
 import { useStudio } from "@/context/StudioContext";
+import { fetchNodeRpc } from "@/lib/node-rpc-client";
 
 // Icons
 import ArrowBackIcon from "@mui/icons-material/KeyboardArrowLeft";
@@ -25,6 +26,8 @@ import SpeedIcon from '@mui/icons-material/Speed';
 import NetworkCheckIcon from '@mui/icons-material/NetworkCheck';
 import StorageIcon from '@mui/icons-material/Storage';
 import OpenInNewIcon from "@mui/icons-material/OpenInNew";
+import DownloadIcon from "@mui/icons-material/Download";
+import type { GeneratedChainProject } from "@/lib/pallet-generator";
 
 /* ------------------ Types ------------------ */
 type LogPhase =
@@ -241,17 +244,22 @@ function walkValue(current: number, min: number, max: number, volatility: number
 }
 
 /* ====================================================================== */
-export default function Step6({ goPrev }: { goPrev?: () => void }) {
+export default function Step6({ goPrev, projectId: propProjectId }: { goPrev?: () => void; projectId?: string | null }) {
   const theme = useTheme();
   const { appMetadata, selectedModules, projectType } = useStudio(); 
 
   // State
   const [deploying, setDeploying] = useState(false);
+  const [deployComplete, setDeployComplete] = useState(false);
   const [progress, setProgress] = useState(0);
   const [logs, setLogs] = useState<string[]>([]);
   const [activePhase, setActivePhase] = useState<LogPhase>("idle");
   const [completedPhases, setCompletedPhases] = useState<Set<LogPhase>>(new Set());
   const [deployMeta, setDeployMeta] = useState<DeployMeta | null>(null);
+  const [nodeOnline, setNodeOnline] = useState<boolean | null>(null);
+  const [nodeChain, setNodeChain] = useState<string | null>(null);
+  const [generatedChain, setGeneratedChain] = useState<GeneratedChainProject | null>(null);
+  const [deployedSlug, setDeployedSlug] = useState<string | null>(null);
   
   // Metrics State
   const [metricsActive, setMetricsActive] = useState(false);
@@ -261,10 +269,52 @@ export default function Step6({ goPrev }: { goPrev?: () => void }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const timerRef = useRef<any>(null);
   const metricsTimerRef = useRef<any>(null);
-  const logIndexRef = useRef(0);
 
   // Constants
   const peerLabel = 'STORAGE'; // Changed from Peers/Instances to Storage
+
+  useEffect(() => {
+    Promise.all([
+      fetchNodeRpc<{ peers: number; isSyncing: boolean }>('system_health'),
+      fetchNodeRpc<string>('system_chain'),
+    ]).then(([health, chain]) => {
+      setNodeOnline(health.ok);
+      if (chain.ok && chain.result) setNodeChain(chain.result);
+    });
+  }, []);
+
+  useEffect(() => {
+    fetch('/api/chain/generate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        projectName: appMetadata?.appName || 'Cerulea Custom Chain',
+        selectedModules: selectedModules || [],
+        blueprint: {
+          meta: { name: appMetadata?.appName || 'Cerulea Custom Chain', substrate: 'native', version: 1 },
+          collections: [],
+          actions: [],
+          workflows: [],
+        },
+      }),
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (data?.ok) setGeneratedChain(data);
+      })
+      .catch(() => {});
+  }, [appMetadata?.appName, selectedModules]);
+
+  const downloadChainBundle = () => {
+    if (!generatedChain) return;
+    const blob = new Blob([JSON.stringify(generatedChain, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${generatedChain.projectSlug}-chain-workspace.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
   // Auto-scroll logs
   useEffect(() => {
@@ -273,137 +323,144 @@ export default function Step6({ goPrev }: { goPrev?: () => void }) {
     }
   }, [logs]);
 
-  // Start Deployment Logic
-  const startDeployment = () => {
+  const appendLog = (line: string) => {
+    const ts = new Date().toISOString().split('T')[1].split('.')[0];
+    setLogs((prev) => {
+      const next = [...prev, `${ts} ${line}`];
+      return next.length > 1000 ? next.slice(next.length - 1000) : next;
+    });
+  };
+
+  const openDashboard = () => {
+    if (typeof window !== 'undefined') {
+      const { hostname, protocol, port } = window.location;
+      if (hostname.startsWith('studio.') || hostname.startsWith('control.')) {
+        const mainHost = hostname.replace(/^(studio|control)\./, '');
+        const portPart = port ? `:${port}` : '';
+        window.location.href = `${protocol}//${mainHost}${portPart}/dashboard`;
+        return;
+      }
+      window.location.href = '/dashboard';
+    }
+  };
+
+  // Start Deployment & Live Node Verification Logic
+  const startDeployment = async () => {
     if (deploying) return;
 
     const meta = {
-      deployId: `dep-${generateRandomHex(8)}`, 
-      region: "us-east-1",
-      startTime: Date.now()
+      deployId: `dep-${generateRandomHex(8)}`,
+      region: nodeChain ? `node:${nodeChain}` : 'local-node',
+      startTime: Date.now(),
     };
     setDeployMeta(meta);
     setDeploying(true);
-    setMetricsActive(false); // Reset metrics
-    setMetrics({ cpu: 0, ram: 0, net: 0, storage: 200 }); // Base OS size 200MB
-    setLogs([`INITIALIZING DEPLOYMENT: ${meta.deployId}`, `TARGET REGION: ${meta.region}`, `Loading blueprint configuration...`]);
-    setProgress(0);
-    setActivePhase("validation");
+    setDeployComplete(false);
+    setMetricsActive(true);
+    setMetrics({ cpu: 14, ram: 28, net: 1.4, storage: 210 });
+    setLogs([
+      `INITIALIZING DEPLOYMENT: ${meta.deployId}`,
+      `PROJECT: ${appMetadata?.appName || 'Cerulea App'} (${projectType || 'dapp'}) | MODULES: ${selectedModules?.length ?? 0}`,
+    ]);
+    setProgress(5);
+    setActivePhase('validation');
     setCompletedPhases(new Set());
-    logIndexRef.current = 0;
 
-    // 1. Metrics Boot Delay (10-12 Seconds)
-    setTimeout(() => {
-      setMetricsActive(true);
-      // Initialize starting values when they "boot up"
-      setMetrics({ cpu: 15, ram: 24, net: 0.5, storage: 210 });
-    }, 12000);
+    const finishPhase = (phase: LogPhase, nextPhase: LogPhase, pct: number) => {
+      setCompletedPhases((s) => new Set(s).add(phase));
+      setActivePhase(nextPhase);
+      setProgress(pct);
+    };
 
-    // 2. Main Progression Loop
-    timerRef.current = setInterval(() => {
-      setProgress((prev) => {
-        let currentPhase: LogPhase = "validation";
-        let speed = 0.5;
+    try {
+      appendLog('> Checking blueprint modules and node licence state...');
+      const [permRes, licenceRes] = await Promise.all([
+        fetchNodeRpc<boolean>('cerulea_getProductionPermitted'),
+        fetchNodeRpc<any>('cerulea_getLicenceState', [null]),
+      ]);
+      if (!permRes.ok) {
+        setNodeOnline(false);
+        throw new Error(permRes.error || 'Cerulea node RPC offline at 127.0.0.1:9944');
+      }
+      setNodeOnline(true);
+      appendLog(`> Node production_permitted=${String(permRes.result)} | licence=${licenceRes.ok ? 'verified' : 'default'}`);
+      finishPhase('validation', 'code_generation', 25);
 
-        // --- REALISTIC TIMING LOGIC ---
-        // Validation (0-10%): Takes ~3 mins (180s). Tick is 500ms. 
-        if (prev < 10) { 
-           currentPhase = "validation"; 
-           speed = 0.02 + Math.random() * 0.02; // Very slow start
-        } 
-        // Code Gen (10-25%): Slows down further
-        else if (prev < 25) { 
-           currentPhase = "code_generation"; 
-           speed = 0.015 + Math.random() * 0.02;
-        } 
-        // Infra (25-60%): The "Hours" slog
-        else if (prev < 60) { 
-           currentPhase = "infra_provisioning"; 
-           speed = 0.0005; // Effectively frozen (Hours)
-        } 
-        // Service Deploy (60-90%): Still slow
-        else if (prev < 90) { 
-           currentPhase = "service_deployment"; 
-           speed = 0.001; 
-        } 
-        // Finalizing (90+): Crawl
-        else { 
-           currentPhase = "background_finalization"; 
-           speed = 0.0001; 
+      appendLog('> Verifying runtime schema types and action manifests...');
+      if (generatedChain) {
+        appendLog(
+          `> Generated standalone runtime (${generatedChain.projectSlug}-runtime): ${generatedChain.corePallets.length} core + ${generatedChain.optionalPallets.length} blueprint pallets (${generatedChain.excludedPallets.length} unused pallets excluded)`
+        );
+      }
+      const [schemasRes, actionsRes] = await Promise.all([
+        fetchNodeRpc<string[]>('cerulea_getSchemaTypes', [null]),
+        fetchNodeRpc<string[]>('cerulea_getActions', [null]),
+      ]);
+      if (schemasRes.ok && Array.isArray(schemasRes.result)) {
+        appendLog(`> Registered schemas: ${schemasRes.result.length} | Actions: ${Array.isArray(actionsRes.result) ? actionsRes.result.length : 0}`);
+      }
+      finishPhase('code_generation', 'infra_provisioning', 45);
+
+      appendLog('> Installing Studio Blueprint on Cerulea Public Chain...');
+      finishPhase('infra_provisioning', 'service_deployment', 68);
+      const projectId = propProjectId || (typeof window !== 'undefined' ? localStorage.getItem('cerulea.projectId') : null);
+      let studioEntities: any[] = [];
+      try {
+        const draftRaw = localStorage.getItem('draft:local:3');
+        const draftParsed = draftRaw ? JSON.parse(draftRaw) : null;
+        if (Array.isArray(draftParsed?.data?.entities)) {
+          studioEntities = draftParsed.data.entities;
+        } else if (draftParsed?.data?.moduleEntities && typeof draftParsed.data.moduleEntities === 'object') {
+          studioEntities = Object.values(draftParsed.data.moduleEntities).flat();
         }
+      } catch {}
 
-        setActivePhase((p) => {
-           if (p !== currentPhase && p !== 'idle') {
-              setCompletedPhases((s) => {
-                 const newSet = new Set(s);
-                 newSet.add(p);
-                 return newSet;
-              });
-           }
-           return currentPhase;
-        });
+      const installRes = await fetch('/api/chain/install', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          projectId,
+          projectName: appMetadata?.appName,
+          summary: appMetadata?.appDescription || '',
+          entities: studioEntities,
+        }),
+      }).then((r) => r.json());
 
-        // Log Logic
-        setLogs((prevLogs) => {
-           let newLog: string | null = null;
-           const isFastPhase = currentPhase === 'validation' || currentPhase === 'code_generation';
-           
-           if (isFastPhase) {
-              // In validation phase, output scripted logs slowly
-              if (Math.random() > 0.9 && logIndexRef.current < SCRIPTED_LOGS.length) {
-                 newLog = `> ${SCRIPTED_LOGS[logIndexRef.current]}`;
-                 logIndexRef.current++;
-              }
-           } else {
-              // In heavy phases, logs are VERY rare
-              if (Math.random() > 0.99) { 
-                 const newRaw = generateLogLine(currentPhase, projectType);
-                 const ts = new Date().toISOString().split('T')[1].split('.')[0];
-                 newLog = `${ts} ${newRaw}`;
-              }
-           }
+      if (!installRes?.ok || !installRes?.deploymentId) {
+        throw new Error(installRes?.error || 'Blueprint installation failed on cerulea-node');
+      }
 
-           if (newLog) {
-              const updated = [...prevLogs, newLog];
-              return updated.length > 1000 ? updated.slice(updated.length - 1000) : updated;
-           }
-           return prevLogs;
-        });
+      if (installRes.projectSlug) setDeployedSlug(installRes.projectSlug);
+      appendLog(`> Blueprint installed on-chain! deploymentId=${installRes.deploymentId} | txHash=${installRes.txHash}`);
 
-        const next = prev + speed;
-        return next > 99.9 ? 99.9 : next;
-      });
-    }, 500);
+      const [healthRes, depsRes] = await Promise.all([
+        fetchNodeRpc<{ peers: number; isSyncing: boolean }>('system_health'),
+        fetchNodeRpc<string[]>('cerulea_getDeployments'),
+      ]);
+      if (!healthRes.ok) {
+        throw new Error(healthRes.error || 'Node health check failed after install');
+      }
+      appendLog(`> Node health OK (peers: ${healthRes.result?.peers ?? 0}, deployments: ${Array.isArray(depsRes.result) ? depsRes.result.length : 0})`);
+      finishPhase('service_deployment', 'post_deploy_checks', 86);
 
-    // 3. Metrics Random Walk Loop (Smoother)
-    metricsTimerRef.current = setInterval(() => {
-      setMetrics((prev) => {
-        // "Step & Creep" Storage Logic
-        // 95% chance of slow creep (logs), 5% chance of burst (install)
-        const isBurst = Math.random() > 0.95;
-        const growth = isBurst 
-           ? (10 + Math.random() * 40) // Burst 10-50MB
-           : (0.1 + Math.random() * 0.5); // Creep 0.1-0.6MB
+      appendLog('> Querying recent blocks (cerulea_getRecentBlocks)...');
+      const blocksRes = await fetchNodeRpc<any[]>('cerulea_getRecentBlocks', [3, null]);
+      if (blocksRes.ok && Array.isArray(blocksRes.result)) {
+        appendLog(`> Latest block height: #${blocksRes.result[0]?.number ?? 0} (${blocksRes.result.length} blocks fetched)`);
+      }
+      finishPhase('post_deploy_checks', 'background_finalization', 96);
 
-        // Bursty Network Logic
-        // 90% chance of lull, 10% chance of high activity
-        const isNetBurst = Math.random() > 0.90;
-        const netTarget = isNetBurst 
-           ? (40 + Math.random() * 60) // 40-100 MB/s
-           : (0.1 + Math.random() * 2); // 0.1-2 MB/s
-        
-        // Smoothly approach the network target instead of jumping instantly
-        const netDiff = netTarget - prev.net;
-        const newNet = prev.net + (netDiff * 0.2); // Move 20% towards target per tick
-
-        return {
-          cpu: walkValue(prev.cpu, 10, 80, 5),      // CPU 10-80%
-          ram: walkValue(prev.ram, 20, 60, 2),      // RAM 20-60%
-          net: Math.round(newNet * 10) / 10,        // Smoothed Net
-          storage: prev.storage + growth            // Accumulating storage
-        };
-      });
-    }, 1000);
+      setCompletedPhases((s) => new Set(s).add('background_finalization'));
+      setProgress(100);
+      setMetrics({ cpu: 18, ram: 31, net: 2.1, storage: 224 });
+      appendLog(`> DEPLOYMENT COMPLETE (${meta.deployId}).`);
+      setDeployComplete(true);
+    } catch (err: any) {
+      appendLog(`> DEPLOYMENT FAILED: ${err?.message || String(err)}`);
+      setDeployComplete(false);
+    } finally {
+      setDeploying(false);
+    }
   };
 
   // Cleanup
@@ -445,6 +502,29 @@ export default function Step6({ goPrev }: { goPrev?: () => void }) {
                            <Typography variant="body2" fontWeight={600} color="text.primary" sx={{ opacity: 0.8 }}>{projectType === 'blockchain' ? 'Layer 1 Network' : 'Full Stack dApp'}</Typography>
                         </Box>
                      </Stack>
+
+                     {generatedChain && (
+                        <Box sx={{ p: 2, borderRadius: 2, bgcolor: alpha(theme.palette.primary.main, 0.06), mb: 2, border: (t) => `1px solid ${alpha(t.palette.primary.main, 0.25)}` }}>
+                           <Stack direction="row" alignItems="center" justifyContent="space-between" mb={1}>
+                              <Typography variant="caption" fontWeight={800} color="primary.main">
+                                 BLUEPRINT CHAIN PALLETS ({generatedChain.corePallets.length + generatedChain.optionalPallets.length} INCLUDED / {generatedChain.excludedPallets.length} EXCLUDED)
+                              </Typography>
+                              <Button size="small" variant="outlined" startIcon={<DownloadIcon />} onClick={downloadChainBundle} sx={{ borderRadius: 999, fontSize: '0.7rem', py: 0.25 }}>
+                                 Export Chain
+                              </Button>
+                           </Stack>
+                           <Stack direction="row" flexWrap="wrap" gap={0.5}>
+                              {generatedChain.optionalPallets.map((p) => (
+                                 <Chip key={p.crateName} label={p.crateName} size="small" color="primary" variant="outlined" sx={{ fontSize: '0.68rem', fontFamily: 'monospace' }} />
+                              ))}
+                              {generatedChain.optionalPallets.length === 0 && (
+                                 <Typography variant="caption" color="text.secondary">
+                                    Core pallets only ({generatedChain.corePallets.length} crates)
+                                 </Typography>
+                              )}
+                           </Stack>
+                        </Box>
+                     )}
 
                      {!deploying && (
                         <Box sx={{ p: 2, borderRadius: 2, bgcolor: (t) => t.palette.mode === 'light' ? 'rgba(0,0,0,0.04)' : 'rgba(255,255,255,0.06)', mb: 2, border: (t) => `1px solid ${t.palette.divider}` }}>
@@ -596,7 +676,7 @@ export default function Step6({ goPrev }: { goPrev?: () => void }) {
                </Tooltip>
                <Divider orientation="vertical" flexItem sx={{ height: 20, my: 'auto' }} />
                
-               {!deploying ? (
+               {!deploying && !deployComplete ? (
                   <Button 
                      variant="contained" 
                      size="large"
@@ -606,6 +686,37 @@ export default function Step6({ goPrev }: { goPrev?: () => void }) {
                   >
                      Initialize Deployment
                   </Button>
+               ) : deployComplete ? (
+                  <Stack direction="row" spacing={1.5}>
+                    {deployedSlug && (
+                      <Button
+                        variant="contained"
+                        size="large"
+                        color="primary"
+                        onClick={() => {
+                          const origin =
+                            typeof window !== 'undefined' && window.location.hostname.includes('localhost')
+                              ? 'http://localhost:3000'
+                              : '';
+                          window.location.href = `${origin}/app/${deployedSlug}`;
+                        }}
+                        endIcon={<RocketLaunchIcon />}
+                        sx={{ borderRadius: 100, px: 3.5, fontWeight: 800 }}
+                      >
+                        Open Live App
+                      </Button>
+                    )}
+                    <Button
+                       variant="contained"
+                       size="large"
+                       color="success"
+                       onClick={openDashboard}
+                       endIcon={<OpenInNewIcon />}
+                       sx={{ borderRadius: 100, px: 4, fontWeight: 800 }}
+                    >
+                       Open Dashboard
+                    </Button>
+                  </Stack>
                ) : (
                   <Tooltip title="Deployment is in progress. Please wait.">
                      <span>
@@ -616,7 +727,7 @@ export default function Step6({ goPrev }: { goPrev?: () => void }) {
                            startIcon={<LockIcon />}
                            sx={{ borderRadius: 100, px: 4, fontWeight: 700 }}
                         >
-                           Open Dashboard
+                           Deploying…
                         </Button>
                      </span>
                   </Tooltip>

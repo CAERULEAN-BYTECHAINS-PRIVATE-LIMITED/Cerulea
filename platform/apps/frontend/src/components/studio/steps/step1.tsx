@@ -13,6 +13,7 @@ import {
 import KeyboardArrowLeftIcon from '@mui/icons-material/KeyboardArrowLeft';
 import KeyboardArrowRightIcon from '@mui/icons-material/KeyboardArrowRight';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
+import SaveIcon from '@mui/icons-material/Save';
 import SearchIcon from '@mui/icons-material/Search';
 import LayersIcon from '@mui/icons-material/Layers';
 import AddIcon from '@mui/icons-material/Add';
@@ -580,6 +581,20 @@ function Step1Inner({ goPrev, goNext }: { goPrev?: () => void; goNext?: () => vo
     }, 200);
   }
 
+  const [saving, setSaving] = React.useState(false);
+  const [savedNotice, setSavedNotice] = React.useState(false);
+
+  const handleSaveNow = async () => {
+    setSaving(true);
+    try {
+      await persistBlueprintNow();
+      setSavedNotice(true);
+      setTimeout(() => setSavedNotice(false), 2000);
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const handleNext = async () => { await persistBlueprintNow(); if (goNext) goNext(); };
 
   // Filter Spotlight
@@ -589,7 +604,7 @@ function Step1Inner({ goPrev, goNext }: { goPrev?: () => void; goNext?: () => vo
   }, [library, q]);
 
   return (
-    <Box sx={{ width: '100%', height: '100%', position: 'absolute', inset: 0, overflow: 'hidden', bgcolor: 'background.default' }}>
+    <Box sx={{ width: '100%', position: 'fixed', inset: 0, top: 64, overflow: 'hidden', bgcolor: 'background.default' }}>
       <StepGuidance
         stepKey="step1"
         title="Blueprint Builder"
@@ -617,12 +632,12 @@ function Step1Inner({ goPrev, goNext }: { goPrev?: () => void; goNext?: () => vo
         <Background variant={BackgroundVariant.Dots} gap={24} size={1.5} color={theme.palette.mode === 'light' ? '#e4e4e7' : '#27272a'} />
         
         {/* Adjusted controls margin to avoid top-bar overlap */}
-        <Controls position="top-left" style={{ marginTop: 80, marginLeft: 20 }} />
-        <MiniMap position="top-right" style={{ marginTop: 80, marginRight: 20, borderRadius: 12, overflow:'hidden' }} zoomable pannable />
+        <Controls position="top-left" style={{ marginTop: 20, marginLeft: 20 }} />
+        <MiniMap position="top-right" style={{ marginTop: 20, marginRight: 20, borderRadius: 12, overflow:'hidden' }} zoomable pannable />
       </ReactFlow>
 
       {/* 2. Step Indicator (Top Center) */}
-      <Box sx={{ position: 'absolute', top: 100, left: '50%', transform: 'translateX(-50%)', zIndex: 10, pointerEvents: 'none' }}>
+      <Box sx={{ position: 'absolute', top: 24, left: '50%', transform: 'translateX(-50%)', zIndex: 10, pointerEvents: 'none' }}>
         <StepPill>
           <Typography variant="overline" fontWeight={800} color="primary" sx={{ letterSpacing: 1, lineHeight: 1 }}>STEP 2 OF 6</Typography>
           <Divider orientation="vertical" flexItem sx={{ height: 14, my: 'auto', opacity: 0.5 }} />
@@ -661,10 +676,15 @@ function Step1Inner({ goPrev, goNext }: { goPrev?: () => void; goNext?: () => vo
       <Box sx={{ position: 'absolute', bottom: 32, left: '50%', transform: 'translateX(-50%)', zIndex: 50 }}>
         <FloatingIsland sx={{ px: 2, py: 1.5, display: 'flex', alignItems: 'center', gap: 2, borderRadius: 100 }}>
            
-           <Tooltip title="Back">
-             <IconButton onClick={goPrev ? goPrev : () => window.history.back()} size="small" sx={{border: '1px solid', borderColor:'divider'}}>
-               <KeyboardArrowLeftIcon />
-             </IconButton>
+           <Tooltip title="Back to Project Setup">
+             <Button
+               variant="text"
+               startIcon={<KeyboardArrowLeftIcon />}
+               onClick={goPrev ? goPrev : () => window.history.back()}
+               sx={{ fontWeight: 700, color: 'text.primary' }}
+             >
+               Back
+             </Button>
            </Tooltip>
 
            <Divider orientation="vertical" flexItem sx={{ height: 20, my: 'auto' }} />
@@ -693,6 +713,18 @@ function Step1Inner({ goPrev, goNext }: { goPrev?: () => void; goNext?: () => vo
            </Tooltip>
 
            <Divider orientation="vertical" flexItem sx={{ height: 20, my: 'auto' }} />
+
+           <Tooltip title="Save Blueprint to database">
+             <Button
+               variant="outlined"
+               startIcon={<SaveIcon />}
+               disabled={saving}
+               onClick={handleSaveNow}
+               sx={{ borderRadius: 100, px: 2.5, fontWeight: 700 }}
+             >
+               {saving ? 'Saving…' : savedNotice ? 'Saved!' : 'Save'}
+             </Button>
+           </Tooltip>
 
            <Button 
              variant="text" 
@@ -903,9 +935,19 @@ function Step1Inner({ goPrev, goNext }: { goPrev?: () => void; goNext?: () => vo
                          </Box>
                        )}
                        
-                       <Button color="error" variant="outlined" startIcon={<DeleteOutlineIcon />} onClick={() => { setNodes(n => n.filter(x => x.id !== selectedNodeId)); setSelectedNodeId(null); }}>
-                          Remove Module
-                       </Button>
+                       <Stack spacing={1.25}>
+                         <Button
+                           variant="contained"
+                           startIcon={<SaveIcon />}
+                           disabled={saving}
+                           onClick={handleSaveNow}
+                         >
+                           {saving ? 'Saving…' : savedNotice ? 'Saved!' : 'Save'}
+                         </Button>
+                         <Button color="error" variant="outlined" startIcon={<DeleteOutlineIcon />} onClick={() => { setNodes(n => n.filter(x => x.id !== selectedNodeId)); setSelectedNodeId(null); }}>
+                           Remove Module
+                         </Button>
+                       </Stack>
                     </Stack>
                  )}
 

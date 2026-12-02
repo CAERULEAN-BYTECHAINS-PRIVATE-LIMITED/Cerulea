@@ -16,7 +16,22 @@ rand = "0.8.5"
 csv = "1.1.6"
 env_logger = "0.10"
 cerulea-blueprint = { path = "../cerulea-blueprint" }
+cerulea-runtime = { workspace = true, default-features = true }
+pallet-cerulea-logic = { workspace = true, default-features = true }
+pallet-cerulea-identity = { workspace = true, default-features = true }
+pallet-cerulea-permission = { workspace = true, default-features = true }
+frame-system = { workspace = true, default-features = true }
+frame-support = { workspace = true, default-features = true }
+pallet-transaction-payment = { workspace = true, default-features = true }
+frame-metadata-hash-extension = { workspace = true, default-features = true }
+sp-core = { workspace = true, default-features = true }
+sp-runtime = { workspace = true, default-features = true }
+sp-keyring = { workspace = true, default-features = true }
 codec = { package = "parity-scale-codec", version = "3.7.5" }
+
+[[bin]]
+name = "cerulea-api-bridge"
+path = "cerulea_api_bridge.rs"
 
 [[bin]]
 name = "score-checker"

@@ -1510,13 +1510,26 @@ name = "cerulea-tools"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "cerulea-blueprint",
+ "cerulea-runtime",
  "clap",
  "csv",
  "env_logger",
+ "frame-metadata-hash-extension",
+ "frame-support",
+ "frame-system",
  "jsonrpsee",
+ "pallet-cerulea-identity",
+ "pallet-cerulea-logic",
+ "pallet-cerulea-permission",
+ "pallet-transaction-payment",
+ "parity-scale-codec",
  "rand 0.8.5",
  "serde",
  "serde_json",
+ "sp-core",
+ "sp-keyring",
+ "sp-runtime",
  "tokio",
 ]
 

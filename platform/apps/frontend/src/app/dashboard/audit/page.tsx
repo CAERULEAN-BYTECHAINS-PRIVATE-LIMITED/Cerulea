@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useMemo } from 'react';
+import { useEffect, useState, useMemo } from 'react';
 import {
   Box, Typography, Paper, Stack, Chip, Button,
   Table, TableBody, TableCell, TableContainer, TableHead, TableRow,
@@ -68,12 +68,37 @@ function exportCSV(logs: LogEntry[]) {
 
 export default function AuditPage() {
   const theme = useTheme();
+  const [logs, setLogs] = useState<LogEntry[]>(STUB_LOGS);
+  const [nodeOnline, setNodeOnline] = useState(false);
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState('all');
   const [status, setStatus] = useState('all');
 
+  useEffect(() => {
+    fetch('/api/dashboard/audit-logs')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!data) return;
+        setNodeOnline(Boolean(data.nodeOnline));
+        if (Array.isArray(data.logs) && data.logs.length > 0) {
+          setLogs(
+            data.logs.map((l: any) => ({
+              id: String(l.id),
+              timestamp: String(l.timestamp || l.createdAt || new Date().toISOString()),
+              actor: String(l.actor || 'system'),
+              action: String(l.action || 'EVENT'),
+              resource: String(l.resource || 'runtime'),
+              category: String(l.category || 'governance'),
+              status: l.status === 'failure' || l.status === 'warning' ? l.status : 'success',
+            }))
+          );
+        }
+      })
+      .catch(() => {});
+  }, []);
+
   const filtered = useMemo(() =>
-    STUB_LOGS.filter((l) => {
+    logs.filter((l) => {
       const matchSearch =
         l.actor.toLowerCase().includes(search.toLowerCase()) ||
         l.action.toLowerCase().includes(search.toLowerCase()) ||
@@ -82,16 +107,23 @@ export default function AuditPage() {
       const matchStatus = status === 'all' || l.status === status;
       return matchSearch && matchCat && matchStatus;
     }),
-  [search, category, status]);
+  [logs, search, category, status]);
 
   return (
     <Box sx={{ p: 4, maxWidth: 1200 }}>
       {/* Header */}
       <Stack direction="row" alignItems="flex-start" justifyContent="space-between" mb={4}>
         <Box>
-          <Typography variant="h4" fontWeight={900} gutterBottom>
-            Audit Logs
-          </Typography>
+          <Stack direction="row" alignItems="center" spacing={1.5} mb={0.5}>
+            <Typography variant="h4" fontWeight={900}>Audit Logs</Typography>
+            <Chip
+              size="small"
+              label={nodeOnline ? 'Live Chain Audit Log' : 'Node Offline (Fallback Logs)'}
+              color={nodeOnline ? 'success' : 'default'}
+              variant="outlined"
+              sx={{ fontWeight: 700 }}
+            />
+          </Stack>
           <Typography variant="body1" color="text.secondary">
             Track all actions, deployments, and system events across your account.
           </Typography>

@@ -10,6 +10,7 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "db:push": "drizzle-kit push",
+    "db:studio": "drizzle-kit studio --config drizzle.sqlite.config.ts",
     "fix:step-dupes": "node scripts/fix-step-dupes.cjs",
     "seed:test-account": "node scripts/seed-test-account.cjs"
   },
@@ -27,12 +28,12 @@
     "@xyflow/react": "^12.10.0",
     "bcrypt": "^6.0.0",
     "better-sqlite3": "^12.4.1",
-    "drizzle-orm": "^0.44.5",
+    "drizzle-orm": "^0.45.4",
     "framer-motion": "^12.23.22",
     "jose": "^4.15.9",
     "monaco-editor": "^0.45.0",
     "nanoid": "^3.3.11",
-    "next": "^14.2.5",
+    "next": "^16.4.6",
     "next-auth": "^4.24.11",
     "pg": "^8.16.3",
     "react": "^18.3.1",
@@ -42,8 +43,9 @@
     "reactflow": "^11.11.4",
     "resend": "^6.1.0",
     "slugify": "^1.6.6",
-    "solc": "0.8.33",
+    "solc": "^0.8.39",
     "stripe": "^22.0.2",
+    "turbo": "2.11.13",
     "zod": "^4.1.11"
   },
   "devDependencies": {
@@ -55,7 +57,7 @@
     "@types/react-grid-layout": "^1.3.5",
     "@types/react-resizable": "^3.0.8",
     "dotenv": "^17.2.2",
-    "drizzle-kit": "^0.31.4",
+    "drizzle-kit": "^0.18.1",
     "typescript": "^5.9.3"
   }
 }

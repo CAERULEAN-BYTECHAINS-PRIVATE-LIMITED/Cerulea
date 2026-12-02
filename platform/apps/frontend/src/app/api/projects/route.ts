@@ -46,18 +46,46 @@ export async function GET(req: Request) {
         .orderBy(desc(projects.createdAt as any));
     }
 
-    const data = rows.map((r: any) => ({
-      id: r.id,
-      name: r.name,
-      slug: r.slug,
-      description: r.description,
-      projectType: r.projectType,
-      workspaceId: r.workspaceId,
-      status: r.status ?? 'draft',
-      legacyMode: r.legacyMode ?? 'none',
-      createdAt: r.createdAt,
-      updatedAt: r.updatedAt,
-    }));
+    const data = rows.map((r: any) => {
+      let bp: any = r.blueprint;
+      if (typeof bp === 'string') {
+        try { bp = JSON.parse(bp); } catch { bp = null; }
+      }
+      let schemaObj: any = r.schemaJson;
+      if (typeof schemaObj === 'string') {
+        try { schemaObj = JSON.parse(schemaObj); } catch { schemaObj = null; }
+      }
+      let econObj: any = r.economics;
+      if (typeof econObj === 'string') {
+        try { econObj = JSON.parse(econObj); } catch { econObj = null; }
+      }
+
+      const currentStep =
+        typeof bp?.lastStep === 'number' && Number.isFinite(bp.lastStep)
+          ? Math.max(0, Math.min(5, bp.lastStep))
+          : r.status === 'active'
+          ? 5
+          : econObj && Object.keys(econObj).length > 0
+          ? 3
+          : Array.isArray(schemaObj?.entities) && schemaObj.entities.length > 0
+          ? 2
+          : 1;
+
+      return {
+        id: r.id,
+        name: r.name,
+        slug: r.slug,
+        description: r.description,
+        projectType: r.projectType,
+        workspaceId: r.workspaceId,
+        status: r.status ?? 'draft',
+        legacyMode: r.legacyMode ?? 'none',
+        currentStep,
+        blueprint: bp,
+        createdAt: r.createdAt,
+        updatedAt: r.updatedAt,
+      };
+    });
 
     return NextResponse.json({ ok: true, projects: data });
   } catch (err: any) {

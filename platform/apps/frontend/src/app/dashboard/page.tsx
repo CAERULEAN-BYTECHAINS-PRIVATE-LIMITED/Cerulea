@@ -35,14 +35,16 @@ type Project = {
   slug: string;
   status: string;
   projectType: string;
+  currentStep?: number;
   createdAt: string;
   updatedAt?: string;
 };
 
-function getStudioUrl(projectId: string) {
+function getStudioUrl(projectId: string, step?: number) {
   const isLocal = typeof window !== 'undefined' && window.location.hostname.includes('localhost');
   const base = isLocal ? 'http://studio.localhost:3000' : 'https://studio.cerulea.app';
-  return `${base}/?project=${projectId}`;
+  const stepQuery = typeof step === 'number' ? `&step=${step}` : '';
+  return `${base}/?project=${projectId}${stepQuery}`;
 }
 
 function getNewProjectUrl() {
@@ -239,8 +241,22 @@ export default function DashboardPage() {
           },
           {
             label: 'Smart Contracts',
-            value: loading ? '...' : projects.length * 3,
-            sub: 'Derived from blueprints',
+            value: loading
+              ? '...'
+              : projects.reduce((sum, p: any) => {
+                  const bp =
+                    typeof p?.blueprint === 'string'
+                      ? (() => { try { return JSON.parse(p.blueprint); } catch { return null; } })()
+                      : p?.blueprint;
+                  if (Array.isArray(bp?.collections) && bp.collections.length > 0) {
+                    return sum + bp.collections.length;
+                  }
+                  if (Array.isArray(bp?.modules) && bp.modules.length > 0) {
+                    return sum + bp.modules.length;
+                  }
+                  return sum;
+                }, 0),
+            sub: 'Deployed & derived blueprints',
             color: '#8b5cf6',
             icon: <HexagonOutlinedIcon sx={{ fontSize: 24 }} />,
           },
@@ -430,20 +446,43 @@ export default function DashboardPage() {
                     </Box>
 
                     {/* Actions */}
-                    <Stack direction="row" spacing={0.5} sx={{ width: 96, justifyContent: 'flex-end' }}>
-                      <Tooltip title="Open in Studio">
-                        <IconButton
+                    <Stack direction="row" spacing={0.75} sx={{ width: 220, justifyContent: 'flex-end', alignItems: 'center' }}>
+                      {p.status === 'active' && p.slug && (
+                        <Button
                           size="small"
-                          onClick={() => { window.location.href = getStudioUrl(p.id); }}
+                          variant="contained"
+                          color="success"
+                          component={Link}
+                          href={`/app/${p.slug}`}
+                          endIcon={<RocketLaunchIcon sx={{ fontSize: 13 }} />}
                           sx={{
-                            fontSize: '0.75rem',
-                            bgcolor: alpha(theme.palette.primary.main, 0.06),
-                            '&:hover': { bgcolor: alpha(theme.palette.primary.main, 0.14) },
+                            borderRadius: 999,
+                            fontSize: '0.7rem',
+                            fontWeight: 700,
+                            px: 1.5,
+                            py: 0.25,
+                            textTransform: 'none',
                           }}
                         >
-                          <OpenInNewIcon sx={{ fontSize: 15 }} />
-                        </IconButton>
-                      </Tooltip>
+                          Open App
+                        </Button>
+                      )}
+                      <Button
+                        size="small"
+                        variant="outlined"
+                        onClick={() => { window.location.href = getStudioUrl(p.id, p.currentStep); }}
+                        endIcon={<OpenInNewIcon sx={{ fontSize: 13 }} />}
+                        sx={{
+                          borderRadius: 999,
+                          fontSize: '0.7rem',
+                          fontWeight: 700,
+                          px: 1.5,
+                          py: 0.25,
+                          textTransform: 'none',
+                        }}
+                      >
+                        Continue
+                      </Button>
                       <Tooltip title="Delete project">
                         <IconButton
                           size="small"

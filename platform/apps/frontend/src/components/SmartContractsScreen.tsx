@@ -16,9 +16,9 @@ import CheckCircleIcon from '@mui/icons-material/CheckCircle';
 import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
 import ArticleIcon from '@mui/icons-material/Article';
 import AccountTreeIcon from '@mui/icons-material/AccountTree';
-import { useSession } from 'next-auth/react';
 import { useStudio } from '@/context/StudioContext';
-import { deriveSmartContracts, getDemoContracts, SmartContract, ContractType } from '@/lib/smartContracts';
+import { deriveSmartContracts, SmartContract, ContractType } from '@/lib/smartContracts';
+import { decodeChainBytes, fetchNodeRpc } from '@/lib/node-rpc-client';
 
 // ─── Styled Components ─────────────────────────────────────────────
 const ContractItem = styled(Box, { shouldForwardProp: (p) => p !== 'selected' })<{ selected?: boolean }>(({ theme, selected }) => ({
@@ -123,27 +123,109 @@ interface SmartContractsScreenProps {
   onGoToBlueprint?: () => void;
 }
 
+function toPascalCase(raw: string): string {
+  return raw
+    .replace(/[^a-zA-Z0-9]+(.)/g, (_, ch: string) => ch.toUpperCase())
+    .replace(/^[a-z]/, (ch) => ch.toUpperCase()) || 'Collection';
+}
+
 export default function SmartContractsScreen({ onClose, fullPage, onGoToBlueprint }: SmartContractsScreenProps) {
   const theme = useTheme();
   const { selectedModules, projectType } = useStudio();
-  const { data: session } = useSession();
-  const isTestAccount = (session?.user as any)?.isTestAccount === true;
 
   const [contracts, setContracts] = useState<SmartContract[]>(() =>
     deriveSmartContracts(selectedModules, projectType)
   );
   const [selectedId, setSelectedId] = useState<string | null>(contracts[0]?.id ?? null);
 
-  // When session loads and user is the test account, upgrade to the full demo set if no real contracts exist.
+  // Load derived contracts or deployed project blueprints.
   useEffect(() => {
-    if (!isTestAccount) return;
-    const derived = deriveSmartContracts(selectedModules, projectType);
-    if (derived.length < 3) {
-      const demo = getDemoContracts();
-      setContracts(demo);
-      setSelectedId((id) => id ?? demo[0]?.id ?? null);
-    }
-  }, [isTestAccount, selectedModules, projectType]);
+    let cancelled = false;
+    (async () => {
+      const derived = deriveSmartContracts(selectedModules, projectType);
+      if (derived.length > 0) {
+        if (!cancelled) {
+          setContracts(derived);
+          setSelectedId((id) => id ?? derived[0]?.id ?? null);
+        }
+        return;
+      }
+
+      const liveContracts: SmartContract[] = [];
+      try {
+        const res = await fetch('/api/projects');
+        if (res.ok) {
+          const data = await res.json();
+          const projs = Array.isArray(data?.projects) ? data.projects : [];
+          for (const p of projs) {
+            const bp =
+              typeof p?.blueprint === 'string'
+                ? (() => { try { return JSON.parse(p.blueprint); } catch { return null; } })()
+                : p?.blueprint;
+            if (Array.isArray(bp?.collections) && bp.collections.length > 0) {
+              for (const colName of bp.collections) {
+                const nameStr = decodeChainBytes(colName);
+                const pascal = toPascalCase(nameStr);
+                const relatedActions = Array.isArray(bp.actions)
+                  ? bp.actions
+                      .map((a: any) => (typeof a === 'string' ? a : a?.id))
+                      .filter((a: any) => typeof a === 'string' && a.includes(nameStr))
+                  : [`create_${nameStr}`];
+                liveContracts.push({
+                  id: `chain-${p.id}-${nameStr}`,
+                  name: pascal,
+                  contractType: 'Custom',
+                  description: `On-chain Cerulea Blueprint collection "${nameStr}" deployed for ${p.name || p.slug}.`,
+                  whyItExists: `Installed on Cerulea Public Chain (deployment ${bp.deploymentId || 'active'}).`,
+                  source: 'entity',
+                  dependentModules: relatedActions,
+                  dependentEntities: [nameStr],
+                  ifDisabled: 'Collection actions and on-chain state reads will be unavailable.',
+                  enabled: true,
+                  sourceSolidity: `// Cerulea Blueprint Collection: ${nameStr}\n// Deployment: ${bp.deploymentId || 'active'}\n// Tx Hash: ${bp.txHash || 'pending'}\n\nblueprint collection ${pascal} {\n    id: "${nameStr}",\n    actions: ${JSON.stringify(relatedActions)},\n    rpc: {\n        read: "cerulea_getRecords",\n        invoke: "cerulea_logic.execute_action"\n    }\n}`,
+                  constructorParams: [
+                    ...(bp.deploymentId ? [{ name: 'deploymentId', type: 'bytes32', description: 'On-chain deployment hash', defaultValue: String(bp.deploymentId) }] : []),
+                    ...(bp.txHash ? [{ name: 'txHash', type: 'bytes32', description: 'Install extrinsic hash', defaultValue: String(bp.txHash) }] : []),
+                  ],
+                });
+              }
+            } else if (bp?.deploymentId) {
+              const nodeCols = await fetchNodeRpc<any[]>('cerulea_getCollections', [bp.deploymentId]);
+              if (nodeCols.ok && Array.isArray(nodeCols.result)) {
+                for (const c of nodeCols.result) {
+                  const nameStr = decodeChainBytes(c);
+                  const pascal = toPascalCase(nameStr);
+                  const keyField =
+                    c && typeof c === 'object' && !Array.isArray(c) && (c as any).key_field
+                      ? decodeChainBytes((c as any).key_field)
+                      : 'id';
+                  liveContracts.push({
+                    id: `node-${p.id}-${nameStr}`,
+                    name: pascal,
+                    contractType: 'Custom',
+                    description: `On-chain Blueprint collection "${nameStr}" for ${p.name || p.slug}.`,
+                    whyItExists: `Registered in pallet-cerulea-logic (deployment ${bp.deploymentId}).`,
+                    source: 'entity',
+                    dependentModules: [`create_${nameStr}`],
+                    dependentEntities: [nameStr],
+                    ifDisabled: 'On-chain collection state is managed by the node runtime.',
+                    enabled: true,
+                    sourceSolidity: `// Cerulea Blueprint Collection: ${nameStr}\n// Deployment: ${bp.deploymentId}\n\nblueprint collection ${pascal} {\n    id: "${nameStr}",\n    primary_key: "${keyField}",\n    actions: [\n        create_${nameStr}(record)\n    ],\n    rpc: {\n        read: "cerulea_getRecords",\n        invoke: "cerulea_logic.execute_action"\n    }\n}`,
+                  });
+                }
+              }
+            }
+          }
+        }
+      } catch {}
+
+      if (!cancelled) {
+        setContracts(liveContracts);
+        setSelectedId((id) => id ?? liveContracts[0]?.id ?? null);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [selectedModules, projectType]);
   const [disableDialogId, setDisableDialogId] = useState<string | null>(null);
   const [showSource, setShowSource] = useState(false);
   const [paramEdits, setParamEdits] = useState<Record<string, string>>({});

@@ -518,8 +518,12 @@ export default function Step0({ goNext }: { goNext: () => void }) {
                   </Stack>
                 )}
 
-                {legacyStep === 'how-to-proceed' && (
+                {legacyStep === 'how-to-proceed' ? (
                   <Button variant="text" onClick={() => setLegacyStep('has-legacy')} startIcon={<ArrowBackIcon />}>
+                    Back
+                  </Button>
+                ) : (
+                  <Button variant="text" onClick={() => setPhase('choose-type')} startIcon={<ArrowBackIcon />}>
                     Back
                   </Button>
                 )}

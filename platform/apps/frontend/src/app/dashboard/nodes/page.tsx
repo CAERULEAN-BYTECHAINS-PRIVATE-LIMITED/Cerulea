@@ -27,7 +27,43 @@ type Node = {
   network: string;
   cpuPct: number;
   memPct: number;
+  trustScore?: number;
+  authoredBlocks?: number;
+  missedSlots?: number;
 };
+
+type ValidatorDetail = {
+  account: string;
+  trustScore: number;
+  uptimePercent: number;
+  active: boolean;
+  authoredBlocks: number;
+  missedSlots: number;
+};
+
+type ConsensusProfile = {
+  committee_size: number;
+  block_time_millis: number;
+  epoch_length: number;
+};
+
+type BlockDetail = {
+  number: number;
+  hash: string;
+  author: string | null;
+  transactionCount: number;
+  finalised: boolean;
+};
+
+async function fetchNodeRpc<T = unknown>(method: string, params: unknown[] = []): Promise<{ ok: boolean; result?: T }> {
+  const res = await fetch('/api/node/rpc', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ method, params }),
+  });
+  if (!res.ok) return { ok: false };
+  return (await res.json()) as { ok: boolean; result?: T };
+}
 
 const TEST_NODES: Node[] = [
   { id: 'node-val-01', role: 'Validator', status: 'Active',  region: 'us-east-1',      uptime: 99.94, network: 'CeruleaChain Mainnet',  cpuPct: 34, memPct: 51 },
@@ -68,25 +104,69 @@ export default function NodesPage() {
   const { data: session } = useSession();
   const [nodes, setNodes] = useState<Node[]>([]);
   const [loading, setLoading] = useState(true);
+  const [nodeOnline, setNodeOnline] = useState(false);
+  const [chainName, setChainName] = useState<string | null>(null);
+  const [peers, setPeers] = useState<number | null>(null);
+  const [profile, setProfile] = useState<ConsensusProfile | null>(null);
+  const [recentBlocks, setRecentBlocks] = useState<BlockDetail[]>([]);
 
   const isTestAccount = session?.user?.email === 'test@cerulea.app';
 
   useEffect(() => {
     if (!session) return;
-    if (isTestAccount) {
-      setNodes(TEST_NODES);
-      setLoading(false);
-      return;
-    }
-    // For regular users: derive nodes from their deployed projects
     (async () => {
       try {
+        // 1. Try live cerulea-node RPCs first
+        const [healthRes, chainRes, validatorsRes, profileRes, blocksRes] = await Promise.all([
+          fetchNodeRpc<{ peers: number; isSyncing: boolean }>('system_health'),
+          fetchNodeRpc<string>('system_chain'),
+          fetchNodeRpc<ValidatorDetail[]>('cerulea_getValidatorDetails'),
+          fetchNodeRpc<ConsensusProfile>('cerulea_getConsensusProfile'),
+          fetch('/api/chain/blocks?limit=5').then((r) => (r.ok ? r.json() : null)).catch(() => null),
+        ]);
+
+        if (healthRes.ok) {
+          setNodeOnline(true);
+          setPeers(healthRes.result?.peers ?? 0);
+          setChainName(chainRes.ok && chainRes.result ? chainRes.result : 'Cerulea Node');
+          if (profileRes.ok && profileRes.result) setProfile(profileRes.result);
+          if (blocksRes?.nodeOnline && Array.isArray(blocksRes.blocks)) {
+            setRecentBlocks(blocksRes.blocks);
+          }
+
+          if (validatorsRes.ok && Array.isArray(validatorsRes.result) && validatorsRes.result.length > 0) {
+            const liveNodes: Node[] = validatorsRes.result.map((v) => ({
+              id: v.account,
+              role: 'Validator',
+              status: healthRes.result?.isSyncing ? 'Syncing' : v.active ? 'Active' : 'Down',
+              region: 'local-rpc',
+              uptime: typeof v.uptimePercent === 'number' ? v.uptimePercent : 100,
+              network: (chainRes.ok && chainRes.result) || 'Cerulea Node',
+              cpuPct: 0,
+              memPct: 0,
+              trustScore: v.trustScore,
+              authoredBlocks: v.authoredBlocks,
+              missedSlots: v.missedSlots,
+            }));
+            setNodes(liveNodes);
+            setLoading(false);
+            return;
+          }
+        }
+
+        if (isTestAccount) {
+          setNodes(TEST_NODES);
+          setLoading(false);
+          return;
+        }
+
+        // 2. Fallback: derive nodes from user's deployed projects when live node is offline
         const res = await fetch('/api/projects');
         if (!res.ok) { setLoading(false); return; }
         const j = await res.json();
         const userProjects = (j.projects || []).filter((p: any) => p.status === 'active');
         const derived: Node[] = [];
-        userProjects.forEach((p: any, i: number) => {
+        userProjects.forEach((p: any) => {
           derived.push(
             { id: `node-val-${p.id.slice(0, 6)}`, role: 'Validator', status: 'Active', region: 'us-east-1', uptime: 99.9, network: p.name, cpuPct: 25, memPct: 45 },
             { id: `node-rpc-${p.id.slice(0, 6)}`, role: 'RPC', status: 'Active', region: 'eu-west-1', uptime: 100, network: p.name, cpuPct: 18, memPct: 38 },
@@ -111,9 +191,19 @@ export default function NodesPage() {
     <Box sx={{ p: 4, maxWidth: 1200 }}>
       <Stack direction="row" alignItems="flex-start" justifyContent="space-between" mb={4}>
         <Box>
-          <Typography variant="h4" fontWeight={900} gutterBottom>Nodes</Typography>
+          <Stack direction="row" alignItems="center" spacing={1.5} mb={0.5}>
+            <Typography variant="h4" fontWeight={900}>Nodes</Typography>
+            <Chip
+              size="small"
+              label={nodeOnline ? `Live: ${chainName || 'Cerulea Node'} (${peers ?? 0} peers)` : 'Node RPC Offline'}
+              color={nodeOnline ? 'success' : 'default'}
+              variant="outlined"
+              sx={{ fontWeight: 700 }}
+            />
+          </Stack>
           <Typography variant="body1" color="text.secondary">
             Manage your validator, RPC, and archival nodes across all networks.
+            {profile ? ` Committee: ${profile.committee_size} seats • Block time: ${profile.block_time_millis}ms • Epoch: ${profile.epoch_length} blocks.` : ''}
           </Typography>
         </Box>
         <Stack direction="row" spacing={1.5}>
@@ -232,6 +322,38 @@ export default function NodesPage() {
               </Table>
             </TableContainer>
           </Paper>
+
+          {recentBlocks.length > 0 && (
+            <Paper variant="outlined" sx={{ borderRadius: 3, overflow: 'hidden', mt: 3 }}>
+              <Box sx={{ px: 3, py: 2, borderBottom: `1px solid ${theme.palette.divider}` }}>
+                <Typography variant="h6" fontWeight={800}>Recent Blocks (Live Node)</Typography>
+              </Box>
+              <TableContainer>
+                <Table size="small">
+                  <TableHead>
+                    <TableRow>
+                      {['Height', 'Hash', 'Author', 'Tx Count', 'Status'].map((h) => (
+                        <TableCell key={h} sx={{ fontWeight: 700, color: 'text.secondary', fontSize: '0.75rem' }}>{h.toUpperCase()}</TableCell>
+                      ))}
+                    </TableRow>
+                  </TableHead>
+                  <TableBody>
+                    {recentBlocks.map((blk) => (
+                      <TableRow key={blk.number}>
+                        <TableCell><Typography variant="body2" fontWeight={700}>#{blk.number}</Typography></TableCell>
+                        <TableCell><Typography variant="caption" sx={{ fontFamily: 'monospace' }}>{blk.hash}</Typography></TableCell>
+                        <TableCell><Typography variant="caption" sx={{ fontFamily: 'monospace' }}>{blk.author || 'Genesis'}</Typography></TableCell>
+                        <TableCell>{blk.transactionCount}</TableCell>
+                        <TableCell>
+                          <Chip size="small" label={blk.finalised ? 'Finalised' : 'Included'} color={blk.finalised ? 'success' : 'warning'} variant="outlined" />
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </TableContainer>
+            </Paper>
+          )}
         </>
       )}
     </Box>

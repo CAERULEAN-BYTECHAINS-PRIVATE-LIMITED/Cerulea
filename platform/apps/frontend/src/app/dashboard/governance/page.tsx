@@ -15,6 +15,7 @@ import PendingIcon from '@mui/icons-material/Pending';
 import AccountBalanceIcon from '@mui/icons-material/AccountBalance';
 import RocketLaunchIcon from '@mui/icons-material/RocketLaunch';
 import Link from 'next/link';
+import { decodeChainBytes, fetchNodeRpc } from '@/lib/node-rpc-client';
 
 type Proposal = {
   id: string;
@@ -82,15 +83,44 @@ export default function GovernancePage() {
   const theme = useTheme();
   const [tab, setTab] = useState(0);
   const [hasBlockchain, setHasBlockchain] = useState<boolean | null>(null);
+  const [proposals, setProposals] = useState<Proposal[]>(STUB_PROPOSALS);
+  const [liveNodeProposals, setLiveNodeProposals] = useState(false);
 
   useEffect(() => {
-    fetch('/api/projects')
-      .then((r) => r.json())
-      .then((j) => {
-        const projects: any[] = j.projects || [];
-        setHasBlockchain(projects.some((p) => p.projectType === 'blockchain'));
-      })
-      .catch(() => setHasBlockchain(false));
+    Promise.all([
+      fetch('/api/projects').then((r) => r.json()).catch(() => ({ projects: [] })),
+      fetchNodeRpc<any[]>('cerulea_listProposals', [20, null]),
+    ]).then(([projJson, propRes]) => {
+      const projects: any[] = projJson.projects || [];
+      setHasBlockchain(projects.some((p) => p.projectType === 'blockchain'));
+
+      if (propRes.ok && Array.isArray(propRes.result)) {
+        setLiveNodeProposals(true);
+        if (propRes.result.length > 0) {
+          const mapped: Proposal[] = propRes.result.map((p) => {
+            const rawStatus = decodeChainBytes(p.status).toLowerCase();
+            const status: Proposal['status'] =
+              rawStatus === 'approved' || rawStatus === 'executed'
+                ? 'passed'
+                : rawStatus === 'rejected' || rawStatus === 'cancelled'
+                ? 'rejected'
+                : 'active';
+            const kind = decodeChainBytes(p.kind) || 'proposal';
+            const workClass = decodeChainBytes(p.class) || 'routine';
+            return {
+              id: `prop-${p.id}`,
+              title: `Proposal #${p.id} (${kind})`,
+              description: `Class: ${workClass} • Threshold: ${p.threshold_percent ?? 0}% • Voters: ${p.voters ?? 0}`,
+              votesFor: Number(p.approve_weight ?? 0),
+              votesAgainst: Number(p.reject_weight ?? 0),
+              deadline: p.deadline ? new Date(Number(p.deadline)).toISOString().slice(0, 10) : 'N/A',
+              status,
+            };
+          });
+          setProposals(mapped);
+        }
+      }
+    });
   }, []);
 
   if (hasBlockchain === null) {
@@ -189,9 +219,16 @@ export default function GovernancePage() {
       {/* Header */}
       <Stack direction="row" alignItems="flex-start" justifyContent="space-between" mb={4}>
         <Box>
-          <Typography variant="h4" fontWeight={900} gutterBottom>
-            Governance
-          </Typography>
+          <Stack direction="row" alignItems="center" spacing={1.5} mb={0.5}>
+            <Typography variant="h4" fontWeight={900}>Governance</Typography>
+            <Chip
+              size="small"
+              label={liveNodeProposals ? 'Live Node Proposals' : 'Demo Proposals'}
+              color={liveNodeProposals ? 'success' : 'default'}
+              variant="outlined"
+              sx={{ fontWeight: 700 }}
+            />
+          </Stack>
           <Typography variant="body1" color="text.secondary">
             Vote on proposals and manage multi-signature transactions for your network.
           </Typography>
@@ -214,7 +251,7 @@ export default function GovernancePage() {
       {/* Tab 0: Proposals */}
       {tab === 0 && (
         <Stack spacing={3}>
-          {STUB_PROPOSALS.map((p) => {
+          {proposals.map((p) => {
             const total = p.votesFor + p.votesAgainst;
             const forPct = total > 0 ? (p.votesFor / total) * 100 : 0;
             return (

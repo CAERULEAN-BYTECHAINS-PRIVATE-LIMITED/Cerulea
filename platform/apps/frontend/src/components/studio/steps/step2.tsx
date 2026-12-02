@@ -461,10 +461,19 @@ export default function Step2({ goPrev, goNext }: { goPrev?: () => void; goNext?
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   /* ---------- save ---------- */
-  const handleSave = () => {
-    const snapshot = { moduleEntities, relationships };
+  const handleSave = async () => {
+    const flatEntities = Object.values(moduleEntities).flat();
+    const snapshot = { moduleEntities, entities: flatEntities, relationships };
     localStorage.setItem('draft:local:3', JSON.stringify({ data: snapshot, t: Date.now() }));
     setStudioState({ schemaJson: snapshot } as any);
+    const projectId = typeof window !== 'undefined' ? localStorage.getItem('cerulea.projectId') : null;
+    if (projectId) {
+      await fetch(`/api/projects/${projectId}/schema`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ entities: flatEntities, relationships, track: 'dapp' }),
+      }).catch(() => {});
+    }
     if (goNext) goNext();
   };
 

@@ -3,8 +3,8 @@ import { ReactNode } from 'react';
 import { Providers } from './providers';
 import { StudioProvider } from '@/context/StudioContext';
 import NavBar from '../components/NavBar';
-import Assistant from '@/components/AI/Assistant';
 import Background from '@/components/Theme/Background'; // Import the new Background component
+import ClientAssistant from '@/components/AI/ClientAssistant';
 import './globals.css';
 
 export const metadata: Metadata = {
@@ -21,7 +21,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
             <Background /> {/* This renders the background behind everything */}
             <NavBar />
             {children}
-            <Assistant />
+            <ClientAssistant />
           </StudioProvider>
         </Providers>
       </body>

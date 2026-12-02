@@ -32,6 +32,11 @@ export const ALLOWED_READ_RPC_METHODS = new Set<string>([
   'cerulea_getSchemaTypes',
   'cerulea_getActions',
   'cerulea_getActionManifest',
+  'cerulea_resolvePermission',
+  'cerulea_simulateAsRole',
+  'cerulea_evaluateView',
+  'cerulea_getFinalizedHead',
+  'cerulea_getStatus',
 ]);
 
 export interface NodeRpcResponse<T = unknown> {
@@ -53,11 +58,16 @@ function getNodeRpcUrl(): string {
   return process.env.CERULEA_NODE_RPC_URL || 'http://127.0.0.1:9944';
 }
 
+let nodeOfflineUntil = 0;
+
 export async function callNodeRpc<T = unknown>(
   method: string,
   params: unknown[] = [],
-  timeoutMs = 2500
+  timeoutMs = 400
 ): Promise<NodeRpcResponse<T>> {
+  if (Date.now() < nodeOfflineUntil) {
+    return { ok: false, error: 'Node RPC offline (cached)' };
+  }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -83,8 +93,10 @@ export async function callNodeRpc<T = unknown>(
     if (payload.error) {
       return { ok: false, error: payload.error.message || 'Node RPC error' };
     }
+    nodeOfflineUntil = 0;
     return { ok: true, result: payload.result };
   } catch (err: unknown) {
+    nodeOfflineUntil = Date.now() + 5000;
     const msg = err instanceof Error ? err.message : String(err);
     return { ok: false, error: msg };
   } finally {

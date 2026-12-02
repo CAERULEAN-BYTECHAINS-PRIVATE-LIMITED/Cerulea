@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Box, Typography, Paper, Stack, Chip, Button,
   Table, TableBody, TableCell, TableContainer, TableHead, TableRow,
@@ -8,6 +8,7 @@ import {
   Dialog, DialogTitle, DialogContent, DialogActions,
   TextField, Alert, Divider,
 } from '@mui/material';
+import { decodeChainBytes, fetchNodeRpc, formatRootHex } from '@/lib/node-rpc-client';
 import { alpha, useTheme } from '@mui/material/styles';
 import AddIcon from '@mui/icons-material/Add';
 import RestoreIcon from '@mui/icons-material/Restore';
@@ -54,6 +55,45 @@ export default function StatePage() {
   const [interval, setInterval] = useState('24h');
   const [retention, setRetention] = useState('7');
   const [selectedNetwork, setSelectedNetwork] = useState('CeruleaChain Mainnet');
+  const [nodeOnline, setNodeOnline] = useState(false);
+  const [collections, setCollections] = useState<Array<{
+    name: string;
+    recordType: string;
+    privacy: string;
+    records: number;
+    version: number;
+    retired: boolean;
+    root: string;
+  }>>([]);
+  const [schemaTypes, setSchemaTypes] = useState<string[]>([]);
+
+  useEffect(() => {
+    (async () => {
+      const [colRes, schemaRes] = await Promise.all([
+        fetchNodeRpc<any[]>('cerulea_getCollections', [null]),
+        fetchNodeRpc<string[]>('cerulea_getSchemaTypes', [null]),
+      ]);
+      if (colRes.ok) {
+        setNodeOnline(true);
+        if (Array.isArray(colRes.result)) {
+          setCollections(
+            colRes.result.map((c) => ({
+              name: decodeChainBytes(c.name) || 'unknown',
+              recordType: decodeChainBytes(c.record_type) || 'unknown',
+              privacy: String(c.privacy ?? 'Open'),
+              records: Number(c.records ?? 0),
+              version: Number(c.version ?? 1),
+              retired: Boolean(c.retired),
+              root: formatRootHex(c.root),
+            }))
+          );
+        }
+      }
+      if (schemaRes.ok && Array.isArray(schemaRes.result)) {
+        setSchemaTypes(schemaRes.result);
+      }
+    })();
+  }, []);
 
   const handleCreate = () => {
     const latest = snapshots.filter((s) => s.network === selectedNetwork && s.status === 'ready');
@@ -137,6 +177,67 @@ export default function StatePage() {
             </Typography>
           </Stack>
         </Stack>
+      </Paper>
+
+      {/* Live On-Chain Collections & Schemas */}
+      <Paper variant="outlined" sx={{ borderRadius: 3, overflow: 'hidden', mb: 4 }}>
+        <Stack
+          direction="row"
+          alignItems="center"
+          justifyContent="space-between"
+          sx={{ px: 3, py: 2, borderBottom: `1px solid ${theme.palette.divider}` }}
+        >
+          <Stack direction="row" alignItems="center" gap={1.5}>
+            <StorageIcon fontSize="small" sx={{ color: 'primary.main' }} />
+            <Typography variant="h6" fontWeight={800}>On-Chain Collections</Typography>
+            <Chip
+              label={nodeOnline ? `Live Node (${collections.length})` : 'Node RPC Offline'}
+              size="small"
+              color={nodeOnline ? 'success' : 'default'}
+              variant="outlined"
+              sx={{ fontWeight: 700 }}
+            />
+          </Stack>
+          {schemaTypes.length > 0 && (
+            <Stack direction="row" spacing={0.75} flexWrap="wrap">
+              {schemaTypes.map((st) => (
+                <Chip key={st} label={st} size="small" variant="outlined" sx={{ fontFamily: 'monospace', fontSize: '0.7rem' }} />
+              ))}
+            </Stack>
+          )}
+        </Stack>
+        {collections.length > 0 ? (
+          <TableContainer>
+            <Table size="small">
+              <TableHead>
+                <TableRow>
+                  {['Collection', 'Record Type', 'Privacy', 'Records', 'Version', 'Inclusion Root', 'State'].map((h) => (
+                    <TableCell key={h} sx={{ fontWeight: 700, color: 'text.secondary', fontSize: '0.75rem' }}>{h.toUpperCase()}</TableCell>
+                  ))}
+                </TableRow>
+              </TableHead>
+              <TableBody>
+                {collections.map((c) => (
+                  <TableRow key={c.name}>
+                    <TableCell><Typography variant="body2" fontWeight={700}>{c.name}</Typography></TableCell>
+                    <TableCell><Typography variant="caption" sx={{ fontFamily: 'monospace' }}>{c.recordType}</Typography></TableCell>
+                    <TableCell><Chip label={c.privacy} size="small" variant="outlined" /></TableCell>
+                    <TableCell>{c.records}</TableCell>
+                    <TableCell>v{c.version}</TableCell>
+                    <TableCell><Typography variant="caption" sx={{ fontFamily: 'monospace' }}>{c.root.slice(0, 18)}…</Typography></TableCell>
+                    <TableCell><Chip label={c.retired ? 'Retired' : 'Active'} size="small" color={c.retired ? 'default' : 'success'} variant="outlined" /></TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </TableContainer>
+        ) : (
+          <Box sx={{ px: 3, py: 2.5 }}>
+            <Typography variant="body2" color="text.secondary">
+              {nodeOnline ? 'No collections deployed on the connected node yet.' : 'Start cerulea-node with Cerulea extensions enabled to inspect live collections and schema types.'}
+            </Typography>
+          </Box>
+        )}
       </Paper>
 
       {/* Snapshots Table */}

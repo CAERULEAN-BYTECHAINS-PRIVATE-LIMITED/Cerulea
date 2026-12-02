@@ -5,8 +5,8 @@ import {
   Menu, MenuItem, Divider, ListItemIcon, Chip, Tooltip,
 } from '@mui/material';
 import { useTheme, alpha } from '@mui/material/styles';
-import { useState, useEffect } from 'react';
-import { useSession, signOut, getSession } from 'next-auth/react';
+import { useState } from 'react';
+import { useSession } from 'next-auth/react';
 import Link from 'next/link';
 import Brightness4Icon from '@mui/icons-material/Brightness4';
 import Brightness7Icon from '@mui/icons-material/Brightness7';
@@ -20,17 +20,27 @@ import { useThemeToggle } from '@/app/providers';
 export default function NavBar() {
   const theme = useTheme();
   const { toggleTheme } = useThemeToggle();
-  const { data: session, status, update } = useSession();
+  const { data: session, status } = useSession();
   const [anchorEl, setAnchorEl] = useState<null | HTMLElement>(null);
-
-  // Refresh session on mount so NavBar always reflects current auth state
-  // after a hard navigation back from the login page
-  useEffect(() => { update(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const user = session?.user as any;
   const initials = user?.name
     ? user.name.split(' ').map((n: string) => n[0]).join('').toUpperCase().slice(0, 2)
     : user?.email?.[0]?.toUpperCase() ?? '?';
+
+  const navigateToDashboard = (e?: React.MouseEvent) => {
+    setAnchorEl(null);
+    if (typeof window !== 'undefined') {
+      const { hostname, protocol, port } = window.location;
+      if (hostname.startsWith('studio.') || hostname.startsWith('control.')) {
+        e?.preventDefault();
+        const mainHost = hostname.replace(/^(studio|control)\./, '');
+        const portPart = port ? `:${port}` : '';
+        window.location.href = `${protocol}//${mainHost}${portPart}/dashboard`;
+        return;
+      }
+    }
+  };
 
   return (
     <AppBar
@@ -74,6 +84,7 @@ export default function NavBar() {
             <Button
               component={Link}
               href="/dashboard"
+              onClick={navigateToDashboard}
               size="small"
               startIcon={<DashboardIcon />}
               sx={{ ml: 0.5 }}
@@ -143,7 +154,7 @@ export default function NavBar() {
               <MenuItem
                 component={Link}
                 href="/dashboard"
-                onClick={() => setAnchorEl(null)}
+                onClick={navigateToDashboard}
                 dense
               >
                 <ListItemIcon><DashboardIcon fontSize="small" /></ListItemIcon>
