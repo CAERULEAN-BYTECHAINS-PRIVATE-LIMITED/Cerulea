@@ -5,6 +5,7 @@ import {
   findDeploymentProject,
   jsonCors,
   optionsResponse,
+  recordApiRequest,
 } from '@/lib/public-api';
 import { runCeruleaBridge } from '@/lib/chain-bridge';
 
@@ -20,12 +21,23 @@ export async function POST(
     params: Promise<{ deploymentId: string; action: string }> | { deploymentId: string; action: string };
   }
 ) {
+  const startedAt = Date.now();
   const auth = await authenticatePublicRequest(req, 'write');
   if (!auth.ok) return jsonCors({ ok: false, error: auth.error }, auth.status);
 
   const { deploymentId, action } = await Promise.resolve(context.params);
   const match = await findDeploymentProject(auth.userId, deploymentId, auth.projectId);
   if (!match) {
+    await recordApiRequest({
+      apiKeyId: auth.apiKeyId,
+      userId: auth.userId,
+      projectId: auth.projectId,
+      deploymentId,
+      method: 'POST',
+      endpoint: `/actions/${action}`,
+      statusCode: 404,
+      startedAt,
+    });
     return jsonCors({ ok: false, error: 'Deployment not found for this API key.' }, 404);
   }
 
@@ -68,6 +80,16 @@ export async function POST(
       ],
       60_000
     );
+    await recordApiRequest({
+      apiKeyId: auth.apiKeyId,
+      userId: auth.userId,
+      projectId: match.project.id,
+      deploymentId: bpDepId,
+      method: 'POST',
+      endpoint: `/actions/${action}`,
+      statusCode: 200,
+      startedAt,
+    });
     return jsonCors({
       ok: true,
       deploymentId: bpDepId,
@@ -75,6 +97,16 @@ export async function POST(
       ...parsed,
     });
   } catch (err: any) {
+    await recordApiRequest({
+      apiKeyId: auth.apiKeyId,
+      userId: auth.userId,
+      projectId: match.project.id,
+      deploymentId: bpDepId,
+      method: 'POST',
+      endpoint: `/actions/${action}`,
+      statusCode: 500,
+      startedAt,
+    });
     return jsonCors(
       { ok: false, error: err?.stderr || err?.message || 'Action execution failed' },
       500

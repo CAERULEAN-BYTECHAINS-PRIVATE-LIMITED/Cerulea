@@ -132,3 +132,16 @@ export const apiKeys = sqliteTable("apiKeys", {
   createdAt: text("createdAt").default(sql`datetime('now')`).notNull(),
   lastUsedAt: text("lastUsedAt"),
 });
+
+export const apiRequests = sqliteTable("apiRequests", {
+  id: text("id").primaryKey(),
+  apiKeyId: text("apiKeyId"),
+  userId: text("userId").notNull(),
+  projectId: text("projectId"),
+  deploymentId: text("deploymentId").notNull(),
+  method: text("method").notNull(),
+  endpoint: text("endpoint").notNull(),
+  statusCode: text("statusCode").notNull(),
+  durationMs: text("durationMs").notNull(),
+  createdAt: text("createdAt").default(sql`datetime('now')`).notNull(),
+});

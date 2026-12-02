@@ -5,6 +5,7 @@ import {
   findDeploymentProject,
   jsonCors,
   optionsResponse,
+  recordApiRequest,
 } from '@/lib/public-api';
 import { decodeChainBytes, formatRootHex } from '@/lib/node-rpc-client';
 
@@ -18,12 +19,23 @@ export async function GET(
   req: NextRequest,
   context: { params: Promise<{ deploymentId: string }> | { deploymentId: string } }
 ) {
+  const startedAt = Date.now();
   const auth = await authenticatePublicRequest(req, 'read');
   if (!auth.ok) return jsonCors({ ok: false, error: auth.error }, auth.status);
 
   const { deploymentId } = await Promise.resolve(context.params);
   const match = await findDeploymentProject(auth.userId, deploymentId, auth.projectId);
   if (!match) {
+    await recordApiRequest({
+      apiKeyId: auth.apiKeyId,
+      userId: auth.userId,
+      projectId: auth.projectId,
+      deploymentId,
+      method: 'GET',
+      endpoint: '/records',
+      statusCode: 404,
+      startedAt,
+    });
     return jsonCors({ ok: false, error: 'Deployment not found for this API key.' }, 404);
   }
 
@@ -44,6 +56,16 @@ export async function GET(
     bpDepId,
   ]);
   if (!recRes.ok) {
+    await recordApiRequest({
+      apiKeyId: auth.apiKeyId,
+      userId: auth.userId,
+      projectId: match.project.id,
+      deploymentId: bpDepId,
+      method: 'GET',
+      endpoint: `/records?collection=${collection}`,
+      statusCode: 502,
+      startedAt,
+    });
     return jsonCors({ ok: false, error: recRes.error }, 502);
   }
 
@@ -54,6 +76,17 @@ export async function GET(
     block: Number(r.changed_block ?? r.created_block ?? 0),
     root: formatRootHex(r.root),
   }));
+
+  await recordApiRequest({
+    apiKeyId: auth.apiKeyId,
+    userId: auth.userId,
+    projectId: match.project.id,
+    deploymentId: bpDepId,
+    method: 'GET',
+    endpoint: `/records?collection=${collection}`,
+    statusCode: 200,
+    startedAt,
+  });
 
   return jsonCors({
     ok: true,

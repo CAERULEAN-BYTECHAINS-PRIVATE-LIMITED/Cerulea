@@ -6,6 +6,7 @@ import {
   findDeploymentProject,
   jsonCors,
   optionsResponse,
+  recordApiRequest,
 } from '@/lib/public-api';
 import { decodeChainBytes } from '@/lib/node-rpc-client';
 
@@ -19,12 +20,23 @@ export async function GET(
   req: NextRequest,
   context: { params: Promise<{ deploymentId: string }> | { deploymentId: string } }
 ) {
+  const startedAt = Date.now();
   const auth = await authenticatePublicRequest(req, 'read');
   if (!auth.ok) return jsonCors({ ok: false, error: auth.error }, auth.status);
 
   const { deploymentId } = await Promise.resolve(context.params);
   const match = await findDeploymentProject(auth.userId, deploymentId, auth.projectId);
   if (!match) {
+    await recordApiRequest({
+      apiKeyId: auth.apiKeyId,
+      userId: auth.userId,
+      projectId: auth.projectId,
+      deploymentId,
+      method: 'GET',
+      endpoint: '/schema',
+      statusCode: 404,
+      startedAt,
+    });
     return jsonCors({ ok: false, error: 'Deployment not found for this API key.' }, 404);
   }
 
@@ -46,6 +58,17 @@ export async function GET(
     Array.isArray(match.blueprint?.actions) && match.blueprint.actions.length > 0
       ? match.blueprint.actions
       : deriveActionsFromSchema(match.schema);
+
+  await recordApiRequest({
+    apiKeyId: auth.apiKeyId,
+    userId: auth.userId,
+    projectId: match.project.id,
+    deploymentId: bpDepId,
+    method: 'GET',
+    endpoint: '/schema',
+    statusCode: 200,
+    startedAt,
+  });
 
   return jsonCors({
     ok: true,

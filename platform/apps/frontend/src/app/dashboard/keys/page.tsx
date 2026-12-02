@@ -20,10 +20,22 @@ import CheckIcon from '@mui/icons-material/Check';
 type ApiKey = {
   id: string;
   name: string;
+  projectId?: string | null;
   scopes: string[];
   created: string;
   lastUsed: string;
   preview: string;
+  requestCount?: number;
+};
+
+type ApiReqLog = {
+  id: string;
+  method: string;
+  endpoint: string;
+  statusCode: string;
+  durationMs: string;
+  createdAt: string;
+  deploymentId: string;
 };
 
 type ValidatorKey = {
@@ -61,6 +73,7 @@ export default function KeysPage() {
   const theme = useTheme();
   const { selectedProjectId } = useDashboardProject();
   const [apiKeys, setApiKeys] = useState<ApiKey[]>([]);
+  const [recentRequests, setRecentRequests] = useState<ApiReqLog[]>([]);
   const [validatorKeys, setValidatorKeys] = useState<ValidatorKey[]>([]);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [newKeyName, setNewKeyName] = useState('');
@@ -76,6 +89,9 @@ export default function KeysPage() {
       ]);
       if (apiRes?.ok && Array.isArray(apiRes.keys)) {
         setApiKeys(apiRes.keys);
+      }
+      if (apiRes?.ok && Array.isArray(apiRes.recentRequests)) {
+        setRecentRequests(apiRes.recentRequests);
       }
       const net = chainRes.ok && chainRes.result ? chainRes.result : 'Cerulea Node';
       if (keysRes.ok && Array.isArray(keysRes.result)) {
@@ -154,7 +170,7 @@ export default function KeysPage() {
           <Table>
             <TableHead>
               <TableRow>
-                {['Name', 'Key', 'Scopes', 'Created', 'Last Used', ''].map((h) => (
+                {['Name', 'Key', 'Scopes', 'Requests', 'Created', 'Last Used', ''].map((h) => (
                   <TableCell key={h} sx={{ fontWeight: 700, color: 'text.secondary', fontSize: '0.75rem', letterSpacing: 0.5 }}>
                     {h.toUpperCase()}
                   </TableCell>
@@ -190,6 +206,9 @@ export default function KeysPage() {
                     </Stack>
                   </TableCell>
                   <TableCell>
+                    <Chip label={key.requestCount ?? 0} size="small" variant="outlined" sx={{ fontWeight: 700, fontFamily: 'monospace' }} />
+                  </TableCell>
+                  <TableCell>
                     <Typography variant="body2" color="text.secondary">{key.created}</Typography>
                   </TableCell>
                   <TableCell>
@@ -208,6 +227,61 @@ export default function KeysPage() {
                   </TableCell>
                 </TableRow>
                 ))}
+            </TableBody>
+          </Table>
+        </TableContainer>
+      </Paper>
+
+      {/* Recent API Requests */}
+      <Paper variant="outlined" sx={{ borderRadius: 3, overflow: 'hidden', mb: 4 }}>
+        <Box sx={{ px: 3, pt: 2.5, pb: 2, borderBottom: `1px solid ${theme.palette.divider}` }}>
+          <Stack direction="row" alignItems="center" gap={1}>
+            <KeyIcon fontSize="small" sx={{ color: 'info.main' }} />
+            <Typography variant="h6" fontWeight={800}>API Request Tracking</Typography>
+            <Chip label={recentRequests.length} size="small" sx={{ fontWeight: 700, ml: 0.5 }} />
+          </Stack>
+        </Box>
+        <TableContainer>
+          <Table size="small">
+            <TableHead>
+              <TableRow>
+                {['Method', 'Endpoint', 'Status', 'Latency', 'Timestamp'].map((h) => (
+                  <TableCell key={h} sx={{ fontWeight: 700, color: 'text.secondary', fontSize: '0.75rem' }}>
+                    {h.toUpperCase()}
+                  </TableCell>
+                ))}
+              </TableRow>
+            </TableHead>
+            <TableBody>
+              {recentRequests.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={5}>
+                    <Typography variant="body2" color="text.secondary">
+                      No external /api/v1 requests recorded yet.
+                    </Typography>
+                  </TableCell>
+                </TableRow>
+              ) : (
+                recentRequests.map((r) => (
+                  <TableRow key={r.id}>
+                    <TableCell>
+                      <Chip label={r.method} size="small" variant="outlined" color={r.method === 'POST' ? 'primary' : 'default'} sx={{ fontFamily: 'monospace', fontWeight: 700 }} />
+                    </TableCell>
+                    <TableCell>
+                      <Typography variant="caption" fontFamily="monospace">{r.endpoint}</Typography>
+                    </TableCell>
+                    <TableCell>
+                      <Chip label={r.statusCode} size="small" color={r.statusCode.startsWith('2') ? 'success' : 'error'} variant="outlined" />
+                    </TableCell>
+                    <TableCell>
+                      <Typography variant="caption" fontFamily="monospace">{r.durationMs} ms</Typography>
+                    </TableCell>
+                    <TableCell>
+                      <Typography variant="caption" color="text.secondary">{r.createdAt}</Typography>
+                    </TableCell>
+                  </TableRow>
+                ))
+              )}
             </TableBody>
           </Table>
         </TableContainer>

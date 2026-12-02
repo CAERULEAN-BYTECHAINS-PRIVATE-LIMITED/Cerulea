@@ -75,7 +75,7 @@ export default function StatePage() {
     try {
       const depArg = selectedProjectId !== 'all' ? selectedDeploymentId : null;
       const [txRes, recRes] = await Promise.all([
-        fetchNodeRpc<any[]>('cerulea_getRecentTransactions', [200, null]),
+        fetchNodeRpc<any[]>('cerulea_getRecentTransactions', [256, null]),
         fetchNodeRpc<any[]>('cerulea_getRecords', [collectionName, null, 25, depArg]),
       ]);
       if (txRes.ok && Array.isArray(txRes.result)) {
@@ -466,13 +466,13 @@ export default function StatePage() {
                       </TableHead>
                       <TableBody>
                         {historyTxs.map((tx) => (
-                          <TableRow key={`${tx.hash}-${tx.block_number}-${tx.index}`}>
+                          <TableRow key={`${tx.hash}-${tx.blockNumber ?? tx.block_number ?? 0}-${tx.index}`}>
                             <TableCell>
                               <Typography variant="caption" fontFamily="monospace">
                                 {tx.hash}
                               </Typography>
                             </TableCell>
-                            <TableCell>#{tx.block_number} (idx {tx.index})</TableCell>
+                            <TableCell>#{tx.blockNumber ?? tx.block_number ?? 0} (idx {tx.index})</TableCell>
                             <TableCell>
                               <Typography variant="caption" fontFamily="monospace" fontWeight={700}>
                                 {tx.action}

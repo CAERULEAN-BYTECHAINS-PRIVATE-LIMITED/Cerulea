@@ -32,8 +32,10 @@ import { useDashboardProject } from '@/context/DashboardProjectContext';
 
 type TxDetail = {
   hash: string;
-  block_number: number;
-  block_hash: string;
+  blockNumber?: number;
+  block_number?: number;
+  blockHash?: string;
+  block_hash?: string;
   index: number;
   actor?: string | null;
   action: string;
@@ -56,14 +58,27 @@ export default function HistoryPage() {
   const loadHistory = useCallback(async () => {
     setLoading(true);
     setError(null);
-    const res = await fetchNodeRpc<TxDetail[]>('cerulea_getRecentTransactions', [100, null]);
-    if (res.ok && Array.isArray(res.result)) {
+    const all: TxDetail[] = [];
+    let beforeBlock: number | null = null;
+    for (let page = 0; page < 4; page++) {
+      const res: { ok: boolean; nodeOnline?: boolean; result?: TxDetail[]; error?: string } =
+        await fetchNodeRpc<TxDetail[]>('cerulea_getRecentTransactions', [256, beforeBlock]);
+      if (!res.ok || !Array.isArray(res.result)) {
+        if (page === 0) {
+          setNodeOnline(Boolean(res.nodeOnline));
+          setError(res.error || 'Could not load transaction history from cerulea-node.');
+        }
+        break;
+      }
       setNodeOnline(true);
-      setTxs(res.result);
-    } else {
-      setNodeOnline(Boolean(res.nodeOnline));
-      setError(res.error || 'Could not load transaction history from cerulea-node.');
+      all.push(...res.result);
+      if (res.result.length < 256) break;
+      const last: TxDetail | undefined = res.result[res.result.length - 1];
+      const lastBlock: number | undefined = last?.blockNumber ?? last?.block_number;
+      if (typeof lastBlock !== 'number' || lastBlock <= 0) break;
+      beforeBlock = lastBlock - 1;
     }
+    setTxs(all);
     setLoading(false);
   }, []);
 
@@ -107,7 +122,7 @@ export default function HistoryPage() {
       t.hash.toLowerCase().includes(q) ||
       t.action.toLowerCase().includes(q) ||
       (t.actor || '').toLowerCase().includes(q) ||
-      String(t.block_number).includes(q) ||
+      String(t.blockNumber ?? t.block_number ?? '').includes(q) ||
       (t.domain || []).some((d) => d.toLowerCase().includes(q))
     );
   });
@@ -205,7 +220,7 @@ export default function HistoryPage() {
               <TableBody>
                 {filtered.map((tx) => (
                   <TableRow
-                    key={`${tx.hash}-${tx.block_number}-${tx.index}`}
+                    key={`${tx.hash}-${tx.blockNumber ?? tx.block_number ?? 0}-${tx.index}`}
                     hover
                     sx={{ cursor: 'pointer' }}
                     onClick={() => setSelectedTx(tx)}
@@ -216,7 +231,7 @@ export default function HistoryPage() {
                       </Typography>
                     </TableCell>
                     <TableCell>
-                      <Chip label={`#${tx.block_number} · idx ${tx.index}`} size="small" variant="outlined" sx={{ fontFamily: 'monospace', fontSize: '0.7rem' }} />
+                      <Chip label={`#${tx.blockNumber ?? tx.block_number ?? 0} · idx ${tx.index}`} size="small" variant="outlined" sx={{ fontFamily: 'monospace', fontSize: '0.7rem' }} />
                     </TableCell>
                     <TableCell>
                       <Typography variant="body2" fontWeight={700} fontFamily="monospace">
@@ -276,7 +291,7 @@ export default function HistoryPage() {
               <Box>
                 <Typography variant="caption" color="text.secondary" fontWeight={700}>BLOCK</Typography>
                 <Typography variant="body2" fontFamily="monospace" sx={{ wordBreak: 'break-all' }}>
-                  #{selectedTx.block_number} (index {selectedTx.index}) — {selectedTx.block_hash}
+                  #{selectedTx.blockNumber ?? selectedTx.block_number ?? 0} (index {selectedTx.index}) — {selectedTx.blockHash ?? selectedTx.block_hash ?? ''}
                 </Typography>
               </Box>
               <Box>

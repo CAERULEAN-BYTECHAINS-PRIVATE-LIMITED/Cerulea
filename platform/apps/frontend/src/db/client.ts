@@ -221,6 +221,21 @@ CREATE TABLE IF NOT EXISTS apiKeys (
 );
 CREATE INDEX IF NOT EXISTS idx_apiKeys_userId ON apiKeys(userId);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_apiKeys_keyHash ON apiKeys(keyHash);
+
+CREATE TABLE IF NOT EXISTS apiRequests (
+  id TEXT PRIMARY KEY,
+  apiKeyId TEXT,
+  userId TEXT NOT NULL,
+  projectId TEXT,
+  deploymentId TEXT NOT NULL,
+  method TEXT NOT NULL,
+  endpoint TEXT NOT NULL,
+  statusCode TEXT NOT NULL,
+  durationMs TEXT NOT NULL,
+  createdAt TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_apiRequests_userId ON apiRequests(userId);
+CREATE INDEX IF NOT EXISTS idx_apiRequests_apiKeyId ON apiRequests(apiKeyId);
 `);
 
 // Backfill status for older rows

@@ -1,8 +1,9 @@
 import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { eq } from 'drizzle-orm';
+import { nanoid } from 'nanoid';
 import { db } from '@/db/client';
-import { apiKeys, projects } from '@/db/schema';
+import { apiKeys, apiRequests, projects } from '@/db/schema';
 
 export function corsHeaders(): Record<string, string> {
   return {
@@ -24,7 +25,7 @@ export async function authenticatePublicRequest(
   req: NextRequest,
   requiredScope: 'read' | 'write'
 ): Promise<
-  | { ok: true; userId: string; projectId: string | null; scopes: string[] }
+  | { ok: true; apiKeyId: string; userId: string; projectId: string | null; scopes: string[] }
   | { ok: false; status: number; error: string }
 > {
   const authHeader = req.headers.get('authorization') || '';
@@ -68,10 +69,36 @@ export async function authenticatePublicRequest(
 
   return {
     ok: true,
+    apiKeyId: String((row as any).id),
     userId: (row as any).userId,
     projectId: (row as any).projectId || null,
     scopes,
   };
+}
+
+export async function recordApiRequest(entry: {
+  apiKeyId?: string | null;
+  userId: string;
+  projectId?: string | null;
+  deploymentId: string;
+  method: string;
+  endpoint: string;
+  statusCode: number;
+  startedAt: number;
+}) {
+  try {
+    await db.insert(apiRequests).values({
+      id: `req_${nanoid(12)}`,
+      apiKeyId: entry.apiKeyId || null,
+      userId: entry.userId,
+      projectId: entry.projectId || null,
+      deploymentId: entry.deploymentId,
+      method: entry.method,
+      endpoint: entry.endpoint,
+      statusCode: String(entry.statusCode),
+      durationMs: String(Math.max(0, Date.now() - entry.startedAt)),
+    });
+  } catch {}
 }
 
 export async function findDeploymentProject(
