@@ -138,17 +138,7 @@ fn a_chain_specification_file_loads_by_path() {
 }
 
 #[test]
-fn the_faucet_the_info_and_the_health_subcommands_answer() {
-    assert_eq!(
-        outcome(&[
-            "faucet",
-            "--to",
-            "5GrwvaEF5zXb26Fz9rcQpDWS57CtERHpNehXCPcNoHGKutQY",
-            "--amount",
-            "10"
-        ]),
-        Ok(())
-    );
+fn the_info_and_the_health_subcommands_answer() {
     assert_eq!(outcome(&["info"]), Ok(()));
     assert_eq!(
         outcome(&["--cerulea-mode", "testing", "info", "--format", "json"]),

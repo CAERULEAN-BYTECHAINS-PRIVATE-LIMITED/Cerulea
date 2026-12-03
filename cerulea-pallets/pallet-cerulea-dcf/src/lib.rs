@@ -4079,6 +4079,11 @@ pub mod pallet {
     pub type Amendments<T: Config> =
         StorageMap<_, Blake2_128Concat, u64, crate::engines::amendment::Amendment, OptionQuery>;
 
+    /// Optional policy set payload applied when an amendment is enacted.
+    #[pallet::storage]
+    pub type PendingPolicyPayloads<T: Config> =
+        StorageMap<_, Blake2_128Concat, u64, crate::engines::amendment::PolicySet, OptionQuery>;
+
     /// The accounts that approved each amendment.
     #[pallet::storage]
     pub type AmendmentApprovals<T: Config> = StorageDoubleMap<
@@ -7538,6 +7543,9 @@ pub mod pallet {
             let policy = crate::engines::amendment::enact(&mut amendment, now)
                 .map_err(Self::amendment_error)?;
             Amendments::<T>::insert(id, amendment);
+            if let Some(next_policies) = PendingPolicyPayloads::<T>::take(id) {
+                Policies::<T>::put(next_policies);
+            }
 
             Self::deposit_event(Event::AmendmentEnacted { id, policy });
             Ok(())

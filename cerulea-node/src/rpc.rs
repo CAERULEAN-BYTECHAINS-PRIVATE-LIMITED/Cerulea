@@ -206,6 +206,7 @@ pub trait ChainApi {
 
 pub struct ChainApiImpl<C: ProvideRuntimeApi<Block> + Send + Sync + 'static> {
     pub client: Arc<C>,
+    pub rate_limiter: RateLimiter,
 }
 
 impl<C> ChainApiServer for ChainApiImpl<C>
@@ -213,6 +214,13 @@ where
     C: ProvideRuntimeApi<Block> + HeaderBackend<Block> + Send + Sync + 'static,
 {
     fn get_chain_name(&self) -> RpcResult<String> {
+        if !self.rate_limiter.check_rate_limit("rpc") {
+            return Err(jsonrpsee::types::ErrorObject::owned(
+                429,
+                "Rate limit exceeded",
+                None::<()>,
+            ));
+        }
         Ok("Cerulea".to_string())
     }
 }
@@ -1734,7 +1742,7 @@ where
         backend: _,
     } = deps;
 
-    let _rate_limiter =
+    let rate_limiter =
         RateLimiter::new(rpc_config.rate_limit_window, rpc_config.rate_limit_requests);
 
     module.merge(System::new(client.clone(), pool).into_rpc())?;
@@ -1743,6 +1751,7 @@ where
     if rpc_config.enable_cerulea_extensions {
         let chain_api = ChainApiImpl {
             client: client.clone(),
+            rate_limiter: rate_limiter.clone(),
         };
         module.merge(ChainApiServer::into_rpc(chain_api))?;
 

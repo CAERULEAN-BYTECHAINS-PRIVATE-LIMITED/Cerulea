@@ -3,8 +3,7 @@ use sc_chain_spec::Properties;
 use sc_service::ChainType;
 use serde::{Deserialize, Serialize};
 
-// Chain constants
-pub const TOKEN_SYMBOL: &str = "CERULEA";
+// Chain constants (Cerulea operates with no token; decimals remain at twelve per CHN-078)
 pub const TOKEN_DECIMALS: u8 = 12;
 pub const PROTOCOL_ID: &str = "cerulea";
 
@@ -17,10 +16,9 @@ pub struct ChainMetadata {
     pub cerulea_validator_count: u32,
 }
 
-/// Returns chain properties with token information
+/// Returns chain properties
 pub fn chain_properties() -> Properties {
     let mut properties = Properties::new();
-    properties.insert("tokenSymbol".into(), TOKEN_SYMBOL.into());
     properties.insert("tokenDecimals".into(), TOKEN_DECIMALS.into());
     properties.insert("ss58Format".into(), 42.into());
     properties

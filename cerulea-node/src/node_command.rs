@@ -92,8 +92,6 @@ pub enum Subcommand {
 
     Revert(sc_cli::RevertCmd),
 
-    Faucet(FaucetCmd),
-
     #[command(subcommand)]
     Benchmark(frame_benchmarking_cli::BenchmarkCmd),
 
@@ -113,15 +111,6 @@ pub enum Subcommand {
 
     /// Query upcoming block authors
     QueryAuthors(QueryAuthorsCmd),
-}
-
-#[derive(Debug, Args)]
-pub struct FaucetCmd {
-    #[clap(long)]
-    pub to: String,
-
-    #[clap(long)]
-    pub amount: u128,
 }
 
 /// Output format for node command commands

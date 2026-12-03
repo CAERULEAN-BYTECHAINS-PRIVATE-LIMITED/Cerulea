@@ -80,14 +80,6 @@ pub fn run_with(entry: NodeCommand) -> sc_cli::Result<()> {
     match &entry.subcommand {
         Some(Subcommand::Key(cmd)) => cmd.run(&entry),
 
-        Some(Subcommand::Faucet(cmd)) => {
-            println!(
-                "[FAUCET] Would send {} tokens to address {} (dummy, no on-chain transaction).",
-                cmd.amount, cmd.to
-            );
-            Ok(())
-        }
-
         Some(Subcommand::BuildSpec(cmd)) => {
             let runner = entry.create_runner(cmd)?;
             runner.sync_run(|config| cmd.run(config.chain_spec, config.network))

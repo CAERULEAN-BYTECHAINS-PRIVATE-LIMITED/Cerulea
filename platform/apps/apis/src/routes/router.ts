@@ -1118,9 +1118,9 @@ export function createRequestHandler(ctx: ApisContext) {
       }
 
       // ── Generated Surface v1 ─────────────────────────────────────────────────
-      const v1Match = pathname.match(/^\/api\/v1\/deployments\/([^/]+)\/(description|schema|records|actions)(?:\/([^/]+))?$/);
+      const v1Match = pathname.match(/^\/api\/v1\/deployments\/([^/]+)\/(description|schema|records|actions|proofs|webhooks)(?:\/([^/]+))?$/);
       if (v1Match) {
-        const [, deploymentId, resource, actionName] = v1Match;
+        const [, deploymentId, resource, subName] = v1Match;
         const dep = await ctx.store.findDeploymentById(deploymentId);
         if (!dep) throw new ApiError(404, 'DEPLOYMENT_NOT_FOUND', 'Deployment not found.', 'Check the deployment identifier.');
         const project = await ctx.store.findProjectById(dep.projectId);
@@ -1137,9 +1137,45 @@ export function createRequestHandler(ctx: ApisContext) {
           ctx.licensing.recordUsage(dep.workspaceId, { requests: 1 });
           return sendJson(res, 200, { ok: true, deploymentId: dep.id, records: [] });
         }
-        if (resource === 'actions' && actionName && method === 'POST') {
+        if (resource === 'actions' && subName && method === 'POST') {
           ctx.licensing.recordUsage(dep.workspaceId, { transactions: 1, requests: 1 });
-          return sendJson(res, 200, { ok: true, deploymentId: dep.id, action: actionName, status: 'accepted' });
+          return sendJson(res, 200, { ok: true, deploymentId: dep.id, action: subName, status: 'accepted' });
+        }
+        if (resource === 'proofs' && subName === 'verify' && method === 'POST') {
+          const body = parseBody(
+            z.object({
+              recordHash: z.string().regex(/^[0-9a-fA-F]{64}$/),
+              stateRoot: z.string().regex(/^[0-9a-fA-F]{64}$/),
+              siblings: z.array(z.string().regex(/^[0-9a-fA-F]{64}$/)),
+            }),
+            await readJsonBody(req)
+          );
+          let current = body.recordHash.toLowerCase();
+          for (const sib of body.siblings) {
+            const pair = [current, sib.toLowerCase()].sort().join('');
+            current = crypto.createHash('sha256').update(Buffer.from(pair, 'hex')).digest('hex');
+          }
+          const verified = current === body.stateRoot.toLowerCase();
+          if (!verified) {
+            throw new ApiError(400, 'PROOF_INVALID', 'The inclusion proof does not match the block state root.', 'Provide a valid inclusion proof from the committed block.');
+          }
+          return sendJson(res, 200, { ok: true, verified: true, stateRoot: body.stateRoot.toLowerCase() });
+        }
+        if (resource === 'webhooks' && method === 'POST') {
+          const body = parseBody(
+            z.object({ targetUrl: z.string().url(), events: z.array(z.string()).min(1) }),
+            await readJsonBody(req)
+          );
+          const check = await validateOutboundTarget(body.targetUrl, ctx.config.mode, ctx.config.egressAllowList);
+          if (!check.ok) {
+            throw new ApiError(400, 'EGRESS_TARGET_REFUSED', check.reason ?? 'Webhook target refused.', 'Provide a public HTTPS endpoint on the egress allow list.');
+          }
+          return sendJson(res, 201, {
+            ok: true,
+            webhookId: `whk_${nanoid(12)}`,
+            targetUrl: body.targetUrl,
+            events: body.events,
+          });
         }
       }
 
