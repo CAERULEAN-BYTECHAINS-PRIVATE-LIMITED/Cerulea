@@ -20,12 +20,11 @@
 # for that tenant and leaves every other tenant running.
 set -uo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-CHAIN="$ROOT/chain"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+CHAIN="$ROOT"
 TENANT="${1:-default}"
-# The control plane home. A machine whose repository sits on a slow mount points
-# this value at a prepared copy on a fast path.
-APIS_HOME="${CERULEA_APIS_HOME:-$ROOT/apis}"
+# The control plane home inside the Cerulea monorepo.
+APIS_HOME="${CERULEA_APIS_HOME:-$ROOT/platform/apps/apis}"
 NODE_BIN="${CERULEA_NODE_BIN:-${CARGO_TARGET_DIR:-$CHAIN/target}/release/cerulea-node}"
 MODEL="${CERULEA_MODEL:-$HOME/models/Qwen3-8B-Q4_K_M.gguf}"
 LLAMA="${CERULEA_LLAMA_SERVER:-$HOME/llama.cpp/build/bin/llama-server}"
