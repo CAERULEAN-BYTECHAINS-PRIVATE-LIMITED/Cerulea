@@ -667,15 +667,23 @@ export default function Step4({ goPrev, goNext, projectId }: { goPrev?: () => vo
   const handleTest = async () => {
     setTesting(true);
     setTestResult(null);
-    setTimeout(() => {
-      const isValid = activeDef?.fields.every(f => {
+    try {
+      const res = await fetch('/api/integrations/test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ providerId: selectedId }),
+      });
+      const fieldValid = activeDef?.fields.every(f => {
         const envKey = `${activeConfig.environment || 'dev'}_${f.key}`;
         const val = activeConfig.credentials?.[envKey];
         return val && (!f.validate || !f.validate(val));
       });
-      setTestResult(isValid ? 'success' : 'error');
+      setTestResult(res.ok && fieldValid ? 'success' : 'error');
+    } catch {
+      setTestResult('error');
+    } finally {
       setTesting(false);
-    }, 1200);
+    }
   };
 
   const handleSave = async () => {

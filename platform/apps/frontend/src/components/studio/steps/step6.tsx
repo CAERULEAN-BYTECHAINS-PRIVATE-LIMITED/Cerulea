@@ -724,7 +724,7 @@ export default function Step6({ goPrev, projectId: propProjectId }: { goPrev?: (
                      {deploying && (
                         <Alert severity="info" variant="outlined" sx={{ mt: 2, bgcolor: alpha(theme.palette.info.main, 0.1) }}>
                            <Typography variant="caption" fontWeight={700}>
-                              Deployment in progress. This process will take hours. Do not close this window.
+                              Atomic seven-stage deployment in progress. Do not close this window.
                            </Typography>
                         </Alert>
                      )}

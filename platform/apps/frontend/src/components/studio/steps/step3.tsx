@@ -239,17 +239,14 @@ export default function Step3({ goPrev, goNext, projectId }: { goPrev?: () => vo
     }
   }, []);
 
-  // Tabs
+  // Tabs (STU-074, STU-075: fiat Revenue, Payments, Compliance, and Governance; no token/gas/splits)
   const tabs = useMemo(() => {
     if (projectType === 'dapp') {
-       const list = [
-          { key: 'rev', label: 'Monetization', icon: <MonetizationOnIcon fontSize="small" /> },
+       return [
+          { key: 'rev', label: 'Revenue', icon: <MonetizationOnIcon fontSize="small" /> },
           { key: 'pay', label: 'Payments', icon: <AccountBalanceWalletIcon fontSize="small" /> },
-          { key: 'assets', label: 'Assets', icon: <TokenIcon fontSize="small" />, hidden: !hasErc20 && !hasNft },
-          { key: 'fees', label: 'Fees & Splits', icon: <ReceiptLongIcon fontSize="small" /> },
           { key: 'comp', label: 'Compliance', icon: <GavelIcon fontSize="small" /> },
        ];
-       return list.filter(x => !x.hidden);
     } else {
        return [
           { key: 'dcf', label: 'DCF Profile Solver', icon: <VerifiedUserIcon fontSize="small" /> },
@@ -257,7 +254,7 @@ export default function Step3({ goPrev, goNext, projectId }: { goPrev?: () => vo
           { key: 'comp', label: 'Compliance', icon: <GavelIcon fontSize="small" /> },
        ];
     }
-  }, [projectType, hasErc20, hasNft]);
+  }, [projectType]);
 
   useEffect(() => {
      if (!tabs.find(t => t.key === activeTab)) setActiveTab(tabs[0]?.key || 'rev');

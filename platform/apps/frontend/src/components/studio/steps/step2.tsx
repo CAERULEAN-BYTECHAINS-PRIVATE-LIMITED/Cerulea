@@ -1029,16 +1029,49 @@ export default function Step2({ goPrev, goNext }: { goPrev?: () => void; goNext?
                         {modEnts.map((ent) => (
                           <TableRow key={ent.id}>
                             <TableCell sx={{ fontWeight: 700 }}>{ent.name}</TableCell>
-                            {['Create', 'Read', 'Update', 'Delete'].map((action, i) => (
-                              <TableCell key={action}>
-                                <Select size="small" fullWidth defaultValue={i === 1 ? 'public' : 'owner'} MenuProps={OPAQUE_MENU_PROPS as any} sx={{ borderRadius: 2 }}>
-                                  <MenuItem value="public">Public</MenuItem>
-                                  <MenuItem value="auth">Auth User</MenuItem>
-                                  <MenuItem value="owner">Owner</MenuItem>
-                                  <MenuItem value="admin">Admin</MenuItem>
-                                </Select>
-                              </TableCell>
-                            ))}
+                            {['Create', 'Read', 'Update', 'Delete'].map((action, i) => {
+                              const permKey = `cerulea.step2.permissions`;
+                              const currentVal =
+                                (ent as unknown as { permissions?: Record<string, string> }).permissions?.[action.toLowerCase()] ??
+                                (i === 1 ? 'public' : 'owner');
+                              return (
+                                <TableCell key={action}>
+                                  <Select
+                                    size="small"
+                                    fullWidth
+                                    value={currentVal}
+                                    onChange={(e) => {
+                                      const nextRole = String(e.target.value);
+                                      setEntities((prev) =>
+                                        prev.map((item) =>
+                                          item.id === ent.id
+                                            ? ({
+                                                ...item,
+                                                permissions: {
+                                                  ...((item as unknown as { permissions?: Record<string, string> }).permissions ?? {}),
+                                                  [action.toLowerCase()]: nextRole,
+                                                },
+                                              } as typeof item)
+                                            : item
+                                        )
+                                      );
+                                      try {
+                                        const stored = JSON.parse(localStorage.getItem(permKey) || '{}');
+                                        stored[ent.id] = { ...(stored[ent.id] || {}), [action.toLowerCase()]: nextRole };
+                                        localStorage.setItem(permKey, JSON.stringify(stored));
+                                      } catch { /* non-fatal */ }
+                                    }}
+                                    MenuProps={OPAQUE_MENU_PROPS as any}
+                                    sx={{ borderRadius: 2 }}
+                                  >
+                                    <MenuItem value="public">Public</MenuItem>
+                                    <MenuItem value="auth">Auth User</MenuItem>
+                                    <MenuItem value="owner">Owner</MenuItem>
+                                    <MenuItem value="admin">Admin</MenuItem>
+                                  </Select>
+                                </TableCell>
+                              );
+                            })}
                           </TableRow>
                         ))}
                       </TableBody>
@@ -1146,7 +1179,7 @@ export default function Step2({ goPrev, goNext }: { goPrev?: () => void; goNext?
                       )}
                     </Stack>
                     <Stack direction="row" spacing={0.75}>
-                      {(['cards', 'visual', 'code'] as const).map((m) => (
+                      {(['cards', 'visual'] as const).map((m) => (
                         <Paper
                           key={m}
                           variant="outlined"
@@ -1163,8 +1196,7 @@ export default function Step2({ goPrev, goNext }: { goPrev?: () => void; goNext?
                         >
                           {m === 'cards' && <BoltIcon sx={{ fontSize: 12 }} />}
                           {m === 'visual' && <AccountTreeIcon sx={{ fontSize: 12 }} />}
-                          {m === 'code' && <CodeIcon sx={{ fontSize: 12 }} />}
-                          {m === 'cards' ? 'Rules' : m === 'visual' ? 'Visual' : 'Script'}
+                          {m === 'cards' ? 'Rules' : 'Visual'}
                         </Paper>
                       ))}
                     </Stack>
