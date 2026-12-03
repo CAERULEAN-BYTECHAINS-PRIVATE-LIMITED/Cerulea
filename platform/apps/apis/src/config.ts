@@ -1,0 +1,94 @@
+import 'dotenv/config';
+
+export type CeruleaMode = 'local' | 'live';
+
+export interface ApisConfig {
+  mode: CeruleaMode;
+  port: number;
+  host: string;
+  databaseUrl: string | null;
+  redisUrl: string | null;
+  tokenSecret: string;
+  keyEncryptionKey: string;
+  chainRpcUrl: string;
+  trustedProxies: string[];
+  allowedOrigins: string[];
+  egressAllowList: string[];
+  residency: string;
+  operatorAddresses: string[];
+  localDataDir: string;
+}
+
+const LIVE_REQUIRED_VARS = [
+  'DATABASE_URL',
+  'REDIS_URL',
+  'CERULEA_TOKEN_SECRET',
+  'CERULEA_KEY_ENCRYPTION_KEY',
+  'CERULEA_CHAIN_SOCKET',
+  'CERULEA_EGRESS_ALLOW_LIST',
+  'CERULEA_RESIDENCY',
+  'CERULEA_ALLOWED_ORIGINS',
+  'CERULEA_TRUSTED_PROXIES',
+] as const;
+
+export function loadConfig(env: NodeJS.ProcessEnv = process.env): ApisConfig {
+  const rawMode = (env.CERULEA_MODE ?? 'local').trim().toLowerCase();
+  const mode: CeruleaMode = rawMode === 'live' ? 'live' : 'local';
+
+  if (mode === 'live') {
+    for (const key of LIVE_REQUIRED_VARS) {
+      const val = env[key]?.trim();
+      if (!val) {
+        throw new Error(
+          `Startup stopped in live mode: required environment value ${key} is absent. Set ${key} before starting Cerulea APIs.`
+        );
+      }
+    }
+  }
+
+  const dbHost = env.CERULEA_DATABASE_HOST?.trim();
+  const dbPort = env.CERULEA_DATABASE_PORT?.trim() || '5544';
+  const dbUser = env.CERULEA_DATABASE_USER?.trim() || 'postgres';
+  const dbPass = env.CERULEA_DATABASE_PASSWORD?.trim() || '';
+  const dbName = env.CERULEA_DATABASE_NAME?.trim() || 'cerulea_apis';
+
+  let databaseUrl = env.DATABASE_URL?.trim() || null;
+  if (!databaseUrl && dbHost) {
+    const auth = dbPass ? `${encodeURIComponent(dbUser)}:${encodeURIComponent(dbPass)}` : encodeURIComponent(dbUser);
+    databaseUrl = `postgresql://${auth}@${dbHost}:${dbPort}/${dbName}`;
+  }
+
+  return {
+    mode,
+    port: Number(env.API_PORT || env.PORT || 4000),
+    host: env.HOST?.trim() || '127.0.0.1',
+    databaseUrl,
+    redisUrl: env.REDIS_URL?.trim() || null,
+    tokenSecret:
+      env.CERULEA_TOKEN_SECRET?.trim() ||
+      env.NEXTAUTH_SECRET?.trim() ||
+      'cerulea-local-dev-token-secret-change-in-live',
+    keyEncryptionKey:
+      env.CERULEA_KEY_ENCRYPTION_KEY?.trim() ||
+      'cerulea-local-dev-kek-000000000000000000000000',
+    chainRpcUrl: env.CERULEA_CHAIN_SOCKET?.trim() || env.CERULEA_NODE_RPC_URL?.trim() || 'http://127.0.0.1:9944',
+    trustedProxies: (env.CERULEA_TRUSTED_PROXIES || '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean),
+    allowedOrigins: (env.CERULEA_ALLOWED_ORIGINS || 'http://127.0.0.1:3000,http://localhost:3000')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean),
+    egressAllowList: (env.CERULEA_EGRESS_ALLOW_LIST || '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean),
+    residency: env.CERULEA_RESIDENCY?.trim() || 'local',
+    operatorAddresses: (env.CERULEA_OPERATOR_ADDRESSES || '')
+      .split(',')
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean),
+    localDataDir: env.CERULEA_LOCAL_DATA_DIR?.trim() || '.data',
+  };
+}

@@ -6,6 +6,10 @@ import { getToken } from 'next-auth/jwt';
 const PUBLIC_PATHS = [
   '/auth/',
   '/pricing',
+  '/dapps',
+  '/enterprise',
+  '/govt',
+  '/explorer',
   '/api/',
   '/_next/',
   '/favicon.ico',
@@ -100,7 +104,8 @@ export async function middleware(req: NextRequest) {
   }
 
   const plan = token.plan as string | undefined;
-  if ((!plan || plan === 'free') && pathname !== '/pricing') {
+  const isOperator = (token.role as string) === 'operator';
+  if (!isOperator && (!plan || plan === 'free') && pathname !== '/pricing') {
     const pricingUrl = req.nextUrl.clone();
     if (isStudioHost && process.env.NODE_ENV === 'production') {
       pricingUrl.host = host.replace(/^studio\./, '');

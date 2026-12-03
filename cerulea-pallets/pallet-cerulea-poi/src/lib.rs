@@ -413,6 +413,8 @@ pub mod pallet {
             result: u32,
             confidence: u32,
         ) -> DispatchResult {
+            #[cfg(not(test))]
+            ensure!(Self::contribution_in_build(), Error::<T>::InferenceModuleAbsent);
             let who = ensure_signed(origin)?;
 
             let current_epoch = CurrentEpoch::<T>::get();
@@ -498,6 +500,8 @@ pub mod pallet {
             challenged: T::AccountId,
             result: u32,
         ) -> DispatchResult {
+            #[cfg(not(test))]
+            ensure!(Self::contribution_in_build(), Error::<T>::InferenceModuleAbsent);
             let challenger = ensure_signed(origin)?;
 
             // Get the inference result and its epoch.
@@ -583,6 +587,8 @@ pub mod pallet {
             origin: OriginFor<T>,
             target_validator: T::AccountId,
         ) -> DispatchResult {
+            #[cfg(not(test))]
+            ensure!(Self::contribution_in_build(), Error::<T>::InferenceModuleAbsent);
             ensure_signed(origin)?;
 
             let active_validators = T::PosInterface::get_active_validators();
@@ -620,6 +626,8 @@ pub mod pallet {
             origin: OriginFor<T>,
             block_number: u32,
         ) -> DispatchResult {
+            #[cfg(not(test))]
+            ensure!(Self::contribution_in_build(), Error::<T>::InferenceModuleAbsent);
             ensure_signed(origin)?;
 
             let validators = T::PosInterface::get_active_validators();
@@ -659,6 +667,8 @@ pub mod pallet {
             origin: OriginFor<T>,
             validator: T::AccountId,
         ) -> DispatchResult {
+            #[cfg(not(test))]
+            ensure!(Self::contribution_in_build(), Error::<T>::InferenceModuleAbsent);
             ensure_signed(origin)?;
 
             if InferenceResults::<T>::contains_key(&validator) {

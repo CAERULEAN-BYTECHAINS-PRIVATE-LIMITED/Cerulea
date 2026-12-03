@@ -1276,10 +1276,10 @@ fn criterion_fourteen_the_operator_role_is_bounded() {
                 pallet_cerulea_operator::Pallet::<Runtime>::request_record(&deployment, before)
                     .expect("The module recorded the request.");
             assert_eq!(held.actor, operator);
-            assert_ne!(
+            assert_eq!(
                 held.outcome,
-                Outcome::OutsideScope,
-                "A platform duty never reads as a request outside the scope."
+                Outcome::Carried,
+                "A permitted platform duty runs to Carried through RuntimeOperatorPermissionGate."
             );
             assert!(
                 !held.reason_text().is_empty(),

@@ -4,6 +4,7 @@ import { projects, workspaces } from '@/db/schema';
 import { eq, and, like, desc } from 'drizzle-orm';
 import slugifyLib from 'slugify';
 import { getSession } from '@/lib/auth';
+import { proxyToCeruleaApis } from '@/lib/cerulea-apis';
 
 export const dynamic = 'force-dynamic';
 
@@ -14,6 +15,16 @@ function slugify(input: string) {
 // GET /api/projects?q=&limit=&offset=
 export async function GET(req: Request) {
   try {
+    const auth = req.headers.get('authorization');
+    if (auth) {
+      const proxied = await proxyToCeruleaApis('/api/projects', {
+        method: 'GET',
+        headers: { Authorization: auth },
+      });
+      if (proxied.proxied) {
+        return NextResponse.json(proxied.data, { status: proxied.status ?? 200 });
+      }
+    }
     const session = await getSession();
     if (!session?.user?.id) {
       return NextResponse.json({ ok: false, error: 'Unauthorized' }, { status: 401 });
@@ -96,6 +107,18 @@ export async function GET(req: Request) {
 // POST /api/projects
 export async function POST(req: Request) {
   try {
+    const auth = req.headers.get('authorization');
+    if (auth) {
+      const raw = await req.text();
+      const proxied = await proxyToCeruleaApis('/api/projects', {
+        method: 'POST',
+        headers: { Authorization: auth },
+        body: raw,
+      });
+      if (proxied.proxied) {
+        return NextResponse.json(proxied.data, { status: proxied.status ?? 201 });
+      }
+    }
     const session = await getSession();
     if (!session?.user?.id) {
       return NextResponse.json({ ok: false, error: 'Unauthorized' }, { status: 401 });

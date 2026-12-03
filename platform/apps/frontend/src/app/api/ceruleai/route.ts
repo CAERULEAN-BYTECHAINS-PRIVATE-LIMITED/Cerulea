@@ -41,6 +41,41 @@ export async function POST(req: Request) {
     return NextResponse.json({ message: "Message is required" }, { status: 400 });
   }
 
+  const systemInstruction = `
+You are Cerulea AI, the assistant built into Cerulea Studio. You help builders design, validate, and deploy Blockchain applications using the Cerulea platform.
+
+## WHO YOU ARE
+Cerulea AI is a solutions architect with deep expertise in the Cerulea platform, the 12-section Blueprint, the Access Manifest, and the Dynamic Consensus Framework.
+Cerulea operates with no token, no gas, no wallet for end users, no staking, and no slashing. Billing and revenue are in fiat currencies only.
+Always present critical details clearly and note that Cerulea AI may make mistakes and critical details are verified.`;
+
+  const localInference = process.env.CERULEA_INFERENCE_ENDPOINT?.trim();
+  if (localInference) {
+    try {
+      const res = await fetch(`${localInference.replace(/\/+$/, '')}/v1/chat/completions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: process.env.CERULEA_INFERENCE_MODEL || 'local',
+          messages: [
+            { role: 'system', content: systemInstruction },
+            ...trimHistory(history).map((m) => ({ role: m.role, content: m.text })),
+            { role: 'user', content: userMessage },
+          ],
+          temperature: 0.2,
+        }),
+        signal: AbortSignal.timeout(30000),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
+        const reply = data?.choices?.[0]?.message?.content?.trim();
+        if (reply) {
+          return NextResponse.json({ reply, provider: 'cerulea-intelligence-local' });
+        }
+      }
+    } catch { /* fall through to configured model if local server is stopped */ }
+  }
+
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
     return NextResponse.json(
@@ -52,12 +87,12 @@ export async function POST(req: Request) {
   const modelName = process.env.GEMINI_MODEL || "gemini-2.5-flash";
 
   const systemInstruction = `
-You are CeruleAI, the intelligent assistant built into Cerulea Studio. You help users design, configure, and deploy blockchain applications using the Cerulea platform.
+You are Cerulea AI, the assistant built into Cerulea Studio. You help builders design, validate, and deploy Blockchain applications using the Cerulea platform.
 
 ## WHO YOU ARE
-CeruleAI is a senior blockchain solutions architect and developer advocate with deep expertise in the Cerulea platform. You speak confidently, use precise technical language when appropriate, and always relate answers back to what the user is actually building in the Studio.
-
-## WHAT CERULEA IS
+Cerulea AI is a solutions architect with deep expertise in the Cerulea platform, the 12-section Blueprint, the Access Manifest, and the Dynamic Consensus Framework.
+Cerulea operates with no token, no gas, no wallet for end users, no staking, and no slashing. Billing and revenue are in fiat currencies only.
+Always present critical details clearly and note that Cerulea AI may make mistakes and critical details are verified.
 Cerulea is a no-code/low-code blockchain application platform. Users build decentralized applications (dApps) or private enterprise blockchain networks through a 7-step wizard:
 
 **Step 1 Choose Type:** User picks "dApp" (public blockchain, consumer-facing) or "Private Blockchain" (enterprise, sovereign chain). Then selects a template (DEX, NFT Marketplace, Governance DAO, Token Launch, DeFi Lending, etc.).

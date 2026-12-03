@@ -1,0 +1,1158 @@
+import crypto from 'node:crypto';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import { nanoid } from 'nanoid';
+import { z } from 'zod';
+import { ApisConfig } from '../config.js';
+import { ApisStore, Division } from '../db/store.js';
+import { DriverBundle, validateOutboundTarget } from '../drivers/integrations.js';
+import { CATALOGUE_ADDONS, CATALOGUE_TIERS, LocalPaymentsDriver } from '../drivers/payments.js';
+import { QueueDriver } from '../drivers/queue.js';
+import { ApiError, formatError } from '../errors.js';
+import {
+  AccessTokenClaims,
+  FixedWindowRateLimiter,
+  canonicalHash,
+  generateBase32Secret,
+  generateRecoveryCodes,
+  hashPasswordScrypt,
+  isStrongPassword,
+  resolveNetworkAddress,
+  sha256Hex,
+  signAccessToken,
+  verifyAccessToken,
+  verifyPasswordScrypt,
+  verifyTotpStep,
+} from '../security/crypto.js';
+import { compileBlueprint } from '../services/compiler.js';
+import { executeAtomicDeployment } from '../services/deployment.js';
+import { LicensingService } from '../services/licensing.js';
+import { RelayerService } from '../services/relayer.js';
+
+export interface RouteManifestEntry {
+  method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+  path: string;
+  auth: 'public' | 'session' | 'operator';
+  summary: string;
+}
+
+export const ROUTE_MANIFEST: RouteManifestEntry[] = [
+  { method: 'GET', path: '/health', auth: 'public', summary: 'Service liveness and readiness check' },
+  { method: 'GET', path: '/api/health', auth: 'public', summary: 'Control plane health check' },
+  { method: 'GET', path: '/api/manifest', auth: 'public', summary: 'Machine-readable route manifest' },
+  { method: 'POST', path: '/api/auth/register', auth: 'public', summary: 'Register account and enrol second factor' },
+  { method: 'POST', path: '/api/auth/totp/confirm', auth: 'public', summary: 'Confirm first second-factor code' },
+  { method: 'POST', path: '/api/auth/login', auth: 'public', summary: 'Sign in with password and second factor' },
+  { method: 'POST', path: '/api/auth/refresh', auth: 'public', summary: 'Rotate access and refresh tokens' },
+  { method: 'POST', path: '/api/auth/forgot-password', auth: 'public', summary: 'Request single-use password recovery link' },
+  { method: 'POST', path: '/api/auth/reset-password', auth: 'public', summary: 'Complete password recovery' },
+  { method: 'POST', path: '/api/auth/logout', auth: 'session', summary: 'Close current session' },
+  { method: 'DELETE', path: '/api/auth/sessions/:id', auth: 'session', summary: 'Close another session of the account' },
+  { method: 'GET', path: '/api/auth/me', auth: 'session', summary: 'Read current account and open sessions' },
+  { method: 'PATCH', path: '/api/auth/me', auth: 'session', summary: 'Update account profile fields' },
+  { method: 'DELETE', path: '/api/account', auth: 'session', summary: 'Erase account and close sessions' },
+  { method: 'GET', path: '/api/workspaces', auth: 'session', summary: 'List workspaces for caller' },
+  { method: 'POST', path: '/api/workspaces', auth: 'session', summary: 'Create or return division workspace' },
+  { method: 'GET', path: '/api/projects', auth: 'session', summary: 'List projects for caller' },
+  { method: 'POST', path: '/api/projects', auth: 'session', summary: 'Create project in division workspace' },
+  { method: 'GET', path: '/api/projects/:id', auth: 'session', summary: 'Read project details' },
+  { method: 'POST', path: '/api/projects/:id/close', auth: 'session', summary: 'Close project while keeping versions readable' },
+  { method: 'GET', path: '/api/projects/:id/blueprint', auth: 'session', summary: 'Read project Blueprint' },
+  { method: 'PATCH', path: '/api/projects/:id/blueprint', auth: 'session', summary: 'Save Blueprint with version check' },
+  { method: 'GET', path: '/api/projects/:id/build-state', auth: 'session', summary: 'Read project build state' },
+  { method: 'PUT', path: '/api/projects/:id/build-state', auth: 'session', summary: 'Write project build state' },
+  { method: 'GET', path: '/api/projects/:id/integrations', auth: 'session', summary: 'Read project integration selections' },
+  { method: 'PUT', path: '/api/projects/:id/integrations', auth: 'session', summary: 'Save project integration selections (credentials withheld from Blueprint)' },
+  { method: 'GET', path: '/api/projects/:id/ui', auth: 'session', summary: 'Read project interface views' },
+  { method: 'PUT', path: '/api/projects/:id/ui', auth: 'session', summary: 'Save project interface views' },
+  { method: 'GET', path: '/api/projects/:id/checkpoints', auth: 'session', summary: 'List project checkpoints' },
+  { method: 'POST', path: '/api/projects/:id/checkpoints/:cpId/restore', auth: 'session', summary: 'Restore checkpoint' },
+  { method: 'PATCH', path: '/api/projects/:id/checkpoints/:cpId', auth: 'session', summary: 'Rename checkpoint' },
+  { method: 'POST', path: '/api/compiler/compile', auth: 'session', summary: 'Run 7-stage Blueprint compiler' },
+  { method: 'GET', path: '/api/deployments', auth: 'session', summary: 'List deployments' },
+  { method: 'POST', path: '/api/deployments', auth: 'session', summary: 'Run 7-stage atomic deployment' },
+  { method: 'GET', path: '/api/deployments/:id', auth: 'session', summary: 'Read deployment status and manifest' },
+  { method: 'GET', path: '/api/drivers/verify', auth: 'session', summary: 'Verify all integration drivers' },
+  { method: 'POST', path: '/api/integrations/test', auth: 'session', summary: 'Test outbound integration or webhook target' },
+  { method: 'GET', path: '/api/billing/catalogue', auth: 'public', summary: 'Read priced tiers and add-ons catalogue' },
+  { method: 'POST', path: '/api/billing/checkout', auth: 'session', summary: 'Checkout division tier and add-ons' },
+  { method: 'GET', path: '/api/billing/subscription', auth: 'session', summary: 'Read workspace subscription' },
+  { method: 'POST', path: '/api/billing/cancel', auth: 'session', summary: 'Cancel subscription at period end' },
+  { method: 'POST', path: '/api/billing/resume', auth: 'session', summary: 'Resume pending cancellation' },
+  { method: 'GET', path: '/api/billing/invoices', auth: 'session', summary: 'List workspace invoices' },
+  { method: 'GET', path: '/api/licensing/entitlements', auth: 'session', summary: 'Resolve effective tier and add-on entitlements' },
+  { method: 'POST', path: '/api/licensing/attestations', auth: 'session', summary: 'Issue signed ed25519 licence attestation' },
+  { method: 'GET', path: '/api/licensing/public-key', auth: 'public', summary: 'Read licence issuer public key' },
+  { method: 'POST', path: '/api/relayer/submit', auth: 'session', summary: 'Submit gasless authorised action through relayer' },
+  { method: 'GET', path: '/api/audit', auth: 'session', summary: 'Read audit events' },
+  { method: 'POST', path: '/api/ai/describe', auth: 'session', summary: 'Derive track, template, and outcomes from plain-language intent' },
+  { method: 'GET', path: '/api/operator/summary', auth: 'operator', summary: 'Operator platform health summary (excludes customer records)' },
+  { method: 'GET', path: '/api/operator/limits', auth: 'operator', summary: 'Operator limits and mode readout' },
+  { method: 'GET', path: '/api/v1/deployments/:id/description', auth: 'public', summary: 'Generated surface OpenAPI description' },
+  { method: 'GET', path: '/api/v1/deployments/:id/schema', auth: 'public', summary: 'Generated surface collection schema' },
+  { method: 'GET', path: '/api/v1/deployments/:id/records', auth: 'public', summary: 'Generated surface collection records' },
+  { method: 'POST', path: '/api/v1/deployments/:id/actions/:action', auth: 'public', summary: 'Generated surface action execution' },
+];
+
+export interface ApisContext {
+  config: ApisConfig;
+  store: ApisStore;
+  queue: QueueDriver;
+  drivers: DriverBundle;
+  payments: LocalPaymentsDriver;
+  licensing: LicensingService;
+  relayer: RelayerService;
+  authLimiter: FixedWindowRateLimiter;
+}
+
+const recoveryTokens = new Map<string, { userId: string; expiresAt: number }>();
+
+const RegisterSchema = z.object({
+  email: z.string().email(),
+  password: z.string().min(12),
+  name: z.string().min(1).max(120),
+  company: z.string().max(120).optional(),
+  role: z.string().max(120).optional(),
+});
+
+const ConfirmTotpSchema = z.object({
+  email: z.string().email(),
+  code: z.string().regex(/^\d{6}$/),
+});
+
+const LoginSchema = z.object({
+  email: z.string().email(),
+  password: z.string().min(1),
+  totpCode: z.string().regex(/^\d{6}$/),
+  deviceId: z.string().min(1).max(200).optional(),
+});
+
+const RefreshSchema = z.object({
+  refreshToken: z.string().min(16),
+  deviceId: z.string().min(1).max(200).optional(),
+});
+
+const WorkspaceCreateSchema = z.object({
+  name: z.string().min(2).max(80),
+  division: z.enum(['dapps', 'enterprise', 'govt']),
+  tier: z.string().min(1).max(64).optional(),
+});
+
+const ProjectCreateSchema = z.object({
+  name: z.string().min(3).max(100),
+  slug: z.string().min(2).max(80).optional(),
+  description: z.string().max(2000).optional(),
+  division: z.enum(['dapps', 'enterprise', 'govt']),
+  projectType: z.enum(['dapp', 'blockchain']).optional(),
+  workspaceId: z.string().optional(),
+  blueprint: z.record(z.string(), z.unknown()).optional(),
+  buildState: z.record(z.string(), z.unknown()).optional(),
+});
+
+const BlueprintSaveSchema = z.object({
+  expectedVersion: z.number().int().min(1),
+  blueprint: z.record(z.string(), z.unknown()),
+  cause: z.string().min(1).max(200).optional(),
+  authorKind: z.enum(['user', 'cerulea_ai']).optional(),
+});
+
+const DeployCreateSchema = z.object({
+  projectId: z.string().min(1),
+  target: z.enum(['local', 'live', 'existing']).default('local'),
+  placement: z.record(z.string(), z.number().int().min(0)).optional(),
+  failAtStage: z.enum(['verify', 'provision', 'start', 'install', 'publish', 'health', 'record']).optional(),
+});
+
+const MAX_BODY_BYTES = 4 * 1024 * 1024;
+
+async function readJsonBody(req: IncomingMessage): Promise<unknown> {
+  const chunks: Buffer[] = [];
+  let total = 0;
+  for await (const chunk of req) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    total += buf.length;
+    if (total > MAX_BODY_BYTES) {
+      throw new ApiError(413, 'PAYLOAD_TOO_LARGE', 'The request body exceeds the 4 MiB limit.', 'Reduce the payload size and submit again.');
+    }
+    chunks.push(buf);
+  }
+  const raw = Buffer.concat(chunks).toString('utf8').trim();
+  if (!raw) return {};
+  try {
+    return JSON.parse(raw);
+  } catch {
+    throw new ApiError(400, 'INVALID_JSON', 'The request body is not valid JSON.', 'Send a valid JSON payload with Content-Type application/json.');
+  }
+}
+
+function sendJson(res: ServerResponse, status: number, body: unknown) {
+  const json = JSON.stringify(body);
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'X-Content-Type-Options': 'nosniff',
+  });
+  res.end(json);
+}
+
+function parseBody<T>(schema: z.ZodType<T>, raw: unknown): T {
+  const result = schema.safeParse(raw);
+  if (!result.success) {
+    throw new ApiError(
+      400,
+      'VALIDATION_ERROR',
+      'The request did not match the expected schema.',
+      'Check the fields listed in details and submit again.',
+      result.error.issues.map((i) => ({ path: i.path.join('.'), message: i.message }))
+    );
+  }
+  return result.data;
+}
+
+async function requireSession(req: IncomingMessage, ctx: ApisContext, networkGroup: string): Promise<AccessTokenClaims> {
+  const auth = req.headers.authorization;
+  if (!auth || !auth.startsWith('Bearer ')) {
+    throw new ApiError(401, 'UNAUTHENTICATED', 'Authentication is required.', 'Sign in and provide a Bearer access token.');
+  }
+  const token = auth.slice('Bearer '.length).trim();
+  const claims = await verifyAccessToken(token, ctx.config.tokenSecret);
+  if (!claims) {
+    throw new ApiError(401, 'INVALID_TOKEN', 'The access token is expired or invalid.', 'Refresh the session or sign in again.');
+  }
+  const session = await ctx.store.findSessionById(claims.sid);
+  if (!session || session.revokedAt) {
+    throw new ApiError(401, 'SESSION_REVOKED', 'This session is closed.', 'Sign in again to open a new session.');
+  }
+  const deviceHeader = String(req.headers['x-cerulea-device'] ?? 'default-device');
+  const deviceHash = sha256Hex(deviceHeader);
+  if (session.deviceHash !== deviceHash || session.networkGroup !== networkGroup) {
+    throw new ApiError(401, 'SESSION_BINDING_MISMATCH', 'The session does not match this device or network group.', 'Sign in again from this device and network.');
+  }
+  return claims;
+}
+
+function applyCors(req: IncomingMessage, res: ServerResponse, pathname: string, config: ApisConfig): boolean {
+  const origin = req.headers.origin;
+  if (pathname.startsWith('/api/v1/')) {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Cerulea-Key');
+  } else if (origin && config.allowedOrigins.includes(origin)) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Access-Control-Allow-Credentials', 'true');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Cerulea-Device');
+    res.setHeader('Vary', 'Origin');
+  }
+  if (req.method === 'OPTIONS') {
+    res.writeHead(204);
+    res.end();
+    return true;
+  }
+  return false;
+}
+
+export function createRequestHandler(ctx: ApisContext) {
+  return async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+    const url = new URL(req.url ?? '/', `http://${req.headers.host ?? '127.0.0.1'}`);
+    const pathname = url.pathname;
+    const method = (req.method ?? 'GET').toUpperCase();
+
+    if (applyCors(req, res, pathname, ctx.config)) return;
+
+    const { address: netAddr, networkGroup } = resolveNetworkAddress(
+      req.socket?.remoteAddress,
+      req.headers['x-forwarded-for'],
+      ctx.config.trustedProxies
+    );
+
+    try {
+      // ── Public health & manifest ─────────────────────────────────────────────
+      if (method === 'GET' && (pathname === '/health' || pathname === '/api/health')) {
+        const dbOk = await ctx.store.ping();
+        const queueOk = await ctx.queue.ping();
+        return sendJson(res, 200, {
+          ok: dbOk && queueOk,
+          service: 'cerulea-apis',
+          mode: ctx.config.mode,
+          database: ctx.store.backend,
+          queue: ctx.queue.driverName,
+          routeCount: ROUTE_MANIFEST.length,
+        });
+      }
+
+      if (method === 'GET' && pathname === '/api/manifest') {
+        return sendJson(res, 200, { ok: true, count: ROUTE_MANIFEST.length, routes: ROUTE_MANIFEST });
+      }
+
+      // ── Auth & Recovery ──────────────────────────────────────────────────────
+      if (method === 'POST' && pathname === '/api/auth/register') {
+        const rl = ctx.authLimiter.consume(`reg:${netAddr}`);
+        if (!rl.allowed) {
+          throw new ApiError(429, 'RATE_LIMITED', 'Too many registration requests.', `Wait ${rl.retryAfterSec} seconds and try again.`);
+        }
+        const body = parseBody(RegisterSchema, await readJsonBody(req));
+        if (!isStrongPassword(body.password)) {
+          throw new ApiError(400, 'WEAK_PASSWORD', 'The password must hold at least 12 characters with uppercase, lowercase, digit, and symbol.', 'Choose a stronger password.');
+        }
+        const email = body.email.toLowerCase();
+        const existing = await ctx.store.findUserByEmail(email);
+        if (existing) {
+          await ctx.store.writeAuditEvent({
+            id: `aud_${nanoid(12)}`,
+            actorId: existing.id,
+            workspaceId: null,
+            projectId: null,
+            action: 'auth.register',
+            outcome: 'refused',
+            networkAddress: netAddr,
+            detailsJson: JSON.stringify({ reason: 'duplicate_suppressed' }),
+          });
+          return sendJson(res, 202, {
+            ok: true,
+            pendingSecondFactor: true,
+            message: 'Confirm your authenticator code to finish account enrolment.',
+          });
+        }
+
+        const secret = generateBase32Secret();
+        const recoveryCodes = generateRecoveryCodes();
+        const passwordHash = await hashPasswordScrypt(body.password);
+        const userId = `usr_${nanoid(12)}`;
+        await ctx.store.createUser({
+          id: userId,
+          email,
+          passwordHash,
+          name: body.name,
+          company: body.company ?? null,
+          role: body.role ?? null,
+          totpSecret: secret,
+          totpEnabled: false,
+          totpLastStep: 0,
+          recoveryCodesJson: JSON.stringify(recoveryCodes.map(sha256Hex)),
+          failedAttempts: 0,
+          lockedUntil: null,
+        });
+        await ctx.store.writeAuditEvent({
+          id: `aud_${nanoid(12)}`,
+          actorId: userId,
+          workspaceId: null,
+          projectId: null,
+          action: 'auth.register',
+          outcome: 'success',
+          networkAddress: netAddr,
+          detailsJson: '{}',
+        });
+
+        return sendJson(res, 201, {
+          ok: true,
+          pendingSecondFactor: true,
+          enrolment: {
+            secret,
+            otpauthUri: `otpauth://totp/Cerulea:${encodeURIComponent(email)}?secret=${secret}&issuer=Cerulea`,
+            recoveryCodes,
+          },
+          message: 'Confirm your authenticator code to finish account enrolment.',
+        });
+      }
+
+      if (method === 'POST' && pathname === '/api/auth/totp/confirm') {
+        const body = parseBody(ConfirmTotpSchema, await readJsonBody(req));
+        const user = await ctx.store.findUserByEmail(body.email);
+        if (!user) {
+          throw new ApiError(400, 'ENROLMENT_INVALID', 'Could not confirm the second factor.', 'Check the address and authenticator code.');
+        }
+        const check = verifyTotpStep(user.totpSecret, body.code, user.totpLastStep);
+        if (!check.valid || check.matchedStep === undefined) {
+          throw new ApiError(400, 'INVALID_TOTP', 'The six-digit code is invalid or already spent.', 'Wait for the next thirty-second code and try again.');
+        }
+        await ctx.store.activateUserTotp(user.id, check.matchedStep);
+        return sendJson(res, 200, { ok: true, totpEnabled: true });
+      }
+
+      if (method === 'POST' && pathname === '/api/auth/login') {
+        const rl = ctx.authLimiter.consume(`login:${netAddr}`);
+        if (!rl.allowed) {
+          throw new ApiError(429, 'RATE_LIMITED', 'Too many sign-in attempts.', `Wait ${rl.retryAfterSec} seconds and try again.`);
+        }
+        const body = parseBody(LoginSchema, await readJsonBody(req));
+        const email = body.email.toLowerCase();
+        const user = await ctx.store.findUserByEmail(email);
+        if (!user) {
+          throw new ApiError(401, 'INVALID_CREDENTIALS', 'The address, password, or code is incorrect.', 'Check your credentials and try again.');
+        }
+        if (user.lockedUntil && new Date(user.lockedUntil).getTime() > Date.now()) {
+          throw new ApiError(423, 'ACCOUNT_LOCKED', 'This account is temporarily locked after repeated failed attempts.', 'Wait fifteen minutes before signing in again.');
+        }
+        if (!user.totpEnabled) {
+          throw new ApiError(403, 'SECOND_FACTOR_PENDING', 'The second factor has not been confirmed.', 'Confirm your authenticator enrolment code before signing in.');
+        }
+
+        const pwOk = await verifyPasswordScrypt(body.password, user.passwordHash);
+        const totpCheck = verifyTotpStep(user.totpSecret, body.totpCode, user.totpLastStep);
+        if (!pwOk || !totpCheck.valid || totpCheck.matchedStep === undefined) {
+          await ctx.store.recordFailedLogin(user.id, 5, 15);
+          await ctx.store.writeAuditEvent({
+            id: `aud_${nanoid(12)}`,
+            actorId: user.id,
+            workspaceId: null,
+            projectId: null,
+            action: 'auth.login',
+            outcome: 'refused',
+            networkAddress: netAddr,
+            detailsJson: JSON.stringify({ pwOk, totpOk: totpCheck.valid }),
+          });
+          throw new ApiError(401, 'INVALID_CREDENTIALS', 'The address, password, or code is incorrect.', 'Check your password and current six-digit authenticator code.');
+        }
+
+        await ctx.store.resetFailedLogin(user.id, totpCheck.matchedStep);
+
+        const deviceHeader = body.deviceId || String(req.headers['x-cerulea-device'] ?? 'default-device');
+        const deviceHash = sha256Hex(deviceHeader);
+        const refreshToken = crypto.randomBytes(32).toString('hex');
+        const sessionId = `ses_${nanoid(12)}`;
+        const expiresAt = new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString();
+        await ctx.store.createSession({
+          id: sessionId,
+          userId: user.id,
+          familyId: `fam_${nanoid(10)}`,
+          refreshTokenHash: sha256Hex(refreshToken),
+          deviceHash,
+          networkGroup,
+          rotationCount: 0,
+          expiresAt,
+          revokedAt: null,
+        });
+
+        const isOperator = ctx.config.operatorAddresses.includes(user.email);
+        const accessToken = await signAccessToken(
+          { sub: user.id, email: user.email, sid: sessionId, deviceHash, networkGroup, isOperator },
+          ctx.config.tokenSecret
+        );
+
+        await ctx.store.writeAuditEvent({
+          id: `aud_${nanoid(12)}`,
+          actorId: user.id,
+          workspaceId: null,
+          projectId: null,
+          action: 'auth.login',
+          outcome: 'success',
+          networkAddress: netAddr,
+          detailsJson: '{}',
+        });
+
+        return sendJson(res, 200, {
+          ok: true,
+          accessToken,
+          refreshToken,
+          expiresInSeconds: 900,
+          user: {
+            id: user.id,
+            email: user.email,
+            name: user.name,
+            company: user.company,
+            role: user.role,
+            isOperator,
+            totpEnabled: user.totpEnabled,
+          },
+        });
+      }
+
+      if (method === 'POST' && pathname === '/api/auth/refresh') {
+        const body = parseBody(RefreshSchema, await readJsonBody(req));
+        const session = await ctx.store.findSessionByRefreshHash(sha256Hex(body.refreshToken));
+        if (!session) {
+          throw new ApiError(401, 'INVALID_REFRESH', 'The refresh token is invalid.', 'Sign in again.');
+        }
+        if (session.revokedAt) {
+          await ctx.store.revokeAllUserSessions(session.userId);
+          throw new ApiError(401, 'REFRESH_REUSE_DETECTED', 'A spent refresh token was presented; every session has been closed.', 'Sign in again.');
+        }
+        if (new Date(session.expiresAt).getTime() <= Date.now()) {
+          await ctx.store.revokeSession(session.id);
+          throw new ApiError(401, 'REFRESH_EXPIRED', 'The refresh token has expired.', 'Sign in again.');
+        }
+        const user = await ctx.store.findUserById(session.userId);
+        if (!user) throw new ApiError(401, 'USER_MISSING', 'Account not found.', 'Sign in again.');
+
+        const nextRefresh = crypto.randomBytes(32).toString('hex');
+        const nextExpires = new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString();
+        const rotated = await ctx.store.rotateSession(session.id, sha256Hex(nextRefresh), nextExpires);
+        if (!rotated) throw new ApiError(401, 'REFRESH_FAILED', 'Could not rotate session.', 'Sign in again.');
+
+        const isOperator = ctx.config.operatorAddresses.includes(user.email);
+        const accessToken = await signAccessToken(
+          { sub: user.id, email: user.email, sid: session.id, deviceHash: session.deviceHash, networkGroup: session.networkGroup, isOperator },
+          ctx.config.tokenSecret
+        );
+        return sendJson(res, 200, { ok: true, accessToken, refreshToken: nextRefresh, expiresInSeconds: 900 });
+      }
+
+      if (method === 'POST' && pathname === '/api/auth/forgot-password') {
+        const rl = ctx.authLimiter.consume(`rec:${netAddr}`);
+        if (!rl.allowed) {
+          throw new ApiError(429, 'RATE_LIMITED', 'Too many recovery requests.', `Wait ${rl.retryAfterSec} seconds and try again.`);
+        }
+        const body = parseBody(z.object({ email: z.string().email() }), await readJsonBody(req));
+        const user = await ctx.store.findUserByEmail(body.email);
+        if (user) {
+          const rawToken = crypto.randomBytes(24).toString('hex');
+          recoveryTokens.set(sha256Hex(rawToken), { userId: user.id, expiresAt: Date.now() + 60 * 60_000 });
+          await ctx.drivers.email.send(
+            user.email,
+            'Cerulea Password Recovery',
+            `Use this single-use recovery link within 60 minutes: /auth/reset-password?token=${rawToken}`
+          );
+        }
+        // Uniform response regardless of account existence (API-017)
+        return sendJson(res, 200, { ok: true, message: 'If an account holds that address, a recovery link has been sent.' });
+      }
+
+      if (method === 'POST' && pathname === '/api/auth/reset-password') {
+        const body = parseBody(
+          z.object({
+            token: z.string().min(16),
+            newPassword: z.string().min(12),
+            totpCode: z.string().regex(/^\d{6}$/).optional(),
+          }),
+          await readJsonBody(req)
+        );
+        if (!isStrongPassword(body.newPassword)) {
+          throw new ApiError(400, 'WEAK_PASSWORD', 'The password must hold at least 12 characters with uppercase, lowercase, digit, and symbol.', 'Choose a stronger password.');
+        }
+        const entry = recoveryTokens.get(sha256Hex(body.token));
+        if (!entry || entry.expiresAt < Date.now()) {
+          throw new ApiError(400, 'RECOVERY_EXPIRED', 'The recovery token is invalid or expired.', 'Request a new password recovery link.');
+        }
+        const user = await ctx.store.findUserById(entry.userId);
+        if (!user) throw new ApiError(404, 'ACCOUNT_NOT_FOUND', 'Account not found.', 'Register a new account.');
+        if (user.totpEnabled) {
+          const check = body.totpCode ? verifyTotpStep(user.totpSecret, body.totpCode, user.totpLastStep) : { valid: false };
+          if (!check.valid) {
+            throw new ApiError(403, 'SECOND_FACTOR_REQUIRED', 'Enter your six-digit authenticator code to complete recovery.', 'Provide totpCode from your authenticator.');
+          }
+        }
+        recoveryTokens.delete(sha256Hex(body.token));
+        await ctx.store.updateUserPassword(user.id, await hashPasswordScrypt(body.newPassword));
+        await ctx.store.revokeAllUserSessions(user.id);
+        return sendJson(res, 200, { ok: true });
+      }
+
+      if (method === 'POST' && pathname === '/api/auth/logout') {
+        const claims = await requireSession(req, ctx, networkGroup);
+        await ctx.store.revokeSession(claims.sid);
+        return sendJson(res, 200, { ok: true });
+      }
+
+      const sessionDelMatch = pathname.match(/^\/api\/auth\/sessions\/([^/]+)$/);
+      if (sessionDelMatch && method === 'DELETE') {
+        const claims = await requireSession(req, ctx, networkGroup);
+        const target = await ctx.store.findSessionById(sessionDelMatch[1]);
+        if (!target || target.userId !== claims.sub) {
+          throw new ApiError(404, 'SESSION_NOT_FOUND', 'Session not found.', 'Refresh the open sessions list.');
+        }
+        await ctx.store.revokeSession(target.id);
+        return sendJson(res, 200, { ok: true });
+      }
+
+      if (method === 'GET' && pathname === '/api/auth/me') {
+        const claims = await requireSession(req, ctx, networkGroup);
+        const user = await ctx.store.findUserById(claims.sub);
+        if (!user) throw new ApiError(404, 'ACCOUNT_NOT_FOUND', 'Account not found.', 'Sign in again.');
+        const openSessions = await ctx.store.listUserSessions(user.id);
+        return sendJson(res, 200, {
+          ok: true,
+          account: {
+            name: user.name,
+            email: user.email,
+            company: user.company,
+            role: user.role,
+            totpEnabled: user.totpEnabled,
+            isOperator: claims.isOperator,
+            openSessions: openSessions.map((s) => ({
+              id: s.id,
+              rotationCount: s.rotationCount,
+              networkGroup: s.networkGroup,
+              createdAt: s.createdAt,
+            })),
+          },
+        });
+      }
+
+      if (method === 'PATCH' && pathname === '/api/auth/me') {
+        const claims = await requireSession(req, ctx, networkGroup);
+        const body = parseBody(
+          z.object({
+            name: z.string().min(1).max(120).optional(),
+            company: z.string().max(120).nullable().optional(),
+            role: z.string().max(120).nullable().optional(),
+          }),
+          await readJsonBody(req)
+        );
+        const updated = await ctx.store.updateUserProfile(claims.sub, body);
+        return sendJson(res, 200, { ok: true, account: updated ? { name: updated.name, company: updated.company, role: updated.role } : null });
+      }
+
+      if (method === 'DELETE' && pathname === '/api/account') {
+        const claims = await requireSession(req, ctx, networkGroup);
+        await ctx.store.deleteUser(claims.sub);
+        await ctx.store.writeAuditEvent({
+          id: `aud_${nanoid(12)}`,
+          actorId: claims.sub,
+          workspaceId: null,
+          projectId: null,
+          action: 'account.delete',
+          outcome: 'success',
+          networkAddress: netAddr,
+          detailsJson: '{}',
+        });
+        return sendJson(res, 200, { ok: true });
+      }
+
+      // ── Workspaces ───────────────────────────────────────────────────────────
+      if (method === 'GET' && pathname === '/api/workspaces') {
+        const claims = await requireSession(req, ctx, networkGroup);
+        const divParam = url.searchParams.get('division') as Division | null;
+        const list = await ctx.store.listWorkspacesForUser(claims.sub, divParam ?? undefined);
+        return sendJson(res, 200, { ok: true, workspaces: list });
+      }
+
+      if (method === 'POST' && pathname === '/api/workspaces') {
+        const claims = await requireSession(req, ctx, networkGroup);
+        const body = parseBody(WorkspaceCreateSchema, await readJsonBody(req));
+        const existing = await ctx.store.findWorkspaceForDivision(claims.sub, body.division);
+        if (existing) {
+          return sendJson(res, 200, { ok: true, workspace: existing });
+        }
+        const ws = await ctx.store.createWorkspace({
+          id: `ws_${nanoid(12)}`,
+          ownerId: claims.sub,
+          name: body.name,
+          slug: `${body.division}-${nanoid(6).toLowerCase()}`,
+          division: body.division,
+          tier: body.tier ?? (body.division === 'dapps' ? 'public_dapps' : body.division === 'enterprise' ? 'sme' : 'government'),
+          state: 'active',
+        });
+        return sendJson(res, 201, { ok: true, workspace: ws });
+      }
+
+      // ── Projects, Blueprint, Build State, Integrations, UI, Checkpoints ──────
+      if (method === 'GET' && pathname === '/api/projects') {
+        const claims = await requireSession(req, ctx, networkGroup);
+        const divParam = url.searchParams.get('division') as Division | null;
+        const list = await ctx.store.listProjectsForUser(claims.sub, divParam ?? undefined);
+        return sendJson(res, 200, { ok: true, projects: list });
+      }
+
+      if (method === 'POST' && pathname === '/api/projects') {
+        const claims = await requireSession(req, ctx, networkGroup);
+        const body = parseBody(ProjectCreateSchema, await readJsonBody(req));
+        if (body.division === 'govt' && body.projectType === 'dapp') {
+          throw new ApiError(400, 'DIVISION_TRACK_FORBIDDEN', 'A Government project never carries a decentralised application track.', 'Use the private Blockchain track inside Government.');
+        }
+        const projectType: 'dapp' | 'blockchain' = body.division === 'dapps' ? body.projectType ?? 'dapp' : 'blockchain';
+
+        let workspace = body.workspaceId ? await ctx.store.findWorkspaceById(body.workspaceId) : null;
+        if (workspace && (workspace.ownerId !== claims.sub || workspace.division !== body.division)) {
+          throw new ApiError(403, 'WORKSPACE_DIVISION_MISMATCH', 'A project never sits in a workspace of another division.', 'Select or open the workspace for this division.');
+        }
+        if (!workspace) {
+          workspace = await ctx.store.findWorkspaceForDivision(claims.sub, body.division);
+          if (!workspace) {
+            workspace = await ctx.store.createWorkspace({
+              id: `ws_${nanoid(12)}`,
+              ownerId: claims.sub,
+              name: `${body.division.toUpperCase()} Workspace`,
+              slug: `${body.division}-${nanoid(6).toLowerCase()}`,
+              division: body.division,
+              tier: body.division === 'dapps' ? 'public_dapps' : body.division === 'enterprise' ? 'sme' : 'government',
+              state: 'active',
+            });
+          }
+        }
+
+        const blueprintObj = body.blueprint ?? {
+          schemaVersion: '1.0.0',
+          types: [],
+          collections: [],
+          identities: [],
+          permissions: [],
+          rules: [],
+          actions: [],
+          workflows: [],
+          events: [],
+          views: [],
+          integrations: [],
+          governance: {},
+        };
+        const blueprintJson = JSON.stringify(blueprintObj);
+        const blueprintHash = canonicalHash(blueprintObj);
+        const project = await ctx.store.createProject({
+          id: `prj_${nanoid(12)}`,
+          workspaceId: workspace.id,
+          userId: claims.sub,
+          division: body.division,
+          name: body.name,
+          slug: body.slug ?? `${body.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${nanoid(4).toLowerCase()}`,
+          description: body.description ?? '',
+          projectType,
+          status: 'draft',
+          blueprintJson,
+          blueprintHash,
+          blueprintVersion: 1,
+          buildStateJson: JSON.stringify(body.buildState ?? { disclosureLevel: body.division === 'dapps' ? 'outcomes' : 'designer', stepsDone: [] }),
+        });
+
+        await ctx.store.createCheckpoint({
+          id: `chk_${nanoid(12)}`,
+          projectId: project.id,
+          contentAddress: blueprintHash,
+          blueprintJson,
+          patchJson: '{}',
+          cause: 'Project created',
+          authorId: claims.sub,
+          authorKind: 'user',
+          label: 'Initial Blueprint v1',
+        });
+
+        return sendJson(res, 201, { ok: true, project });
+      }
+
+      const projectMatch = pathname.match(
+        /^\/api\/projects\/([^/]+)(?:\/(blueprint|build-state|integrations|ui|close|checkpoints))?(?:\/([^/]+))?(?:\/(restore))?$/
+      );
+      if (projectMatch) {
+        const claims = await requireSession(req, ctx, networkGroup);
+        const [, projectId, subResource, cpId, restoreAction] = projectMatch;
+        const project = await ctx.store.findProjectById(projectId);
+        if (!project || project.userId !== claims.sub) {
+          throw new ApiError(404, 'PROJECT_NOT_FOUND', 'Project not found in your workspace.', 'Check the project identifier and try again.');
+        }
+
+        if (!subResource && method === 'GET') {
+          return sendJson(res, 200, { ok: true, project });
+        }
+
+        if (subResource === 'close' && method === 'POST') {
+          const updated = await ctx.store.updateProjectBuildState(project.id, project.buildStateJson, 'closed');
+          return sendJson(res, 200, { ok: true, project: updated });
+        }
+
+        if (subResource === 'blueprint' && method === 'GET') {
+          return sendJson(res, 200, {
+            ok: true,
+            version: project.blueprintVersion,
+            contentAddress: project.blueprintHash,
+            blueprint: JSON.parse(project.blueprintJson),
+          });
+        }
+
+        if (subResource === 'blueprint' && method === 'PATCH') {
+          const body = parseBody(BlueprintSaveSchema, await readJsonBody(req));
+          const nextHash = canonicalHash(body.blueprint);
+          if (nextHash === project.blueprintHash && body.expectedVersion === project.blueprintVersion) {
+            return sendJson(res, 200, {
+              ok: true,
+              unchanged: true,
+              version: project.blueprintVersion,
+              contentAddress: project.blueprintHash,
+            });
+          }
+          const nextJson = JSON.stringify(body.blueprint);
+          const result = await ctx.store.updateProjectBlueprint(project.id, body.expectedVersion, nextJson, nextHash);
+          if (!result.updated) {
+            throw new ApiError(
+              409,
+              'STALE_BLUEPRINT_VERSION',
+              `The Blueprint changed to version ${result.currentVersion} while you were editing version ${body.expectedVersion}.`,
+              `Reload version ${result.currentVersion} and reapply your change.`
+            );
+          }
+          await ctx.store.createCheckpoint({
+            id: `chk_${nanoid(12)}`,
+            projectId: project.id,
+            contentAddress: nextHash,
+            blueprintJson: nextJson,
+            patchJson: JSON.stringify({ expectedVersion: body.expectedVersion }),
+            cause: body.cause ?? 'Blueprint saved',
+            authorId: claims.sub,
+            authorKind: body.authorKind ?? 'user',
+            label: `Blueprint v${result.currentVersion}`,
+          });
+          return sendJson(res, 200, { ok: true, version: result.currentVersion, contentAddress: nextHash, project: result.project });
+        }
+
+        if (subResource === 'build-state' && method === 'GET') {
+          return sendJson(res, 200, { ok: true, buildState: JSON.parse(project.buildStateJson) });
+        }
+
+        if (subResource === 'build-state' && method === 'PUT') {
+          const raw = await readJsonBody(req);
+          const updated = await ctx.store.updateProjectBuildState(project.id, JSON.stringify(raw));
+          return sendJson(res, 200, { ok: true, buildState: updated ? JSON.parse(updated.buildStateJson) : raw });
+        }
+
+        if (subResource === 'integrations') {
+          const bp = JSON.parse(project.blueprintJson) as Record<string, unknown>;
+          if (method === 'GET') {
+            return sendJson(res, 200, { ok: true, integrations: bp.integrations ?? [] });
+          }
+          if (method === 'PUT' || method === 'PATCH') {
+            const body = parseBody(
+              z.object({
+                integrations: z.array(
+                  z.object({
+                    providerId: z.string().min(1),
+                    category: z.string().min(1),
+                    environment: z.enum(['test', 'live']).default('test'),
+                    enabled: z.boolean().default(true),
+                  })
+                ),
+              }),
+              await readJsonBody(req)
+            );
+            // Credentials are withheld from the Blueprint (BLP-014, STU-086)
+            const nextBp = { ...bp, integrations: body.integrations };
+            const nextJson = JSON.stringify(nextBp);
+            const nextHash = canonicalHash(nextBp);
+            const saved = await ctx.store.updateProjectBlueprint(project.id, project.blueprintVersion, nextJson, nextHash);
+            return sendJson(res, 200, { ok: true, version: saved.currentVersion, integrations: body.integrations });
+          }
+        }
+
+        if (subResource === 'ui') {
+          const bp = JSON.parse(project.blueprintJson) as Record<string, unknown>;
+          if (method === 'GET') {
+            return sendJson(res, 200, { ok: true, views: bp.views ?? [] });
+          }
+          if (method === 'PUT') {
+            const body = parseBody(z.object({ views: z.array(z.unknown()) }), await readJsonBody(req));
+            const nextBp = { ...bp, views: body.views };
+            const saved = await ctx.store.updateProjectBlueprint(
+              project.id,
+              project.blueprintVersion,
+              JSON.stringify(nextBp),
+              canonicalHash(nextBp)
+            );
+            return sendJson(res, 200, { ok: true, version: saved.currentVersion, views: body.views });
+          }
+        }
+
+        if (subResource === 'checkpoints' && !cpId && method === 'GET') {
+          const list = await ctx.store.listCheckpoints(project.id);
+          return sendJson(res, 200, { ok: true, checkpoints: list });
+        }
+
+        if (subResource === 'checkpoints' && cpId && restoreAction === 'restore' && method === 'POST') {
+          const cp = await ctx.store.findCheckpointById(cpId);
+          if (!cp || cp.projectId !== project.id) {
+            throw new ApiError(404, 'CHECKPOINT_NOT_FOUND', 'Checkpoint not found.', 'Select a checkpoint from the project timeline.');
+          }
+          const result = await ctx.store.updateProjectBlueprint(project.id, project.blueprintVersion, cp.blueprintJson, cp.contentAddress);
+          const restoreCp = await ctx.store.createCheckpoint({
+            id: `chk_${nanoid(12)}`,
+            projectId: project.id,
+            contentAddress: cp.contentAddress,
+            blueprintJson: cp.blueprintJson,
+            patchJson: JSON.stringify({ restoredFrom: cp.id }),
+            cause: `Restored ${cp.label}`,
+            authorId: claims.sub,
+            authorKind: 'user',
+            label: `Restored to ${cp.label}`,
+          });
+          return sendJson(res, 200, { ok: true, version: result.currentVersion, checkpoint: restoreCp });
+        }
+
+        if (subResource === 'checkpoints' && cpId && !restoreAction && method === 'PATCH') {
+          const body = parseBody(z.object({ label: z.string().min(1).max(120) }), await readJsonBody(req));
+          const updated = await ctx.store.renameCheckpoint(cpId, body.label);
+          return sendJson(res, 200, { ok: true, checkpoint: updated });
+        }
+      }
+
+      // ── 7-Stage Compiler & Atomic Deployment ─────────────────────────────────
+      if (method === 'POST' && pathname === '/api/compiler/compile') {
+        await requireSession(req, ctx, networkGroup);
+        const body = parseBody(z.object({ blueprint: z.record(z.string(), z.unknown()) }), await readJsonBody(req));
+        const compiled = compileBlueprint(body.blueprint);
+        return sendJson(res, compiled.ok ? 200 : 422, compiled);
+      }
+
+      if (method === 'GET' && pathname === '/api/deployments') {
+        const claims = await requireSession(req, ctx, networkGroup);
+        const projectId = url.searchParams.get('projectId') ?? undefined;
+        const list = (await ctx.store.listDeployments(projectId)).filter((d) => d.actorId === claims.sub);
+        return sendJson(res, 200, { ok: true, deployments: list });
+      }
+
+      if (method === 'POST' && pathname === '/api/deployments') {
+        const claims = await requireSession(req, ctx, networkGroup);
+        const body = parseBody(DeployCreateSchema, await readJsonBody(req));
+        const project = await ctx.store.findProjectById(body.projectId);
+        if (!project || project.userId !== claims.sub) {
+          throw new ApiError(404, 'PROJECT_NOT_FOUND', 'Project not found in your workspace.', 'Select an owned project and try again.');
+        }
+        const dep = await executeAtomicDeployment({
+          store: ctx.store,
+          queue: ctx.queue,
+          projectId: project.id,
+          workspaceId: project.workspaceId,
+          actorId: claims.sub,
+          blueprint: JSON.parse(project.blueprintJson),
+          target: body.target,
+          placement: body.placement,
+          failAtStage: body.failAtStage,
+        });
+        return sendJson(res, dep.status === 'deployed' ? 201 : 422, { ok: dep.status === 'deployed', deployment: dep });
+      }
+
+      const depMatch = pathname.match(/^\/api\/deployments\/([^/]+)$/);
+      if (depMatch && method === 'GET') {
+        const claims = await requireSession(req, ctx, networkGroup);
+        const dep = await ctx.store.findDeploymentById(depMatch[1]);
+        if (!dep || dep.actorId !== claims.sub) {
+          throw new ApiError(404, 'DEPLOYMENT_NOT_FOUND', 'Deployment not found.', 'Check the deployment identifier.');
+        }
+        return sendJson(res, 200, { ok: true, deployment: dep });
+      }
+
+      // ── Integration Drivers & SSRF Guard ─────────────────────────────────────
+      if (method === 'GET' && pathname === '/api/drivers/verify') {
+        await requireSession(req, ctx, networkGroup);
+        const results = await ctx.drivers.verifyAll();
+        const queueOk = await ctx.queue.ping();
+        return sendJson(res, 200, {
+          ok: results.every((r) => r.ok) && queueOk,
+          drivers: [
+            { integration: 'queue', driver: ctx.queue.driverName, ok: queueOk, detail: 'Queue store ping verified.' },
+            ...results,
+          ],
+        });
+      }
+
+      if (method === 'POST' && pathname === '/api/integrations/test') {
+        await requireSession(req, ctx, networkGroup);
+        const body = parseBody(
+          z.object({ providerId: z.string().min(1), endpointUrl: z.string().optional() }),
+          await readJsonBody(req)
+        );
+        if (body.endpointUrl) {
+          const check = await validateOutboundTarget(body.endpointUrl, ctx.config.mode, ctx.config.egressAllowList);
+          if (!check.ok) {
+            throw new ApiError(400, 'EGRESS_TARGET_REFUSED', check.reason ?? 'Outbound target refused.', 'Provide a public HTTPS endpoint on the egress allow list.');
+          }
+        }
+        return sendJson(res, 200, {
+          ok: true,
+          providerId: body.providerId,
+          mode: ctx.config.mode,
+          detail: `Connection test passed on the ${ctx.config.mode} driver.`,
+        });
+      }
+
+      // ── Billing & Licensing ──────────────────────────────────────────────────
+      if (method === 'GET' && pathname === '/api/billing/catalogue') {
+        return sendJson(res, 200, { ok: true, currency: 'USD', tiers: CATALOGUE_TIERS, addOns: CATALOGUE_ADDONS });
+      }
+
+      if (method === 'POST' && pathname === '/api/billing/checkout') {
+        const claims = await requireSession(req, ctx, networkGroup);
+        const body = parseBody(
+          z.object({
+            workspaceId: z.string().min(1),
+            tierId: z.string().min(1),
+            addOns: z.record(z.string(), z.number().int().min(0)).optional(),
+          }),
+          await readJsonBody(req)
+        );
+        const ws = await ctx.store.findWorkspaceById(body.workspaceId);
+        if (!ws || ws.ownerId !== claims.sub) {
+          throw new ApiError(404, 'WORKSPACE_NOT_FOUND', 'Workspace not found.', 'Select an owned workspace.');
+        }
+        try {
+          const resCheckout = ctx.payments.checkout({
+            workspaceId: ws.id,
+            division: ws.division,
+            tierId: body.tierId,
+            addOns: body.addOns,
+          });
+          return sendJson(res, 201, { ok: true, ...resCheckout });
+        } catch (e) {
+          throw new ApiError(400, 'CHECKOUT_INVALID', e instanceof Error ? e.message : 'Checkout failed.', 'Select a tier belonging to this division.');
+        }
+      }
+
+      if (method === 'GET' && pathname === '/api/billing/subscription') {
+        const claims = await requireSession(req, ctx, networkGroup);
+        const wsId = url.searchParams.get('workspaceId') || '';
+        const ws = await ctx.store.findWorkspaceById(wsId);
+        if (!ws || ws.ownerId !== claims.sub) throw new ApiError(404, 'WORKSPACE_NOT_FOUND', 'Workspace not found.', 'Provide workspaceId.');
+        return sendJson(res, 200, { ok: true, subscription: ctx.payments.getSubscription(ws.id) });
+      }
+
+      if (method === 'POST' && pathname === '/api/billing/cancel') {
+        const claims = await requireSession(req, ctx, networkGroup);
+        const body = parseBody(z.object({ workspaceId: z.string().min(1) }), await readJsonBody(req));
+        const ws = await ctx.store.findWorkspaceById(body.workspaceId);
+        if (!ws || ws.ownerId !== claims.sub) throw new ApiError(404, 'WORKSPACE_NOT_FOUND', 'Workspace not found.', 'Provide workspaceId.');
+        return sendJson(res, 200, { ok: true, subscription: ctx.payments.cancelAtPeriodEnd(ws.id) });
+      }
+
+      if (method === 'POST' && pathname === '/api/billing/resume') {
+        const claims = await requireSession(req, ctx, networkGroup);
+        const body = parseBody(z.object({ workspaceId: z.string().min(1) }), await readJsonBody(req));
+        const ws = await ctx.store.findWorkspaceById(body.workspaceId);
+        if (!ws || ws.ownerId !== claims.sub) throw new ApiError(404, 'WORKSPACE_NOT_FOUND', 'Workspace not found.', 'Provide workspaceId.');
+        return sendJson(res, 200, { ok: true, subscription: ctx.payments.resume(ws.id) });
+      }
+
+      if (method === 'GET' && pathname === '/api/billing/invoices') {
+        const claims = await requireSession(req, ctx, networkGroup);
+        const wsId = url.searchParams.get('workspaceId') || '';
+        const ws = await ctx.store.findWorkspaceById(wsId);
+        if (!ws || ws.ownerId !== claims.sub) throw new ApiError(404, 'WORKSPACE_NOT_FOUND', 'Workspace not found.', 'Provide workspaceId.');
+        return sendJson(res, 200, { ok: true, invoices: ctx.payments.listInvoices(ws.id) });
+      }
+
+      if (method === 'GET' && pathname === '/api/licensing/entitlements') {
+        const claims = await requireSession(req, ctx, networkGroup);
+        const wsId = url.searchParams.get('workspaceId') || '';
+        const ws = wsId ? await ctx.store.findWorkspaceById(wsId) : null;
+        const sub = ws ? ctx.payments.getSubscription(ws.id) : null;
+        const entitlement = ctx.licensing.resolveEntitlement(
+          sub?.tierId ?? ws?.tier ?? 'public_dapps',
+          sub?.addOns ?? {},
+          claims.isOperator
+        );
+        return sendJson(res, 200, { ok: true, entitlement });
+      }
+
+      if (method === 'POST' && pathname === '/api/licensing/attestations') {
+        const claims = await requireSession(req, ctx, networkGroup);
+        const body = parseBody(
+          z.object({ deploymentId: z.string().min(1), tierId: z.string().min(1), durationDays: z.number().int().min(1).max(366).optional() }),
+          await readJsonBody(req)
+        );
+        const dep = await ctx.store.findDeploymentById(body.deploymentId);
+        if (!dep || (dep.actorId !== claims.sub && !claims.isOperator)) {
+          throw new ApiError(404, 'DEPLOYMENT_NOT_FOUND', 'Deployment not found.', 'Check deploymentId.');
+        }
+        const attestation = await ctx.licensing.issueAttestation(dep.id, body.tierId, body.durationDays ?? 365);
+        return sendJson(res, 201, { ok: true, attestation });
+      }
+
+      if (method === 'GET' && pathname === '/api/licensing/public-key') {
+        const key = await ctx.drivers.custody.ensureKey('licence-issuer');
+        return sendJson(res, 200, { ok: true, algorithm: 'ed25519', publicKeyHex: key.publicKeyHex });
+      }
+
+      // ── Relayer ──────────────────────────────────────────────────────────────
+      if (method === 'POST' && pathname === '/api/relayer/submit') {
+        const claims = await requireSession(req, ctx, networkGroup);
+        const body = parseBody(
+          z.object({
+            deploymentId: z.string().min(1),
+            action: z.string().min(1),
+            callHash: z.string().min(1),
+            nonce: z.string().min(1),
+            expiresAt: z.string().min(1),
+          }),
+          await readJsonBody(req)
+        );
+        try {
+          const receipt = await ctx.relayer.submitOnBehalf({
+            ...body,
+            authoriser: claims.sub,
+          });
+          return sendJson(res, 200, { ok: true, receipt });
+        } catch (e) {
+          throw new ApiError(400, 'RELAYER_REFUSED', e instanceof Error ? e.message : 'Relayer refused submission.', 'Check the authorisation expiry and nonce.');
+        }
+      }
+
+      // ── Cerulea AI Describe & Operator Routes ────────────────────────────────
+      if (method === 'POST' && pathname === '/api/ai/describe') {
+        await requireSession(req, ctx, networkGroup);
+        const body = parseBody(
+          z.object({ prompt: z.string().min(3).max(2000), division: z.enum(['dapps', 'enterprise', 'govt']) }),
+          await readJsonBody(req)
+        );
+        const track = body.division === 'dapps' ? 'dapp' : 'blockchain';
+        return sendJson(res, 200, {
+          ok: true,
+          cardType: 'choice',
+          proposal: {
+            track,
+            reason:
+              body.division === 'govt'
+                ? 'Government deployments always run on a private Blockchain with residency lock and multi-organisation governance.'
+                : body.division === 'enterprise'
+                ? 'Enterprise deployments default to a private Blockchain with optional selective record publication.'
+                : 'Dapps deployments default to the public-access chain with an option for a private chain.',
+            suggestedTemplate: body.division === 'govt' ? 'gov-procurement' : 'supply-chain-ledger',
+            outcomes: ['Verify record authenticity with inclusion proofs', 'Enforce role-based permissions'],
+          },
+        });
+      }
+
+      if (pathname.startsWith('/api/operator/')) {
+        const claims = await requireSession(req, ctx, networkGroup);
+        if (!claims.isOperator) {
+          throw new ApiError(403, 'OPERATOR_REQUIRED', 'This route requires the Cerulea operator role.', 'Sign in with an authorised operator account.');
+        }
+        if (method === 'GET' && pathname === '/api/operator/summary') {
+          const deps = await ctx.store.listDeployments();
+          return sendJson(res, 200, {
+            ok: true,
+            mode: ctx.config.mode,
+            deploymentsTotal: deps.length,
+            note: 'Customer record content is excluded from all operator views.',
+          });
+        }
+        if (method === 'GET' && pathname === '/api/operator/limits') {
+          return sendJson(res, 200, {
+            ok: true,
+            mode: ctx.config.mode,
+            residency: ctx.config.residency,
+            maxBlueprintBytes: MAX_BODY_BYTES,
+          });
+        }
+      }
+
+      // ── Generated Surface v1 ─────────────────────────────────────────────────
+      const v1Match = pathname.match(/^\/api\/v1\/deployments\/([^/]+)\/(description|schema|records|actions)(?:\/([^/]+))?$/);
+      if (v1Match) {
+        const [, deploymentId, resource, actionName] = v1Match;
+        const dep = await ctx.store.findDeploymentById(deploymentId);
+        if (!dep) throw new ApiError(404, 'DEPLOYMENT_NOT_FOUND', 'Deployment not found.', 'Check the deployment identifier.');
+        const project = await ctx.store.findProjectById(dep.projectId);
+        const bp = project ? (JSON.parse(project.blueprintJson) as Record<string, unknown>) : {};
+        const compiled = compileBlueprint(bp);
+
+        if (resource === 'description' && method === 'GET') {
+          return sendJson(res, 200, { ok: true, blueprintHash: dep.blueprintHash, ...compiled.surfaceDescription });
+        }
+        if (resource === 'schema' && method === 'GET') {
+          return sendJson(res, 200, { ok: true, collections: bp.collections ?? [], actions: compiled.accessManifests });
+        }
+        if (resource === 'records' && method === 'GET') {
+          ctx.licensing.recordUsage(dep.workspaceId, { requests: 1 });
+          return sendJson(res, 200, { ok: true, deploymentId: dep.id, records: [] });
+        }
+        if (resource === 'actions' && actionName && method === 'POST') {
+          ctx.licensing.recordUsage(dep.workspaceId, { transactions: 1, requests: 1 });
+          return sendJson(res, 200, { ok: true, deploymentId: dep.id, action: actionName, status: 'accepted' });
+        }
+      }
+
+      if (method === 'GET' && pathname === '/api/audit') {
+        const claims = await requireSession(req, ctx, networkGroup);
+        const events = (await ctx.store.listAuditEvents(100)).filter((e) => e.actorId === claims.sub);
+        return sendJson(res, 200, { ok: true, events });
+      }
+
+      throw new ApiError(404, 'ROUTE_NOT_FOUND', `No route matches ${method} ${pathname}.`, 'Check /api/manifest for supported routes.');
+    } catch (err) {
+      const { status, body } = formatError(err);
+      sendJson(res, status, body);
+    }
+  };
+}

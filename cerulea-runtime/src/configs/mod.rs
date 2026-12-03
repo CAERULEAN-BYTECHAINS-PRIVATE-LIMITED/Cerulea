@@ -833,10 +833,33 @@ impl pallet_cerulea_relayer::Config for Runtime {
 // the operator role over any customer collection. An action outside the
 // scope aborts and appears in the customer audit log with the actor, the
 // timestamp and the reason.
+pub struct RuntimeOperatorPermissionGate;
+
+impl pallet_cerulea_schema::PermissionGate for RuntimeOperatorPermissionGate {
+    type AccountId = AccountId;
+
+    fn resolve(
+        request: &pallet_cerulea_schema::AccessRequest<'_, Self::AccountId>,
+    ) -> Result<pallet_cerulea_schema::AccessGrant, pallet_cerulea_schema::AccessDenial> {
+        if request.collection.as_str() == pallet_cerulea_operator::PLATFORM_SCOPE
+            && <crate::Operator as pallet_cerulea_operator::OperatorRole>::is_operator(
+                &request.deployment,
+                request.actor,
+            )
+            && matches!(request.action, pallet_cerulea_schema::AccessAction::Invoke(_))
+        {
+            return Ok(pallet_cerulea_schema::AccessGrant::every_field(Some(
+                cerulea_blueprint::types::RoleId::new("cerulea_operator"),
+            )));
+        }
+        <crate::Permission as pallet_cerulea_schema::PermissionGate>::resolve(request)
+    }
+}
+
 impl pallet_cerulea_operator::Config for Runtime {
     type RuntimeEvent = RuntimeEvent;
     type WeightInfo = pallet_cerulea_operator::weights::CeruleaWeight<Runtime>;
-    type Permissions = crate::Permission;
+    type Permissions = RuntimeOperatorPermissionGate;
     type Versions = crate::Evolution;
     type Licences = crate::Tier;
     type Audit = crate::Audit;

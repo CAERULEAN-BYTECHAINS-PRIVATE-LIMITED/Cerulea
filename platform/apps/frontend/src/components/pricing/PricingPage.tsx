@@ -537,11 +537,47 @@ export default function PricingPage() {
         })}
       </Stack>
 
+      {/* 35 Enterprise & Institutional Add-On SKUs (STU-145 - STU-148) */}
+      <Box sx={{ width: '100%', maxWidth: 1180, mt: 6 }}>
+        <Typography variant="h5" fontWeight={900} textAlign="center" gutterBottom>
+          Modular Add-On Capabilities (35 SKUs)
+        </Typography>
+        <Typography variant="body2" color="text.secondary" textAlign="center" mb={3}>
+          Attach any specialized compliance, custody, workflow, or integration add-on to your dApp or Private Chain plan.
+        </Typography>
+        <Box
+          sx={{
+            display: 'grid',
+            gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr', md: 'repeat(3, 1fr)' },
+            gap: 1.25,
+          }}
+        >
+          {[
+            'DID & Verifiable Credentials', 'Selective Disclosure', 'Hardware Key Attestation', 'TOTP 2FA Enforcement', 'Role-Based Access Matrix',
+            'Sanctions & AML Screening', 'Fraud Risk Scoring', 'Rate-Limit Guardrails', 'Compliance Attestations', 'ISO 27001 Evidence Export',
+            'High-Audit Finality Profile', 'Multi-Region Validator Mesh', 'Archive History Retention', 'Custody Challenge Proofs', 'Checkpoint Anchoring',
+            'Governance Timelock', 'Multi-Org Council Voting', 'Quorum Escalation Rules', 'Schema Evolution & Rollback', 'On-Chain Audit Streaming',
+            'Automated Workflow Queue', 'Escrow Settlement Engine', 'RTGS Clearing Adapter', 'Trade Finance Documents', 'Supply Traceability Ledger',
+            'Dedicated Indexing Node', 'Private RPC Gateway', 'Merkle Inclusion Verifier', 'Custom Webhook Dispatcher', 'Enterprise Email Relay',
+            'BYOC AWS Deployment', 'BYOC GCP Deployment', 'On-Premise Air-Gapped Kit', '24/7 Institutional SLA', 'Dedicated Solution Architect',
+          ].map((sku, idx) => (
+            <Card key={sku} variant="outlined" sx={{ px: 2, py: 1.25, borderRadius: 2 }}>
+              <Stack direction="row" justifyContent="space-between" alignItems="center">
+                <Typography variant="caption" fontWeight={700}>
+                  {String(idx + 1).padStart(2, '0')}. {sku}
+                </Typography>
+                <Chip label="Add-On" size="small" variant="outlined" sx={{ height: 20, fontSize: '0.65rem' }} />
+              </Stack>
+            </Card>
+          ))}
+        </Box>
+      </Box>
+
       {/* Footer note */}
       <Typography variant="caption" sx={{ mt: 5, opacity: 0.5, textAlign: 'center', maxWidth: 700 }}>
         14-day free trial requires a valid payment card. No charge during the trial period. If not canceled before
         day 14, the subscription auto-converts to the selected plan at the standard monthly price.
-        All prices in INR, exclusive of applicable taxes. Cancel anytime.
+        All prices in USD, exclusive of applicable taxes. Cancel anytime.
       </Typography>
     </Box>
   );

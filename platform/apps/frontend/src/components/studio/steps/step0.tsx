@@ -199,6 +199,8 @@ export default function Step0({ goNext }: { goNext: () => void }) {
   // Dialogs
   const [wsDialogOpen, setWsDialogOpen] = React.useState(false);
   const [wsNewName, setWsNewName] = React.useState('');
+  const [entryIntent, setEntryIntent] = React.useState<'browse' | 'compare' | 'describe'>('browse');
+  const [describePrompt, setDescribePrompt] = React.useState('');
 
   // Deep Config
   const [dappDetails, setDappDetails] = React.useState({
@@ -622,6 +624,102 @@ export default function Step0({ goNext }: { goNext: () => void }) {
                       />
                    </Stack>
                 </Stack>
+
+                {/* Entry by Intent Bar (STU-015 - STU-018) */}
+                <Stack direction="row" spacing={1.5} alignItems="center" flexWrap="wrap" mb={2.5}>
+                   <Button
+                      size="small"
+                      variant={entryIntent === 'describe' ? 'contained' : 'outlined'}
+                      onClick={() => setEntryIntent('describe')}
+                      sx={{ borderRadius: 999, fontWeight: 700 }}
+                   >
+                      Describe it
+                   </Button>
+                   <Button
+                      size="small"
+                      variant={entryIntent === 'browse' ? 'contained' : 'outlined'}
+                      onClick={() => setEntryIntent('browse')}
+                      sx={{ borderRadius: 999, fontWeight: 700 }}
+                   >
+                      Browse it
+                   </Button>
+                   <Button
+                      size="small"
+                      variant={entryIntent === 'compare' ? 'contained' : 'outlined'}
+                      onClick={() => setEntryIntent('compare')}
+                      sx={{ borderRadius: 999, fontWeight: 700 }}
+                   >
+                      Compare Templates
+                   </Button>
+                   <Button
+                      size="small"
+                      variant="outlined"
+                      onClick={() => {
+                        selectTemplate({ id: 'scratch', title: 'Blank Canvas', description: 'Smallest valid template.', tags: ['Custom'], preinstalledModules: [] } as any);
+                        setStudioState({ templateId: 'scratch' });
+                        setPhase('details');
+                      }}
+                      sx={{ borderRadius: 999, fontWeight: 700 }}
+                   >
+                      Start Fresh
+                   </Button>
+                </Stack>
+
+                {entryIntent === 'describe' && (
+                   <Paper variant="outlined" sx={{ p: 2.5, mb: 3, borderRadius: 3 }}>
+                      <Typography variant="subtitle2" fontWeight={800} mb={1}>
+                         Describe what you want to build
+                      </Typography>
+                      <Stack direction="row" spacing={1.5}>
+                         <TextField
+                            fullWidth
+                            size="small"
+                            placeholder="e.g. supply chain ledger, registry, governance portal..."
+                            value={describePrompt}
+                            onChange={(e) => setDescribePrompt(e.target.value)}
+                         />
+                         <Button
+                            variant="contained"
+                            disabled={!describePrompt.trim()}
+                            onClick={() => {
+                               const q = describePrompt.toLowerCase();
+                               const matched =
+                                 templates.find((t) =>
+                                   q.split(/\s+/).some((w) => w.length > 3 && (`${t.title} ${t.description} ${t.category}`.toLowerCase().includes(w)))
+                                 ) || filteredTemplates[0] || templates[0];
+                               if (matched) selectTemplate(matched);
+                               if (!name) setName(describePrompt.trim().slice(0, 32));
+                               setDescription(describePrompt.trim());
+                               setEntryIntent('browse');
+                            }}
+                         >
+                            Match Template
+                         </Button>
+                      </Stack>
+                   </Paper>
+                )}
+
+                {entryIntent === 'compare' && filteredTemplates.length > 0 && (
+                   <Paper variant="outlined" sx={{ p: 2.5, mb: 3, borderRadius: 3, overflowX: 'auto' }}>
+                      <Typography variant="subtitle2" fontWeight={800} mb={1.5}>
+                         Template Comparison Matrix
+                      </Typography>
+                      <Stack direction="row" spacing={2}>
+                         {filteredTemplates.slice(0, 3).map((t) => (
+                            <Paper key={t.id} variant="outlined" sx={{ p: 2, flex: 1, minWidth: 220, borderRadius: 2 }}>
+                               <Typography variant="subtitle2" fontWeight={800}>{t.title}</Typography>
+                               <Chip label={t.category} size="small" sx={{ my: 0.75, fontSize: '0.68rem' }} />
+                               <Typography variant="caption" color="text.secondary" display="block" mb={1}>
+                                  {t.preinstalledModules?.length || 0} pre-installed modules
+                               </Typography>
+                               <Button size="small" variant={selectedTemplate === t.id ? 'contained' : 'outlined'} fullWidth onClick={() => selectTemplate(t)}>
+                                  {selectedTemplate === t.id ? 'Selected' : 'Select'}
+                               </Button>
+                            </Paper>
+                         ))}
+                      </Stack>
+                   </Paper>
+                )}
 
                 {/* Vertical Stack List */}
                 <Stack spacing={2} sx={{ pb: 4 }}>

@@ -104,7 +104,7 @@ export default function ValidatorsPage() {
             <TableRow>
               <TableCell><b>Account</b></TableCell>
               <TableCell><b>Stake / Standing</b></TableCell>
-              <TableCell><b>Trust / PoI Score</b></TableCell>
+              <TableCell><b>Trust Score</b></TableCell>
               <TableCell><b>Status</b></TableCell>
             </TableRow>
           </TableHead>

@@ -43,7 +43,7 @@ const CORE_PALLETS: Array<{ crateName: string; palletName: string; runtimeType: 
   { crateName: 'pallet-cerulea-dcf', palletName: 'pallet_cerulea_dcf', runtimeType: 'Dcf', reason: 'Dynamic Consensus Framework core' },
   { crateName: 'pallet-cerulea-dvf', palletName: 'pallet_cerulea_dvf', runtimeType: 'Registry', reason: 'Validator key & draw registry' },
   { crateName: 'pallet-cerulea-pos', palletName: 'pallet_cerulea_pos', runtimeType: 'Pos', reason: 'Proof of Stake & validator set' },
-  { crateName: 'pallet-cerulea-poi', palletName: 'pallet_cerulea_poi', runtimeType: 'Poi', reason: 'Proof of Inference verification' },
+  { crateName: 'pallet-cerulea-poi', palletName: 'pallet_cerulea_poi', runtimeType: 'Poi', reason: 'Deterministic consensus scoring' },
   { crateName: 'pallet-cerulea-custody', palletName: 'pallet_cerulea_custody', runtimeType: 'Custody', reason: 'Custody & challenge accounting' },
   { crateName: 'pallet-cerulea-schema', palletName: 'pallet_cerulea_schema', runtimeType: 'Schema', reason: 'On-chain Blueprint schema registry' },
   { crateName: 'pallet-cerulea-state', palletName: 'pallet_cerulea_state', runtimeType: 'State', reason: 'Partitioned state commitments' },

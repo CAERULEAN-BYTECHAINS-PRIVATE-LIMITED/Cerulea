@@ -61,8 +61,12 @@ export const authOptions: NextAuthOptions = {
           .where(eq(subscriptions.userId, user.id))
           .limit(1);
 
-        const isTest = user.isTestAccount === "true";
-        const plan = isTest ? "pro" : (sub?.status === "active" ? sub.plan : "free");
+        const operatorList = (process.env.CERULEA_OPERATOR_ADDRESSES ?? '')
+          .split(',')
+          .map((s) => s.trim().toLowerCase())
+          .filter(Boolean);
+        const role = operatorList.includes(user.email.toLowerCase()) ? 'operator' : 'user';
+        const plan = role === 'operator' ? 'pro' : (sub?.status === "active" ? sub.plan : "free");
 
         return {
           id: user.id,
@@ -71,7 +75,7 @@ export const authOptions: NextAuthOptions = {
           image: null,
           // custom fields — persisted in JWT via jwt callback
           plan,
-          isTestAccount: isTest,
+          role,
         };
       },
     }),
@@ -82,7 +86,7 @@ export const authOptions: NextAuthOptions = {
       if (user) {
         token.userId = (user as any).id;
         token.plan = (user as any).plan ?? "free";
-        token.isTestAccount = (user as any).isTestAccount ?? false;
+        token.role = (user as any).role ?? "user";
       }
 
       // Re-fetch plan from DB when session is explicitly refreshed (after subscription checkout)
@@ -93,8 +97,7 @@ export const authOptions: NextAuthOptions = {
             .from(subscriptions)
             .where(eq(subscriptions.userId, token.userId as string))
             .limit(1);
-          const isTest = token.isTestAccount as boolean;
-          token.plan = isTest ? "pro" : (sub?.status === 'active' ? sub.plan : 'free');
+          token.plan = token.role === 'operator' ? 'pro' : (sub?.status === 'active' ? sub.plan : 'free');
         } catch { /* non-fatal — keep existing plan */ }
       }
 
@@ -104,7 +107,7 @@ export const authOptions: NextAuthOptions = {
       if (session.user) {
         (session.user as any).id = token.userId as string;
         (session.user as any).plan = token.plan as string;
-        (session.user as any).isTestAccount = token.isTestAccount as boolean;
+        (session.user as any).role = (token.role as string) ?? 'user';
       }
       return session;
     },

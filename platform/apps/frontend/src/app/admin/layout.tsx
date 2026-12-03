@@ -100,9 +100,8 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
 
   const drawerWidth = collapsed ? DRAWER_COLLAPSED : DRAWER_WIDTH;
 
-  // Admin guard: redirect non-admin users (only after session is fully loaded)
-  const userEmail = session?.user?.email;
-  const isAdmin = userEmail === 'test@cerulea.app' || (session?.user as { isTestAccount?: boolean })?.isTestAccount;
+  // Admin guard: only Cerulea operator role passes (STU-009, STU-150)
+  const isAdmin = (session?.user as { role?: string })?.role === 'operator';
 
   if (status === 'loading') {
     return (

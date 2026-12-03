@@ -1,9 +1,11 @@
 'use client';
 
 import React, { Component, ErrorInfo, useEffect, useMemo, useState, useCallback, Suspense } from 'react';
-import { Box, Container, Stack, Typography, Paper, Button, Fab, Tooltip } from '@mui/material';
+import { Box, Container, Stack, Typography, Paper, Button, Fab, List, ListItemButton, ListItemText, Divider, Select, MenuItem, Chip, Avatar } from '@mui/material';
 import HexagonOutlinedIcon from '@mui/icons-material/HexagonOutlined';
+import FolderOpenIcon from '@mui/icons-material/FolderOpen';
 import { alpha } from '@mui/material/styles';
+import { useSession } from 'next-auth/react';
 import { ALL_STEPS, StepMeta } from './StepRegistry';
 import { useStudio } from '@/context/StudioContext';
 import { useAutoSave } from '@/lib/useAutoSave';
@@ -155,7 +157,22 @@ export default function StudioShell({
     }
     return initialProjectId;
   });
+  const { data: session } = useSession();
   const [contractsOpen, setContractsOpen] = useState(false);
+  const [disclosureLevel, setDisclosureLevel] = useState<'template' | 'outcomes' | 'designer' | 'blueprint'>(() => {
+    try {
+      const v = typeof window !== 'undefined' ? localStorage.getItem('cerulea.disclosureLevel') : null;
+      if (v === 'template' || v === 'outcomes' || v === 'designer' || v === 'blueprint') return v;
+    } catch {}
+    return 'designer';
+  });
+  const [language, setLanguage] = useState<string>(() => {
+    try {
+      return (typeof window !== 'undefined' ? localStorage.getItem('cerulea.language') : null) || 'en';
+    } catch {
+      return 'en';
+    }
+  });
 
   // Hydrate saved project when opening ?project=<id> or refreshing
   useEffect(() => {
@@ -331,12 +348,13 @@ export default function StudioShell({
         </Box>
       )}
 
-      {/* Floating Smart Contracts Button — left side to avoid AI chatbot overlap */}
+      {/* Floating Smart Contracts Button (mobile only — desktop uses 220px sidebar) */}
       <Fab
         variant="extended"
         size="small"
         onClick={() => setContractsOpen((o) => !o)}
         sx={{
+          display: { xs: 'inline-flex', md: 'none' },
           position: 'fixed',
           bottom: 32,
           left: 24,
@@ -356,25 +374,138 @@ export default function StudioShell({
         <HexagonOutlinedIcon sx={{ fontSize: 16 }} />
         Smart Contracts
       </Fab>
-      <Container maxWidth="xl" sx={{ flex: 1, py: 3, display: 'flex', flexDirection: 'column' }}>
-        {/* Keep a lightweight step header; pages own Back/Next inside themselves */}
-        <Stack sx={{ mb: 2 }}>
-          <Typography variant="overline" color="text.secondary">
-            STEP {stepIndex + 1} OF {TOTAL_STEPS}
-          </Typography>
-          <Typography variant="h5" sx={{ fontWeight: 600 }}>
-            {step.label}
-          </Typography>
-        </Stack>
 
-        <Box sx={{ flex: 1, display: 'flex', flexDirection: 'column', width: '100%' }}>
-          <StepErrorBoundary stepLabel={step.label || `Step ${stepIndex + 1}`}>
-            <Suspense fallback={<Typography>Loading…</Typography>}>
-              <StepView goNext={goNext} goPrev={goPrev} projectId={projectId} />
-            </Suspense>
-          </StepErrorBoundary>
+      <Box sx={{ flex: 1, display: 'flex', minHeight: 0 }}>
+        {/* 220px Left Glass Studio Sidebar (STU-022 - STU-031, STU-124 - STU-129) */}
+        <Box
+          component="aside"
+          sx={{
+            display: { xs: 'none', md: 'flex' },
+            flexDirection: 'column',
+            width: 220,
+            flexShrink: 0,
+            borderRight: (t) => `1px solid ${t.palette.divider}`,
+            bgcolor: (t) => alpha(t.palette.background.paper, 0.72),
+            backdropFilter: 'blur(16px)',
+            p: 1.5,
+            gap: 1.5,
+          }}
+        >
+          <Button
+            component="a"
+            href="/dashboard/projects"
+            variant="outlined"
+            size="small"
+            startIcon={<FolderOpenIcon fontSize="small" />}
+            sx={{ borderRadius: 2, justifyContent: 'flex-start', fontWeight: 700 }}
+          >
+            My Projects
+          </Button>
+
+          <Divider />
+
+          <Typography variant="overline" fontWeight={800} color="text.secondary" sx={{ px: 1, fontSize: '0.65rem' }}>
+            Project Steps
+          </Typography>
+          <List dense sx={{ p: 0, flex: 1 }}>
+            {currentWorkflow.map((s, idx) => (
+              <ListItemButton
+                key={`${s.id}-${idx}`}
+                selected={idx === stepIndex}
+                onClick={() => setStepIndex(idx)}
+                sx={{ borderRadius: 1.5, mb: 0.25, py: 0.5 }}
+              >
+                <ListItemText
+                  primary={`${idx + 1}. ${s.label || STEP_SECTION_KEYS[idx] || `Step ${idx + 1}`}`}
+                  primaryTypographyProps={{
+                    fontSize: '0.76rem',
+                    fontWeight: idx === stepIndex ? 800 : 500,
+                    noWrap: true,
+                  }}
+                />
+              </ListItemButton>
+            ))}
+          </List>
+
+          <Button
+            variant={contractsOpen ? 'contained' : 'outlined'}
+            size="small"
+            startIcon={<HexagonOutlinedIcon fontSize="small" />}
+            onClick={() => setContractsOpen((o) => !o)}
+            sx={{ borderRadius: 2, justifyContent: 'flex-start', fontWeight: 700 }}
+          >
+            Smart Contracts
+          </Button>
+
+          <Divider />
+
+          <Stack spacing={1}>
+            <Typography variant="overline" fontWeight={800} color="text.secondary" sx={{ fontSize: '0.62rem' }}>
+              Disclosure Level
+            </Typography>
+            <Select
+              size="small"
+              value={disclosureLevel}
+              onChange={(e) => {
+                const v = e.target.value as any;
+                setDisclosureLevel(v);
+                try { localStorage.setItem('cerulea.disclosureLevel', v); } catch {}
+              }}
+              sx={{ fontSize: '0.74rem' }}
+            >
+              <MenuItem value="template">Template</MenuItem>
+              <MenuItem value="outcomes">Outcomes</MenuItem>
+              <MenuItem value="designer">Designer</MenuItem>
+              <MenuItem value="blueprint">Blueprint</MenuItem>
+            </Select>
+
+            <Stack direction="row" justifyContent="space-between" alignItems="center">
+              <Chip
+                avatar={<Avatar sx={{ width: 18, height: 18, fontSize: '0.65rem' }}>{(session?.user?.name || session?.user?.email || 'U')[0].toUpperCase()}</Avatar>}
+                label={session?.user?.name || session?.user?.email?.split('@')[0] || 'Account'}
+                size="small"
+                variant="outlined"
+                sx={{ fontSize: '0.66rem', maxWidth: 120 }}
+              />
+              <Select
+                size="small"
+                value={language}
+                onChange={(e) => {
+                  const v = String(e.target.value);
+                  setLanguage(v);
+                  try { localStorage.setItem('cerulea.language', v); } catch {}
+                }}
+                sx={{ fontSize: '0.7rem', height: 26 }}
+              >
+                <MenuItem value="en">EN</MenuItem>
+                <MenuItem value="hi">HI</MenuItem>
+                <MenuItem value="es">ES</MenuItem>
+                <MenuItem value="fr">FR</MenuItem>
+              </Select>
+            </Stack>
+          </Stack>
         </Box>
-      </Container>
+
+        <Container maxWidth="xl" sx={{ flex: 1, py: 3, display: 'flex', flexDirection: 'column' }}>
+          {/* Keep a lightweight step header; pages own Back/Next inside themselves */}
+          <Stack sx={{ mb: 2 }}>
+            <Typography variant="overline" color="text.secondary">
+              STEP {stepIndex + 1} OF {TOTAL_STEPS} · {disclosureLevel.toUpperCase()} VIEW
+            </Typography>
+            <Typography variant="h5" sx={{ fontWeight: 600 }}>
+              {step.label}
+            </Typography>
+          </Stack>
+
+          <Box sx={{ flex: 1, display: 'flex', flexDirection: 'column', width: '100%' }}>
+            <StepErrorBoundary stepLabel={step.label || `Step ${stepIndex + 1}`}>
+              <Suspense fallback={<Typography>Loading…</Typography>}>
+                <StepView goNext={goNext} goPrev={goPrev} projectId={projectId} />
+              </Suspense>
+            </StepErrorBoundary>
+          </Box>
+        </Container>
+      </Box>
 
       <Box component="footer" sx={{ borderTop: (t) => `1px solid ${t.palette.divider}`, py: 1.5, px: 2, mt: 'auto' }}>
         <Container maxWidth="xl" sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>

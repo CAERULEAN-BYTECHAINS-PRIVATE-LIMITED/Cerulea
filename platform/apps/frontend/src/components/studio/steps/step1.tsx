@@ -53,7 +53,7 @@ type Module = {
   __custom?: boolean;
 };
 
-type EdgeRel = 'reads' | 'writes' | 'triggers' | 'feeds' | 'calls' | 'pays' | 'custom';
+type EdgeRel = 'requires' | 'feeds' | 'triggers' | 'governs' | 'reads' | 'writes' | 'calls' | 'pays' | 'custom';
 type EdgeData = { rel: EdgeRel };
 
 /* ---------------- Styled Components ---------------- */
@@ -135,10 +135,12 @@ function blurbFromJson(m: Module): string {
 }
 
 const EDGE_LABEL: Record<EdgeRel, string> = {
+  requires: 'REQUIRES',
+  feeds: 'FEEDS',
+  triggers: 'TRIGGERS',
+  governs: 'GOVERNS',
   reads: 'READS',
   writes: 'WRITES',
-  triggers: 'TRIGGERS',
-  feeds: 'FEEDS',
   calls: 'CALLS',
   pays: 'PAYS',
   custom: 'LINKS',
@@ -555,7 +557,7 @@ function Step1Inner({ goPrev, goNext }: { goPrev?: () => void; goNext?: () => vo
   }
 
   const onConnect = (c: Connection) => {
-    setEdges((eds) => addEdge({ ...c, type: 'relation', markerEnd: { type: MarkerType.ArrowClosed }, data: { rel: 'custom' } }, eds) as any);
+    setEdges((eds) => addEdge({ ...c, type: 'relation', markerEnd: { type: MarkerType.ArrowClosed }, data: { rel: 'requires' } }, eds) as any);
   };
   const onNodeClick = (_: any, n: Node) => { setSelectedEdgeId(null); setSelectedNodeId(n.id); };
   const onEdgeClick = (_: any, e: Edge) => { setSelectedNodeId(null); setSelectedEdgeId(e.id); };
@@ -909,7 +911,17 @@ function Step1Inner({ goPrev, goNext }: { goPrev?: () => void; goNext?: () => vo
 
                        {!!selectedModule.dependsOn?.length && (
                          <Box sx={{ bgcolor: alpha(theme.palette.info.main, 0.05), p: 2, borderRadius: 2 }}>
-                            <Typography variant="caption" fontWeight={700} color="info.main" sx={{ mb: 1, display: 'block' }}>SUGGESTIONS</Typography>
+                            <Stack direction="row" justifyContent="space-between" alignItems="center" mb={1}>
+                              <Typography variant="caption" fontWeight={700} color="info.main">DEPENDENCY CLOSURE</Typography>
+                              <Button
+                                size="small"
+                                variant="text"
+                                onClick={() => selectedModule.dependsOn?.forEach((dep) => addMissing(dep))}
+                                sx={{ fontSize: '0.68rem', p: 0 }}
+                              >
+                                Resolve All
+                              </Button>
+                            </Stack>
                             <Stack spacing={1}>
                                {selectedModule.dependsOn.map(dep => {
                                   const key1 = `${selectedModule.moduleId}->${dep}`;
@@ -935,6 +947,40 @@ function Step1Inner({ goPrev, goNext }: { goPrev?: () => void; goNext?: () => vo
                          </Box>
                        )}
                        
+                       {(() => {
+                          const counts: Record<string, number> = {};
+                          nodes.forEach((n) => {
+                            const mid = modIdFromNodeId(n.id);
+                            counts[mid] = (counts[mid] || 0) + 1;
+                          });
+                          const hasDuplicate = Object.values(counts).some((c) => c > 1);
+                          if (!hasDuplicate) return null;
+                          return (
+                            <Box sx={{ bgcolor: alpha(theme.palette.warning.main, 0.08), p: 1.5, borderRadius: 2 }}>
+                              <Typography variant="caption" fontWeight={800} color="warning.main" display="block" mb={0.5}>
+                                CONFLICT DETECTED: Duplicate module instances
+                              </Typography>
+                              <Button
+                                size="small"
+                                variant="outlined"
+                                color="warning"
+                                fullWidth
+                                onClick={() => {
+                                  const seen = new Set<string>();
+                                  setNodes((nds) => nds.filter((n) => {
+                                    const mid = modIdFromNodeId(n.id);
+                                    if (seen.has(mid)) return false;
+                                    seen.add(mid);
+                                    return true;
+                                  }));
+                                }}
+                              >
+                                Fix Conflict (Deduplicate)
+                              </Button>
+                            </Box>
+                          );
+                       })()}
+
                        <Stack spacing={1.25}>
                          <Button
                            variant="contained"
@@ -964,15 +1010,16 @@ function Step1Inner({ goPrev, goNext }: { goPrev?: () => void; goNext?: () => vo
                            <InputLabel>Relationship</InputLabel>
                            <Select
                              label="Relationship"
-                             value={selectedEdge.data?.rel || 'custom'}
+                             value={selectedEdge.data?.rel || 'requires'}
                              onChange={e => setEdges(eds => eds.map(ed => ed.id === selectedEdgeId ? { ...ed, data: { ...ed.data, rel: e.target.value as EdgeRel } } : ed))}
                            >
+                             <MenuItem value="requires"><strong>REQUIRES</strong>: dependency requirement</MenuItem>
+                             <MenuItem value="feeds"><strong>FEEDS</strong>: passes data to</MenuItem>
+                             <MenuItem value="triggers"><strong>TRIGGERS</strong>: activates or starts</MenuItem>
+                             <MenuItem value="governs"><strong>GOVERNS</strong>: enforces policy/quorum on</MenuItem>
                              <MenuItem value="reads"><strong>READS</strong>: reads data from</MenuItem>
                              <MenuItem value="writes"><strong>WRITES</strong>: writes/saves data to</MenuItem>
-                             <MenuItem value="triggers"><strong>TRIGGERS</strong>: activates or starts</MenuItem>
-                             <MenuItem value="feeds"><strong>FEEDS</strong>: passes data to</MenuItem>
                              <MenuItem value="calls"><strong>CALLS</strong>: invokes a function on</MenuItem>
-                             <MenuItem value="pays"><strong>PAYS</strong>: sends a payment to</MenuItem>
                              <MenuItem value="custom"><strong>LINKS</strong>: general connection</MenuItem>
                            </Select>
                          </FormControl>

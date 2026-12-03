@@ -263,7 +263,19 @@ export default function Step3({ goPrev, goNext, projectId }: { goPrev?: () => vo
      if (!tabs.find(t => t.key === activeTab)) setActiveTab(tabs[0]?.key || 'rev');
   }, [tabs, activeTab]);
 
-  const handleSave = () => {
+  const handleSave = async () => {
+     const payload = { dcfAnswers };
+     try {
+       localStorage.setItem('cerulea.step3.economics', JSON.stringify(payload));
+       const projectId = localStorage.getItem('cerulea.projectId');
+       if (projectId) {
+         await fetch(`/api/projects/${projectId}/build-state`, {
+           method: 'PUT',
+           headers: { 'Content-Type': 'application/json' },
+           body: JSON.stringify({ policies: payload }),
+         }).catch(() => null);
+       }
+     } catch { /* non-fatal */ }
      if (goNext) goNext();
   };
 

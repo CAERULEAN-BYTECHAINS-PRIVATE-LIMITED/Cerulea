@@ -55,6 +55,7 @@ export function useAutoSave<T>({
 
   // Cancel in-flight remote request when new save happens
   const inFlightAbortRef = useRef<AbortController | null>(null);
+  const expectedVersionRef = useRef<number>(0);
 
   const storageKey = useMemo(() => {
     if (!projectId) return null;
@@ -134,19 +135,35 @@ export function useAutoSave<T>({
       inFlightAbortRef.current = ac;
 
       try {
+        const bodyPayload = remote.body ? remote.body(payload) : payload;
+        const bodyWithVersion =
+          bodyPayload && typeof bodyPayload === 'object' && !Array.isArray(bodyPayload)
+            ? { ...(bodyPayload as Record<string, unknown>), expectedVersion: expectedVersionRef.current }
+            : bodyPayload;
+
         const res = await fetch(remote.url, {
           method: remote.method ?? 'POST',
           headers: {
             'Content-Type': 'application/json',
             ...(remote.headers || {}),
           },
-          body: JSON.stringify(remote.body ? remote.body(payload) : payload),
+          body: JSON.stringify(bodyWithVersion),
           signal: ac.signal,
         });
 
         // If route missing or not supported, disable remote drafts for this session
         if (res.status === 404) {
           remoteDisabledRef.current = true;
+          return;
+        }
+
+        // Handle optimistic concurrency version sync
+        if (res.status === 409) {
+          const conflict = (await res.json().catch(() => null)) as { currentVersion?: number } | null;
+          if (typeof conflict?.currentVersion === 'number') {
+            expectedVersionRef.current = conflict.currentVersion;
+          }
+          setStatus('error');
           return;
         }
 
@@ -157,6 +174,12 @@ export function useAutoSave<T>({
         }
 
         if (!res.ok) throw new Error(`Remote save failed: ${res.status}`);
+        const savedJson = (await res.json().catch(() => null)) as { version?: number } | null;
+        if (typeof savedJson?.version === 'number') {
+          expectedVersionRef.current = savedJson.version;
+        } else {
+          expectedVersionRef.current += 1;
+        }
       } catch (e: any) {
         if (e?.name === 'AbortError') return; // normal during rapid changes
         setStatus('error');

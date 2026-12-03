@@ -1,16 +1,35 @@
 // src/app/api/workspaces/route.ts
 import { NextResponse } from 'next/server';
+import { proxyToCeruleaApis } from '@/lib/cerulea-apis';
 
 let WS: { id: string; name: string; slug: string; createdAt: string }[] = [
   { id: 'ws_personal', name: 'Personal Workspace', slug: 'personal', createdAt: new Date().toISOString() },
 ];
 
-export async function GET() {
+export async function GET(req: Request) {
+  const auth = req.headers.get('authorization');
+  const proxied = await proxyToCeruleaApis('/api/workspaces', {
+    method: 'GET',
+    headers: auth ? { Authorization: auth } : {},
+  });
+  if (proxied.proxied) {
+    return NextResponse.json(proxied.data, { status: proxied.status ?? 200 });
+  }
   return NextResponse.json(WS, { status: 200 });
 }
 
 export async function POST(req: Request) {
-  const { name } = await req.json();
+  const rawBody = await req.text();
+  const auth = req.headers.get('authorization');
+  const proxied = await proxyToCeruleaApis('/api/workspaces', {
+    method: 'POST',
+    headers: auth ? { Authorization: auth } : {},
+    body: rawBody,
+  });
+  if (proxied.proxied) {
+    return NextResponse.json(proxied.data, { status: proxied.status ?? 201 });
+  }
+  const { name } = JSON.parse(rawBody || '{}');
   if (!name || String(name).trim().length < 2) {
     return NextResponse.json({ error: 'Name too short' }, { status: 400 });
   }

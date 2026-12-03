@@ -7,6 +7,7 @@ import { projects } from '@/db/schema';
 import { eq, and } from 'drizzle-orm';
 import { getSession } from '@/lib/auth';
 import { validateBlueprintContract } from '@/lib/blueprint-contract';
+import { proxyToCeruleaApis } from '@/lib/cerulea-apis';
 
 async function getOwnedProject(projectId: string, userId: string) {
   const [row] = await db
@@ -19,6 +20,16 @@ async function getOwnedProject(projectId: string, userId: string) {
 
 export async function GET(req: Request, { params }: { params: { id: string } }) {
   try {
+    const auth = req.headers.get('authorization');
+    if (auth) {
+      const proxied = await proxyToCeruleaApis(`/api/projects/${params.id}/blueprint`, {
+        method: 'GET',
+        headers: { Authorization: auth },
+      });
+      if (proxied.proxied) {
+        return NextResponse.json(proxied.data, { status: proxied.status ?? 200 });
+      }
+    }
     const session = await getSession();
     if (!session?.user?.id) return NextResponse.json({ ok: false, error: 'Unauthorized' }, { status: 401 });
 
@@ -38,13 +49,25 @@ export async function GET(req: Request, { params }: { params: { id: string } }) 
 
 export async function PATCH(req: Request, { params }: { params: { id: string } }) {
   try {
+    const rawBody = await req.text();
+    const auth = req.headers.get('authorization');
+    if (auth) {
+      const proxied = await proxyToCeruleaApis(`/api/projects/${params.id}/blueprint`, {
+        method: 'PATCH',
+        headers: { Authorization: auth },
+        body: rawBody,
+      });
+      if (proxied.proxied) {
+        return NextResponse.json(proxied.data, { status: proxied.status ?? 200 });
+      }
+    }
     const session = await getSession();
     if (!session?.user?.id) return NextResponse.json({ ok: false, error: 'Unauthorized' }, { status: 401 });
 
     const row = await getOwnedProject(params.id, session.user.id);
     if (!row) return NextResponse.json({ ok: false, error: 'Not found' }, { status: 404 });
 
-    const body = await req.json();
+    const body = JSON.parse(rawBody || '{}');
     const diagnostics = validateBlueprintContract(body);
     if (diagnostics.length > 0) {
       return NextResponse.json(
