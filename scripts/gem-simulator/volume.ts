@@ -181,7 +181,7 @@ async function main() {
   const startedAt = Date.now();
 
   if (!args.json) {
-    console.log('CBC-PRAMAAN volume run');
+    console.log('Cerulea PRAMAAN volume run');
     console.log(`  procurements : ${args.count}`);
     console.log(`  ministries   : ${ministries.length}`);
     console.log(`  api          : ${args.api}`);

@@ -15,7 +15,7 @@ import { AppShell } from '@/components';
 import { ExplorerClient } from './_components/ExplorerClient';
 
 export const metadata: Metadata = {
-  title: 'Explorer — CBC-PRAMAAN',
+  title: 'Explorer — Cerulea PRAMAAN',
   description:
     'Blocks, validators, runtime events and transaction lookup on the Cerulea DCF network.',
 };

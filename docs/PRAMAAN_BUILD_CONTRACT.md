@@ -1,4 +1,4 @@
-# CBC-PRAMAAN build contract
+# Cerulea PRAMAAN build contract
 
 The single reference for anything built on top of the six `pramaan-pallets/*` crates:
 the API routes (spec Part 8.2), the GeM Simulator (Part 8.4), and the frontend (Part 9).

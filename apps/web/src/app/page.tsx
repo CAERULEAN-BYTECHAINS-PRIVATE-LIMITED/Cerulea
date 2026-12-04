@@ -54,7 +54,7 @@ const LEGEND = [
 
 export default function Home() {
   return (
-    <AppShell breadcrumb="CBC-PRAMAAN" title="Compliance verification portal">
+    <AppShell breadcrumb="Cerulea PRAMAAN" title="Compliance verification portal">
       <div className="space-y-4">
         <FigureRow>
           <Figure

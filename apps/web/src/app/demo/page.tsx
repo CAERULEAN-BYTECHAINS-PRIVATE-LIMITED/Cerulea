@@ -11,7 +11,7 @@ import { AppShell, FactGrid, Panel, PanelBody, PanelHead } from '@/components';
 import { WalkthroughClient } from './_components/WalkthroughClient';
 
 export const metadata: Metadata = {
-  title: 'Guided walkthrough — CBC-PRAMAAN',
+  title: 'Guided walkthrough — Cerulea PRAMAAN',
   description:
     'The six PRAMAAN trigger points, run in order against the live chain, with an explanation of each verdict.',
 };

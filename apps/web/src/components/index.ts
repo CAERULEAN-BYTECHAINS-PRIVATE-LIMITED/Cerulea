@@ -1,5 +1,5 @@
 /**
- * The shared UI foundation for the CBC-PRAMAAN console.
+ * The shared UI foundation for the Cerulea PRAMAAN console.
  *
  * Pages import from here rather than reaching into individual files, so a component can be
  * reshaped in one place without a sweep across nine routes.

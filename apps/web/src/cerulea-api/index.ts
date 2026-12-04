@@ -1,7 +1,7 @@
 /**
  * `@cerulea/api` — the client library for the Cerulea network.
  *
- * Everything in the CBC-PRAMAAN frontend that touches the chain goes through this
+ * Everything in the Cerulea PRAMAAN frontend that touches the chain goes through this
  * module. It is a thin, deliberate layer over `@polkadot/api`, which remains the
  * transport and SCALE codec underneath (and is declared as a dependency — this package
  * does not reimplement either). What it adds is the part that is specific to Cerulea and
@@ -57,7 +57,7 @@ export const CERULEA_CRYPTO_TYPE = 'ed25519' as const;
 export const DEFAULT_ENDPOINT = 'ws://127.0.0.1:9944';
 
 /**
- * The CBC-PRAMAAN pallet accessor names as they appear on `api.tx` / `api.query`.
+ * The Cerulea PRAMAAN pallet accessor names as they appear on `api.tx` / `api.query`.
  *
  * The runtime aliases each pallet in its `#[frame_support::runtime]` block (e.g.
  * `pub type PramaanRuleRegistry = pallet_pramaan_rule_registry;`), and polkadot-js

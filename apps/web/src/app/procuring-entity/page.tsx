@@ -8,7 +8,7 @@ import { EvaluationConsole } from './_components/EvaluationConsole';
 const PERSONA = getPersona('procuring-entity');
 
 export const metadata: Metadata = {
-  title: 'Procuring Entity — CBC-PRAMAAN',
+  title: 'Procuring Entity — Cerulea PRAMAAN',
   description:
     'Evaluate the bids received on a tender, check the shared debarment ledger, and apply the purchase preference the Make in India order requires.',
 };

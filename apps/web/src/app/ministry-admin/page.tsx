@@ -11,7 +11,7 @@ const PERSONA = getPersona('ministry-admin');
 const DEFAULT_MINISTRY_ID = 'MEITY';
 
 export const metadata: Metadata = {
-  title: 'Nodal Ministry Administrator — CBC-PRAMAAN',
+  title: 'Nodal Ministry Administrator — Cerulea PRAMAAN',
   description:
     'Amend a ministry rule set — thresholds, Para 3A, PLI linkage, certification threshold — and record or lift a debarment on the shared national ledger.',
 };

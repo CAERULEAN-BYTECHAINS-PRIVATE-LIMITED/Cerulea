@@ -1,130 +1,106 @@
-# cbc-pramaan.cerulea.io — live deployment state
+# pramaan.cerulea.io — live deployment state
 
-Updated 2026-09-16 (evening).
+Updated 2026-12-04.
 
 ## What is live right now
 
-`https://cbc-pramaan.cerulea.io` serves the CBC-PRAMAAN application (repository
-CAERULEAN-BYTECHAINS-PRIVATE-LIMITED/CBC-PRAMAAN, branch `main`). Every write is a
+`https://pramaan.cerulea.io` serves the Cerulea PRAMAAN application (repository
+CAERULEAN-BYTECHAINS-PRIVATE-LIMITED/Cerulea-PRAMAAN, branch `main`). Every write is a
 finalized extrinsic on the Cerulea validator hosted on Railway; the application keeps a
-SQLite read model that it rebuilds from the chain at boot.
+SQLite read model that it rebuilds from the chain at boot. The earlier address
+`cbc-pramaan.cerulea.io` redirects (308) to the new one.
 
 ```
-Vercel project cbc-pramaan-edge (holds the domain, instant TLS, vercel.json rewrite)
-    -> https://cbc-pramaan-poc-production.up.railway.app   Railway service cbc-pramaan-poc (Next.js app, volume /app/data)
+Vercel project cerulea-pramaan-edge (holds both domains, instant TLS, vercel.json rewrite)
+    -> https://cerulea-pramaan-production.up.railway.app   Railway service cerulea-pramaan (Next.js app, volume /app/data)
     -> wss://cbc-alice-production.up.railway.app           Railway service cbc-alice (solo Cerulea validator, volume /data)
 ```
 
 - The domain sits on Vercel deliberately: Railway's certificate issuance for the custom
   domain stayed at "validating ownership" for over an hour despite propagated DNS, while
-  Vercel issues instantly. The edge project is a one-file `vercel.json` in
-  `CBC-PRAMAAN/edge/` that proxies every path to the Railway app (cookies and headers
-  pass through). Deployment protection on that project must stay OFF (it was on by
-  default and answered 302 to Vercel SSO).
-- The former web app in this repository (`apps/web`, Vercel project `cbc-pramaan`) is no
-  longer aliased to the domain and is not part of the live path.
+  Vercel issues instantly. The edge project is a one-file `vercel.json` in the local
+  folder `CBC-PRAMAAN/edge/` that proxies every path to the Railway app (cookies and
+  headers pass through) and sends `no-store` on everything but static assets. Both
+  domains are project domains, so `vercel deploy --prod --yes` is the whole deploy.
+  Deployment protection on that project must stay OFF (it answers 302 to Vercel SSO).
+- The former web app in this repository (`apps/web`, Vercel project
+  `cerulea-pramaan-legacy`) is not aliased to any domain and is not part of the live path.
 - Access control: browsers get an access-code prompt; machines send `x-api-key`. Values
   live in the Railway service variables `PRAMAAN_DEMO_PASSWORD`, `PRAMAAN_API_KEYS`,
-  `PRAMAAN_SESSION_SECRET` on `cbc-pramaan-poc` (and, historically, on Vercel `cbc-pramaan`).
-- Application variables on `cbc-pramaan-poc`: `CHAIN_WS_ENDPOINT`, `PRAMAAN_LEDGER_SURI`
-  (`//Alice`), `PRAMAAN_LEDGER_NAMESPACE` (`cbc-pramaan`), `PRAMAAN_LEDGER_START_BLOCK`
-  (`7934`, the first block of the production data set). A wiped read model rebuilds from
-  the chain automatically at boot; a read model from the pre-chain release is discarded.
+  `PRAMAAN_SESSION_SECRET` on `cerulea-pramaan`.
+- Application variables on `cerulea-pramaan`: `CHAIN_WS_ENDPOINT`, `PRAMAAN_LEDGER_SURI`
+  (`//Alice`), `PRAMAAN_LEDGER_NAMESPACE` (`cerulea-pramaan`), `PRAMAAN_LEDGER_START_BLOCK`
+  (`0`). At boot the application checks that the oldest block it mirrors is still on the
+  node. If it is not (the node came back on a fresh volume), it copies its read model to
+  `/app/data/chain-before-reset-<time>.db`, empties it, and rebuilds or re-seeds from
+  the chain the node serves. No manual step is needed after a chain reset.
 
 ## Railway (project CBC-PRAMAAN, environment production)
 
+The project itself still carries the old name: renaming it needs the dashboard
+(Project settings) or a logged-in CLI.
+
 - Service `cbc-alice` (id 1bc99a92-3ab9-4b82-a7bf-ea7607be4f2a) is the only node that
-  matters. It runs the **solo** configuration via a service-level start command override:
+  matters. It builds `Dockerfile.release` from this repository (branch `pramaan-poc`) and
+  is configured only through variables read by `docker-entrypoint.sh`: `NODE_ROLE=solo`,
+  `STATE_PRUNING=100000`, `BLOCKS_PRUNING=archive`. Start-command overrides are not used:
+  Railway's redeploy-from-image path ignores them.
+- Volume `cbc-alice-data` (5 GB, the plan's maximum) is mounted at **/data**.
+- `cbc-bob` and `cbc-charlie` exist but have no volume and no successful build.
 
-  ```
-  cerulea-node --base-path /data2 --dev --rpc-port 9944 --prometheus-port 9615 \
-    --unsafe-rpc-external --rpc-cors all --state-pruning archive --blocks-pruning archive --name Solo
-  ```
+### The validator's disk fills about every 60 days
 
-  The override bypasses `docker-entrypoint.sh`; `NODE_ROLE` is ignored while it is set.
-- Volume `cbc-alice-data` is mounted at **/data**, which is where the entrypoint keeps the
-  database. The original volume filled its 5 GB in 48 days under archive pruning and was
-  deleted on 2026-09-16. A service-level start-command override was tried and removed:
-  Railway's redeploy-from-image path ignores it, so all runtime configuration lives in
-  variables (`NODE_ROLE=solo`, `STATE_PRUNING`, `BLOCKS_PRUNING`).
-  At the same rate the new one fills around **early November 2026**: grow it in the
-  dashboard (Volume settings) or relax `--state-pruning` before then.
-- `cbc-bob` and `cbc-charlie` exist but have no volume and no successful build; the
-  Railway `CBC-PRAMAAN` web service was deleted on 2026-09-16 (the web app is on Vercel).
+The node authors about two blocks a second whether or not there is anything to record.
+Headers, justifications and lookups cost roughly 470 bytes a block, about 80 MB a day,
+so a 5 GB volume is full in about two months regardless of `STATE_PRUNING`. History:
 
-## Rebuilding the image on Railway is unreliable
+| Volume | Attached | Full | What happened |
+| --- | --- | --- | --- |
+| first | July 2026 | 2026-09-14 | Deleted on 2026-09-16, chain re-seeded. |
+| second (`cbc-alice-data-full-2026-11-17`) | 2026-09-16 | 2026-11-17 | Node stopped; nobody noticed for 17 days. Detached on 2026-12-04 and kept, not deleted. |
+| third (`cbc-alice-data`) | 2026-12-04 | expect **early February 2027** | Current. |
 
-Rust builds of this repo on Railway's builder die silently (no error line, `BUILD_IMAGE`
-failure) roughly 40 minutes in, at the crate after `quanta`. Two of four attempts in July
-and one of one on 2026-09-16 failed this way. Any change that forces a rebuild (volume
-mount changes do) can therefore leave the service with no running deployment.
+When a volume is full the node crashes at start with `Column families not opened`
+(RocksDB cannot write) and the site reports `"connected": false`.
 
-Recovery that works in ~2 minutes: redeploy a previously successful deployment's image
-via the GraphQL API (the dashboard's deployment history "Redeploy" does the same). The
-July image is deployment `f0bc8335-c3a1-485c-81e9-7a90d9b06799`:
+Recovery (about five minutes, nothing to run by hand):
 
-```graphql
-mutation { deploymentRedeploy(id: "f0bc8335-c3a1-485c-81e9-7a90d9b06799", usePreviousImageTag: true) { id status } }
-```
+1. Detach the full volume from `cbc-alice` (keep or delete it).
+2. Create a new 5 GB volume mounted at `/data` on `cbc-alice`; the service redeploys and
+   starts a fresh chain.
+3. Restart `cerulea-pramaan` (or wait for its next deploy). It detects the new chain,
+   keeps a copy of the old read model and seeds the reference data (about 30 seconds).
 
-The Railway CLI's session token lives at `~/.railway/config.json` (`user.accessToken`).
+Records written to the previous chain are not on the new one. They remain on the
+detached volume and in the read-model copy.
 
-## Access control (added 2026-09-16)
-
-Every `/api/trigger/*` route now requires a credential (apps/web/src/lib/auth.ts):
-
-- Browsers: the consoles show an access-code prompt on load and `POST /api/session` sets
-  a 12-hour HttpOnly session cookie. The code is `PRAMAAN_DEMO_PASSWORD` on Vercel.
-- Machines (GeM integration, simulator scripts): send `x-api-key: <key>`; keys are the
-  comma-separated `PRAMAAN_API_KEYS`. `PRAMAAN_SESSION_SECRET` signs the cookie.
-- With none of the three set the routes are open and the server logs a warning once.
-- Per-role signing keys: `PERSONA_SURI_<DPIIT|MINISTRYADMIN|PROCURINGENTITY|VENDOR|AUDITOR|CVC>`
-  replace the well-known dev accounts; fund any override with fund-personas first.
-
-Rotate a credential with `vercel env rm` / `vercel env add` and a redeploy.
+Ways to stop the cycle, none done yet: a larger volume (needs Railway's Pro plan), or
+have the node skip empty blocks while idle (a consensus change in `cerulea-node`; the
+200 ms cadence is a stated product commitment, so the block time itself was left alone).
 
 ## Node binary comes from GitHub Actions; Railway only assembles the image
 
 `.github/workflows/node-image.yml` builds the Dockerfile on every push to `pramaan-poc`
 or `develop` that touches the node, pushes the image to GHCR (private: the org policy
-blocks public packages and Railway's plan cannot use registry credentials), and ALSO
+blocks public packages and Railway's plan cannot use registry credentials), and also
 publishes the `cerulea-node` binary as a public release asset on the rolling release
 `node-<branch>` (immutable `cerulea-node-<sha>` assets alongside). `Dockerfile.release`
 downloads that asset onto debian-slim, which is what the Railway service `cbc-alice`
-now builds (source: this repo, branch `pramaan-poc`, `dockerfilePath = Dockerfile.release`,
-about 35 seconds). A failed GitHub build never touches the running node; a Railway
-build only fails if the release asset is missing.
+builds, in about 35 seconds. A failed GitHub build never touches the running node; a
+Railway build only fails if the release asset is missing. Rust builds of this repository
+on Railway's own builder die silently about 40 minutes in, which is why it never builds
+from source.
 
-Switched on 2026-09-16 at 12:30 UTC: the node came back on the new image in under a
-minute at block #7032 with the volume intact. Service variables `NODE_ROLE=solo`,
-`STATE_PRUNING=100000`, `BLOCKS_PRUNING=archive` are read by docker-entrypoint.sh.
+## Monitoring
 
 `.github/workflows/uptime.yml` (default branch `develop`) checks the live domain and the
-Railway RPC every 15 minutes and fails, with an email, when either is unreachable.
-
-## Vercel `cbc-pramaan` (legacy web app) env var
-
-`CHAIN_WS_ENDPOINT` (Production) = `wss://cbc-alice-production.up.railway.app`.
-A new value only takes effect on a new deployment:
-
-```bash
-cd apps/web
-vercel env rm CHAIN_WS_ENDPOINT production --yes
-echo "wss://<host>" | vercel env add CHAIN_WS_ENDPOINT production
-vercel redeploy <current production deployment url>
-```
-
-## After any chain reset (empty volume)
-
-```bash
-export NODE_PATH="$PWD/apps/web/node_modules"
-CHAIN_WS_ENDPOINT=wss://cbc-alice-production.up.railway.app npx tsx scripts/bootstrap/fund-personas.ts
-CERULEA_WS_ENDPOINT=wss://cbc-alice-production.up.railway.app npx tsx scripts/seed-ministries/seed.ts
-```
-
-Run them in that order and not concurrently: both sign with //Alice.
+Railway RPC and fails when either is unreachable. It failed on every run from
+2026-11-17 to 2026-12-04 without anyone acting on it, and GitHub had throttled the
+schedule to about one run a day. Treat it as a record, not as an alarm.
 
 ## Retired
 
-The interim WSL-plus-ngrok host described in earlier revisions is gone: the WSL distro
-on that machine is corrupted and the ngrok URL is dead. Do not point Vercel back at it.
+- The interim WSL-plus-ngrok host described in earlier revisions is gone: the WSL distro
+  on that machine is corrupted and the ngrok URL is dead.
+- `scripts/bootstrap/fund-personas.ts` and `scripts/seed-ministries/seed.ts` belonged to
+  the former web app in `apps/web`. The live application seeds itself.

@@ -1,4 +1,4 @@
-# CBC-PRAMAAN GeM Simulator
+# Cerulea PRAMAAN GeM Simulator
 
 Generates realistic Government e-Marketplace procurement records and drives the six
 trigger-point API routes across all twelve decision pathways, asserting that the chain
@@ -297,7 +297,7 @@ uses. `typescript` and `tsx` are dev dependencies only.
 
 ## Troubleshooting
 
-**"Cannot reach the CBC-PRAMAAN API at ..."** — the web app is not listening. The error
+**"Cannot reach the Cerulea PRAMAAN API at ..."** — the web app is not listening. The error
 message lists the three things to check (web app, chain, `--api` URL). The simulator exits
 `2` here rather than reporting twelve failures, because an unreachable API is an operator
 problem, not a decision-engine result.

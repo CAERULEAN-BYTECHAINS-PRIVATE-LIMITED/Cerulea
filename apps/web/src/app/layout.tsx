@@ -28,12 +28,12 @@ const plexMono = IBM_Plex_Mono({
 
 export const metadata: Metadata = {
   title: {
-    default: 'CBC-PRAMAAN — Make in India compliance verification',
-    template: '%s · CBC-PRAMAAN',
+    default: 'Cerulea PRAMAAN — Make in India compliance verification',
+    template: '%s · Cerulea PRAMAAN',
   },
   description:
     'Compliance verification infrastructure for the Public Procurement (Preference to Make in India) Order. Every classification, preference calculation and certification is decided on chain and returned only after finality.',
-  applicationName: 'CBC-PRAMAAN',
+  applicationName: 'Cerulea PRAMAAN',
   authors: [{ name: 'Caerulean Bytechians' }],
   robots: { index: false, follow: false },
 };

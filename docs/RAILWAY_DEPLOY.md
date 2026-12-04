@@ -1,4 +1,4 @@
-# Deploying CBC-PRAMAAN on Railway
+# Deploying Cerulea PRAMAAN on Railway
 
 Four services from **one** repo and **one** `Dockerfile`. Three validators plus the web
 application. Every service deploys from branch `pramaan-poc`; pushing to that branch
@@ -92,7 +92,7 @@ invisible to its peers on Railway even though it looks perfectly healthy in its 
 
 ---
 
-## Service 4 — `cbc-pramaan-web` (Next.js)
+## Service 4 — `cerulea-pramaan-web` (Next.js)
 
 | Setting | Value |
 |---|---|

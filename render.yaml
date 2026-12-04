@@ -131,7 +131,7 @@ services:
       mountPath: /data
       sizeGB: 10
 
-  # ── CBC-PRAMAAN web application (Next.js) ─────────────────────────────────
+  # ── Cerulea PRAMAAN web application (Next.js) ─────────────────────────────────
   # The frontend and its six trigger-point API routes (Technical Implementation
   # Specification Parts 8.2 and 9). The API routes run server-side on this
   # service and talk to the chain over Render's internal network, so a
@@ -144,7 +144,7 @@ services:
   # timeout on the long-lived finalized-heads subscription that Part 8.3's
   # finality wait depends on.
   - type: web
-    name: cbc-pramaan-web
+    name: cerulea-pramaan-web
     runtime: node
     rootDir: apps/web
     region: oregon

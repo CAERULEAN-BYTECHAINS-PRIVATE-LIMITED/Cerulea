@@ -13,7 +13,7 @@ import { AppShell } from '@/components';
 import { DashboardClient } from './_components/DashboardClient';
 
 export const metadata: Metadata = {
-  title: 'Compliance analytics — CBC-PRAMAAN',
+  title: 'Compliance analytics — Cerulea PRAMAAN',
   description:
     'Live compliance outcomes, debarments and measured decision latency across the PRAMAAN pallets.',
 };

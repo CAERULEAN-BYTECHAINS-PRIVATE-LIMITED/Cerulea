@@ -48,7 +48,7 @@ export class ApiUnreachableError extends Error {
     override readonly cause: unknown,
   ) {
     super(
-      `Cannot reach the CBC-PRAMAAN API at ${baseUrl}.\n` +
+      `Cannot reach the Cerulea PRAMAAN API at ${baseUrl}.\n` +
         `  - Is the web app running?   cd apps/web && npm run dev   (expects ${baseUrl})\n` +
         `  - Is the chain running?     ./scripts/start_all.sh       (expects ws://127.0.0.1:9944)\n` +
         `  - Different host or port?   pass --api=http://your-host:port\n` +

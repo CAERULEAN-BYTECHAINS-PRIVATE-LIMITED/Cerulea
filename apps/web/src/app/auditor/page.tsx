@@ -8,7 +8,7 @@ import { AuditorConsole } from './_components/AuditorConsole';
 const PERSONA = getPersona('auditor');
 
 export const metadata: Metadata = {
-  title: 'Cost or Chartered Accountant — CBC-PRAMAAN',
+  title: 'Cost or Chartered Accountant — Cerulea PRAMAAN',
   description:
     'Certify local content for contracts at or above the ₹10 crore threshold, and see every certificate this auditor has signed.',
 };

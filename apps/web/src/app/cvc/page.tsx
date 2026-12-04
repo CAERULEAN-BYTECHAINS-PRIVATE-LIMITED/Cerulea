@@ -8,7 +8,7 @@ import { VigilanceConsole } from './_components/VigilanceConsole';
 const PERSONA = getPersona('cvc');
 
 export const metadata: Metadata = {
-  title: 'CVC / Audit Reviewer — CBC-PRAMAAN',
+  title: 'CVC / Audit Reviewer — Cerulea PRAMAAN',
   description:
     'Read the finalized record across tenders and ministries: every inconsistency flag, both declarations side by side, and a vendor’s full declaration history.',
 };

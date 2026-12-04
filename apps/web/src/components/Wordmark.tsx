@@ -13,7 +13,7 @@ export function Mark({ className }: { className?: string }) {
     <svg
       viewBox="0 0 24 24"
       role="img"
-      aria-label="CBC-PRAMAAN"
+      aria-label="Cerulea PRAMAAN"
       className={cn('size-6 shrink-0', className)}
     >
       <rect x="0.75" y="0.75" width="22.5" height="22.5" rx="2" className="fill-white/10 stroke-white/35" strokeWidth="1.5" />

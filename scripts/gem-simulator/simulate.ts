@@ -1,5 +1,5 @@
 /**
- * CBC-PRAMAAN GeM Simulator -- entry point.
+ * Cerulea PRAMAAN GeM Simulator -- entry point.
  *
  * Technical Implementation Specification Part 8.4. Generates realistic Government
  * e-Marketplace procurement records and drives the six trigger-point API routes in the
@@ -40,7 +40,7 @@ interface Options {
 }
 
 const USAGE = `
-CBC-PRAMAAN GeM Simulator
+Cerulea PRAMAAN GeM Simulator
 
   Generates realistic GeM procurement records and drives the six trigger-point routes
   across the twelve decision pathways, asserting the on-chain answer each pathway
@@ -448,7 +448,7 @@ async function main(): Promise<number> {
   // Fail fast and clearly if the ministry list is missing or has been edited.
   const ministries = loadMinistries();
 
-  printer.line(printer.bold('CBC-PRAMAAN GeM Simulator'));
+  printer.line(printer.bold('Cerulea PRAMAAN GeM Simulator'));
   printer.line(
     printer.dim(
       `  API ${options.baseUrl} | seed ${options.seed} | run-id ${options.runId} | ` +

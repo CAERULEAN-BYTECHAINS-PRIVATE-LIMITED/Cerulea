@@ -8,7 +8,7 @@ import { NationalRollup } from './_components/NationalRollup';
 const PERSONA = getPersona('dpiit');
 
 export const metadata: Metadata = {
-  title: 'DPIIT — CBC-PRAMAAN',
+  title: 'DPIIT — Cerulea PRAMAAN',
   description:
     'Ministries onboarded, the compliance outcome distribution, and every ministry rule set compared against the national default.',
 };
