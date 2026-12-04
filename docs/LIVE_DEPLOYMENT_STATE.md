@@ -84,12 +84,18 @@ rewritten branch history; the measurements above are of what is deployed now.
 | --- | --- | --- | --- |
 | first | July 2026 | 2026-09-14 | Deleted on 2026-09-16, chain re-seeded. |
 | second (`cbc-alice-data-full-2026-11-17`) | 2026-09-16 | 2026-11-17 | Node stopped; nobody noticed for 17 days. Detached on 2026-12-04 and kept, not deleted. |
-| third (`cbc-alice-data`) | 2026-12-04 | about **2026-12-11** if the node keeps authoring on every tick | Current. 0.176 GB at block 10,106 (10:08 UTC on the first day). |
+| third (`cbc-alice-data`) | 2026-12-04 | was heading for about 2026-12-11 | Current. Authored on every tick for its first 2 h 47 min (17,530 blocks, 0.22 GB); idle authoring since 11:22 UTC that day. |
 
 When a volume is full the node crashes at start with `Column families not opened`
 (RocksDB cannot write) and the site reports `"connected": false`.
 
 #### Idle authoring: the node stops writing blocks that record nothing
+
+Live on `cbc-alice` since 2026-12-04 11:22 UTC (commit 3fa6e71, deployment
+cce3a7f6-4198-42ee-8711-a68494d9ba87): the node authored #17531 at start, went to rest,
+and authored #17532 as the idle heartbeat exactly 600 seconds later. A head that does not
+move for up to ten minutes is therefore normal; the deploy log line to look for is
+`DCF: nothing to record, authoring at rest at #N`.
 
 `cerulea-node --skip-empty-blocks [--idle-heartbeat-secs N]` (off by default; the
 entrypoint turns it on for the solo role). With it the node authors a block only for:
@@ -150,18 +156,26 @@ The entrypoint passes the flags only to a binary that lists them in `--help`, an
 so in its start banner (`IDLE AUTHORING : ...`), because the image can be assembled with
 a node binary one build older than the script.
 
-Rolling it out:
+How a node change reaches the live validator (done this way on 2026-12-04):
 
 1. Push to `pramaan-poc`. Railway rebuilds at once with the node binary the previous
-   GitHub build published; the new entrypoint sees an old binary, prints a warning and
-   starts it exactly as before.
+   GitHub build published, so the node restarts on the old binary. (For this change the
+   new entrypoint saw a binary without the flags, printed a warning and started it
+   exactly as before.)
 2. Wait for the `node-image` workflow of that push to finish and publish the new binary.
+   A change to Rust sources took 64 minutes.
 3. Rebuild `cbc-alice` so the image downloads it: set the service variable
-   `NODE_BINARY_VERSION` to the commit sha (it is a build argument of
-   `Dockerfile.release` whose only purpose is to defeat the cached download layer).
+   `NODE_BINARY_VERSION` to the commit sha. It is a build argument of
+   `Dockerfile.release` whose only purpose is to defeat the cached download layer, and
+   setting it triggers the rebuild (25 seconds). The variable is now set to
+   `3fa6e718f5bee39afeb6c140fd39f661c4071d95`; change it again for the next node build.
 4. Check the deploy log for `IDLE AUTHORING : --skip-empty-blocks --idle-heartbeat-secs
    600`, then `authoring at rest`. The chain and the volume carry over; the database
    stays archive.
+
+The `CI`, `Security Gate` and `CI Readiness Tests` workflows fail on every commit of
+this branch (formatting check, frontend typecheck, the security script) and did before
+this change; only `node-image` matters for the deployment.
 
 #### What was tried and rejected
 
