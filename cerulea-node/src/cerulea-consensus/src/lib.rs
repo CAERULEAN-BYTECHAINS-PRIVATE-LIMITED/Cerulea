@@ -4,6 +4,8 @@
 
 /// Core consensus engine implementation
 pub mod dcf;
+/// Deciding whether a block is worth authoring
+pub mod idle;
 
 /// Validator and author selection
 pub mod author_selection;

@@ -107,6 +107,7 @@ pub fn run() -> sc_cli::Result<()> {
                                 rate_limit_window: cli.rpc_rate_limit_window,
                                 rate_limit_requests: cli.rpc_rate_limit_requests,
                             },
+                            authoring: Default::default(),
                         };
                         let sc_service::PartialComponents { client, .. } =
                             crate::service::new_partial(&config, &node_config)?;
@@ -123,6 +124,7 @@ pub fn run() -> sc_cli::Result<()> {
                                 rate_limit_window: cli.rpc_rate_limit_window,
                                 rate_limit_requests: cli.rpc_rate_limit_requests,
                             },
+                            authoring: Default::default(),
                         };
                         let sc_service::PartialComponents { client, backend, .. } =
                             crate::service::new_partial(&config, &node_config)?;
@@ -138,6 +140,7 @@ pub fn run() -> sc_cli::Result<()> {
                                 rate_limit_window: cli.rpc_rate_limit_window,
                                 rate_limit_requests: cli.rpc_rate_limit_requests,
                             },
+                            authoring: Default::default(),
                         };
                         let sc_service::PartialComponents { client, .. } =
                             crate::service::new_partial(&config, &node_config)?;
@@ -152,6 +155,7 @@ pub fn run() -> sc_cli::Result<()> {
                                 rate_limit_window: cli.rpc_rate_limit_window,
                                 rate_limit_requests: cli.rpc_rate_limit_requests,
                             },
+                            authoring: Default::default(),
                         };
                         let sc_service::PartialComponents { client, .. } =
                             crate::service::new_partial(&config, &node_config)?;
@@ -212,6 +216,10 @@ pub fn run() -> sc_cli::Result<()> {
                         expose_unsafe_methods: cli.unsafe_rpc_expose,
                         rate_limit_window: cli.rpc_rate_limit_window,
                         rate_limit_requests: cli.rpc_rate_limit_requests,
+                    },
+                    authoring: crate::service::AuthoringConfig {
+                        skip_empty_blocks: cli.skip_empty_blocks,
+                        idle_heartbeat_secs: cli.idle_heartbeat_secs,
                     },
                 };
                 match config.network.network_backend.unwrap_or_default() {
