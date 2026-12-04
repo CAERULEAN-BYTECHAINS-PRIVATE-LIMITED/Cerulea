@@ -3,9 +3,20 @@ set -e
 
 # NODE_ROLE must be explicitly set to: solo | alice | bob | charlie
 #
-# STATE_PRUNING / BLOCKS_PRUNING (default: archive) bound how much history the node keeps.
-# Archive state filled a 5 GB volume in 48 days on the live solo node; blocks stay archived
-# (the explorer needs bodies and events) while state can be bounded, e.g. STATE_PRUNING=100000.
+# STATE_PRUNING / BLOCKS_PRUNING (default: archive) set how much history the alice, bob and
+# charlie roles keep. The solo role always runs archive/archive and ignores both: its
+# database was created in archive mode and a node refuses to open a database under a
+# different state-pruning mode. Pruning does not bound the disk in any case, because
+# headers and hash lookups are never pruned; what bounds it is not authoring blocks that
+# record nothing (next paragraph).
+#
+# SKIP_EMPTY_BLOCKS (default: 1 for solo, 0 otherwise): author a block only when a
+# transaction is waiting, plus one block to put the finality justification of that
+# transaction's block on the chain. Under load the block cadence is unchanged; an idle
+# chain stops growing. IDLE_HEARTBEAT_SECS (default: 600) is how long an idle chain may
+# go without a block before one is authored anyway, so the chain's clock and its
+# block-counted timers keep moving; 0 turns the heartbeat off.
+#
 # No default — fail loudly rather than silently start a second Alice.
 NODE_ROLE="${NODE_ROLE:?ERROR: NODE_ROLE must be set to alice, bob, or charlie}"
 
@@ -16,6 +27,25 @@ P2P_PORT="${P2P_PORT:-30333}"
 # We use it as the RPC port so both are in sync.
 RPC_PORT="${PORT:-${RPC_PORT:-9944}}"
 PROMETHEUS_PORT="${PROMETHEUS_PORT:-9615}"
+
+# Idle authoring. The flags are passed only to a binary that knows them, so this script
+# also starts a node binary built before they existed (hosted images download the binary
+# separately from this script, and the two can be one build apart).
+if [ "$NODE_ROLE" = "solo" ]; then
+    SKIP_EMPTY_BLOCKS="${SKIP_EMPTY_BLOCKS:-1}"
+else
+    SKIP_EMPTY_BLOCKS="${SKIP_EMPTY_BLOCKS:-0}"
+fi
+IDLE_ARGS=()
+case "$SKIP_EMPTY_BLOCKS" in
+    1|true|yes|on)
+        if cerulea-node --help 2>/dev/null | grep -q -- '--skip-empty-blocks'; then
+            IDLE_ARGS=(--skip-empty-blocks --idle-heartbeat-secs "${IDLE_HEARTBEAT_SECS:-600}")
+        else
+            echo "WARNING: SKIP_EMPTY_BLOCKS is set but this cerulea-node binary predates it; authoring on every tick."
+        fi
+        ;;
+esac
 
 # Alice's network key — determines her peer-id, which Bob and Charlie dial.
 #
@@ -105,6 +135,7 @@ echo "  RPC_PORT       : $RPC_PORT"
 echo "  P2P_PORT       : $P2P_PORT"
 echo "  ALICE_PEER_ID  : $ALICE_PEER_ID"
 echo "  ALICE_BOOTNODE : $ALICE_BOOTNODE"
+echo "  IDLE AUTHORING : ${IDLE_ARGS[*]:-a block on every tick}"
 echo "======================================================"
 
 # Base args shared by all nodes — mirrors the local start_*.sh scripts exactly
@@ -135,6 +166,7 @@ BASE_ARGS=(
     # already dropped -- which on a sub-second chain is only a few minutes of history.
     --state-pruning "${STATE_PRUNING:-archive}"
     --blocks-pruning "${BLOCKS_PRUNING:-archive}"
+    "${IDLE_ARGS[@]}"
 )
 
 case "$NODE_ROLE" in
@@ -156,6 +188,7 @@ case "$NODE_ROLE" in
             --rpc-cors all \
             --state-pruning archive \
             --blocks-pruning archive \
+            "${IDLE_ARGS[@]}" \
             --name Solo
         ;;
 

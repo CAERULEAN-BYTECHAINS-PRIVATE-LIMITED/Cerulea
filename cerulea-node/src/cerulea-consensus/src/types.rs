@@ -79,6 +79,15 @@ pub struct ConsensusParams {
     /// finalize a different block #1 and split the network before it has produced
     /// anything. See DcfConsensus::should_produce_block.
     pub startup_grace_ms: u64,
+    /// Author a block only when it would carry something: a waiting transaction, or the
+    /// finality justification of a block that carried one. Off, a block is authored on
+    /// every tick of `min_block_time` whether or not there is anything to put in it. The
+    /// cadence under load is the same either way. See the `idle` module.
+    pub skip_empty_blocks: bool,
+    /// With `skip_empty_blocks`: how long the chain may go without a block before one is
+    /// authored anyway, in milliseconds, so the chain's clock and block-counted timers
+    /// keep moving. 0 turns the heartbeat off.
+    pub idle_heartbeat_ms: u64,
     /// Interval for updating validator metrics (in slots)
     pub metrics_update_interval: u64,
     /// Interval for refreshing validator scores (in slots)

@@ -34,6 +34,17 @@ pub type Service = sc_service::PartialComponents<
 #[derive(Clone)]
 pub struct NodeConfig {
     pub rpc_config: crate::rpc::RpcSecurityConfig,
+    pub authoring: AuthoringConfig,
+}
+
+/// Block authoring options taken from the command line.
+#[derive(Clone, Debug, Default)]
+pub struct AuthoringConfig {
+    /// `--skip-empty-blocks`: author a block only when it would carry something.
+    pub skip_empty_blocks: bool,
+    /// `--idle-heartbeat-secs`: with the above, the longest an idle chain goes without a
+    /// block. 0 turns the heartbeat off.
+    pub idle_heartbeat_secs: u64,
 }
 
 pub fn new_partial(
@@ -663,6 +674,10 @@ where
         // deliberately generous because the cost is a one-off startup delay and the
         // failure it prevents is a permanently split network.
         startup_grace_ms: 12_000,
+        // Off unless asked for on the command line. On, a chain with nothing to record
+        // stops growing; with something to record the cadence above is unchanged.
+        skip_empty_blocks: node_config.authoring.skip_empty_blocks,
+        idle_heartbeat_ms: node_config.authoring.idle_heartbeat_secs.saturating_mul(1000),
         metrics_update_interval: 10,
         score_refresh_interval: 50,
         consensus_loop_interval: 100,

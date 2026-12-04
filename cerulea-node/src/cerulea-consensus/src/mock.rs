@@ -320,6 +320,8 @@ pub fn create_test_consensus_params() -> ConsensusParams {
         slot_duration: std::time::Duration::from_secs(6),
         min_block_time: 6000,
         startup_grace_ms: 0,
+        skip_empty_blocks: false,
+        idle_heartbeat_ms: 0,
         metrics_update_interval: 10,
         score_refresh_interval: 50,
         consensus_loop_interval: 1000,

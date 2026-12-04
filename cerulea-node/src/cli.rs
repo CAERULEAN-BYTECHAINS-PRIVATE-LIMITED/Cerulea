@@ -52,6 +52,12 @@ pub struct Cli {
 
     #[clap(long, help = "Only log milestone events in lifecycle tracing")]
     pub lifecycle_trace_milestone_only: bool,
+
+    #[clap(long, help = "Author a block only when a transaction is waiting (plus one block for its finality justification), instead of on every tick. Block cadence under load is unchanged; an idle chain stops growing")]
+    pub skip_empty_blocks: bool,
+
+    #[clap(long, default_value = "600", help = "With --skip-empty-blocks: seconds an idle chain may go without a block before one is authored anyway. 0 disables the heartbeat")]
+    pub idle_heartbeat_secs: u64,
 }
 
 #[derive(Debug, clap::Subcommand)]

@@ -8,37 +8,67 @@ use crate::{
     types::{ConsensusParams, ValidatorMetrics},
     proposer_factory::ProposerFactory,
     metrics::ConsensusMetrics,
+    idle::{self, Wanted},
 };
-use std::{sync::Arc, time::Duration};
+use std::{collections::HashMap, sync::Arc, time::{Duration, Instant}};
 use log::{debug, error, info, warn};
 use sp_runtime::traits::{Block as BlockTrait, SaturatedConversion, Header as HeaderT, NumberFor};
 use sc_consensus::{BlockImport, BlockImportParams, ImportResult};
 use sp_api::ProvideRuntimeApi;
 use sp_blockchain::HeaderBackend;
-use sp_core::Pair;
+use sp_core::{Pair, H256};
 use tokio::time::sleep;
 use sp_core::ed25519::Public;
-use codec::Encode;
+use codec::{Decode, Encode};
 use pallet_cerulea_dcf::DcfApi as RuntimeDcfApi;
 use cerulea_runtime::AccountId;
-use sc_transaction_pool_api::TransactionPool;
+use sc_transaction_pool_api::{InPoolTransaction, TransactionPool};
+use sc_client_api::BlockBackend;
 // Import lifecycle tracer
 use crate::lifecycle_tracer::{LifecycleTracer, TraceMetadata};
 
+
+/// What the engine remembers between loop ticks when `skip_empty_blocks` is set.
+struct IdleState<B: BlockTrait> {
+    /// The best block on the previous tick, and when it was first seen as the best block.
+    best: Option<B::Hash>,
+    best_since: Instant,
+    /// Whether the chain has advanced since this node started.
+    chain_moved: bool,
+    /// Whether authoring is at rest, so that going to rest and resuming are logged once.
+    resting: bool,
+    /// Blocks a pending justification has pointed at: did their body carry a record?
+    carried_records: HashMap<H256, bool>,
+}
+
+impl<B: BlockTrait> IdleState<B> {
+    fn new() -> Self {
+        Self {
+            best: None,
+            best_since: Instant::now(),
+            chain_moved: false,
+            resting: false,
+            carried_records: HashMap::new(),
+        }
+    }
+}
 
 /// DCF consensus engine implementation
 pub struct DcfConsensus<B, C, P, TP>
 where
     B: BlockTrait,
-    C: ProvideRuntimeApi<B> + HeaderBackend<B> + Send + Sync + 'static,
+    C: ProvideRuntimeApi<B> + HeaderBackend<B> + BlockBackend<B> + Send + Sync + 'static,
     C::Api: RuntimeDcfApi<B, AccountId, u128, NumberFor<B>> + sp_block_builder::BlockBuilder<B>,
     P: Pair,
     TP: TransactionPool<Block = B> + 'static,
 {
     client: Arc<C>,
+    /// The pool the engine looks into when deciding whether a block is wanted.
+    transaction_pool: Arc<TP>,
     proposer_factory: ProposerFactory<B, C, TP>,
     block_import: Arc<dyn BlockImport<B, Error = sp_consensus::Error> + Send + Sync>,
     params: ConsensusParams,
+    idle: IdleState<B>,
     metrics: ValidatorMetrics,
     consensus_metrics: Option<ConsensusMetrics>,
     last_block_time: Duration,
@@ -54,7 +84,7 @@ where
 impl<B, C, P, TP> DcfConsensus<B, C, P, TP>
 where
     B: BlockTrait,
-    C: ProvideRuntimeApi<B> + HeaderBackend<B> + Send + Sync + 'static,
+    C: ProvideRuntimeApi<B> + HeaderBackend<B> + BlockBackend<B> + Send + Sync + 'static,
     C::Api: RuntimeDcfApi<B, AccountId, u128, NumberFor<B>> + sp_block_builder::BlockBuilder<B>,
     P: Pair,
     TP: TransactionPool<Block = B> + 'static,
@@ -78,9 +108,11 @@ where
             
         Self {
             client,
+            transaction_pool,
             proposer_factory,
             block_import,
             params,
+            idle: IdleState::new(),
             metrics: ValidatorMetrics::default(),
             consensus_metrics: None,
             last_block_time,
@@ -112,9 +144,11 @@ where
             
         Self {
             client,
+            transaction_pool,
             proposer_factory,
             block_import,
             params,
+            idle: IdleState::new(),
             metrics: ValidatorMetrics::default(),
             consensus_metrics: Some(consensus_metrics),
             last_block_time,
@@ -130,8 +164,9 @@ where
     pub async fn run(&mut self) {
         
         loop {
-            // Check if we should produce a block
-            if self.should_produce_block() {
+            // Check if we should produce a block: it is time for one, and there is
+            // something to put in it (always true unless `skip_empty_blocks` is set).
+            if self.should_produce_block() && self.block_is_wanted() {
                 // Get current runtime state
                 let best_hash = self.client.info().best_hash;
                 let _best_number = self.client.info().best_number;
@@ -325,6 +360,99 @@ where
         should_produce
     }
     
+    /// Whether there is anything to author a block for.
+    ///
+    /// Without `skip_empty_blocks` every tick gets its block. With it, a block is authored
+    /// for a waiting transaction, for the finality justification of a block that carried
+    /// one, once after startup, and once per idle heartbeat. See the `idle` module for why
+    /// those and nothing else. Called only when `should_produce_block` has already said it
+    /// is time, so the cadence under load is untouched.
+    fn block_is_wanted(&mut self) -> bool {
+        if !self.params.skip_empty_blocks {
+            return true;
+        }
+
+        let info = self.client.info();
+        if self.idle.best != Some(info.best_hash) {
+            if self.idle.best.is_some() {
+                self.idle.chain_moved = true;
+            }
+            self.idle.best = Some(info.best_hash);
+            self.idle.best_since = Instant::now();
+        }
+
+        let wanted = if !self.idle.chain_moved {
+            Some(Wanted::Startup)
+        } else {
+            self.pool_wants_block().or_else(|| {
+                let heartbeat = Duration::from_millis(self.params.idle_heartbeat_ms);
+                (!heartbeat.is_zero() && self.idle.best_since.elapsed() >= heartbeat)
+                    .then_some(Wanted::Heartbeat)
+            })
+        };
+
+        match wanted {
+            Some(reason) => {
+                if self.idle.resting {
+                    self.idle.resting = false;
+                    info!("DCF: authoring resumes after #{}: {}", info.best_number, reason.describe());
+                } else {
+                    debug!("DCF: block wanted after #{}: {}", info.best_number, reason.describe());
+                }
+                true
+            }
+            None => {
+                if !self.idle.resting {
+                    self.idle.resting = true;
+                    if self.params.idle_heartbeat_ms > 0 {
+                        info!(
+                            "DCF: nothing to record, authoring at rest at #{} (idle heartbeat every {}s)",
+                            info.best_number,
+                            self.params.idle_heartbeat_ms / 1000,
+                        );
+                    } else {
+                        info!("DCF: nothing to record, authoring at rest at #{}", info.best_number);
+                    }
+                }
+                false
+            }
+        }
+    }
+
+    /// What the ready transactions in the pool ask for, if anything.
+    fn pool_wants_block(&mut self) -> Option<Wanted> {
+        let ready: Vec<Vec<u8>> = self.transaction_pool.ready()
+            .take(self.params.max_transactions_per_block as usize)
+            .map(|tx| tx.data().encode())
+            .collect();
+        if ready.is_empty() {
+            return None;
+        }
+
+        let client = &self.client;
+        let cache = &mut self.idle.carried_records;
+        idle::pool_wants_block(ready, |target| {
+            if let Some(known) = cache.get(target) {
+                return *known;
+            }
+            // A block that cannot be found or read counts as carrying records, and is not
+            // remembered: the answer may be different on the next tick.
+            let hash = match B::Hash::decode(&mut &target.encode()[..]) {
+                Ok(hash) => hash,
+                Err(_) => return true,
+            };
+            let carried = match client.block_body(hash) {
+                Ok(Some(body)) => idle::body_carries_records(body.iter().map(|xt| xt.encode())),
+                _ => return true,
+            };
+            if cache.len() >= 4096 {
+                cache.clear();
+            }
+            cache.insert(*target, carried);
+            carried
+        })
+    }
+
     /// Update validator metrics from runtime with fresh PoS and PoI scores
     async fn update_validator_metrics(&mut self) {
         let api = self.client.runtime_api();
@@ -1207,7 +1335,7 @@ pub async fn start_dcf_consensus<B, C, TP, BE>(
     params: ConsensusParams,
 ) where
     B: BlockTrait,
-    C: ProvideRuntimeApi<B> + HeaderBackend<B> + Send + Sync + 'static,
+    C: ProvideRuntimeApi<B> + HeaderBackend<B> + BlockBackend<B> + Send + Sync + 'static,
     C::Api: RuntimeDcfApi<B, AccountId, u128, NumberFor<B>> + sp_block_builder::BlockBuilder<B>,
     TP: TransactionPool<Block = B> + 'static,
     BE: sc_client_api::Backend<B> + 'static,
