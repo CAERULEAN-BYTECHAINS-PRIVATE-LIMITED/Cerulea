@@ -16,14 +16,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: cbc-pramaan.cerulea.io chain status
+      - name: pramaan.cerulea.io chain status
         run: |
           set -euo pipefail
           # The application exposes its chain status at /api/v1/chain/status; the older
           # path /api/chain/status is tried as a fallback so the check survives a cut-over.
           for attempt in 1 2 3; do
             for path in /api/v1/chain/status /api/chain/status; do
-              body=$(curl -sS -m 25 "https://cbc-pramaan.cerulea.io$path" || true)
+              body=$(curl -sS -m 25 "https://pramaan.cerulea.io$path" || true)
               echo "attempt $attempt $path: ${body:0:200}"
               if echo "$body" | grep -q '"connected":true'; then
                 echo "connected via $path"
@@ -32,7 +32,7 @@ jobs:
             done
             sleep 20
           done
-          echo "::error::cbc-pramaan.cerulea.io cannot reach its chain: $body"
+          echo "::error::pramaan.cerulea.io cannot reach its chain: $body"
           exit 1
       - name: Railway node RPC direct
         run: |
