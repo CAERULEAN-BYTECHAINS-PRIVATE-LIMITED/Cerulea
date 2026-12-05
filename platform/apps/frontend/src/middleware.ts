@@ -6,22 +6,58 @@ import { getToken } from 'next-auth/jwt';
 const PUBLIC_PATHS = [
   '/auth/',
   '/pricing',
-  '/dapps',
-  '/enterprise',
-  '/govt',
   '/explorer',
   '/api/',
   '/_next/',
   '/favicon.ico',
+  '/brand/',
+  '/.well-known/',
+  '/robots.txt',
 ];
 
-function isPublicPath(pathname: string): boolean {
-  return PUBLIC_PATHS.some((p) => pathname.startsWith(p));
+const DIVISION_PREFIXES = [
+  { prefix: '/dapps', division: 'dapps' },
+  { prefix: '/enterprise', division: 'enterprise' },
+  { prefix: '/govt', division: 'govt' },
+] as const;
+
+function resolveDivision(pathname: string): string | null {
+  for (const entry of DIVISION_PREFIXES) {
+    if (pathname === entry.prefix || pathname.startsWith(`${entry.prefix}/`)) {
+      return entry.division;
+    }
+  }
+  return null;
+}
+
+function isPublicPath(pathname: string, isStudioHost: boolean): boolean {
+  if (PUBLIC_PATHS.some((p) => pathname.startsWith(p))) {
+    return true;
+  }
+  if (!isStudioHost && resolveDivision(pathname) !== null) {
+    return true;
+  }
+  return false;
+}
+
+function withDivisionHeadersAndCookie(
+  req: NextRequest,
+  res: NextResponse,
+  division: string | null,
+): NextResponse {
+  if (division) {
+    res.cookies.set('cerulea_division', division, {
+      path: '/',
+      sameSite: 'lax',
+    });
+  }
+  return res;
 }
 
 export async function middleware(req: NextRequest) {
   const host = req.headers.get('host') || '';
-  const { pathname } = req.nextUrl;
+  const { pathname, search } = req.nextUrl;
+  const division = resolveDivision(pathname);
 
   const isStudioHost =
     host.startsWith('studio.') ||
@@ -33,34 +69,38 @@ export async function middleware(req: NextRequest) {
     host === 'control.localhost:3000' ||
     host === 'control.localhost';
 
-  // Always allow public paths through (auth, pricing, api, _next)
-  if (isPublicPath(pathname)) {
+  const requestHeaders = new Headers(req.headers);
+  if (division) {
+    requestHeaders.set('x-cerulea-division', division);
+  }
+
+  // Always allow public paths through (auth, pricing, api, _next, and marketing division pages on main host)
+  if (isPublicPath(pathname, isStudioHost)) {
     if (isStudioHost) {
       const url = req.nextUrl.clone();
       if (!url.searchParams.has('studio')) url.searchParams.set('studio', '1');
-      return NextResponse.rewrite(url);
+      if (division && !url.searchParams.has('division')) url.searchParams.set('division', division);
+      const res = NextResponse.rewrite(url, { request: { headers: requestHeaders } });
+      return withDivisionHeadersAndCookie(req, res, division);
     }
     if (isAdminHost) {
       const url = req.nextUrl.clone();
       if (!url.searchParams.has('admin')) url.searchParams.set('admin', '1');
-      return NextResponse.rewrite(url);
+      return NextResponse.rewrite(url, { request: { headers: requestHeaders } });
     }
-    return NextResponse.next();
+    const res = NextResponse.next({ request: { headers: requestHeaders } });
+    return withDivisionHeadersAndCookie(req, res, division);
   }
 
   // Auth check — applies to all hosts
   const token = await getToken({ req, secret: process.env.NEXTAUTH_SECRET });
 
   if (!token) {
-    // Build login URL (same host — cross-subdomain cookie sharing is unreliable on localhost;
-    // on production AUTH_COOKIE_DOMAIN=.cerulea.app handles subdomain sharing via Vercel env vars).
     const loginUrl = req.nextUrl.clone();
-    loginUrl.searchParams.set('next', pathname);
+    loginUrl.search = '';
+    loginUrl.searchParams.set('next', `${pathname}${search}`);
     loginUrl.pathname = '/auth/login';
 
-    // If stale session cookies exist but are invalid (token was null despite cookies present),
-    // route through force-signout first to wipe them — otherwise the login form ends up in a
-    // redirect loop because the old encrypted JWT confuses getToken on every subsequent request.
     const hasSessionCookie =
       req.cookies.has('next-auth.session-token') ||
       req.cookies.has('__Secure-next-auth.session-token');
@@ -69,13 +109,11 @@ export async function middleware(req: NextRequest) {
       const signoutUrl = req.nextUrl.clone();
       signoutUrl.pathname = '/api/auth/force-signout';
       signoutUrl.search = '';
-      // Use the full login URL so the Location header in force-signout is unambiguous
-      // (avoids double-encoding issues with nested query params)
       signoutUrl.searchParams.set('next', loginUrl.toString());
-      return NextResponse.redirect(signoutUrl);
+      return withDivisionHeadersAndCookie(req, NextResponse.redirect(signoutUrl), division);
     }
 
-    return NextResponse.redirect(loginUrl);
+    return withDivisionHeadersAndCookie(req, NextResponse.redirect(loginUrl), division);
   }
 
   // Admin subdomain: only allow operator role
@@ -83,7 +121,6 @@ export async function middleware(req: NextRequest) {
     const isAdminUser = (token.role as string) === 'operator';
 
     if (!isAdminUser) {
-      // Redirect non-admin users back to main site
       const mainUrl = req.nextUrl.clone();
       mainUrl.host = host.replace(/^control\./, '');
       mainUrl.pathname = '/dashboard';
@@ -91,37 +128,41 @@ export async function middleware(req: NextRequest) {
       return NextResponse.redirect(mainUrl);
     }
 
-    // Rewrite admin subdomain paths to the (admin) route group
     const url = req.nextUrl.clone();
     if (!url.searchParams.has('admin')) url.searchParams.set('admin', '1');
-    // Map /  -> /admin, /users -> /admin/users, etc.
     if (pathname === '/') {
       url.pathname = '/admin';
     } else if (!pathname.startsWith('/admin')) {
       url.pathname = `/admin${pathname}`;
     }
-    return NextResponse.rewrite(url);
+    return NextResponse.rewrite(url, { request: { headers: requestHeaders } });
   }
 
   const plan = token.plan as string | undefined;
   const isOperator = (token.role as string) === 'operator';
-  if (!isOperator && (!plan || plan === 'free') && pathname !== '/pricing') {
+  if (!isOperator && (!plan || plan === 'free') && pathname !== '/pricing' && pathname !== '/dashboard/billing') {
     const pricingUrl = req.nextUrl.clone();
     if (isStudioHost && process.env.NODE_ENV === 'production') {
       pricingUrl.host = host.replace(/^studio\./, '');
     }
     pricingUrl.pathname = '/pricing';
-    return NextResponse.redirect(pricingUrl);
+    return withDivisionHeadersAndCookie(req, NextResponse.redirect(pricingUrl), division);
   }
 
   // Apply studio subdomain rewrite AFTER auth/pricing checks pass
   if (isStudioHost) {
     const url = req.nextUrl.clone();
+    if (division) {
+      url.pathname = '/';
+      url.searchParams.set('division', division);
+    }
     if (!url.searchParams.has('studio')) url.searchParams.set('studio', '1');
-    return NextResponse.rewrite(url);
+    const res = NextResponse.rewrite(url, { request: { headers: requestHeaders } });
+    return withDivisionHeadersAndCookie(req, res, division);
   }
 
-  return NextResponse.next();
+  const res = NextResponse.next({ request: { headers: requestHeaders } });
+  return withDivisionHeadersAndCookie(req, res, division);
 }
 
 export const config = {

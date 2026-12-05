@@ -18,6 +18,9 @@ COPY Cargo.toml Cargo.lock ./
 COPY .cargo .cargo
 
 # Per-crate manifests
+COPY cerulea-primitives/Cargo.toml                cerulea-primitives/Cargo.toml
+COPY cerulea-blueprint/Cargo.toml                 cerulea-blueprint/Cargo.toml
+COPY cerulea-platform-api/Cargo.toml              cerulea-platform-api/Cargo.toml
 COPY cerulea-node/Cargo.toml                       cerulea-node/Cargo.toml
 COPY cerulea-node/build.rs                         cerulea-node/build.rs
 COPY cerulea-node/src/cerulea-consensus/Cargo.toml     cerulea-node/src/cerulea-consensus/Cargo.toml
@@ -58,6 +61,9 @@ RUN cargo fetch --locked
 ###############################################################################
 FROM deps AS builder
 
+COPY cerulea-primitives cerulea-primitives
+COPY cerulea-blueprint  cerulea-blueprint
+COPY cerulea-platform-api cerulea-platform-api
 COPY cerulea-node       cerulea-node
 COPY cerulea-runtime    cerulea-runtime
 COPY cerulea-pallets    cerulea-pallets
@@ -77,21 +83,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY --from=builder /build/target/release/cerulea-node /usr/local/bin/cerulea-node
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 
-# Alice's fixed network key — baked in so her peer-id is deterministic across
-# restarts and deployments.  Bob and Charlie auto-generate their own keys.
-# If keys/alice/secret_ed25519 doesn't exist the entrypoint generates one at
-# first boot (useful for local dev without the keys/ directory).
-COPY keys/ /etc/cbc/keys/
-RUN if [ -f /etc/cbc/keys/alice/secret_ed25519 ]; then \
-        mkdir -p /etc/cbc && \
-        cp /etc/cbc/keys/alice/secret_ed25519 /etc/cbc/alice_network_key && \
-        chmod 600 /etc/cbc/alice_network_key; \
-    fi
-
+# Keys are generated or mounted at runtime — never baked into the image (CHN-076, SEC-024).
 RUN chmod +x /usr/local/bin/cerulea-node /usr/local/bin/docker-entrypoint.sh
 
 # P2P | RPC | Prometheus
 EXPOSE 30333 9944 9615
 
-VOLUME ["/data"]
 ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]

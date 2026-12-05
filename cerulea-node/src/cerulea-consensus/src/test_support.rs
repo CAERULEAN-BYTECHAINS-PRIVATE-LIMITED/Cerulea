@@ -372,6 +372,10 @@ sp_api::mock_impl_runtime_apis! {
         fn get_metrics_last_updated(&self, at: H256) -> Result<u32, ApiError> {
             self.ask("DcfApi_get_metrics_last_updated", at, ())
         }
+        #[advanced]
+        fn get_assurance_thresholds(&self, at: H256) -> Result<(u8, u8, u8, u8), ApiError> {
+            self.ask("DcfApi_get_assurance_thresholds", at, ())
+        }
     }
 
     impl DvfApi<Block, u32, AccountId, H256> for RuntimeView {

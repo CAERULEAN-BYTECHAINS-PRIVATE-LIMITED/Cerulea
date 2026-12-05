@@ -16,8 +16,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::{
-    dvf_gossip::DvfVotePool, finality::FinalityNotifier,
-    justification_builder::JustificationBuilder, metrics::DvfMetrics, CERULEA_COMMIT_ENGINE_ID,
+    dvf_gossip::DvfVotePool,
+    engines::commit::commit::ThresholdTable,
+    engines::{commit::DomainCommitter, CommitEngine, Slot, TransactionClass, TrustScore},
+    finality::FinalityNotifier,
+    justification_builder::JustificationBuilder,
+    metrics::DvfMetrics,
+    CERULEA_COMMIT_ENGINE_ID,
 };
 use pallet_cerulea_dcf::DcfApi as RuntimeDcfApi;
 use pallet_cerulea_dvf::DvfApi;
@@ -246,6 +251,15 @@ where
         let total_weight: u128 = validator_weights.iter().map(|(_, weight)| weight).sum();
         let finality_threshold = finality_threshold_perbill * total_weight;
 
+        // Query live AssuranceClassTable thresholds from runtime so DomainCommitter
+        // settles domains against the current governance-amended table.
+        let threshold_table = match api.get_assurance_thresholds(best_hash) {
+            Ok((r, f, s, c)) => ThresholdTable::new(r, f, s, c),
+            Err(_) => ThresholdTable::standard(),
+        };
+        let weight_map: std::collections::HashMap<_, _> =
+            validator_weights.iter().cloned().collect();
+
         info!(
             "Commit Engine Vote Aggregator: Total weight: {}, Finality threshold: {} ({:?} of total)",
             total_weight, finality_threshold, finality_threshold_perbill
@@ -272,9 +286,43 @@ where
             let accumulated_weight =
                 self.calculate_accumulated_weight(current_round, &block_hash)?;
 
+            let mut hash_bytes = [0u8; 32];
+            let raw_hash = block_hash.as_ref();
+            let copy_len = raw_hash.len().min(32);
+            hash_bytes[..copy_len].copy_from_slice(&raw_hash[..copy_len]);
+
+            let committer_crossed = if let Ok(mut committer) = DomainCommitter::open(
+                Slot(current_round as u64),
+                hash_bytes,
+                total_weight,
+                threshold_table,
+            ) {
+                let votes = self.vote_pool.get_votes(current_round, &block_hash);
+                for vote in &votes {
+                    if let Some(&weight) = weight_map.get(&vote.validator_account_id) {
+                        let raw_id = vote.validator_account_id.encode();
+                        let mut key_bytes = [0u8; 32];
+                        let klen = raw_id.len().min(32);
+                        key_bytes[..klen].copy_from_slice(&raw_id[..klen]);
+                        let _ = committer.add_signer(
+                            sp_core::ed25519::Public::from_raw(key_bytes),
+                            TrustScore::from_parts_per_million(weight as u32),
+                        );
+                    }
+                }
+                let settlement = committer.settle(0, TransactionClass::Routine);
+                settlement.committed
+            } else {
+                false
+            };
+
             info!(
-                "Commit Engine Vote Aggregator: Block {:?} has accumulated weight {} (threshold: {}, reached: {})",
-                block_hash, accumulated_weight, finality_threshold, accumulated_weight >= finality_threshold
+                "Commit Engine Vote Aggregator: Block {:?} has accumulated weight {} (threshold: {}, committer_crossed: {}, reached: {})",
+                block_hash,
+                accumulated_weight,
+                finality_threshold,
+                committer_crossed,
+                accumulated_weight >= finality_threshold
             );
 
             // Update accumulated weight metric
@@ -282,8 +330,8 @@ where
                 metrics.update_accumulated_weight(&format!("{:?}", block_hash), accumulated_weight);
             }
 
-            // Check if threshold is reached
-            if accumulated_weight >= finality_threshold {
+            // Check if threshold is reached (both DVF runtime threshold and DomainCommitter settlement)
+            if accumulated_weight >= finality_threshold || committer_crossed {
                 // Select block with highest weight if multiple reach threshold
                 if accumulated_weight > best_weight {
                     best_candidate = Some(block_hash);

@@ -218,11 +218,19 @@ pub fn new_partial(
     );
 
     let import_queue = {
+        let checkpoint_store = Arc::new(parking_lot::RwLock::new(
+            cerulea_consensus::engines::checkpoint::CheckpointStore::open(config.base_path.path())
+                .unwrap_or_else(|e| {
+                    log::warn!("CheckpointStore: failed to open in new_partial: {:?}; using empty store", e);
+                    cerulea_consensus::engines::checkpoint::CheckpointStore::new()
+                }),
+        ));
         let dcf_verifier: DcfImportQueue<Block, FullClient, FullBackend> =
             if let Some(ref consensus_metrics) = consensus_metrics {
                 DcfImportQueue::new_with_metrics(client.clone(), consensus_metrics.clone())
+                    .with_checkpoint_store(checkpoint_store)
             } else {
-                DcfImportQueue::new(client.clone())
+                DcfImportQueue::new(client.clone()).with_checkpoint_store(checkpoint_store)
             };
 
         sc_consensus::BasicQueue::new(
@@ -551,6 +559,13 @@ where
         let commitment_client = client.clone();
         let commitment_engine = dvf_gossip_engine.clone();
         let commitment_validator = dvf_validator.clone();
+        let mut checkpoint_store = cerulea_consensus::engines::checkpoint::CheckpointStore::open(
+            config.base_path.path(),
+        )
+        .unwrap_or_else(|e| {
+            log::warn!("CheckpointStore: failed to open in new_full: {:?}; using empty store", e);
+            cerulea_consensus::engines::checkpoint::CheckpointStore::new()
+        });
         let mut finality = client.finality_notification_stream();
         task_manager
             .spawn_handle()
@@ -558,6 +573,29 @@ where
                 let mut last_sent: u32 = 0;
                 while let Some(notification) = finality.next().await {
                     let number: u32 = (*notification.header.number()).saturated_into();
+                    if cerulea_consensus::engines::checkpoint::checkpoint_due(
+                        number,
+                        cerulea_consensus::engines::checkpoint::DEFAULT_CHECKPOINT_INTERVAL,
+                    ) {
+                        let idx = cerulea_consensus::engines::checkpoint::checkpoint_index(
+                            number,
+                            cerulea_consensus::engines::checkpoint::DEFAULT_CHECKPOINT_INTERVAL,
+                        );
+                        let mut hash_bytes = [0u8; 32];
+                        hash_bytes.copy_from_slice(&notification.hash.as_ref()[..32]);
+                        let mut state_root_bytes = [0u8; 32];
+                        state_root_bytes
+                            .copy_from_slice(&notification.header.state_root().as_ref()[..32]);
+                        let cp = cerulea_consensus::engines::checkpoint::Checkpoint::new(
+                            idx,
+                            number,
+                            hash_bytes,
+                            state_root_bytes,
+                        );
+                        if let Err(e) = checkpoint_store.anchor_and_save(cp) {
+                            log::warn!("CheckpointStore: failed to anchor block #{}: {:?}", number, e);
+                        }
+                    }
                     let window = commitment_validator.window();
                     commitment_validator.set_window(number.max(window.0), window.1);
                     let Some(bytes) = cerulea_consensus::dvf_gossip::commitment_bytes::<
@@ -977,6 +1015,40 @@ where
 
     // Set up  PoS+PoI block production with DCF consensus
     if config.role.is_authority() {
+        let peer_set = Arc::new(parking_lot::RwLock::new(
+            cerulea_consensus::engines::peers::PeerSet::new(Default::default()),
+        ));
+        {
+            let sync_for_peers = sync_service.clone();
+            let peer_set_updater = peer_set.clone();
+            task_manager.spawn_handle().spawn("dcf-peer-set-sync", None, async move {
+                let mut interval = tokio::time::interval(std::time::Duration::from_secs(5));
+                loop {
+                    interval.tick().await;
+                    if let Ok(peers_info) = sync_for_peers.peers_info().await {
+                        let mut guard = peer_set_updater.write();
+                        for (idx, (peer_id, _info)) in peers_info.into_iter().enumerate() {
+                            let peer_id_str = peer_id.to_string();
+                            // Derive a deterministic synthetic IPv4 diversity bucket from peer_id
+                            // when raw socket addresses are abstracted by libp2p.
+                            let h = sp_core::hashing::blake2_256(peer_id_str.as_bytes());
+                            let addr = cerulea_consensus::engines::peers::PeerAddress::V4([
+                                h[0].max(1),
+                                h[1],
+                                h[2],
+                                ((idx as u8) & 0xfe).max(1),
+                            ]);
+                            let _ = guard.admit(cerulea_consensus::engines::peers::PeerRecord::new(
+                                &peer_id_str,
+                                addr,
+                                None,
+                            ));
+                        }
+                    }
+                }
+            });
+        }
+
         let mut dcf_consensus = if let Some(metrics) = consensus_metrics.clone() {
             cerulea_consensus::DcfConsensus::<Block, FullClient, sp_core::ed25519::Pair, _>::new_with_metrics(
                 client.clone(),
@@ -986,6 +1058,7 @@ where
                 keystore_container.keystore(),
                 metrics,
             )
+            .with_peer_set(peer_set)
         } else {
             cerulea_consensus::DcfConsensus::<Block, FullClient, sp_core::ed25519::Pair, _>::new(
                 client.clone(),
@@ -994,6 +1067,7 @@ where
                 consensus_params.clone(),
                 keystore_container.keystore(),
             )
+            .with_peer_set(peer_set)
         };
 
         // STEP 22: DCF consensus engine initialized

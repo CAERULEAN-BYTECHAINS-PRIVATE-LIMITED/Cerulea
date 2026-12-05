@@ -1,7 +1,8 @@
 'use client';
 
+import { useEffect, useState } from 'react';
 import {
-  Box, Typography, Paper, Stack, Chip, Divider, LinearProgress, Tooltip,
+  Box, Typography, Paper, Stack, Chip, Divider, LinearProgress, Tooltip, Button, CircularProgress,
 } from '@mui/material';
 import Grid from '@mui/material/GridLegacy';
 import { alpha } from '@mui/material/styles';
@@ -29,110 +30,7 @@ type Chain = {
   chainId: number;
 };
 
-const CHAINS: Chain[] = [
-  {
-    id: 'chain-001',
-    name: 'CeruleaChain Mainnet',
-    layer: 'L1',
-    networkType: 'mainnet',
-    health: 'healthy',
-    blockHeight: 4_182_034,
-    tps: 1_240,
-    targetTps: 2_000,
-    consensusHealth: 98,
-    validators: 121,
-    activeValidators: 118,
-    uptimePct: 99.98,
-    gasPrice: '0.0001 CRL',
-    latestBlock: '2026-04-17T09:14:40Z',
-    chainId: 1337,
-  },
-  {
-    id: 'chain-002',
-    name: 'QuantumLedger L2',
-    layer: 'L2',
-    networkType: 'mainnet',
-    health: 'healthy',
-    blockHeight: 1_029_405,
-    tps: 4_800,
-    targetTps: 6_000,
-    consensusHealth: 96,
-    validators: 30,
-    activeValidators: 30,
-    uptimePct: 99.95,
-    gasPrice: '0.000005 ETH',
-    latestBlock: '2026-04-17T09:14:38Z',
-    chainId: 42161,
-  },
-  {
-    id: 'chain-003',
-    name: 'LATAMChain',
-    layer: 'L1',
-    networkType: 'mainnet',
-    health: 'degraded',
-    blockHeight: 834_210,
-    tps: 182,
-    targetTps: 500,
-    consensusHealth: 74,
-    validators: 15,
-    activeValidators: 11,
-    uptimePct: 97.40,
-    gasPrice: '0.002 LATM',
-    latestBlock: '2026-04-17T09:12:01Z',
-    chainId: 9900,
-  },
-  {
-    id: 'chain-004',
-    name: 'OpenChain Testnet',
-    layer: 'L1',
-    networkType: 'testnet',
-    health: 'healthy',
-    blockHeight: 221_340,
-    tps: 88,
-    targetTps: 200,
-    consensusHealth: 100,
-    validators: 5,
-    activeValidators: 5,
-    uptimePct: 100,
-    gasPrice: '0 (faucet)',
-    latestBlock: '2026-04-17T09:14:35Z',
-    chainId: 31337,
-  },
-  {
-    id: 'chain-005',
-    name: 'ChainBridge Devnet',
-    layer: 'L2',
-    networkType: 'devnet',
-    health: 'healthy',
-    blockHeight: 12_448,
-    tps: 22,
-    targetTps: 100,
-    consensusHealth: 100,
-    validators: 3,
-    activeValidators: 3,
-    uptimePct: 100,
-    gasPrice: '0 (dev)',
-    latestBlock: '2026-04-17T09:14:10Z',
-    chainId: 99999,
-  },
-  {
-    id: 'chain-006',
-    name: 'VoteDAO dApp Chain',
-    layer: 'dApp',
-    networkType: 'mainnet',
-    health: 'healthy',
-    blockHeight: 98_210,
-    tps: 14,
-    targetTps: 50,
-    consensusHealth: 99,
-    validators: 7,
-    activeValidators: 7,
-    uptimePct: 99.90,
-    gasPrice: '0.0003 VOTE',
-    latestBlock: '2026-04-17T09:14:31Z',
-    chainId: 8888,
-  },
-];
+// Live networks loaded from Cerulea APIs (/api/operator/networks) — STU-155, STU-168.
 
 const HEALTH_COLOR: Record<string, string> = {
   healthy: '#4caf50',
@@ -178,8 +76,34 @@ function HealthRow({ label, value, max, unit, color }: { label: string; value: n
 }
 
 export default function AdminBlockchainPage() {
-  const healthyCount = CHAINS.filter((c) => c.health === 'healthy').length;
-  const degradedCount = CHAINS.filter((c) => c.health === 'degraded').length;
+  const [chains, setChains] = useState<Chain[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const loadChains = async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await fetch('/api/operator/networks', { cache: 'no-store' });
+      if (!res.ok) {
+        throw new Error('Failed to load network telemetry from Cerulea APIs.');
+      }
+      const data = await res.json();
+      setChains(Array.isArray(data?.networks) ? data.networks : Array.isArray(data) ? data : []);
+    } catch (err: any) {
+      setError(err?.message || 'Unable to load deployed networks. Check Cerulea APIs and retry.');
+      setChains([]);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadChains();
+  }, []);
+
+  const healthyCount = chains.filter((c) => c.health === 'healthy').length;
+  const degradedCount = chains.filter((c) => c.health === 'degraded').length;
 
   return (
     <Box sx={{ maxWidth: 1400 }}>
@@ -191,7 +115,7 @@ export default function AdminBlockchainPage() {
             <Typography variant="h4" fontWeight={900}>Blockchain Operations</Typography>
           </Stack>
           <Typography variant="body2" sx={{ color: 'rgba(255,255,255,0.4)' }}>
-            Real-time health and metrics for all {CHAINS.length} managed networks
+            Real-time health and metrics for all {chains.length} managed networks
           </Typography>
         </Box>
         <Stack direction="row" spacing={1.5}>
@@ -202,9 +126,31 @@ export default function AdminBlockchainPage() {
         </Stack>
       </Stack>
 
+      {loading && (
+        <Stack direction="row" alignItems="center" spacing={1.5} py={6} justifyContent="center">
+          <CircularProgress size={20} />
+          <Typography variant="body2" color="text.secondary">Loading deployed networks...</Typography>
+        </Stack>
+      )}
+
+      {!loading && error && (
+        <Paper variant="outlined" sx={{ p: 3, borderRadius: 3, textAlign: 'center' }}>
+          <Typography variant="body2" color="error" gutterBottom>{error}</Typography>
+          <Button variant="outlined" size="small" onClick={loadChains}>Read again</Button>
+        </Paper>
+      )}
+
+      {!loading && !error && chains.length === 0 && (
+        <Paper variant="outlined" sx={{ p: 4, borderRadius: 3, textAlign: 'center' }}>
+          <Typography variant="body2" color="text.secondary">
+            No deployed networks reported yet. Deploy a network to view live consensus and validator telemetry.
+          </Typography>
+        </Paper>
+      )}
+
       {/* Chain cards */}
       <Grid container spacing={2.5}>
-        {CHAINS.map((chain) => (
+        {chains.map((chain) => (
           <Grid key={chain.id} xs={12} md={6}>
             <Paper
               variant="outlined"

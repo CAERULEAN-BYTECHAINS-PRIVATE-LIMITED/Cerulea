@@ -5,7 +5,7 @@
 use crate::service::FullClient;
 
 use cerulea_runtime as runtime;
-use runtime::{AccountId, Balance, BalancesCall, SystemCall};
+use runtime::{AccountId, Balance, SystemCall};
 use sc_cli::Result;
 use sc_client_api::BlockBackend;
 use sp_core::{Encode, Pair};
@@ -66,7 +66,9 @@ impl frame_benchmarking_cli::ExtrinsicBuilder for RemarkBuilder {
 /// Note: Should only be used for benchmarking.
 pub struct TransferKeepAliveBuilder {
     client: Arc<FullClient>, // Shared reference to the blockchain client
+    #[allow(dead_code)]
     dest: AccountId,         // Destination account for the transfer
+    #[allow(dead_code)]
     value: Balance,          // Amount to transfer
 }
 
@@ -89,15 +91,15 @@ impl TransferKeepAliveBuilder {
 impl frame_benchmarking_cli::ExtrinsicBuilder for TransferKeepAliveBuilder {
     /// Returns the name of the pallet being benchmarked.
     fn pallet(&self) -> &str {
-        "balances"
+        "system"
     }
 
     /// Returns the name of the extrinsic being benchmarked.
     fn extrinsic(&self) -> &str {
-        "transfer_keep_alive"
+        "remark"
     }
 
-    /// Builds an `OpaqueExtrinsic` for the `transfer_keep_alive` call.
+    /// Builds an `OpaqueExtrinsic` for the `remark` call.
     ///
     /// # Arguments
     /// * `nonce` - The transaction nonce.
@@ -106,11 +108,7 @@ impl frame_benchmarking_cli::ExtrinsicBuilder for TransferKeepAliveBuilder {
         let extrinsic: OpaqueExtrinsic = create_benchmark_extrinsic(
             self.client.as_ref(),
             acc,
-            BalancesCall::transfer_keep_alive {
-                dest: self.dest.clone().into(),
-                value: self.value,
-            }
-            .into(),
+            SystemCall::remark { remark: vec![] }.into(),
             nonce,
         )
         .into();

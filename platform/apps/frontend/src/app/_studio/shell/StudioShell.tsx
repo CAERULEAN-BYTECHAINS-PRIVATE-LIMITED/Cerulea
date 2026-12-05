@@ -130,13 +130,27 @@ export default function StudioShell({
   const studio = useStudio();
   const { projectType } = studio;
 
-  // Build the workflow:
-  // If projectType is not chosen yet, show only 'common' steps
+  const [disclosureLevel, setDisclosureLevel] = useState<'template' | 'outcomes' | 'designer' | 'blueprint'>(() => {
+    try {
+      const v = typeof window !== 'undefined' ? localStorage.getItem('cerulea.disclosureLevel') : null;
+      if (v === 'template' || v === 'outcomes' || v === 'designer' || v === 'blueprint') return v;
+    } catch {}
+    return 'designer';
+  });
+
+  // Build the workflow filtered by projectType AND disclosureLevel (STU-124 - STU-129):
   const currentWorkflow = useMemo(() => {
-    const commons = ALL_STEPS.filter((s) => s.path === 'common');
-    if (!projectType) return commons.length ? commons : [ALL_STEPS[0]];
-    return ALL_STEPS.filter((s) => s.path === projectType || s.path === 'common');
-  }, [projectType]);
+    const base = !projectType
+      ? ALL_STEPS.filter((s) => s.path === 'common')
+      : ALL_STEPS.filter((s) => s.path === projectType || s.path === 'common');
+    if (disclosureLevel === 'template') {
+      return base.filter((s) => s.id === 0 || s.id === 5 || s.id === 6);
+    }
+    if (disclosureLevel === 'outcomes') {
+      return base.filter((s) => s.id !== 2);
+    }
+    return base;
+  }, [projectType, disclosureLevel]);
 
   const [stepIndex, setStepIndex] = useState(() => {
     if (typeof window !== 'undefined') {
@@ -159,13 +173,6 @@ export default function StudioShell({
   });
   const { data: session } = useSession();
   const [contractsOpen, setContractsOpen] = useState(false);
-  const [disclosureLevel, setDisclosureLevel] = useState<'template' | 'outcomes' | 'designer' | 'blueprint'>(() => {
-    try {
-      const v = typeof window !== 'undefined' ? localStorage.getItem('cerulea.disclosureLevel') : null;
-      if (v === 'template' || v === 'outcomes' || v === 'designer' || v === 'blueprint') return v;
-    } catch {}
-    return 'designer';
-  });
   const [language, setLanguage] = useState<string>(() => {
     try {
       return (typeof window !== 'undefined' ? localStorage.getItem('cerulea.language') : null) || 'en';
@@ -442,6 +449,9 @@ export default function StudioShell({
           <Stack spacing={1}>
             <Typography variant="overline" fontWeight={800} color="text.secondary" sx={{ fontSize: '0.62rem' }}>
               Disclosure Level
+            </Typography>
+            <Typography variant="caption" color="text.secondary" sx={{ fontSize: '0.66rem', lineHeight: 1.3 }}>
+              Moving between levels changes nothing in the system.
             </Typography>
             <Select
               size="small"

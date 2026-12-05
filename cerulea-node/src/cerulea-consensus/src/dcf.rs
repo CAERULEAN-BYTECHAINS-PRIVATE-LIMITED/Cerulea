@@ -60,6 +60,7 @@ where
     keystore: KeystorePtr,
     authoring_policy: AuthoringPolicy,
     last_authored_slot: Option<Slot>,
+    peer_set: Arc<parking_lot::RwLock<crate::engines::peers::PeerSet>>,
     _phantom: std::marker::PhantomData<(B, P, TP)>,
 }
 
@@ -106,6 +107,9 @@ where
             keystore,
             authoring_policy: AuthoringPolicy::standard(),
             last_authored_slot: None,
+            peer_set: Arc::new(parking_lot::RwLock::new(
+                crate::engines::peers::PeerSet::new(Default::default()),
+            )),
             _phantom: std::marker::PhantomData,
         }
     }
@@ -143,8 +147,25 @@ where
             keystore,
             authoring_policy: AuthoringPolicy::standard(),
             last_authored_slot: None,
+            peer_set: Arc::new(parking_lot::RwLock::new(
+                crate::engines::peers::PeerSet::new(Default::default()),
+            )),
             _phantom: std::marker::PhantomData,
         }
+    }
+
+    /// Attach a shared live `PeerSet` so authoring enforces eclipse-resistance checks.
+    pub fn with_peer_set(
+        mut self,
+        peer_set: Arc<parking_lot::RwLock<crate::engines::peers::PeerSet>>,
+    ) -> Self {
+        self.peer_set = peer_set;
+        self
+    }
+
+    /// Access the shared `PeerSet` used by the authoring gate.
+    pub fn peer_set(&self) -> Arc<parking_lot::RwLock<crate::engines::peers::PeerSet>> {
+        self.peer_set.clone()
     }
 
     /// Start the DCF consensus engine.
@@ -321,8 +342,14 @@ where
         }
         let tracker = FallbackTracker::new(context.schedule);
         let gate = AuthorGate::new(self.keystore.clone());
-        gate.decide(&context, &registry, &tracker, moment_ms)
-            .map_err(|e| ConsensusError::AuthorSelection(e.to_string()))
+        let peers = self.peer_set.read();
+        if !peers.is_empty() {
+            gate.decide_with_peers(&context, &registry, &tracker, moment_ms, &peers)
+                .map_err(|e| ConsensusError::AuthorSelection(e.to_string()))
+        } else {
+            gate.decide(&context, &registry, &tracker, moment_ms)
+                .map_err(|e| ConsensusError::AuthorSelection(e.to_string()))
+        }
     }
 
     /// Report whether the tier module permits block production.

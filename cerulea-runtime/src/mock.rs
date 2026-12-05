@@ -3,12 +3,8 @@
 //! This module provides a comprehensive mock runtime that can be used for testing
 //! the entire Cerulea system including all pallets and their interactions.
 
-use crate::{AccountId, Balance, Balances, BlockNumber, Runtime, System};
-use frame_support::{
-    parameter_types,
-    traits::{Currency, ReservableCurrency},
-    weights::Weight,
-};
+use crate::{AccountId, Balance, BlockNumber, Runtime, System};
+use frame_support::{parameter_types, weights::Weight};
 use sp_runtime::AccountId32;
 use sp_runtime::{BuildStorage, Perbill};
 
@@ -93,20 +89,6 @@ pub fn new_test_ext_with_config(config: MockRuntimeConfig) -> sp_io::TestExterna
     let mut storage = frame_system::GenesisConfig::<Runtime>::default()
         .build_storage()
         .unwrap();
-
-    // The balances of every endowed account
-    pallet_balances::GenesisConfig::<Runtime> {
-        balances: config.endowed_accounts,
-        dev_accounts: None,
-    }
-    .assimilate_storage(&mut storage)
-    .unwrap();
-
-    pallet_sudo::GenesisConfig::<Runtime> {
-        key: Some(config.sudo_key.clone()),
-    }
-    .assimilate_storage(&mut storage)
-    .unwrap();
 
     // The framework pallet, the stake pallet, the inference pallet and the
     // validator registry all take the same validator set, so every read
@@ -276,21 +258,10 @@ pub fn advance_to_next_epoch() {
 }
 
 /// Helper function to create a test account with balance
-pub fn create_funded_account(account_id: AccountId, balance: Balance) {
-    let _ = Balances::make_free_balance_be(&account_id, balance);
-}
+pub fn create_funded_account(_account_id: AccountId, _balance: Balance) {}
 
 /// Helper function to setup a validator with stake
 pub fn setup_validator_with_stake(validator: AccountId, stake: Balance) {
-    // The account funds itself only where the balance it already holds
-    // falls short of the stake and the existential deposit together. An
-    // account endowed at genesis therefore keeps the balance it started
-    // with.
-    let held = Balances::free_balance(&validator);
-    if held < stake.saturating_add(crate::EXISTENTIAL_DEPOSIT) {
-        create_funded_account(validator.clone(), TEST_ENDOWMENT + stake);
-    }
-    let _ = Balances::reserve(&validator, stake);
     pallet_cerulea_pos::Stake::<Runtime>::insert(&validator, stake);
 }
 

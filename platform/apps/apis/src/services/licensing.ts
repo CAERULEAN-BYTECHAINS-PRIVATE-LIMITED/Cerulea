@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import type { ApisStore } from '../db/store.js';
 import type { KeyCustodyDriver } from '../drivers/integrations.js';
 import { CATALOGUE_ADDONS, CATALOGUE_TIERS } from '../drivers/payments.js';
 
@@ -27,12 +28,20 @@ const MAX_LICENCE_DAYS = 366;
 
 export class LicensingService {
   private sequences = new Map<string, number>();
+  private suspended = new Set<string>();
   private usage = new Map<
     string,
     { transactions: number; requests: number; storageMb: number; seats: number; validators: number }
   >();
 
-  constructor(private readonly custody: KeyCustodyDriver) {}
+  constructor(
+    private readonly custody: KeyCustodyDriver,
+    private readonly store?: ApisStore
+  ) {}
+
+  async hydrate(): Promise<void> {
+    // Normalized SQL tables (licence_state, tenant_usage) are queried directly via ApisStore.
+  }
 
   resolveEntitlement(
     tierId: string,
@@ -96,7 +105,9 @@ export class LicensingService {
     if (durationDays < 1 || durationDays > MAX_LICENCE_DAYS) {
       throw new Error(`Licence duration must be between 1 and ${MAX_LICENCE_DAYS} days.`);
     }
-    const seq = (this.sequences.get(deploymentId) ?? 0) + 1;
+    const seq = this.store
+      ? await this.store.incrementLicenceSequence(deploymentId)
+      : (this.sequences.get(deploymentId) ?? 0) + 1;
     this.sequences.set(deploymentId, seq);
 
     const now = new Date();
@@ -143,7 +154,38 @@ export class LicensingService {
     if (delta.seats !== undefined) cur.seats = delta.seats;
     if (delta.validators !== undefined) cur.validators = delta.validators;
     this.usage.set(tenantId, cur);
+    if (this.store) {
+      void this.store.recordTenantUsage(tenantId, delta);
+    }
     return cur;
+  }
+
+  suspendDeployment(deploymentId: string) {
+    this.suspended.add(deploymentId);
+    if (this.store) {
+      void this.store.setDeploymentSuspended(deploymentId, true);
+    }
+  }
+
+  resumeDeployment(deploymentId: string) {
+    this.suspended.delete(deploymentId);
+    if (this.store) {
+      void this.store.setDeploymentSuspended(deploymentId, false);
+    }
+  }
+
+  isSuspended(deploymentId: string): boolean {
+    return this.suspended.has(deploymentId);
+  }
+
+  async isSuspendedAsync(deploymentId: string): Promise<boolean> {
+    if (this.store) {
+      const suspended = await this.store.isDeploymentSuspended(deploymentId);
+      if (suspended) this.suspended.add(deploymentId);
+      else this.suspended.delete(deploymentId);
+      return suspended;
+    }
+    return this.suspended.has(deploymentId);
   }
 
   getUsage(tenantId: string) {
@@ -156,5 +198,14 @@ export class LicensingService {
         validators: 3,
       }
     );
+  }
+
+  async getUsageAsync(tenantId: string) {
+    if (this.store) {
+      const row = await this.store.getTenantUsage(tenantId);
+      this.usage.set(tenantId, row);
+      return row;
+    }
+    return this.getUsage(tenantId);
   }
 }

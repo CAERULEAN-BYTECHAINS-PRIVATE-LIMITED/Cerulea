@@ -10,6 +10,8 @@ type Edge = { from: string; to: string; rel: string };
 type Template = {
   id: string;
   projectType: 'dapp' | 'blockchain';
+  division?: 'dapps' | 'enterprise' | 'govt' | 'shared';
+  gated?: boolean;
   title: string;
   description?: string;
   tags?: string[];
@@ -50,6 +52,11 @@ export async function GET(req: Request) {
       | 'dapp'
       | 'blockchain'
       | null;
+    const division = url.searchParams.get('division') as
+      | 'dapps'
+      | 'enterprise'
+      | 'govt'
+      | null;
     const q = (url.searchParams.get('q') || '').toLowerCase();
     const ids = (url.searchParams.get('ids') || '')
       .split(',')
@@ -60,6 +67,15 @@ export async function GET(req: Request) {
     let list = catalog.templates.slice();
 
     if (projectType) list = list.filter(t => t.projectType === projectType);
+    if (division) {
+      list = list
+        .filter(t => !t.division || t.division === 'shared' || t.division === division)
+        .sort((a, b) => {
+          const aMatch = a.division === division ? 0 : 1;
+          const bMatch = b.division === division ? 0 : 1;
+          return aMatch - bMatch;
+        });
+    }
     if (ids.length) list = list.filter(t => ids.includes(t.id));
     if (q) {
       list = list.filter(t => {

@@ -24,6 +24,7 @@
 
 extern crate alloc;
 
+pub mod evm_substrate;
 pub mod execute;
 pub mod view;
 pub mod weights;
@@ -203,6 +204,24 @@ pub mod pallet {
     #[pallet::storage]
     pub type ActionRuns<T: Config> = StorageMap<_, Blake2_128Concat, DeploymentId, u64, ValueQuery>;
 
+    /// Deployed EVM contract bytecode keyed by 20-byte address (`revm` substrate).
+    #[pallet::storage]
+    #[pallet::unbounded]
+    pub type EvmContracts<T: Config> =
+        StorageMap<_, Blake2_128Concat, [u8; 20], Vec<u8>, OptionQuery>;
+
+    /// Persistent EVM storage slots keyed by `(contract_address, slot)`.
+    #[pallet::storage]
+    pub type EvmStorage<T: Config> = StorageDoubleMap<
+        _,
+        Blake2_128Concat,
+        [u8; 20],
+        Blake2_128Concat,
+        [u8; 32],
+        [u8; 32],
+        ValueQuery,
+    >;
+
     /// The Blueprints a chain specification installs at genesis.
     ///
     /// Each entry is the canonical encoding of one Blueprint. The build
@@ -310,6 +329,18 @@ pub mod pallet {
             rows: u32,
             /// The hash of the canonical encoding of the rows.
             digest: [u8; 32],
+        },
+        /// An EVM contract was deployed onto the `revm` substrate.
+        EvmContractDeployed {
+            address: [u8; 20],
+            code_hash: [u8; 32],
+            deployer: T::AccountId,
+        },
+        /// An EVM contract call completed under `revm` and `AccessManifest` enforcement.
+        EvmContractCalled {
+            address: [u8; 20],
+            steps_used: u64,
+            output_digest: [u8; 32],
         },
     }
 
@@ -493,6 +524,71 @@ pub mod pallet {
                 deployment,
                 digest: sp_crypto_hashing::blake2_256(&result.canonical_bytes()),
                 steps,
+            });
+            Ok(())
+        }
+
+        /// Deploy EVM bytecode onto the `revm` substrate (`BLP-031`).
+        #[pallet::call_index(4)]
+        #[pallet::weight(T::DbWeight::get().reads_writes(1, 1))]
+        pub fn deploy_evm_contract(
+            origin: OriginFor<T>,
+            code: BoundedVec<u8, ConstU32<24_576>>,
+        ) -> DispatchResult {
+            let who = ensure_signed(origin)?;
+            ensure!(!code.is_empty(), Error::<T>::PayloadUnreadable);
+            let code_hash = sp_crypto_hashing::blake2_256(&code);
+            let mut address = [0u8; 20];
+            address.copy_from_slice(&code_hash[..20]);
+            EvmContracts::<T>::insert(address, code.into_inner());
+            Self::deposit_event(Event::EvmContractDeployed {
+                address,
+                code_hash,
+                deployer: who,
+            });
+            Ok(())
+        }
+
+        /// Execute a deployed EVM contract via `revm` under `AccessManifest` enforcement (`AMF-006`).
+        #[pallet::call_index(5)]
+        #[pallet::weight(T::DbWeight::get().reads_writes(2, 2))]
+        pub fn call_evm_contract(
+            origin: OriginFor<T>,
+            address: [u8; 20],
+            calldata: BoundedVec<u8, T::MaxPayloadBytes>,
+            budget_limit: u64,
+            manifest: evm_substrate::EvmAccessManifest,
+        ) -> DispatchResult {
+            let who = ensure_signed(origin)?;
+            let code = EvmContracts::<T>::get(address).ok_or(Error::<T>::BlueprintAbsent)?;
+            let caller_bytes = who.encode();
+            let mut caller = [0u8; 20];
+            let clen = caller_bytes.len().min(20);
+            caller[..clen].copy_from_slice(&caller_bytes[..clen]);
+
+            let initial_storage: Vec<([u8; 32], [u8; 32])> =
+                EvmStorage::<T>::iter_prefix(address).collect();
+            let outcome = evm_substrate::execute_revm_with_manifest(
+                caller,
+                address,
+                &code,
+                &initial_storage,
+                &calldata,
+                budget_limit,
+                manifest,
+            )
+            .map_err(|err| match err {
+                evm_substrate::EvmSubstrateError::ManifestViolation => Error::<T>::ManifestBreach,
+                _ => Error::<T>::BudgetSpent,
+            })?;
+
+            for (written_addr, slot, val) in outcome.written_slots {
+                EvmStorage::<T>::insert(written_addr, slot, val);
+            }
+            Self::deposit_event(Event::EvmContractCalled {
+                address,
+                steps_used: outcome.steps_used,
+                output_digest: sp_crypto_hashing::blake2_256(&outcome.output),
             });
             Ok(())
         }

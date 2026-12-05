@@ -6,22 +6,24 @@
 // Core Substrate and FRAME support crates
 use frame_support::{
     derive_impl, parameter_types,
-    traits::{ConstU128, ConstU32, ConstU64, ConstU8, VariantCountOf},
+    traits::{
+        ConstU128, ConstU32, ConstU64, ConstU8, Currency, ExistenceRequirement, Imbalance,
+        ReservableCurrency, SignedImbalance, WithdrawReasons,
+    },
     weights::{
         constants::{RocksDbWeight, WEIGHT_REF_TIME_PER_SECOND},
         IdentityFee, Weight,
     },
 };
 use frame_system::limits::{BlockLength, BlockWeights};
-use pallet_transaction_payment::{ConstFeeMultiplier, FungibleAdapter, Multiplier};
-use sp_runtime::{traits::One, Perbill};
+use pallet_transaction_payment::{ConstFeeMultiplier, Multiplier, OnChargeTransaction};
+use sp_runtime::{traits::One, DispatchError, DispatchResult, Perbill};
 use sp_version::RuntimeVersion;
 
 // Local runtime modules and type aliases
 use super::{
-    AccountId, Balance, Balances, Block, BlockNumber, Hash, Nonce, PalletInfo, Runtime,
-    RuntimeCall, RuntimeEvent, RuntimeFreezeReason, RuntimeHoldReason, RuntimeOrigin, RuntimeTask,
-    System, EXISTENTIAL_DEPOSIT, VERSION,
+    AccountId, Balance, Block, BlockNumber, Hash, Nonce, PalletInfo, Runtime, RuntimeCall,
+    RuntimeEvent, RuntimeOrigin, RuntimeTask, VERSION,
 };
 
 use crate::{
@@ -144,7 +146,7 @@ impl frame_system::Config for Runtime {
     type BlockHashCount = BlockHashCount;
     type DbWeight = RocksDbWeight;
     type Version = Version;
-    type AccountData = pallet_balances::AccountData<Balance>;
+    type AccountData = ();
     type SS58Prefix = SS58Prefix;
     type MaxConsumers = ConstU32<16>;
 }
@@ -159,22 +161,266 @@ impl pallet_timestamp::Config for Runtime {
     type WeightInfo = ();
 }
 
-// === Balances Settings ===
-impl pallet_balances::Config for Runtime {
-    type MaxLocks = ConstU32<50>;
-    type MaxReserves = ();
-    type ReserveIdentifier = [u8; 8];
+/// Zero-balance currency adapter used after removing `pallet_balances` from the runtime.
+pub struct NoopCurrency;
+
+/// Zero-value imbalance for [`NoopCurrency`].
+#[derive(Default)]
+pub struct NoopImbalance;
+
+impl frame_support::traits::TryDrop for NoopImbalance {
+    fn try_drop(self) -> Result<(), Self> {
+        Ok(())
+    }
+}
+
+impl frame_support::traits::tokens::imbalance::TryMerge for NoopImbalance {
+    fn try_merge(self, _other: Self) -> Result<Self, (Self, Self)> {
+        Ok(NoopImbalance)
+    }
+}
+
+impl Imbalance<Balance> for NoopImbalance {
+    type Opposite = NoopImbalance;
+    fn zero() -> Self {
+        NoopImbalance
+    }
+    fn drop_zero(self) -> Result<(), Self> {
+        Ok(())
+    }
+    fn split(self, _amount: Balance) -> (Self, Self) {
+        (NoopImbalance, NoopImbalance)
+    }
+    fn merge(self, _other: Self) -> Self {
+        NoopImbalance
+    }
+    fn subsume(&mut self, _other: Self) {}
+    fn offset(self, _other: Self::Opposite) -> frame_support::traits::SameOrOther<Self, Self::Opposite> {
+        frame_support::traits::SameOrOther::None
+    }
+    fn peek(&self) -> Balance {
+        0
+    }
+    fn extract(&mut self, _amount: Balance) -> Self {
+        NoopImbalance
+    }
+}
+
+impl Currency<AccountId> for NoopCurrency {
     type Balance = Balance;
-    type RuntimeEvent = RuntimeEvent;
-    type DustRemoval = ();
-    type ExistentialDeposit = ConstU128<EXISTENTIAL_DEPOSIT>;
-    type AccountStore = System;
-    type WeightInfo = pallet_balances::weights::SubstrateWeight<Runtime>;
-    type FreezeIdentifier = RuntimeFreezeReason;
-    type MaxFreezes = VariantCountOf<RuntimeFreezeReason>;
-    type RuntimeHoldReason = RuntimeHoldReason;
-    type RuntimeFreezeReason = RuntimeFreezeReason;
-    type DoneSlashHandler = ();
+    type PositiveImbalance = NoopImbalance;
+    type NegativeImbalance = NoopImbalance;
+
+    fn total_balance(_who: &AccountId) -> Self::Balance {
+        0
+    }
+    fn can_slash(_who: &AccountId, _value: Self::Balance) -> bool {
+        true
+    }
+    fn total_issuance() -> Self::Balance {
+        0
+    }
+    fn minimum_balance() -> Self::Balance {
+        0
+    }
+    fn burn(_amount: Self::Balance) -> Self::PositiveImbalance {
+        NoopImbalance
+    }
+    fn issue(_amount: Self::Balance) -> Self::NegativeImbalance {
+        NoopImbalance
+    }
+    fn free_balance(_who: &AccountId) -> Self::Balance {
+        0
+    }
+    fn ensure_can_withdraw(
+        _who: &AccountId,
+        _amount: Self::Balance,
+        _reasons: WithdrawReasons,
+        _new_balance: Self::Balance,
+    ) -> DispatchResult {
+        Ok(())
+    }
+    fn transfer(
+        _source: &AccountId,
+        _dest: &AccountId,
+        _value: Self::Balance,
+        _existence_requirement: ExistenceRequirement,
+    ) -> DispatchResult {
+        Ok(())
+    }
+    fn slash(_who: &AccountId, _value: Self::Balance) -> (Self::NegativeImbalance, Self::Balance) {
+        (NoopImbalance, 0)
+    }
+    fn deposit_into_existing(
+        _who: &AccountId,
+        _value: Self::Balance,
+    ) -> Result<Self::PositiveImbalance, DispatchError> {
+        Ok(NoopImbalance)
+    }
+    fn deposit_creating(_who: &AccountId, _value: Self::Balance) -> Self::PositiveImbalance {
+        NoopImbalance
+    }
+    fn withdraw(
+        _who: &AccountId,
+        _value: Self::Balance,
+        _reasons: WithdrawReasons,
+        _liveness: ExistenceRequirement,
+    ) -> Result<Self::NegativeImbalance, DispatchError> {
+        Ok(NoopImbalance)
+    }
+    fn make_free_balance_be(
+        _who: &AccountId,
+        _balance: Self::Balance,
+    ) -> SignedImbalance<Self::Balance, Self::PositiveImbalance> {
+        SignedImbalance::Positive(NoopImbalance)
+    }
+}
+
+impl frame_support::traits::fungible::Inspect<AccountId> for NoopCurrency {
+    type Balance = Balance;
+    fn total_issuance() -> Self::Balance {
+        0
+    }
+    fn minimum_balance() -> Self::Balance {
+        0
+    }
+    fn total_balance(_who: &AccountId) -> Self::Balance {
+        0
+    }
+    fn balance(_who: &AccountId) -> Self::Balance {
+        0
+    }
+    fn reducible_balance(
+        _who: &AccountId,
+        _preservation: frame_support::traits::tokens::Preservation,
+        _force: frame_support::traits::tokens::Fortitude,
+    ) -> Self::Balance {
+        0
+    }
+    fn can_deposit(
+        _who: &AccountId,
+        _amount: Self::Balance,
+        _provenance: frame_support::traits::tokens::Provenance,
+    ) -> frame_support::traits::tokens::DepositConsequence {
+        frame_support::traits::tokens::DepositConsequence::Success
+    }
+    fn can_withdraw(
+        _who: &AccountId,
+        _amount: Self::Balance,
+    ) -> frame_support::traits::tokens::WithdrawConsequence<Self::Balance> {
+        frame_support::traits::tokens::WithdrawConsequence::Success
+    }
+}
+
+impl frame_support::traits::fungible::Unbalanced<AccountId> for NoopCurrency {
+    fn handle_dust(_dust: frame_support::traits::fungible::Dust<AccountId, Self>) {}
+    fn write_balance(
+        _who: &AccountId,
+        _amount: Self::Balance,
+    ) -> Result<Option<Self::Balance>, DispatchError> {
+        Ok(None)
+    }
+    fn set_total_issuance(_amount: Self::Balance) {}
+}
+
+impl frame_support::traits::fungible::Mutate<AccountId> for NoopCurrency {}
+
+impl frame_support::traits::fungible::InspectHold<AccountId> for NoopCurrency {
+    type Reason = super::RuntimeHoldReason;
+    fn total_balance_on_hold(_who: &AccountId) -> Self::Balance {
+        0
+    }
+    fn balance_on_hold(_reason: &Self::Reason, _who: &AccountId) -> Self::Balance {
+        0
+    }
+}
+
+impl frame_support::traits::fungible::UnbalancedHold<AccountId> for NoopCurrency {
+    fn set_balance_on_hold(
+        _reason: &Self::Reason,
+        _who: &AccountId,
+        _amount: Self::Balance,
+    ) -> DispatchResult {
+        Ok(())
+    }
+}
+
+impl frame_support::traits::fungible::MutateHold<AccountId> for NoopCurrency {}
+
+impl ReservableCurrency<AccountId> for NoopCurrency {
+    fn can_reserve(_who: &AccountId, _value: Self::Balance) -> bool {
+        true
+    }
+    fn slash_reserved(
+        _who: &AccountId,
+        _value: Self::Balance,
+    ) -> (Self::NegativeImbalance, Self::Balance) {
+        (NoopImbalance, 0)
+    }
+    fn reserved_balance(_who: &AccountId) -> Self::Balance {
+        0
+    }
+    fn reserve(_who: &AccountId, _value: Self::Balance) -> DispatchResult {
+        Ok(())
+    }
+    fn unreserve(_who: &AccountId, _value: Self::Balance) -> Self::Balance {
+        0
+    }
+    fn repatriate_reserved(
+        _slashed: &AccountId,
+        _beneficiary: &AccountId,
+        _value: Self::Balance,
+        _status: frame_support::traits::BalanceStatus,
+    ) -> Result<Self::Balance, DispatchError> {
+        Ok(0)
+    }
+}
+
+/// Fee-less transaction charge handler used after removing `pallet_balances`.
+pub struct NoopChargeTransaction;
+
+impl OnChargeTransaction<Runtime> for NoopChargeTransaction {
+    type Balance = Balance;
+    type LiquidityInfo = ();
+
+    fn withdraw_fee(
+        _who: &AccountId,
+        _call: &RuntimeCall,
+        _dispatch_info: &sp_runtime::traits::DispatchInfoOf<RuntimeCall>,
+        _fee: Self::Balance,
+        _tip: Self::Balance,
+    ) -> Result<Self::LiquidityInfo, sp_runtime::transaction_validity::TransactionValidityError> {
+        Ok(())
+    }
+
+    fn can_withdraw_fee(
+        _who: &AccountId,
+        _call: &RuntimeCall,
+        _dispatch_info: &sp_runtime::traits::DispatchInfoOf<RuntimeCall>,
+        _fee: Self::Balance,
+        _tip: Self::Balance,
+    ) -> Result<(), sp_runtime::transaction_validity::TransactionValidityError> {
+        Ok(())
+    }
+
+    fn correct_and_deposit_fee(
+        _who: &AccountId,
+        _dispatch_info: &sp_runtime::traits::DispatchInfoOf<RuntimeCall>,
+        _post_info: &sp_runtime::traits::PostDispatchInfoOf<RuntimeCall>,
+        _corrected_fee: Self::Balance,
+        _tip: Self::Balance,
+        _already_withdrawn: Self::LiquidityInfo,
+    ) -> Result<(), sp_runtime::transaction_validity::TransactionValidityError> {
+        Ok(())
+    }
+
+    #[cfg(feature = "runtime-benchmarks")]
+    fn endow_account(_who: &AccountId, _amount: Self::Balance) {}
+
+    #[cfg(feature = "runtime-benchmarks")]
+    fn minimum_balance() -> Self::Balance {
+        0
+    }
 }
 
 // === Transaction Payment Settings ===
@@ -184,19 +430,12 @@ parameter_types! {
 
 impl pallet_transaction_payment::Config for Runtime {
     type RuntimeEvent = RuntimeEvent;
-    type OnChargeTransaction = FungibleAdapter<Balances, ()>;
+    type OnChargeTransaction = NoopChargeTransaction;
     type OperationalFeeMultiplier = ConstU8<5>;
     type WeightToFee = IdentityFee<Balance>;
     type LengthToFee = IdentityFee<Balance>;
     type FeeMultiplierUpdate = ConstFeeMultiplier<FeeMultiplier>;
     type WeightInfo = pallet_transaction_payment::weights::SubstrateWeight<Runtime>;
-}
-
-// === Sudo (Superuser) Settings ===
-impl pallet_sudo::Config for Runtime {
-    type RuntimeEvent = RuntimeEvent;
-    type RuntimeCall = RuntimeCall;
-    type WeightInfo = pallet_sudo::weights::SubstrateWeight<Runtime>;
 }
 
 // === Cerulea POI Pallet Settings ===
@@ -261,7 +500,7 @@ impl pallet_cerulea_pos::Config for Runtime {
     type MaxSlashingCount = MaxSlashingCount;
     type MinStake = ConstU128<1000>; // Minimum stake of 1000 units
     type Balance = Balance;
-    type Currency = Balances;
+    type Currency = NoopCurrency;
     type LeaveCooldown = ConstU32<1000>;
     type ValidatorReward = ConstU128<10000>;
     type SlashPercent = ConstU32<10>;
@@ -864,4 +1103,59 @@ impl pallet_cerulea_operator::Config for Runtime {
     type Licences = crate::Tier;
     type Audit = crate::Audit;
     type Time = crate::Timestamp;
+}
+
+/// Deterministic block-hash randomness source for `pallet_contracts`.
+pub struct RuntimeRandomness;
+
+impl frame_support::traits::Randomness<Hash, BlockNumber> for RuntimeRandomness {
+    fn random(subject: &[u8]) -> (Hash, BlockNumber) {
+        let block_number = frame_system::Pallet::<Runtime>::block_number();
+        let parent_hash = frame_system::Pallet::<Runtime>::parent_hash();
+        let mut input = alloc::vec::Vec::from(subject);
+        input.extend_from_slice(parent_hash.as_ref());
+        (Hash::from(sp_io::hashing::blake2_256(&input)), block_number)
+    }
+}
+
+parameter_types! {
+    pub const DepositPerItem: Balance = 0;
+    pub const DepositPerByte: Balance = 0;
+    pub const DefaultDepositLimit: Balance = 0;
+    pub ContractsSchedule: pallet_contracts::Schedule<Runtime> = Default::default();
+    pub CodeHashLockupDepositPercent: Perbill = Perbill::from_percent(0);
+    pub const MaxDelegateDependencies: u32 = 32;
+}
+
+impl pallet_contracts::Config for Runtime {
+    type Time = crate::Timestamp;
+    type Randomness = RuntimeRandomness;
+    type Currency = NoopCurrency;
+    type RuntimeEvent = RuntimeEvent;
+    type RuntimeCall = RuntimeCall;
+    type CallFilter = frame_support::traits::Nothing;
+    type DepositPerItem = DepositPerItem;
+    type DepositPerByte = DepositPerByte;
+    type DefaultDepositLimit = DefaultDepositLimit;
+    type CallStack = [pallet_contracts::Frame<Self>; 5];
+    type WeightPrice = pallet_transaction_payment::Pallet<Self>;
+    type WeightInfo = pallet_contracts::weights::SubstrateWeight<Self>;
+    type ChainExtension = ();
+    type Schedule = ContractsSchedule;
+    type AddressGenerator = pallet_contracts::DefaultAddressGenerator;
+    type MaxCodeLen = ConstU32<{ 123 * 1024 }>;
+    type MaxStorageKeyLen = ConstU32<128>;
+    type MaxTransientStorageSize = ConstU32<{ 1024 * 1024 }>;
+    type MaxDebugBufferLen = ConstU32<{ 2 * 1024 * 1024 }>;
+    type UnsafeUnstableInterface = frame_support::traits::ConstBool<false>;
+    type CodeHashLockupDepositPercent = CodeHashLockupDepositPercent;
+    type MaxDelegateDependencies = MaxDelegateDependencies;
+    type RuntimeHoldReason = super::RuntimeHoldReason;
+    type Environment = ();
+    type Debug = ();
+    type ApiVersion = ();
+    type Migrations = ();
+    type Xcm = ();
+    type UploadOrigin = frame_system::EnsureSigned<AccountId>;
+    type InstantiateOrigin = frame_system::EnsureSigned<AccountId>;
 }

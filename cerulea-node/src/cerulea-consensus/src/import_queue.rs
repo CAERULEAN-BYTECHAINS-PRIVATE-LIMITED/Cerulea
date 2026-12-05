@@ -185,6 +185,7 @@ where
     consensus_metrics: Option<ConsensusMetrics>,
     equivocation: Arc<RwLock<EquivocationTracker>>,
     reports: Arc<RwLock<ReportQueue>>,
+    checkpoint_store: Option<Arc<RwLock<crate::engines::checkpoint::CheckpointStore>>>,
     _phantom: std::marker::PhantomData<(B, BE)>,
 }
 
@@ -203,6 +204,7 @@ where
             consensus_metrics: None,
             equivocation: Arc::new(RwLock::new(EquivocationTracker::new())),
             reports: Arc::new(RwLock::new(ReportQueue::new())),
+            checkpoint_store: None,
             _phantom: std::marker::PhantomData,
         }
     }
@@ -215,8 +217,19 @@ where
             consensus_metrics: Some(consensus_metrics),
             equivocation: Arc::new(RwLock::new(EquivocationTracker::new())),
             reports: Arc::new(RwLock::new(ReportQueue::new())),
+            checkpoint_store: None,
             _phantom: std::marker::PhantomData,
         }
+    }
+
+    /// Attach a `CheckpointStore` so block import rejects blocks that disagree
+    /// with anchored checkpoints.
+    pub fn with_checkpoint_store(
+        mut self,
+        store: Arc<RwLock<crate::engines::checkpoint::CheckpointStore>>,
+    ) -> Self {
+        self.checkpoint_store = Some(store);
+        self
     }
 
     /// The import counters this queue holds.
@@ -521,6 +534,20 @@ where
     ) -> std::result::Result<ImportResult, Self::Error> {
         let block_number = (*block.header.number()).saturated_into::<u32>();
         let block_hash = block.header.hash();
+
+        if let Some(ref store) = self.checkpoint_store {
+            let mut hash_bytes = [0u8; 32];
+            let raw = block_hash.as_ref();
+            let copy_len = raw.len().min(32);
+            hash_bytes[..copy_len].copy_from_slice(&raw[..copy_len]);
+            if let Err(reason) = store.read().accepts_block(block_number, &hash_bytes) {
+                error!(
+                    "Commit Engine import: block #{} rejected by CheckpointStore: {}",
+                    block_number, reason
+                );
+                return Err(sp_consensus::Error::ClientImport(reason.to_string()));
+            }
+        }
 
         let authorship = self.verify_authorship(&block.header).map_err(|reason| {
             error!(

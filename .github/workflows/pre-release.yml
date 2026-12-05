@@ -1,0 +1,28 @@
+name: Pre-Release
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  evidence-and-sbom:
+    name: evidence-and-sbom
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+      - name: Collect chain evidence and SBOM
+        run: bash scripts/collect-chain-evidence.sh
+      - name: Run recovery and acceptance suites
+        run: |
+          cargo test -p cerulea-node --test recovery_test --locked
+          cargo test -p cerulea-node --test acceptance_suite --locked
+      - name: Verify security gate and term check
+        run: |
+          bash scripts/term-check.sh
+          bash scripts/security-gate.sh .

@@ -44,7 +44,6 @@ use sp_version::NativeVersion; // Used for native runtime versioning.
 use sp_version::RuntimeVersion; // Defines the runtime version.
 
 pub use frame_system::Call as SystemCall; // Expose the `frame_system` pallet's call type.
-pub use pallet_balances::Call as BalancesCall; // Expose the `pallet_balances` pallet's call type.
 pub use pallet_timestamp::Call as TimestampCall; // Expose the `pallet_timestamp` pallet's call type.
 #[cfg(any(feature = "std", test))]
 pub use sp_runtime::BuildStorage; // Utility for building storage during tests or native execution.
@@ -240,14 +239,8 @@ mod runtime {
     #[runtime::pallet_index(1)]
     pub type Timestamp = pallet_timestamp;
 
-    #[runtime::pallet_index(2)]
-    pub type Balances = pallet_balances;
-
     #[runtime::pallet_index(3)]
     pub type TransactionPayment = pallet_transaction_payment;
-
-    #[runtime::pallet_index(4)]
-    pub type Sudo = pallet_sudo;
 
     #[runtime::pallet_index(6)]
     pub type Poi = pallet_cerulea_poi;
@@ -312,6 +305,9 @@ mod runtime {
 
     #[runtime::pallet_index(27)]
     pub type Custody = pallet_cerulea_custody::Pallet<Runtime>;
+
+    #[runtime::pallet_index(28)]
+    pub type Contracts = pallet_contracts;
 }
 use sp_runtime::traits::parameter_types;
 

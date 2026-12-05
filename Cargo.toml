@@ -129,3 +129,6 @@ sc-rpc = { version = "44.0.0", default-features = false }
 sc-network = { version = "0.49.1", default-features = false }
 sc-network-types = { version = "0.15.3", default-features = false }
 sc-network-gossip = { version = "0.49.0", default-features = false }
+pallet-contracts = { version = "40.1.0", default-features = false }
+revm = { version = "19.7.0", default-features = false }
+wasmtime = "8.0.1"

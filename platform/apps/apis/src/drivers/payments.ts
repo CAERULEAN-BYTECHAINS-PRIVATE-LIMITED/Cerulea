@@ -1,4 +1,5 @@
 import { nanoid } from 'nanoid';
+import type { ApisStore } from '../db/store.js';
 import type { Division } from '../db/store.js';
 
 export interface TierDefinition {
@@ -171,13 +172,115 @@ export interface SubscriptionRecord {
   updatedAt: string;
 }
 
+export interface CheckoutResult {
+  subscription: SubscriptionRecord;
+  invoice: InvoiceRecord;
+  sessionId?: string;
+  checkoutUrl?: string;
+}
+
+export interface PaymentsDriver {
+  readonly driverName: 'local' | 'live';
+  hydrate(): Promise<void>;
+  checkout(params: {
+    workspaceId: string;
+    division: Division;
+    tierId: string;
+    addOns?: Record<string, number>;
+    successUrl?: string;
+    cancelUrl?: string;
+  }): CheckoutResult | Promise<CheckoutResult>;
+  getSubscription(workspaceId: string): SubscriptionRecord | null | Promise<SubscriptionRecord | null>;
+  listInvoices(workspaceId: string): InvoiceRecord[] | Promise<InvoiceRecord[]>;
+  cancelAtPeriodEnd(workspaceId: string): SubscriptionRecord | null | Promise<SubscriptionRecord | null>;
+  resume(workspaceId: string): SubscriptionRecord | null | Promise<SubscriptionRecord | null>;
+  runDunningStep(workspaceId: string, overdueDays: number): SubscriptionRecord | null;
+}
+
 /**
  * Local in-process payments ledger implementing the full billing path (API-064).
  */
-export class LocalPaymentsDriver {
+export class LocalPaymentsDriver implements PaymentsDriver {
   readonly driverName = 'local' as const;
   private subscriptions = new Map<string, SubscriptionRecord>();
   private invoices = new Map<string, InvoiceRecord[]>();
+
+  constructor(private readonly store?: ApisStore) {}
+
+  async hydrate(): Promise<void> {
+    // Normalized SQL tables (subscriptions, invoices) are queried directly via ApisStore.
+  }
+
+  private persistSubscription(sub: SubscriptionRecord): void {
+    if (!this.store) return;
+    void this.store.upsertSubscription({
+      id: sub.id,
+      workspaceId: sub.workspaceId,
+      division: sub.division,
+      tierId: sub.tierId,
+      status: sub.status,
+      cancelAtPeriodEnd: sub.cancelAtPeriodEnd,
+      addOnsJson: JSON.stringify(sub.addOns),
+      dunningNoticesJson: JSON.stringify(sub.dunningNotices),
+    });
+  }
+
+  private persistInvoice(inv: InvoiceRecord): void {
+    if (!this.store) return;
+    void this.store.insertInvoice({
+      id: inv.id,
+      workspaceId: inv.workspaceId,
+      tierId: inv.tierId,
+      status: inv.status,
+      totalUsd: inv.totalUsd,
+      linesJson: JSON.stringify(inv.lines),
+      viewAddress: inv.viewAddress,
+      documentAddress: inv.documentAddress,
+    });
+  }
+
+  async loadWorkspaceBilling(workspaceId: string): Promise<{
+    subscription: SubscriptionRecord | null;
+    invoices: InvoiceRecord[];
+  }> {
+    if (!this.store) {
+      return {
+        subscription: this.getSubscription(workspaceId),
+        invoices: this.listInvoices(workspaceId),
+      };
+    }
+    const subRow = await this.store.getSubscription(workspaceId);
+    let subscription: SubscriptionRecord | null = null;
+    if (subRow) {
+      subscription = {
+        id: subRow.id,
+        workspaceId: subRow.workspaceId,
+        division: subRow.division as Division,
+        tierId: subRow.tierId,
+        status: subRow.status as SubscriptionRecord['status'],
+        cancelAtPeriodEnd: subRow.cancelAtPeriodEnd,
+        addOns: JSON.parse(subRow.addOnsJson) as Record<string, number>,
+        dunningNotices: JSON.parse(subRow.dunningNoticesJson) as SubscriptionRecord['dunningNotices'],
+        updatedAt: subRow.updatedAt,
+      };
+      this.subscriptions.set(workspaceId, subscription);
+    }
+
+    const invRows = await this.store.listInvoices(workspaceId);
+    const invoices: InvoiceRecord[] = invRows.map((row) => ({
+      id: row.id,
+      workspaceId: row.workspaceId,
+      tierId: row.tierId,
+      status: row.status as InvoiceRecord['status'],
+      totalUsd: row.totalUsd,
+      lines: JSON.parse(row.linesJson) as InvoiceRecord['lines'],
+      viewAddress: row.viewAddress,
+      documentAddress: row.documentAddress,
+      createdAt: row.createdAt,
+    }));
+    this.invoices.set(workspaceId, invoices);
+    return { subscription, invoices };
+  }
 
   checkout(params: {
     workspaceId: string;
@@ -231,6 +334,8 @@ export class LocalPaymentsDriver {
       updatedAt: new Date().toISOString(),
     };
     this.subscriptions.set(params.workspaceId, sub);
+    this.persistSubscription(sub);
+    this.persistInvoice(invoice);
     return { subscription: sub, invoice };
   }
 
@@ -247,6 +352,7 @@ export class LocalPaymentsDriver {
     if (!sub) return null;
     sub.cancelAtPeriodEnd = true;
     sub.updatedAt = new Date().toISOString();
+    this.persistSubscription(sub);
     return sub;
   }
 
@@ -256,6 +362,7 @@ export class LocalPaymentsDriver {
     sub.cancelAtPeriodEnd = false;
     sub.status = 'active';
     sub.updatedAt = new Date().toISOString();
+    this.persistSubscription(sub);
     return sub;
   }
 
@@ -277,6 +384,7 @@ export class LocalPaymentsDriver {
       sub.dunningNotices.push({ day: 1, kind: 'reminder', sentAt: now });
     }
     sub.updatedAt = now;
+    this.persistSubscription(sub);
     return sub;
   }
 }

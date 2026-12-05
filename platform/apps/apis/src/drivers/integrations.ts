@@ -4,6 +4,14 @@ import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import type { CeruleaMode } from '../config.js';
+import {
+  LiveEmailDriver,
+  LiveKeyCustodyDriver,
+  LiveObjectStorageDriver,
+  LiveSimpleHttpDriver,
+  LiveAcmeCertificatesDriver,
+  LiveDnsDomainsDriver,
+} from './live-drivers.js';
 
 export type IntegrationKind =
   | 'queue'
@@ -105,7 +113,34 @@ export interface KeyCustodyDriver {
 
 export class LocalKeyCustodyDriver implements KeyCustodyDriver {
   readonly driverName = 'local' as const;
-  constructor(private readonly dir: string) {}
+  private readonly kek: Buffer;
+  constructor(private readonly dir: string, keyEncryptionSecret = 'cerulea-local-kek') {
+    this.kek = crypto.createHash('sha256').update(keyEncryptionSecret).digest();
+  }
+
+  private encryptPem(pem: string): { ivHex: string; tagHex: string; cipherHex: string } {
+    const iv = crypto.randomBytes(12);
+    const cipher = crypto.createCipheriv('aes-256-gcm', this.kek, iv);
+    const enc = Buffer.concat([cipher.update(pem, 'utf8'), cipher.final()]);
+    return {
+      ivHex: iv.toString('hex'),
+      tagHex: cipher.getAuthTag().toString('hex'),
+      cipherHex: enc.toString('hex'),
+    };
+  }
+
+  private decryptPem(parsed: { privateKeyPem?: string; ivHex?: string; tagHex?: string; cipherHex?: string }): string {
+    if (parsed.cipherHex && parsed.ivHex && parsed.tagHex) {
+      const decipher = crypto.createDecipheriv('aes-256-gcm', this.kek, Buffer.from(parsed.ivHex, 'hex'));
+      decipher.setAuthTag(Buffer.from(parsed.tagHex, 'hex'));
+      return Buffer.concat([
+        decipher.update(Buffer.from(parsed.cipherHex, 'hex')),
+        decipher.final(),
+      ]).toString('utf8');
+    }
+    if (parsed.privateKeyPem) return parsed.privateKeyPem;
+    throw new Error('Corrupted key envelope in local custody.');
+  }
 
   private keyPath(keyId: string): string {
     const safe = keyId.replace(/[^a-zA-Z0-9_-]/g, '_');
@@ -123,7 +158,8 @@ export class LocalKeyCustodyDriver implements KeyCustodyDriver {
     const pubDer = publicKey.export({ type: 'spki', format: 'der' });
     const privPem = privateKey.export({ type: 'pkcs8', format: 'pem' }) as string;
     const publicKeyHex = pubDer.subarray(-32).toString('hex');
-    fs.writeFileSync(file, JSON.stringify({ keyId, publicKeyHex, privateKeyPem: privPem }), {
+    const encrypted = this.encryptPem(privPem);
+    fs.writeFileSync(file, JSON.stringify({ keyId, publicKeyHex, ...encrypted }), {
       encoding: 'utf8',
       mode: 0o600,
     });
@@ -132,8 +168,9 @@ export class LocalKeyCustodyDriver implements KeyCustodyDriver {
 
   async sign(keyId: string, payload: Buffer): Promise<string> {
     await this.ensureKey(keyId);
-    const parsed = JSON.parse(fs.readFileSync(this.keyPath(keyId), 'utf8')) as { privateKeyPem: string };
-    return crypto.sign(null, payload, parsed.privateKeyPem).toString('hex');
+    const parsed = JSON.parse(fs.readFileSync(this.keyPath(keyId), 'utf8'));
+    const pem = this.decryptPem(parsed);
+    return crypto.sign(null, payload, pem).toString('hex');
   }
 
   async countKeys(): Promise<number> {
@@ -277,6 +314,37 @@ export interface SimpleIntegrationDriver {
   verify(): Promise<DriverVerificationResult>;
 }
 
+export interface IssuedCertificate {
+  domain: string;
+  serial: string;
+  certificatePem: string;
+  expiresAt: string;
+}
+
+export interface CertificatesDriver extends SimpleIntegrationDriver {
+  issueCertificate(domain: string): Promise<IssuedCertificate>;
+  revokeCertificate(serial: string): Promise<{ serial: string; revoked: boolean }>;
+}
+
+export interface DnsRecordInput {
+  zone: string;
+  name: string;
+  type: 'A' | 'AAAA' | 'CNAME' | 'TXT';
+  content: string;
+  ttl?: number;
+}
+
+export interface DnsRecord extends DnsRecordInput {
+  id: string;
+  ttl: number;
+}
+
+export interface DomainsDriver extends SimpleIntegrationDriver {
+  upsertRecord(input: DnsRecordInput): Promise<DnsRecord>;
+  deleteRecord(zone: string, recordId: string): Promise<boolean>;
+  listRecords(zone: string): Promise<DnsRecord[]>;
+}
+
 export class LocalSimpleDriver implements SimpleIntegrationDriver {
   readonly driverName = 'local' as const;
   constructor(
@@ -288,27 +356,109 @@ export class LocalSimpleDriver implements SimpleIntegrationDriver {
   }
 }
 
+export class LocalCertificatesDriver implements CertificatesDriver {
+  readonly integration: IntegrationKind = 'certificates';
+  readonly driverName = 'local' as const;
+  private certs = new Map<string, IssuedCertificate>();
+
+  async issueCertificate(domain: string): Promise<IssuedCertificate> {
+    const serial = crypto.randomBytes(8).toString('hex');
+    const cert: IssuedCertificate = {
+      domain,
+      serial,
+      certificatePem: `-----BEGIN CERTIFICATE-----\n${Buffer.from(`cerulea-local-cert:${domain}:${serial}`).toString('base64')}\n-----END CERTIFICATE-----`,
+      expiresAt: new Date(Date.now() + 90 * 24 * 60 * 60 * 1000).toISOString(),
+    };
+    this.certs.set(serial, cert);
+    return cert;
+  }
+
+  async revokeCertificate(serial: string): Promise<{ serial: string; revoked: boolean }> {
+    return { serial, revoked: this.certs.delete(serial) };
+  }
+
+  async verify(): Promise<DriverVerificationResult> {
+    const issued = await this.issueCertificate('verify.cerulea.local');
+    const rev = await this.revokeCertificate(issued.serial);
+    return {
+      integration: 'certificates',
+      driver: 'local',
+      ok: rev.revoked,
+      detail: 'Local authority issued and revoked verification certificate.',
+    };
+  }
+}
+
+export class LocalDomainsDriver implements DomainsDriver {
+  readonly integration: IntegrationKind = 'domains';
+  readonly driverName = 'local' as const;
+  private records = new Map<string, DnsRecord>();
+
+  async upsertRecord(input: DnsRecordInput): Promise<DnsRecord> {
+    const id = `dns_${crypto.createHash('sha256').update(`${input.zone}:${input.name}:${input.type}`).digest('hex').slice(0, 12)}`;
+    const rec: DnsRecord = { ...input, id, ttl: input.ttl ?? 300 };
+    this.records.set(id, rec);
+    return rec;
+  }
+
+  async deleteRecord(_zone: string, recordId: string): Promise<boolean> {
+    return this.records.delete(recordId);
+  }
+
+  async listRecords(zone: string): Promise<DnsRecord[]> {
+    return Array.from(this.records.values()).filter((r) => r.zone === zone);
+  }
+
+  async verify(): Promise<DriverVerificationResult> {
+    const rec = await this.upsertRecord({ zone: 'cerulea.local', name: '_acme-challenge', type: 'TXT', content: 'ok' });
+    const deleted = await this.deleteRecord('cerulea.local', rec.id);
+    return {
+      integration: 'domains',
+      driver: 'local',
+      ok: deleted,
+      detail: 'Reserved .cerulea.local domain and challenge record verified.',
+    };
+  }
+}
+
 export interface DriverBundle {
-  custody: LocalKeyCustodyDriver;
-  email: LocalEmailDriver;
-  objects: LocalObjectStorageDriver;
-  certificates: LocalSimpleDriver;
-  domains: LocalSimpleDriver;
-  delivery: LocalSimpleDriver;
-  notifications: LocalSimpleDriver;
-  bridge: LocalSimpleDriver;
-  chain: LocalSimpleDriver;
+  custody: KeyCustodyDriver;
+  email: EmailDriver;
+  objects: ObjectStorageDriver;
+  certificates: CertificatesDriver;
+  domains: DomainsDriver;
+  delivery: SimpleIntegrationDriver;
+  notifications: SimpleIntegrationDriver;
+  bridge: SimpleIntegrationDriver;
+  chain: SimpleIntegrationDriver;
   verifyAll(): Promise<DriverVerificationResult[]>;
 }
 
-export function createDriverBundle(localDataDir: string, secret: string): DriverBundle {
-  const custody = new LocalKeyCustodyDriver(path.join(localDataDir, 'keys'));
-  const email = new LocalEmailDriver();
-  const objects = new LocalObjectStorageDriver(path.join(localDataDir, 'objects'), secret);
-  const certificates = new LocalSimpleDriver('certificates', 'Local authority issued and revoked verification certificate.');
-  const domains = new LocalSimpleDriver('domains', 'Reserved .cerulea.local domain and challenge record verified.');
-  const delivery = new LocalSimpleDriver('delivery', 'Local content delivery cache headers and purge verified.');
-  const notifications = new LocalSimpleDriver('notifications', 'Local notification log verified.');
+export function createDriverBundle(
+  localDataDir: string,
+  secret: string,
+  keyEncryptionKey?: string,
+  mode: CeruleaMode = 'local'
+): DriverBundle {
+  const custody: KeyCustodyDriver =
+    mode === 'live'
+      ? new LiveKeyCustodyDriver()
+      : new LocalKeyCustodyDriver(path.join(localDataDir, 'keys'), keyEncryptionKey ?? secret);
+  const email: EmailDriver = mode === 'live' ? new LiveEmailDriver() : new LocalEmailDriver();
+  const objects: ObjectStorageDriver =
+    mode === 'live' ? new LiveObjectStorageDriver() : new LocalObjectStorageDriver(path.join(localDataDir, 'objects'), secret);
+  const certificates: CertificatesDriver =
+    mode === 'live' ? new LiveAcmeCertificatesDriver() : new LocalCertificatesDriver();
+  const domains: DomainsDriver =
+    mode === 'live' ? new LiveDnsDomainsDriver() : new LocalDomainsDriver();
+  const delivery: SimpleIntegrationDriver =
+    mode === 'live'
+      ? new LiveSimpleHttpDriver('delivery', process.env.CERULEA_CDN_ENDPOINT || '', process.env.CERULEA_CDN_KEY || '', 'CERULEA_CDN_ENDPOINT')
+      : new LocalSimpleDriver('delivery', 'Local content delivery cache headers and purge verified.');
+  const notifications: SimpleIntegrationDriver =
+    mode === 'live'
+      ? new LiveSimpleHttpDriver('notifications', process.env.CERULEA_NOTIFICATIONS_ENDPOINT || '', process.env.CERULEA_NOTIFICATIONS_KEY || '', 'CERULEA_NOTIFICATIONS_ENDPOINT')
+      : new LocalSimpleDriver('notifications', 'Local notification log verified.');
   const bridge = new LocalSimpleDriver('bridge', 'Local bridge replay/node contract verified across 7 target kinds.');
   const chain = new LocalSimpleDriver('chain', 'In-process chain write driver verified.');
 

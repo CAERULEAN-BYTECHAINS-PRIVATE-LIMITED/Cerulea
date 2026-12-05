@@ -1,5 +1,6 @@
 import { nanoid } from 'nanoid';
 import { ApisStore, DeploymentRow } from '../db/store.js';
+import type { DriverBundle } from '../drivers/integrations.js';
 import { QueueDriver } from '../drivers/queue.js';
 import { compileBlueprint } from './compiler.js';
 
@@ -52,11 +53,14 @@ export function validateValidatorPlacement(placement?: Record<string, number>): 
 export async function executeAtomicDeployment(params: {
   store: ApisStore;
   queue: QueueDriver;
+  drivers?: Pick<DriverBundle, 'domains' | 'certificates'>;
   projectId: string;
   workspaceId: string;
   actorId: string;
   blueprint: unknown;
   target: 'local' | 'live' | 'existing';
+  domain?: string;
+  zoneId?: string;
   placement?: Record<string, number>;
   failAtStage?: DeploymentStageName;
 }): Promise<DeploymentRow> {
@@ -90,6 +94,9 @@ export async function executeAtomicDeployment(params: {
 
   const completedIndexes: number[] = [];
   let failureReason: string | null = null;
+  let provisionedUrl: string | null = null;
+  let createdDnsRecord: { zone: string; id: string } | null = null;
+  let issuedCertSerial: string | null = null;
 
   for (let i = 0; i < DEPLOYMENT_STAGES.length; i++) {
     const stageName = DEPLOYMENT_STAGES[i];
@@ -117,7 +124,24 @@ export async function executeAtomicDeployment(params: {
       } else if (stageName === 'install') {
         stages[i].detail = `Installed Blueprint ${compiled.blueprintHash.slice(0, 12)} and seeded permissions.`;
       } else if (stageName === 'publish') {
-        stages[i].detail = 'Published generated surface and generated application routes.';
+        if (params.target === 'live' && params.drivers) {
+          const deployDomain = params.domain ?? `${dep.projectId}.cerulea.app`;
+          const zone = params.zoneId ?? 'default';
+          const dnsRec = await params.drivers.domains.upsertRecord({
+            zone,
+            name: deployDomain,
+            type: 'CNAME',
+            content: 'ingress.cerulea.io',
+            ttl: 300,
+          });
+          createdDnsRecord = { zone, id: dnsRec.id };
+          const cert = await params.drivers.certificates.issueCertificate(deployDomain);
+          issuedCertSerial = cert.serial;
+          provisionedUrl = `https://${deployDomain}`;
+          stages[i].detail = `Published ${provisionedUrl} (DNS ${dnsRec.id}, TLS ${cert.serial}).`;
+        } else {
+          stages[i].detail = 'Published generated surface and generated application routes.';
+        }
       } else if (stageName === 'health') {
         stages[i].detail = 'Verified write, read, inclusion proof, and permission denial.';
       } else if (stageName === 'record') {
@@ -138,6 +162,14 @@ export async function executeAtomicDeployment(params: {
 
   if (failureReason) {
     // Roll back preceding stages in reverse order (API-037)
+    if (params.drivers) {
+      if (issuedCertSerial) {
+        await params.drivers.certificates.revokeCertificate(issuedCertSerial).catch(() => undefined);
+      }
+      if (createdDnsRecord) {
+        await params.drivers.domains.deleteRecord(createdDnsRecord.zone, createdDnsRecord.id).catch(() => undefined);
+      }
+    }
     for (let j = completedIndexes.length - 1; j >= 0; j--) {
       const idx = completedIndexes[j];
       stages[idx].status = 'rolled_back';
@@ -153,7 +185,7 @@ export async function executeAtomicDeployment(params: {
   }
 
   await params.queue.markDone(job.id);
-  const liveAddress = `http://127.0.0.1:3000/app/${dep.projectId}`;
+  const liveAddress = provisionedUrl ?? `http://127.0.0.1:3000/app/${dep.projectId}`;
   const updated = await params.store.updateDeployment(dep.id, {
     status: 'deployed',
     stagesJson: JSON.stringify(stages),

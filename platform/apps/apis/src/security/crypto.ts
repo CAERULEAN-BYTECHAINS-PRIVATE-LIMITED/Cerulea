@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { Redis } from 'ioredis';
 import { SignJWT, jwtVerify } from 'jose';
 
 const SCRYPT_KEYLEN = 64;
@@ -42,6 +43,32 @@ export function verifyPasswordScrypt(password: string, stored: string): Promise<
       }
     );
   });
+}
+
+/**
+ * Verifies scrypt verifiers and performs one-time verification for legacy bcrypt verifiers
+ * carried from production (API-012).
+ */
+export async function verifyPasswordWithMigration(
+  password: string,
+  stored: string
+): Promise<{ valid: boolean; needsRehash: boolean }> {
+  if (stored.startsWith('scrypt$')) {
+    return { valid: await verifyPasswordScrypt(password, stored), needsRehash: false };
+  }
+  if (/^\$2[aby]\$\d{2}\$/.test(stored)) {
+    try {
+      const mod = (await import('bcrypt')) as { compare?: (p: string, h: string) => Promise<boolean>; default?: { compare: (p: string, h: string) => Promise<boolean> } };
+      const cmp = mod.compare ?? mod.default?.compare;
+      if (cmp) {
+        const valid = await cmp(password, stored);
+        return { valid, needsRehash: valid };
+      }
+    } catch {
+      // bcrypt package not installed in this environment
+    }
+  }
+  return { valid: false, needsRehash: false };
 }
 
 export function isStrongPassword(password: string): boolean {
@@ -232,10 +259,18 @@ export function resolveNetworkAddress(
   return { address: clientIp, networkGroup };
 }
 
+export interface RateLimiter {
+  consume(
+    key: string,
+    nowMs?: number
+  ): Promise<{ allowed: boolean; retryAfterSec: number }> | { allowed: boolean; retryAfterSec: number };
+  close?(): Promise<void>;
+}
+
 /**
  * Sliding-window in-memory rate limiter keyed on network address or credential digest (SEC-014, SEC-015).
  */
-export class FixedWindowRateLimiter {
+export class FixedWindowRateLimiter implements RateLimiter {
   private buckets = new Map<string, { count: number; resetAt: number }>();
 
   constructor(private readonly maxRequests: number, private readonly windowMs: number) {}
@@ -255,4 +290,86 @@ export class FixedWindowRateLimiter {
     bucket.count += 1;
     return { allowed: true, retryAfterSec: 0 };
   }
+}
+
+const REDIS_FIXED_WINDOW_LUA = `
+local current = redis.call('INCR', KEYS[1])
+if current == 1 then
+  redis.call('PEXPIRE', KEYS[1], ARGV[1])
+end
+local ttl = redis.call('PTTL', KEYS[1])
+if ttl < 0 then
+  redis.call('PEXPIRE', KEYS[1], ARGV[1])
+  ttl = tonumber(ARGV[1])
+end
+return { current, ttl }
+`;
+
+/**
+ * Redis-backed fixed-window rate limiter using atomic Lua INCR + PEXPIRE (SEC-014, SEC-015).
+ */
+export class RedisFixedWindowRateLimiter implements RateLimiter {
+  private redis: Redis;
+  private readonly ownsClient: boolean;
+
+  constructor(
+    private readonly maxRequests: number,
+    private readonly windowMs: number,
+    redisOrUrl: string | Redis,
+    private readonly keyPrefix = 'cerulea:rl:'
+  ) {
+    if (typeof redisOrUrl === 'string') {
+      this.redis = new Redis(redisOrUrl, {
+        maxRetriesPerRequest: 3,
+        enableReadyCheck: true,
+      });
+      this.ownsClient = true;
+    } else {
+      this.redis = redisOrUrl;
+      this.ownsClient = false;
+    }
+  }
+
+  async consume(key: string): Promise<{ allowed: boolean; retryAfterSec: number }> {
+    const redisKey = `${this.keyPrefix}${key}`;
+    const res = (await this.redis.eval(
+      REDIS_FIXED_WINDOW_LUA,
+      1,
+      redisKey,
+      String(this.windowMs)
+    )) as [number | string, number | string];
+    const current = Number(res[0]);
+    const ttlMs = Math.max(1, Number(res[1]));
+    if (current > this.maxRequests) {
+      return {
+        allowed: false,
+        retryAfterSec: Math.max(1, Math.ceil(ttlMs / 1000)),
+      };
+    }
+    return { allowed: true, retryAfterSec: 0 };
+  }
+
+  async close(): Promise<void> {
+    if (this.ownsClient) {
+      await this.redis.quit();
+    }
+  }
+}
+
+export function createRateLimiter(
+  mode: 'local' | 'live',
+  maxRequests: number,
+  windowMs: number,
+  redisUrl: string | null
+): RateLimiter {
+  if (mode === 'live') {
+    if (!redisUrl) {
+      throw new Error('Live mode requires REDIS_URL for RedisFixedWindowRateLimiter (API-066).');
+    }
+    return new RedisFixedWindowRateLimiter(maxRequests, windowMs, redisUrl);
+  }
+  if (redisUrl) {
+    return new RedisFixedWindowRateLimiter(maxRequests, windowMs, redisUrl);
+  }
+  return new FixedWindowRateLimiter(maxRequests, windowMs);
 }

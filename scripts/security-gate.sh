@@ -20,9 +20,9 @@ say() { echo "[security] $*"; }
 
 EXCL="--exclude-dir=node_modules --exclude-dir=target --exclude-dir=.git --exclude-dir=dist --exclude-dir=.next"
 
-# 1. Committed secrets. This is what let the Alice ed25519 key into the chain repo.
+# 1. Committed secrets (26-pattern set per SEC-009, NFR-024).
 say "scanning for secrets"
-SECRET_PATTERNS='-----BEGIN (RSA |EC |OPENSSH |PGP )?PRIVATE KEY|sk-ant-api[0-9]{2}-[A-Za-z0-9_-]{20,}|sk_live_[A-Za-z0-9]{20,}|rk_live_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{36}|[0-9]{8,10}:AA[A-Za-z0-9_-]{33}'
+SECRET_PATTERNS='-----BEGIN (RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY|sk-ant-api[0-9]{2}-[A-Za-z0-9_-]{20,}|sk-proj-[A-Za-z0-9_-]{20,}|sk_live_[A-Za-z0-9]{20,}|rk_live_[A-Za-z0-9]{20,}|whsec_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|ASIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{36}|gho_[A-Za-z0-9]{36}|ghu_[A-Za-z0-9]{36}|ghs_[A-Za-z0-9]{36}|ghr_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{22,}|glpat-[A-Za-z0-9_-]{20,}|xox[baprs]-[0-9A-Za-z-]{10,}|AIza[0-9A-Za-z_-]{35}|[0-9]{8,10}:AA[A-Za-z0-9_-]{33}|SG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}|SK[0-9a-f]{32}|npm_[A-Za-z0-9]{36}|pypi-[A-Za-z0-9_-]{40,}|discord(app)?\.com/api/webhooks/[0-9]+/[A-Za-z0-9_-]+|postgres(ql)?://[^:]+:[^@]+@|redis://:[^@]+@|-----BEGIN ENCRYPTED PRIVATE KEY'
 HITS=$(grep -rniE "$SECRET_PATTERNS" $EXCL . 2>/dev/null | head -10)
 if [ -n "$HITS" ]; then
   say "BLOCKED: credential material in tree"

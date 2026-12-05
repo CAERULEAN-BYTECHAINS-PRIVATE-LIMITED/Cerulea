@@ -12,6 +12,17 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  term-check:
+    name: term-check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Run term check and security gate
+        run: |
+          bash scripts/term-check.sh
+          bash scripts/security-gate.sh .
+
   rust:
     name: rust
     runs-on: ubuntu-latest

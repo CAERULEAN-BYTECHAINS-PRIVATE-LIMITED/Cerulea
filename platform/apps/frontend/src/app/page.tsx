@@ -1,9 +1,10 @@
 // apps/frontend/src/app/page.tsx
 import { headers } from 'next/headers';
 import StudioEntryClient from '@/app/_studio/StudioEntryClient';
+import DivisionChooser from '@/components/studio/DivisionChooser';
 
 // Your existing landing component:
-import Landing from '@/components/landing/Hero'; // <- adjust if your landing uses a different entry
+import Landing from '@/components/landing/Hero';
 
 type SearchParams = { [key: string]: string | string[] | undefined };
 
@@ -14,19 +15,25 @@ export default async function Home({
 }) {
   const hdrs = await headers();
   const host = hdrs.get('host') ?? '';
+  const divisionHeader = hdrs.get('x-cerulea-division');
   const isStudioHost =
     host.startsWith('studio.') ||
     host.includes('studio.localhost') ||
     host.includes('studio.lvh.me');
 
   const resolvedSearchParams = searchParams ? await searchParams : undefined;
-  // Dev override: http://localhost:3000/?studio=1
-  const forceStudio = !!(resolvedSearchParams && ('studio' in resolvedSearchParams));
+  const forceStudio = !!(resolvedSearchParams && 'studio' in resolvedSearchParams);
+  const divisionParam =
+    typeof resolvedSearchParams?.division === 'string' ? resolvedSearchParams.division : undefined;
+  const hasProject =
+    typeof resolvedSearchParams?.project === 'string' && resolvedSearchParams.project.length > 0;
 
   if (isStudioHost || forceStudio) {
-    return <StudioEntryClient />; // mounts the full Studio Shell
+    if (!divisionHeader && !divisionParam && !hasProject && !forceStudio) {
+      return <DivisionChooser />;
+    }
+    return <StudioEntryClient />;
   }
 
-  // Regular marketing / landing page for everything else
   return <Landing />;
 }

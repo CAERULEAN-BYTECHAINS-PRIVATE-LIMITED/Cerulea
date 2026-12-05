@@ -1,0 +1,37 @@
+name: Weekly
+
+on:
+  schedule:
+    - cron: '0 3 * * 0'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  dependency-audit:
+    name: full-dependency-audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+      - name: Rust dependency audit
+        run: |
+          cargo install cargo-audit --locked
+          cargo audit --deny warnings
+      - name: Platform dependency audit
+        working-directory: platform
+        run: |
+          corepack enable
+          pnpm audit --audit-level high
+
+  chaos-and-soak:
+    name: chaos-and-soak
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+      - name: Run adversarial and fault-harness suites
+        run: |
+          cargo test -p cerulea-node --test adversarial_test --locked
+          cargo test -p cerulea-node --test acceptance_suite --locked

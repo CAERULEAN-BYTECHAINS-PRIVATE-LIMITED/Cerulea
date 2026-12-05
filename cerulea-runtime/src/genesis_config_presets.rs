@@ -2,7 +2,7 @@
 // It defines functions for generating JSON-based genesis settings used by the blockchain node
 // when starting a development or local testnet chain.
 
-use crate::{AccountId, BalancesConfig, RuntimeGenesisConfig, SudoConfig, ACCOUNTING_UNIT}; // Runtime-specific types
+use crate::{AccountId, RuntimeGenesisConfig}; // Runtime-specific types
 use alloc::{vec, vec::Vec}; // Alloc crate for dynamic arrays
 use cerulea_blueprint::{Blueprint, BlueprintMeta};
 use codec::{Decode, Encode};
@@ -173,8 +173,8 @@ const GENESIS_TRUST_SHARE: u128 = 800_000_000;
 /// Returns a genesis settings with custom validator stakes and names
 fn testnet_genesis_with_stakes_and_names(
     initial_validators: Vec<AccountId>,  // Validator accounts
-    endowed_accounts: Vec<AccountId>,    // Accounts pre-funded with balance
-    root: AccountId,                     // Root (sudo) key
+    _endowed_accounts: Vec<AccountId>,   // Accounts pre-funded with balance
+    _root: AccountId,                    // Root (sudo) key
     validator_stakes: Option<Vec<u128>>, // Optional custom stakes
     validator_names: Option<Vec<Option<Vec<u8>>>>, // Optional validator names
 ) -> Value {
@@ -189,11 +189,11 @@ fn testnet_genesis_with_stakes_and_names(
             .enumerate()
             .map(|(i, _)| {
                 match i {
-                    0 => 10_000_000 * ACCOUNTING_UNIT, // Alice: 10M units
-                    1 => 8_000_000 * ACCOUNTING_UNIT,  // Bob: 8M units
-                    2 => 6_000_000 * ACCOUNTING_UNIT,  // Charlie: 6M units
-                    3 => 5_000_000 * ACCOUNTING_UNIT,  // Dave: 5M units
-                    _ => 3_000_000 * ACCOUNTING_UNIT,  // Others: 3M units
+                    0 => 10_000_000 * crate::ACCOUNTING_UNIT, // Alice: 10M units
+                    1 => 8_000_000 * crate::ACCOUNTING_UNIT,  // Bob: 8M units
+                    2 => 6_000_000 * crate::ACCOUNTING_UNIT,  // Charlie: 6M units
+                    3 => 5_000_000 * crate::ACCOUNTING_UNIT,  // Dave: 5M units
+                    _ => 3_000_000 * crate::ACCOUNTING_UNIT,  // Others: 3M units
                 }
             })
             .collect()
@@ -244,16 +244,6 @@ fn testnet_genesis_with_stakes_and_names(
     let (deployment, attestation, signature, control_plane_key) = starting_licence();
 
     build_struct_json_patch!(RuntimeGenesisConfig {
-        // Set initial balances for all endowed accounts with large amounts of tokens
-        balances: BalancesConfig {
-            balances: endowed_accounts
-                .iter()
-                .cloned()
-                .map(|k| (k, 100_000_000 * ACCOUNTING_UNIT)) // Each gets 100M units
-                .collect::<Vec<_>>(),
-        },
-        // Assign the sudo (root) key to the provided account
-        sudo: SudoConfig { key: Some(root) },
         system: frame_system::GenesisConfig::default(),
         transaction_payment: pallet_transaction_payment::GenesisConfig::default(),
         dcf: pallet_cerulea_dcf::GenesisConfig {

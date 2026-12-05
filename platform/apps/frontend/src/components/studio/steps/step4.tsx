@@ -176,6 +176,36 @@ const CATALOG: IntegrationDef[] = [
       { key: "projectId", label: "Project ID", type: "text" },
     ]
   },
+  {
+    id: "sumsub_kyc",
+    name: "Sumsub KYC",
+    category: "Auth",
+    description: "Identity verification and compliance checks.",
+    fields: [
+      { key: "appToken", label: "App Token", type: "password" },
+      { key: "secretKey", label: "Secret Key", type: "password" },
+    ]
+  },
+  {
+    id: "chainalysis_kyt",
+    name: "Chainalysis KYT",
+    category: "Auth",
+    description: "Transaction screening and compliance monitoring.",
+    fields: [
+      { key: "apiKey", label: "API Key", type: "password" },
+    ]
+  },
+  {
+    id: "docusign",
+    name: "DocuSign",
+    category: "Auth",
+    description: "Electronic signature and agreement workflows.",
+    fields: [
+      { key: "integrationKey", label: "Integration Key", type: "text" },
+      { key: "accountId", label: "Account ID", type: "text" },
+      { key: "secretKey", label: "Secret Key", type: "password" },
+    ]
+  },
 
   // --- COMMUNICATION ---
   {
@@ -283,6 +313,18 @@ const CATALOG: IntegrationDef[] = [
       { key: "bucket", label: "Bucket", type: "text" },
     ]
   },
+  {
+    id: "aws_kms",
+    name: "AWS KMS",
+    category: "Storage",
+    description: "Managed key custody and cryptographic operations.",
+    fields: [
+      { key: "region", label: "Region", type: "text", placeholder: "ap-south-1" },
+      { key: "keyArn", label: "Key ARN", type: "text" },
+      { key: "accessKey", label: "Access Key ID", type: "text" },
+      { key: "secretKey", label: "Secret Access Key", type: "password" },
+    ]
+  },
 
   // --- DATA / ORACLE ---
   {
@@ -331,6 +373,37 @@ const CATALOG: IntegrationDef[] = [
     description: "Real-time market data oracle.",
     fields: [
       { key: "hermesUrl", label: "Hermes Endpoint", type: "text", placeholder: "https://hermes.pyth.network" },
+    ]
+  },
+  {
+    id: "apeda_agriexchange",
+    name: "APEDA AgriExchange",
+    category: "Data",
+    description: "Agricultural export trade and certification feed.",
+    fields: [
+      { key: "endpoint", label: "Endpoint URL", type: "text" },
+      { key: "apiKey", label: "API Key", type: "password" },
+    ]
+  },
+  {
+    id: "icegate_cbic",
+    name: "ICEGATE (CBIC)",
+    category: "Data",
+    description: "Customs electronic commerce and trade gateway.",
+    fields: [
+      { key: "endpoint", label: "Endpoint URL", type: "text" },
+      { key: "clientId", label: "Client ID", type: "text" },
+      { key: "clientSecret", label: "Client Secret", type: "password" },
+    ]
+  },
+  {
+    id: "nppo_india_dppq",
+    name: "NPPO India / DPPQ",
+    category: "Data",
+    description: "Phytosanitary and plant quarantine certification feed.",
+    fields: [
+      { key: "endpoint", label: "Endpoint URL", type: "text" },
+      { key: "apiKey", label: "API Key", type: "password" },
     ]
   },
 
@@ -382,6 +455,26 @@ const CATALOG: IntegrationDef[] = [
       { key: "projectToken", label: "Project Token", type: "text" },
     ]
   },
+  {
+    id: "cloudwatch_elk",
+    name: "CloudWatch + ELK",
+    category: "Analytics",
+    description: "Centralised log aggregation and operational metrics.",
+    fields: [
+      { key: "endpoint", label: "Log Endpoint", type: "text" },
+      { key: "apiKey", label: "API Key", type: "password" },
+    ]
+  },
+  {
+    id: "prometheus_grafana",
+    name: "Prometheus + Grafana",
+    category: "Analytics",
+    description: "Time-series telemetry and operational dashboards.",
+    fields: [
+      { key: "prometheusUrl", label: "Prometheus URL", type: "text" },
+      { key: "apiKey", label: "Bearer Token", type: "password" },
+    ]
+  },
 
   // --- WEBHOOKS (Newly populated) ---
   {
@@ -430,6 +523,15 @@ const CATALOG: IntegrationDef[] = [
       { key: "url", label: "Endpoint URL", type: "text", placeholder: "https://api.myapp.com/events" },
       { key: "secret", label: "Signing Secret", type: "password", hint: "Used to sign X-Hub-Signature header" },
       { key: "headers", label: "Custom Headers", type: "text", placeholder: '{"Authorization": "Bearer..."}' },
+    ]
+  },
+  {
+    id: "pagerduty",
+    name: "PagerDuty",
+    category: "Webhooks",
+    description: "Incident alerting and escalation notifications.",
+    fields: [
+      { key: "routingKey", label: "Integration Routing Key", type: "password" },
     ]
   },
 ];

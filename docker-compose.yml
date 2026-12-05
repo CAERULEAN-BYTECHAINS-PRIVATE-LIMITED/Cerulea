@@ -23,6 +23,7 @@ services:
       context: .
       dockerfile: Dockerfile
     container_name: cbc-alice
+    mem_limit: 1200m
     environment:
       NODE_ROLE: alice
       PORT: "9944"
@@ -45,6 +46,7 @@ services:
       context: .
       dockerfile: Dockerfile
     container_name: cbc-bob
+    mem_limit: 1200m
     environment:
       NODE_ROLE: bob
       PORT: "9945"
@@ -70,6 +72,7 @@ services:
       context: .
       dockerfile: Dockerfile
     container_name: cbc-charlie
+    mem_limit: 1200m
     environment:
       NODE_ROLE: charlie
       PORT: "9946"

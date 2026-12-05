@@ -1,19 +1,27 @@
 'use client';
-import { createTheme, responsiveFontSizes, alpha } from '@mui/material/styles';
+import { createTheme, responsiveFontSizes } from '@mui/material/styles';
+import { CERULEA_THEMES } from '../../../packages/ui-tokens/src';
 
 const commonSettings = {
   typography: { fontFamily: ['Inter', 'sans-serif'].join(',') },
   shape: { borderRadius: 16 },
 };
 
-// --- Light Glass Theme ---
+// --- Light Glass Theme (Primary per SRS §2.7(13) & STU-166) ---
 let lightTheme = createTheme({
   palette: {
     mode: 'light',
-    primary: { main: '#3d5afe' },
-    secondary: { main: '#9c27b0' },
-    background: { default: '#f4f6fa', paper: '#ffffff' },
-    text: { primary: '#172b4d', secondary: '#5e6c84' },
+    primary: { main: CERULEA_THEMES.light.accent },
+    secondary: { main: CERULEA_THEMES.light.gold },
+    success: { main: CERULEA_THEMES.light.success },
+    background: {
+      default: CERULEA_THEMES.light.surface,
+      paper: CERULEA_THEMES.light.background,
+    },
+    text: {
+      primary: CERULEA_THEMES.light.textPrimary,
+      secondary: CERULEA_THEMES.light.textSecondary,
+    },
   },
   ...commonSettings,
 });
@@ -68,10 +76,17 @@ lightTheme = createTheme(lightTheme, {
 let darkTheme = createTheme({
   palette: {
     mode: 'dark',
-    primary: { main: '#448aff' },
-    secondary: { main: '#ce93d8' },
-    background: { default: '#0d1117', paper: '#1a2035' },
-    text: { primary: '#e6edf3', secondary: '#8b949e' },
+    primary: { main: CERULEA_THEMES.dark.accent },
+    secondary: { main: CERULEA_THEMES.dark.gold },
+    success: { main: CERULEA_THEMES.dark.success },
+    background: {
+      default: CERULEA_THEMES.dark.background,
+      paper: CERULEA_THEMES.dark.surface,
+    },
+    text: {
+      primary: CERULEA_THEMES.dark.textPrimary,
+      secondary: CERULEA_THEMES.dark.textSecondary,
+    },
   },
   ...commonSettings,
 });

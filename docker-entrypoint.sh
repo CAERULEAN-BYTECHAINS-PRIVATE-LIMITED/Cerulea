@@ -80,15 +80,15 @@ echo "  ALICE_PEER_ID  : $ALICE_PEER_ID"
 echo "  ALICE_BOOTNODE : $ALICE_BOOTNODE"
 echo "======================================================"
 
-# Base args shared by all nodes — mirrors the local start_*.sh scripts exactly
+# Base args shared by all nodes — bind RPC locally with named origin unless configured (SEC-024, CHN-071)
+RPC_CORS="${CERULEA_RPC_CORS_ORIGINS:-http://127.0.0.1:3000}"
 BASE_ARGS=(
     --base-path "$BASE_PATH"
     --chain local
     --port "$P2P_PORT"
     --rpc-port "$RPC_PORT"
     --prometheus-port "$PROMETHEUS_PORT"
-    --unsafe-rpc-external
-    --rpc-cors all
+    --rpc-cors "$RPC_CORS"
     --validator
 )
 

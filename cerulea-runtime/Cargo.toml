@@ -26,8 +26,6 @@ frame-system-benchmarking = { optional = true, workspace = true }               
 frame-system-rpc-runtime-api.workspace = true                                    # System runtime APIs for RPC
 frame-system.workspace = true                                                    # Core system pallet
 frame-try-runtime = { optional = true, workspace = true }                        # Optional try-runtime feature
-pallet-balances.workspace = true                                                 # Balances pallet
-pallet-sudo.workspace = true                                                     # Sudo pallet for superuser access                                              # Custom template pallet
 pallet-cerulea-poi.workspace = true
 pallet-cerulea-pos.workspace = true
 pallet-cerulea-dcf.workspace = true
@@ -53,6 +51,7 @@ cerulea-blueprint.workspace = true
 cerulea-platform-api.workspace = true
 cerulea-primitives.workspace = true
 pallet-timestamp.workspace = true                                                # Timestamp pallet
+pallet-contracts.workspace = true                                                # WebAssembly contract substrate
 pallet-transaction-payment-rpc-runtime-api.workspace = true                      # Payment APIs for transactions
 pallet-transaction-payment.workspace = true                                      # Transaction fee pallet
 scale-info = { features = ["derive", "serde"], workspace = true }                # Type metadata generation with serde
@@ -97,8 +96,6 @@ std = [
 	"frame-system-rpc-runtime-api/std",
 	"frame-system/std",
 	"frame-try-runtime?/std",
-	"pallet-balances/std",
-	"pallet-sudo/std",
 	"pallet-cerulea-poi/std",
 	"pallet-cerulea-pos/std",
 	"pallet-cerulea-dcf/std",
@@ -123,6 +120,7 @@ std = [
 	"pallet-cerulea-evolution/std",
 	"pallet-cerulea-governance/std",
 	"pallet-cerulea-rules/std",
+	"pallet-contracts/std",
 	"pallet-timestamp/std",
 	"pallet-transaction-payment-rpc-runtime-api/std",
 	"pallet-transaction-payment/std",
@@ -150,9 +148,8 @@ runtime-benchmarks = [
 	"frame-support/runtime-benchmarks",
 	"frame-system-benchmarking/runtime-benchmarks",
 	"frame-system/runtime-benchmarks",
-	"pallet-balances/runtime-benchmarks",
-	"pallet-sudo/runtime-benchmarks",
 	"pallet-timestamp/runtime-benchmarks",
+	"pallet-contracts/runtime-benchmarks",
 	"pallet-transaction-payment/runtime-benchmarks",
 	"sp-runtime/runtime-benchmarks",
 ]
@@ -163,8 +160,6 @@ try-runtime = [
 	"frame-support/try-runtime",
 	"frame-system/try-runtime",
 	"frame-try-runtime/try-runtime",
-	"pallet-balances/try-runtime",
-	"pallet-sudo/try-runtime",
 	"pallet-cerulea-poi/try-runtime",
 	"pallet-cerulea-pos/try-runtime",
 	"pallet-cerulea-dvf/try-runtime",
@@ -186,6 +181,7 @@ try-runtime = [
 	"pallet-cerulea-governance/try-runtime",
 	"pallet-cerulea-rules/try-runtime",
 	"pallet-timestamp/try-runtime",
+	"pallet-contracts/try-runtime",
 	"pallet-transaction-payment/try-runtime",
 	"sp-runtime/try-runtime",
 ]

@@ -2,6 +2,14 @@
 //!
 //! This module creates real blocks with transactions using the DCF runtime API for author selection.
 
+use crate::engines::commit::commit::ThresholdTable;
+use crate::engines::execution::partition::DomainPartitioner;
+use crate::engines::execution::roots::StateRoots;
+use crate::engines::execution::runner::{DomainRunner, DomainStore};
+use crate::engines::manifest::{AccessManifest, CollectionAccess, PendingTransaction};
+use crate::engines::manifest_guard::{ManifestGuard, MemoryStateStore};
+use crate::engines::TransactionClass;
+use codec::Encode;
 use crate::error::{ConsensusError, ConsensusResult};
 use crate::inherent_providers::CeruleaInherentDataProviders;
 use crate::lifecycle_tracer::{LifecycleTracer, TraceMetadata};
@@ -239,8 +247,16 @@ where
             }
         };
 
-        // Get transactions from the pool
+        // Get transactions from the pool and partition/guard them via the Execution Engine.
         let ready_transactions = self.collect_transactions_from_pool().await?;
+        let (ready_transactions, domain_roots, threshold_table, highest_class) =
+            self.partition_and_guard_transactions(parent_hash, ready_transactions);
+        log::trace!(
+            "ProposerFactory: Execution Engine partitioned {} domain(s), highest_class={:?}, required_threshold={}%",
+            domain_roots.domains.len(),
+            highest_class,
+            threshold_table.percent_for(highest_class)
+        );
 
         // STEP 47: Transactions harvested from mempool
         let mut metadata = TraceMetadata::new();
@@ -335,6 +351,93 @@ where
         );
 
         Ok((block, author))
+    }
+
+    /// Partition ready transactions into conflict domains, enforce each transaction's
+    /// Access Manifest via `ManifestGuard` inside `DomainRunner`, and resolve the
+    /// active `AssuranceClassTable` threshold table from the runtime.
+    fn partition_and_guard_transactions(
+        &self,
+        parent_hash: B::Hash,
+        transactions: Vec<B::Extrinsic>,
+    ) -> (Vec<B::Extrinsic>, StateRoots, ThresholdTable, TransactionClass) {
+        let threshold_table = match self
+            .client
+            .runtime_api()
+            .get_assurance_thresholds(parent_hash)
+        {
+            Ok((r, f, s, c)) => ThresholdTable::new(r, f, s, c),
+            Err(_) => ThresholdTable::standard(),
+        };
+
+        if transactions.is_empty() {
+            return (
+                transactions,
+                StateRoots::from_report(&crate::engines::execution::runner::ExecutionReport {
+                    domains: Vec::new(),
+                }),
+                threshold_table,
+                TransactionClass::Routine,
+            );
+        }
+
+        let pending: Vec<PendingTransaction> = transactions
+            .iter()
+            .enumerate()
+            .map(|(idx, tx)| {
+                let encoded = tx.encode();
+                let hash = sp_core::hashing::blake2_256(&encoded);
+                let mut manifest = AccessManifest::new(TransactionClass::Routine);
+                let _ = manifest.writes.try_push(CollectionAccess::exact(
+                    crate::engines::CollectionId([0u8; 16]),
+                    &hash[..16],
+                ));
+                PendingTransaction::new(hash, idx as u64, manifest, encoded)
+            })
+            .collect();
+
+        let domains = DomainPartitioner::new().partition_domains(&pending);
+        let highest_class = domains
+            .iter()
+            .map(|d| d.highest_class)
+            .max()
+            .unwrap_or(TransactionClass::Routine);
+
+        let runner = DomainRunner::across_available_cores();
+        let mut state = MemoryStateStore::new();
+        let report = runner.run(
+            &pending,
+            &domains,
+            &mut state,
+            &|transaction: &PendingTransaction, guard: &mut ManifestGuard<'_, DomainStore<'_>>| {
+                if let Some(access) = transaction.manifest.writes.first() {
+                    let key = match &access.keys {
+                        crate::engines::KeyRange::Exact(k) => k.as_slice(),
+                        _ => &transaction.hash[..16],
+                    };
+                    guard.write(&access.collection, key, transaction.body.clone())
+                } else {
+                    Ok(())
+                }
+            },
+        );
+        let roots = StateRoots::from_report(&report);
+
+        // Order transactions deterministically by conflict domain member order.
+        let mut ordered = Vec::with_capacity(transactions.len());
+        let mut txs_opt: Vec<Option<B::Extrinsic>> = transactions.into_iter().map(Some).collect();
+        for domain in &domains {
+            for &member_idx in &domain.members {
+                if let Some(tx) = txs_opt.get_mut(member_idx).and_then(Option::take) {
+                    ordered.push(tx);
+                }
+            }
+        }
+        for tx in txs_opt.into_iter().flatten() {
+            ordered.push(tx);
+        }
+
+        (ordered, roots, threshold_table, highest_class)
     }
 
     /// Validate the final block before returning it

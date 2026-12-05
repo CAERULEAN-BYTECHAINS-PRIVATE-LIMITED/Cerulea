@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import type { ApisStore } from '../db/store.js';
 import type { KeyCustodyDriver } from '../drivers/integrations.js';
 
 export interface RelayerSubmissionInput {
@@ -8,6 +9,8 @@ export interface RelayerSubmissionInput {
   callHash: string;
   nonce: string;
   expiresAt: string;
+  authoriserPublicKeyHex?: string;
+  authoriserSignatureHex?: string;
 }
 
 export interface RelayerReceipt {
@@ -25,17 +28,87 @@ const TEN_MINUTES_MS = 10 * 60 * 1000;
 
 /**
  * Relayer service enforcing sponsor key custody, 10-minute authorisation window,
- * nonce replay protection, and per-tenant/account/action quotas (API-046..049).
+ * nonce replay protection, authoriser signature check, and per-tenant/account/action quotas (API-046..049).
  */
 export class RelayerService {
   private usedNonces = new Set<string>();
   private tenantCounts = new Map<string, number>();
+  private accountCounts = new Map<string, number>();
+  private actionCounts = new Map<string, number>();
+  private throttled = new Set<string>();
 
-  constructor(private readonly custody: KeyCustodyDriver) {}
+  constructor(
+    private readonly custody: KeyCustodyDriver,
+    private readonly store?: ApisStore
+  ) {}
 
-  async submitOnBehalf(input: RelayerSubmissionInput, tenantQuota = 10_000): Promise<RelayerReceipt> {
+  async hydrate(): Promise<void> {
+    // Normalized SQL tables (relayer_nonces, relayer_quotas) are queried directly via ApisStore.
+  }
+
+  throttleAccount(deploymentId: string, accountId: string) {
+    const key = `${deploymentId}:${accountId}`;
+    this.throttled.add(key);
+    if (this.store) {
+      void this.store.setRelayerThrottled(key, true);
+    }
+  }
+
+  releaseAccount(deploymentId: string, accountId: string) {
+    const key = `${deploymentId}:${accountId}`;
+    this.throttled.delete(key);
+    if (this.store) {
+      void this.store.setRelayerThrottled(key, false);
+    }
+  }
+
+  async isThrottledAsync(deploymentId: string, accountId: string): Promise<boolean> {
+    const key = `${deploymentId}:${accountId}`;
+    if (this.store) {
+      const throttled = await this.store.isRelayerThrottled(key);
+      if (throttled) this.throttled.add(key);
+      else this.throttled.delete(key);
+      return throttled;
+    }
+    return this.throttled.has(key);
+  }
+
+  async submitOnBehalf(
+    input: RelayerSubmissionInput,
+    quotas: { tenantQuota?: number; accountQuota?: number; actionQuota?: number } | number = 10_000
+  ): Promise<RelayerReceipt> {
+    const resolvedQuotas =
+      typeof quotas === 'number'
+        ? { tenantQuota: quotas, accountQuota: 1_000, actionQuota: 5_000 }
+        : {
+            tenantQuota: quotas.tenantQuota ?? 10_000,
+            accountQuota: quotas.accountQuota ?? 1_000,
+            actionQuota: quotas.actionQuota ?? 5_000,
+          };
+
+    const accountKey = `${input.deploymentId}:${input.authoriser}`;
+    const isThrottled = this.store
+      ? await this.store.isRelayerThrottled(accountKey)
+      : this.throttled.has(accountKey);
+    if (isThrottled) {
+      throw new Error('Account is throttled for this deployment.');
+    }
+
+    if (input.authoriserPublicKeyHex && input.authoriserSignatureHex) {
+      const msg = Buffer.from(`${input.deploymentId}:${input.action}:${input.callHash}:${input.nonce}:${input.expiresAt}`);
+      const pubDer = Buffer.concat([
+        Buffer.from('302a300506032b6570032100', 'hex'),
+        Buffer.from(input.authoriserPublicKeyHex, 'hex'),
+      ]);
+      const pubKey = crypto.createPublicKey({ key: pubDer, format: 'der', type: 'spki' });
+      const ok = crypto.verify(null, msg, pubKey, Buffer.from(input.authoriserSignatureHex, 'hex'));
+      if (!ok) {
+        throw new Error('Authoriser signature verification failed.');
+      }
+    }
+
     const nonceKey = `${input.deploymentId}:${input.authoriser}:${input.nonce}`;
-    if (this.usedNonces.has(nonceKey)) {
+    if (!this.store && this.usedNonces.has(nonceKey)) {
       throw new Error('Authorisation nonce has already been used.');
     }
     const expMs = new Date(input.expiresAt).getTime();
@@ -44,13 +117,42 @@ export class RelayerService {
       throw new Error('Authorisation window is expired or exceeds the ten-minute limit.');
     }
 
-    const used = this.tenantCounts.get(input.deploymentId) ?? 0;
-    if (used >= tenantQuota) {
+    const actionKey = `${input.deploymentId}:${input.action}`;
+    const tenantUsed = this.store
+      ? await this.store.getRelayerCount(`tenant:${input.deploymentId}`)
+      : (this.tenantCounts.get(input.deploymentId) ?? 0);
+    if (tenantUsed >= resolvedQuotas.tenantQuota) {
       throw new Error('Tenant relayer quota exceeded.');
     }
+    const accountUsed = this.store
+      ? await this.store.getRelayerCount(`account:${accountKey}`)
+      : (this.accountCounts.get(accountKey) ?? 0);
+    if (accountUsed >= resolvedQuotas.accountQuota) {
+      throw new Error('Account relayer quota exceeded.');
+    }
+    const actionUsed = this.store
+      ? await this.store.getRelayerCount(`action:${actionKey}`)
+      : (this.actionCounts.get(actionKey) ?? 0);
+    if (actionUsed >= resolvedQuotas.actionQuota) {
+      throw new Error('Action relayer quota exceeded.');
+    }
 
-    this.usedNonces.add(nonceKey);
-    this.tenantCounts.set(input.deploymentId, used + 1);
+    if (this.store) {
+      const claimed = await this.store.claimRelayerNonce(nonceKey, input.deploymentId, input.authoriser);
+      if (!claimed) {
+        throw new Error('Authorisation nonce has already been used.');
+      }
+      await Promise.all([
+        this.store.incrementRelayerCount(`tenant:${input.deploymentId}`),
+        this.store.incrementRelayerCount(`account:${accountKey}`),
+        this.store.incrementRelayerCount(`action:${actionKey}`),
+      ]);
+    } else {
+      this.usedNonces.add(nonceKey);
+      this.tenantCounts.set(input.deploymentId, tenantUsed + 1);
+      this.accountCounts.set(accountKey, accountUsed + 1);
+      this.actionCounts.set(actionKey, actionUsed + 1);
+    }
 
     const keyName = `sponsor_${input.deploymentId}`;
     const { publicKeyHex } = await this.custody.ensureKey(keyName);

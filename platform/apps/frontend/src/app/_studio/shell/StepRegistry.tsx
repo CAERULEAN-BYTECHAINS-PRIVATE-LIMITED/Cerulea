@@ -14,25 +14,25 @@ export type StepMeta = {
 export const STEP_REGISTRY: StepMeta[] = [
   {
     id: 0,
-    label: 'Project Foundation',
+    label: 'Foundation',
     path: 'common',
     loader: () => import('@/components/studio/steps/step0'),
   },
   {
     id: 1,
-    label: 'Application Blueprint',
+    label: 'Blueprint',
     path: 'common',
     loader: () => import('@/components/studio/steps/step1'),
   },
   {
     id: 2,
-    label: 'Data & Logic',
+    label: 'Data schema',
     path: 'common',
     loader: () => import('@/components/studio/steps/step2'),
   },
   {
     id: 3,
-    label: 'Consensus & Governance',
+    label: 'Economics',
     path: 'common',
     loader: () => import('@/components/studio/steps/step3'),
   },
@@ -44,18 +44,16 @@ export const STEP_REGISTRY: StepMeta[] = [
   },
   {
     id: 5,
-    label: 'Interface Builder',
+    label: 'Deploy & UI: Interface Builder',
     path: 'common',
     loader: () => import('@/components/studio/steps/step5'),
   },
   {
     id: 6,
-    label: 'Verify & Deploy',
+    label: 'Deploy & UI: Verify & Deploy',
     path: 'common',
     loader: () => import('@/components/studio/steps/step6'),
   },
-
-  // Add more steps here as you build them; prefer 'common' unless truly path-specific.
 ];
 
 // Back-compat alias for code that still imports ALL_STEPS

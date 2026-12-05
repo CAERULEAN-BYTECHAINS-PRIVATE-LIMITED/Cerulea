@@ -596,6 +596,21 @@ pub mod pallet {
     pub type LicenceNonces<T: Config> =
         StorageMap<_, Blake2_128Concat, T::AccountId, u64, ValueQuery>;
 
+    /// Exit floors enforced by the Admission Engine at epoch boundaries.
+    #[pallet::storage]
+    pub type AdmissionExitFloors<T: Config> =
+        StorageValue<_, crate::engines::admission::ExitFloors, ValueQuery>;
+
+    /// Public-access admission floors enforced by the Admission Engine.
+    #[pallet::storage]
+    pub type AdmissionPublicFloors<T: Config> =
+        StorageValue<_, crate::engines::admission::PublicFloors, ValueQuery>;
+
+    /// Validators with proven misconduct (`true` = breaks safety and triggers immediate removal).
+    #[pallet::storage]
+    pub type ValidatorMisconductProven<T: Config> =
+        StorageMap<_, Blake2_128Concat, T::AccountId, bool, OptionQuery>;
+
     #[pallet::genesis_config]
     #[derive(frame_support::DefaultNoBound)]
     pub struct GenesisConfig<T: Config> {
@@ -895,6 +910,7 @@ pub mod pallet {
             if block_number % T::UnderperformanceCheckInterval::get().saturated_into::<u32>() == 0 {
                 Self::check_and_handle_underperforming_validators();
             }
+            Self::enforce_admission_exit_hooks(block_number);
             Self::rotate_validator_keys_at_epoch_boundary();
             if Self::close_round_on_timeout(n) {
                 return T::DbWeight::get().reads_writes(4, 4);
@@ -1060,6 +1076,7 @@ pub mod pallet {
                 T::AccountId,
             >>::penalise(&validator);
             PenalisedVoteEquivocations::<T>::insert(round, &validator, ());
+            ValidatorMisconductProven::<T>::insert(&validator, true);
             VoteEquivocations::<T>::insert(
                 &validator,
                 VoteEquivocationRecord {
@@ -2090,6 +2107,110 @@ pub mod pallet {
 
                 Self::deposit_event(Event::ValidatorLeft { validator });
             }
+        }
+
+        fn seat_state_for(validator: &T::AccountId) -> crate::engines::admission::SeatState {
+            let (standing, uptime, participation) = match ValidatorStates::<T>::get(validator) {
+                Some(state) => (
+                    sp_runtime::Perbill::from_percent(state.current.final_score.min(100) as u32),
+                    sp_runtime::Perbill::from_percent(if state.uptime > 0 { 100 } else { 0 }),
+                    sp_runtime::Perbill::from_percent(state.participation_rate.min(100)),
+                ),
+                None => (
+                    sp_runtime::Perbill::from_percent(100),
+                    sp_runtime::Perbill::from_percent(100),
+                    sp_runtime::Perbill::from_percent(100),
+                ),
+            };
+            let licence_holds = Self::ensure_licensed(validator).is_ok();
+            let misconduct = ValidatorMisconductProven::<T>::get(validator);
+            crate::engines::admission::SeatState {
+                standing,
+                uptime,
+                participation,
+                licence_holds,
+                misconduct_proven: misconduct.is_some(),
+                misconduct_breaks_safety: misconduct.unwrap_or(false),
+            }
+        }
+
+        fn enforce_admission_exit_hooks(block_number: u32) {
+            let active: Vec<T::AccountId> = ActiveValidators::<T>::get().into_inner();
+            if active.is_empty() {
+                return;
+            }
+            let seated: Vec<(T::AccountId, crate::engines::admission::SeatState)> = active
+                .into_iter()
+                .map(|v| {
+                    let s = Self::seat_state_for(&v);
+                    (v, s)
+                })
+                .collect();
+
+            // Safety-breaking misconduct removes the seat immediately.
+            for validator in crate::engines::admission::immediate_removals(&seated) {
+                log::warn!(
+                    "Admission Engine: removing validator {:?} immediately due to safety-breaking misconduct",
+                    validator
+                );
+                let _ = Self::eject_validator(&validator, EjectionReason::ScoreBelowThreshold);
+            }
+
+            // Other exit floor checks run at epoch boundaries.
+            let epoch_length = T::UnderperformanceCheckInterval::get()
+                .saturated_into::<u32>()
+                .max(1);
+            if crate::engines::admission::is_epoch_boundary(block_number, epoch_length) {
+                let floors = AdmissionExitFloors::<T>::get();
+                for (validator, reason) in
+                    crate::engines::admission::demotions_at_boundary(&seated, &floors)
+                {
+                    if !reason.removes_the_seat_at_once() {
+                        log::warn!(
+                            "Admission Engine: demoting validator {:?} at epoch boundary: {}",
+                            validator,
+                            reason.plain_language()
+                        );
+                        let _ =
+                            Self::eject_validator(&validator, EjectionReason::ScoreBelowThreshold);
+                    }
+                }
+            }
+        }
+
+        /// Check public-access admission floors for a candidate validator.
+        pub fn check_public_admission_floors(
+            who: &T::AccountId,
+            history_share: sp_runtime::Perbill,
+            custody_share: sp_runtime::Perbill,
+        ) -> DispatchResult {
+            let floors = AdmissionPublicFloors::<T>::get();
+            let now = frame_system::Pallet::<T>::block_number().saturated_into::<u32>();
+            let licence = ValidatorLicences::<T>::get(who);
+            let evidence = crate::engines::admission::PublicEvidence {
+                identity: crate::engines::admission::IdentityRecord {
+                    registrar: 1,
+                    confirmed_at: 1,
+                    expires_at: 0,
+                },
+                licence_holds: Self::ensure_licensed(who).is_ok(),
+                licence_class: licence
+                    .map(|l| l.class)
+                    .unwrap_or(crate::engines::admission::PUBLIC_ACCESS_LICENCE_CLASS),
+                history_share,
+                custody_share,
+            };
+            crate::engines::admission::admits_public(&evidence, &floors, now).map_err(|failure| {
+                match failure {
+                    crate::engines::admission::PublicAdmissionFailure::LicenceInactive => {
+                        Error::<T>::LicenceRequired.into()
+                    }
+                    crate::engines::admission::PublicAdmissionFailure::LicenceClassTooLow => {
+                        Error::<T>::LicenceClassTooLow.into()
+                    }
+                    _ => Error::<T>::NotValidator.into(),
+                }
+            })
         }
 
         fn check_and_handle_underperforming_validators() {

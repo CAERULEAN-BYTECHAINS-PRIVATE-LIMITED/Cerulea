@@ -132,6 +132,67 @@ export function compileBlueprint(rawBlueprint: unknown): CompileResult {
     }
   }
 
+  // Stage 1b: Rules must carry plainSentence (BLP-009)
+  for (let i = 0; i < rules.length; i++) {
+    const rule = rules[i] as Record<string, unknown>;
+    if (!rule?.plainSentence || !String(rule.plainSentence).trim()) {
+      diagnostics.push({
+        stage: 1,
+        path: `rules[${i}].plainSentence`,
+        severity: 'error',
+        code: 'RULE_MISSING_PLAIN_SENTENCE',
+        message: `Rule "${String(rule?.name ?? i)}" is missing its plain-language sentence.`,
+        fix: 'Write a plain sentence explaining what the rule enforces.',
+      });
+    }
+  }
+
+  // Stage 1c: Workflow reachability & dead-end check (BLP-011)
+  for (let i = 0; i < workflows.length; i++) {
+    const wf = workflows[i] as Record<string, unknown>;
+    const states = Array.isArray(wf?.states) ? wf.states.map(String) : [];
+    const transitions = Array.isArray(wf?.transitions) ? (wf.transitions as Array<Record<string, unknown>>) : [];
+    if (states.length > 1 && transitions.length > 0) {
+      const initial = String(wf.initialState ?? states[0]);
+      const reachable = new Set<string>([initial]);
+      let changed = true;
+      while (changed) {
+        changed = false;
+        for (const tr of transitions) {
+          if (reachable.has(String(tr.from ?? '')) && tr.to && !reachable.has(String(tr.to))) {
+            reachable.add(String(tr.to));
+            changed = true;
+          }
+        }
+      }
+      for (const st of states) {
+        if (!reachable.has(st)) {
+          diagnostics.push({
+            stage: 1,
+            path: `workflows[${i}].states`,
+            severity: 'error',
+            code: 'WORKFLOW_UNREACHABLE_STATE',
+            message: `Workflow "${String(wf?.name ?? i)}" has unreachable state "${st}".`,
+            fix: `Add a transition into "${st}" or remove the unused state.`,
+          });
+        }
+      }
+    }
+  }
+
+  // Stage 1d: No-token & no-float checks (BLP-005, BLP-016, STU-075)
+  const economics = (bp.economics && typeof bp.economics === 'object' ? bp.economics : null) as Record<string, unknown> | null;
+  if (economics && (economics.tokenSymbol || economics.gasPrice || economics.staking)) {
+    diagnostics.push({
+      stage: 1,
+      path: 'economics',
+      severity: 'error',
+      code: 'FORBIDDEN_TOKEN_ECONOMICS',
+      message: 'Economics section cannot declare tokens, gas, or staking.',
+      fix: 'Configure fiat revenue and billing fields only.',
+    });
+  }
+
   // Stage 2 & 3: Derive Access Manifests & Resolve Transaction Classes
   const accessManifests: AccessManifestEntry[] = actions.map((rawAct, idx) => {
     const act = (rawAct && typeof rawAct === 'object' ? rawAct : {}) as Record<string, unknown>;

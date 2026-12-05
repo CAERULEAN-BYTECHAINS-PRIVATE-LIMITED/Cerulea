@@ -11,6 +11,7 @@ type Module = {
   moduleId: string;
   title: string;
   projectType: 'dapp' | 'blockchain';
+  division?: 'dapps' | 'enterprise' | 'govt' | 'shared';
   category: string;
   tags?: string[];
   blurb?: string;
@@ -33,6 +34,11 @@ export async function GET(req: Request) {
       | 'dapp'
       | 'blockchain'
       | null;
+    const division = url.searchParams.get('division') as
+      | 'dapps'
+      | 'enterprise'
+      | 'govt'
+      | null;
 
     const q = (url.searchParams.get('q') || '').toLowerCase();
     const category = (url.searchParams.get('category') || '').toLowerCase();
@@ -45,6 +51,16 @@ export async function GET(req: Request) {
     let mods = CATALOG.modules.slice();
 
     if (projectType) mods = mods.filter((m) => m.projectType === projectType);
+
+    if (division) {
+      mods = mods
+        .filter((m) => !m.division || m.division === 'shared' || m.division === division)
+        .sort((a, b) => {
+          const aMatch = a.division === division ? 0 : 1;
+          const bMatch = b.division === division ? 0 : 1;
+          return aMatch - bMatch;
+        });
+    }
 
     if (category) mods = mods.filter((m) => m.category.toLowerCase() === category);
 

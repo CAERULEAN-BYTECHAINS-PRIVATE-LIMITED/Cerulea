@@ -52,7 +52,7 @@ fn submit_record(port: u16, sequence: u32) -> Result<(), String> {
         .ok_or("the best hash failed to read")?;
     let best_number = loopback::best_height(port).ok_or("the best height failed to read")?;
 
-    let record = runtime::RuntimeCall::Custody(pallet_cerulea_custody::Call::commit_record {
+    let call = runtime::RuntimeCall::Custody(pallet_cerulea_custody::Call::commit_record {
         collection: [7u8; 16],
         key: sequence
             .to_be_bytes()
@@ -63,9 +63,6 @@ fn submit_record(port: u16, sequence: u32) -> Result<(), String> {
             .into_bytes()
             .try_into()
             .expect("a short value"),
-    });
-    let call = runtime::RuntimeCall::Sudo(pallet_sudo::Call::sudo {
-        call: Box::new(record),
     });
     let (payload, extension) = transaction_parts(call.clone(), nonce, genesis, best, best_number);
     let signature = payload.using_encoded(|bytes| alice.pair().sign(bytes));

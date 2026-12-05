@@ -2,12 +2,13 @@ import http from 'node:http';
 import { loadConfig } from './config.js';
 import { createStore } from './db/store.js';
 import { createDriverBundle } from './drivers/integrations.js';
-import { LocalPaymentsDriver } from './drivers/payments.js';
+import { createPaymentsDriver } from './drivers/live-drivers.js';
 import { createQueueDriver } from './drivers/queue.js';
 import { createRequestHandler } from './routes/router.js';
-import { FixedWindowRateLimiter } from './security/crypto.js';
+import { createRateLimiter } from './security/crypto.js';
 import { LicensingService } from './services/licensing.js';
 import { RelayerService } from './services/relayer.js';
+import { TelemetryService } from './services/telemetry.js';
 
 async function main() {
   const config = loadConfig();
@@ -15,11 +16,13 @@ async function main() {
   await store.init();
 
   const queue = createQueueDriver(config.mode, config.redisUrl);
-  const drivers = createDriverBundle(config.localDataDir, config.tokenSecret);
-  const payments = new LocalPaymentsDriver();
-  const licensing = new LicensingService(drivers.custody);
-  const relayer = new RelayerService(drivers.custody);
-  const authLimiter = new FixedWindowRateLimiter(30, 60_000);
+  const drivers = createDriverBundle(config.localDataDir, config.tokenSecret, config.keyEncryptionKey ?? undefined, config.mode);
+  const payments = createPaymentsDriver(config.mode, store);
+  const licensing = new LicensingService(drivers.custody, store);
+  const relayer = new RelayerService(drivers.custody, store);
+  const telemetry = new TelemetryService(store);
+  await Promise.all([payments.hydrate(), licensing.hydrate(), relayer.hydrate()]);
+  const authLimiter = createRateLimiter(config.mode, 30, 60_000, config.redisUrl);
 
   const server = http.createServer(
     createRequestHandler({
@@ -30,6 +33,7 @@ async function main() {
       payments,
       licensing,
       relayer,
+      telemetry,
       authLimiter,
     })
   );
@@ -40,8 +44,38 @@ async function main() {
     );
   });
 
+  // Background queue worker for durable billing, migration, bridge, and deployment jobs (API-003, API-059)
+  const workerTimer = setInterval(async () => {
+    for (const kind of ['billing', 'migration', 'bridge'] as const) {
+      const job = await queue.claim(kind);
+      if (!job) continue;
+      try {
+        if (kind === 'billing') {
+          const payload = (job.payload && typeof job.payload === 'object' ? job.payload : {}) as Record<string, unknown>;
+          const wsId = String(payload.workspaceId ?? '');
+          const daysOverdue = Number(payload.daysOverdue ?? 0);
+          if (wsId && daysOverdue > 0) {
+            const dunning = payments.runDunningStep(wsId, daysOverdue);
+            if (dunning && dunning.status === 'suspended') {
+              const deps = await store.listDeployments();
+              for (const d of deps.filter((dep) => dep.workspaceId === wsId)) {
+                licensing.suspendDeployment(d.id);
+              }
+            }
+          }
+        }
+        await queue.markDone(job.id);
+      } catch (err) {
+        await queue.markFailed(job.id, err instanceof Error ? err.message : 'Job failed');
+      }
+    }
+  }, 5000);
+  workerTimer.unref();
+
   const shutdown = async () => {
+    clearInterval(workerTimer);
     server.close();
+    await authLimiter.close?.();
     await queue.close();
     await store.close();
     process.exit(0);

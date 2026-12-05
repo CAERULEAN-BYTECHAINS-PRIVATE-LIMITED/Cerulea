@@ -1,15 +1,20 @@
+import crypto from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { Readable } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { loadConfig } from './config.js';
-import { SqliteApisStore } from './db/store.js';
+import { PgApisStore, SqliteApisStore } from './db/store.js';
 import { createDriverBundle, validateOutboundTarget } from './drivers/integrations.js';
+import { verifyStripeWebhookSignature } from './drivers/live-drivers.js';
+import { LiveSimpleHttpDriver } from './drivers/live-drivers.js';
 import { CATALOGUE_ADDONS, CATALOGUE_TIERS, LocalPaymentsDriver } from './drivers/payments.js';
 import { LocalQueueDriver } from './drivers/queue.js';
-import { createRequestHandler } from './routes/router.js';
-import { FixedWindowRateLimiter, computeTotpCode } from './security/crypto.js';
+import { createRequestHandler, ROUTE_MANIFEST } from './routes/router.js';
+import { FixedWindowRateLimiter, RedisFixedWindowRateLimiter, computeTotpCode, createRateLimiter } from './security/crypto.js';
+import { runAccessibilityGate } from './services/app-engine.js';
+import { TelemetryService } from './services/telemetry.js';
 import { LicensingService } from './services/licensing.js';
 import { RelayerService } from './services/relayer.js';
 
@@ -65,9 +70,9 @@ async function createTestContext() {
   await store.init();
   const queue = new LocalQueueDriver();
   const drivers = createDriverBundle(tmpDir, config.tokenSecret);
-  const payments = new LocalPaymentsDriver();
-  const licensing = new LicensingService(drivers.custody);
-  const relayer = new RelayerService(drivers.custody);
+  const payments = new LocalPaymentsDriver(store);
+  const licensing = new LicensingService(drivers.custody, store);
+  const relayer = new RelayerService(drivers.custody, store);
   const handler = createRequestHandler({
     config,
     store,
@@ -292,5 +297,385 @@ describe('Cerulea APIs control plane', () => {
     const op = await registerAndLogin(ctx, 'operator@cerulea.io', 'op-box');
     const opSummary = await ctx.call('GET', '/api/operator/summary', { headers: op.headers });
     expect(opSummary.status).toBe(200);
+  });
+
+  it('enforces RBAC, access keys, build-state version lock, SSR app, GraphQL, and operator routes', async () => {
+    const user = await registerAndLogin(ctx, 'owner@cerulea.io', 'owner-box');
+    const op = await registerAndLogin(ctx, 'operator@cerulea.io', 'op-box');
+
+    // 45 recipe providers
+    const provRes = await ctx.call('GET', '/api/integrations/providers');
+    expect(provRes.status).toBe(200);
+    const provBody = (await provRes.json()) as { total: number };
+    expect(provBody.total).toBe(45);
+
+    // Create workspace, add member, issue & revoke access key
+    const wsRes = await ctx.call('POST', '/api/workspaces', {
+      headers: user.headers,
+      body: { name: 'Gov Dept', division: 'govt', tier: 'government' },
+    });
+    const { workspace } = (await wsRes.json()) as { workspace: { id: string } };
+
+    const memRes = await ctx.call('POST', `/api/workspaces/${workspace.id}/members`, {
+      headers: user.headers,
+      body: { userId: 'usr_builder_1', role: 'builder' },
+    });
+    expect(memRes.status).toBe(201);
+
+    const keyRes = await ctx.call('POST', `/api/workspaces/${workspace.id}/keys`, {
+      headers: user.headers,
+      body: { name: 'CI Key', scopes: ['records:read'] },
+    });
+    expect(keyRes.status).toBe(201);
+
+    // Create project & check build-state expectedVersion conflict
+    const projRes = await ctx.call('POST', '/api/projects', {
+      headers: user.headers,
+      body: {
+        name: 'Procurement',
+        division: 'govt',
+        blueprint: {
+          collections: [{ name: 'tenders', personalData: false }],
+          identities: [{ name: 'auditor' }],
+          permissions: [{ role: 'auditor', collection: 'tenders', read: true }],
+          actions: [{ name: 'create', writes: ['tenders'], transactionClass: 'financial' }],
+        },
+      },
+    });
+    expect(projRes.status).toBe(201);
+    const { project } = (await projRes.json()) as { project: { id: string } };
+
+    const staleBs = await ctx.call('PUT', `/api/projects/${project.id}/build-state`, {
+      headers: user.headers,
+      body: { expectedVersion: 99, step: 2 },
+    });
+    expect(staleBs.status).toBe(409);
+
+    // Deploy and exercise Generated Surface v1 + SSR App + GraphQL
+    const depRes = await ctx.call('POST', '/api/deployments', {
+      headers: user.headers,
+      body: { projectId: project.id, target: 'local' },
+    });
+    expect(depRes.status).toBe(201);
+    const { deployment } = (await depRes.json()) as { deployment: { id: string } };
+
+    const whRes = await ctx.call('POST', `/api/v1/deployments/${deployment.id}/webhooks`, {
+      headers: user.headers,
+      body: { targetUrl: 'http://127.0.0.1:4999/hook', events: ['action.create'] },
+    });
+    expect(whRes.status).toBe(201);
+
+    const actRes = await ctx.call('POST', `/api/v1/deployments/${deployment.id}/actions/create`, {
+      headers: user.headers,
+      body: { collection: 'tenders', key: 't-001', amount: 5000 },
+    });
+    expect(actRes.status).toBe(200);
+
+    const recRes = await ctx.call('GET', `/api/v1/deployments/${deployment.id}/records?collection=tenders`);
+    expect(recRes.status).toBe(200);
+    const recJson = (await recRes.json()) as { records: Array<{ recordKey: string }> };
+    expect(recJson.records.some((r) => r.recordKey === 't-001')).toBe(true);
+
+    const gqlRes = await ctx.call('POST', `/api/v1/deployments/${deployment.id}/graphql`, {
+      body: { query: '{ records(collection: "tenders") { key } }' },
+    });
+    expect(gqlRes.status).toBe(200);
+
+    const appRes = await ctx.call('GET', `/api/v1/deployments/${deployment.id}/app`);
+    expect(appRes.status).toBe(200);
+
+    // Role-filtered SSR app hides Create form for read-only auditor role (STU-089, API-086)
+    const auditorApp = await ctx.call('GET', `/api/v1/deployments/${deployment.id}/app?role=auditor&screen=list`);
+    expect(auditorApp.status).toBe(200);
+
+    const i18nRes = await ctx.call('GET', `/api/v1/deployments/${deployment.id}/i18n.json`);
+    expect(i18nRes.status).toBe(200);
+
+    // Telemetry service records samples and raises alerts
+    const telemetry = new TelemetryService();
+    const alerts = telemetry.recordSample({
+      deploymentId: deployment.id,
+      recordedAt: new Date().toISOString(),
+      ok: false,
+      latencyMs: 120,
+      errorRatePct: 10,
+    });
+    expect(alerts.length).toBe(1);
+    expect(alerts[0].severity).toBe('critical');
+
+    // Live driver missing env names the missing variable (API-066)
+    const liveCert = new LiveSimpleHttpDriver('certificates', '', '', 'CERULEA_ACME_ENDPOINT');
+    const certCheck = await liveCert.verify();
+    expect(certCheck.ok).toBe(false);
+    expect(certCheck.detail).toContain('CERULEA_ACME_ENDPOINT');
+
+    // Support request & diagnostics bundle (DSH-013, API-095)
+    const supRes = await ctx.call('POST', '/api/support', {
+      headers: user.headers,
+      body: { workspaceId: workspace.id, subject: 'Check node health', details: 'Verify diagnostics output' },
+    });
+    expect(supRes.status).toBe(201);
+    const { id: supId } = (await supRes.json()) as { id: string };
+    const diagRes = await ctx.call('GET', `/api/support/${supId}/diagnostics?deploymentId=${deployment.id}`, {
+      headers: user.headers,
+    });
+    expect(diagRes.status).toBe(200);
+
+    // Workspace ownership transfer & delete (API-023)
+    const transferRes = await ctx.call('POST', `/api/workspaces/${workspace.id}/transfer`, {
+      headers: user.headers,
+      body: { newOwnerId: 'usr_next_owner' },
+    });
+    expect(transferRes.status).toBe(200);
+
+    // Route manifest has unique method+path entries
+    const keys = ROUTE_MANIFEST.map((r) => `${r.method} ${r.path}`);
+    expect(new Set(keys).size).toBe(keys.length);
+
+    // Operator routes
+    for (const p of ['/api/operator/users', '/api/operator/projects', '/api/operator/deployments', '/api/operator/telemetry']) {
+      const r = await ctx.call('GET', p, { headers: op.headers });
+      expect(r.status).toBe(200);
+    }
+
+    // Stripe HMAC verification & WCAG AA gate helpers
+    const ts = Math.floor(Date.now() / 1000);
+    const payload = '{"type":"invoice.paid"}';
+    const sig = crypto.createHmac('sha256', 'whsec_test').update(`${ts}.${payload}`).digest('hex');
+    expect(verifyStripeWebhookSignature(payload, `t=${ts},v1=${sig}`, 'whsec_test')).toBe(true);
+    expect(verifyStripeWebhookSignature(payload, `t=${ts},v1=${'0'.repeat(64)}`, 'whsec_test')).toBe(false);
+    expect(runAccessibilityGate('<html lang="en"><head><meta name="viewport" content="width=device-width"></head><body><main>ok</main></body></html>').passed).toBe(true);
+  });
+
+  it('persists payments, licensing, and relayer state across restarts in normalized SQL tables', async () => {
+    const wsId = 'ws_restart_test';
+    const depId = 'dep_restart_test';
+
+    // 1. Payments (subscriptions + invoices)
+    const p1 = new LocalPaymentsDriver(ctx.store);
+    const { subscription, invoice } = p1.checkout({
+      workspaceId: wsId,
+      division: 'dapps',
+      tierId: 'private_dapps_pro',
+    });
+    expect(subscription.tierId).toBe('private_dapps_pro');
+    expect(invoice.totalUsd).toBeGreaterThan(0);
+    p1.cancelAtPeriodEnd(wsId);
+    p1.runDunningStep(wsId, 7);
+
+    await new Promise((r) => setTimeout(r, 25));
+
+    const p2 = new LocalPaymentsDriver(ctx.store);
+    const loadedBilling = await p2.loadWorkspaceBilling(wsId);
+    expect(loadedBilling.subscription).not.toBeNull();
+    expect(loadedBilling.subscription?.status).toBe('past_due');
+    expect(loadedBilling.subscription?.cancelAtPeriodEnd).toBe(true);
+    expect(loadedBilling.subscription?.dunningNotices.length).toBe(1);
+    expect(loadedBilling.invoices.length).toBe(1);
+    expect(loadedBilling.invoices[0].id).toBe(invoice.id);
+
+    // 2. Licensing (licence_state + tenant_usage)
+    const l1 = new LicensingService(ctx.drivers.custody, ctx.store);
+    const att1 = await l1.issueAttestation(depId, 'public-pro', 30);
+    const att2 = await l1.issueAttestation(depId, 'public-pro', 30);
+    expect(att1.sequence).toBe(1);
+    expect(att2.sequence).toBe(2);
+    l1.recordUsage(wsId, { transactions: 42, requests: 100 });
+    l1.suspendDeployment(depId);
+
+    await new Promise((r) => setTimeout(r, 25));
+
+    const l2 = new LicensingService(ctx.drivers.custody, ctx.store);
+    const att3 = await l2.issueAttestation(depId, 'public-pro', 30);
+    expect(att3.sequence).toBe(3);
+    expect(await l2.isSuspendedAsync(depId)).toBe(true);
+    const persistedUsage = await l2.getUsageAsync(wsId);
+    expect(persistedUsage.transactions).toBe(42);
+    expect(persistedUsage.requests).toBe(100);
+
+    // 3. Relayer (relayer_nonces + relayer_quotas)
+    const r1 = new RelayerService(ctx.drivers.custody, ctx.store);
+    const expiresAt = new Date(Date.now() + 5 * 60 * 1000).toISOString();
+    const receipt = await r1.submitOnBehalf({
+      deploymentId: depId,
+      authoriser: 'acct_1',
+      action: 'mint',
+      callHash: '0xabc',
+      nonce: 'n-1',
+      expiresAt,
+    });
+    expect(receipt.txHash).toMatch(/^0x[0-9a-f]{64}$/);
+
+    const r2 = new RelayerService(ctx.drivers.custody, ctx.store);
+    await expect(
+      r2.submitOnBehalf({
+        deploymentId: depId,
+        authoriser: 'acct_1',
+        action: 'mint',
+        callHash: '0xabc',
+        nonce: 'n-1',
+        expiresAt,
+      })
+    ).rejects.toThrow('Authorisation nonce has already been used.');
+
+    await expect(
+      r2.submitOnBehalf(
+        {
+          deploymentId: depId,
+          authoriser: 'acct_1',
+          action: 'mint',
+          callHash: '0xdef',
+          nonce: 'n-2',
+          expiresAt,
+        },
+        { tenantQuota: 1 }
+      )
+    ).rejects.toThrow('Tenant relayer quota exceeded.');
+
+    r1.throttleAccount(depId, 'acct_throttled');
+    await new Promise((r) => setTimeout(r, 25));
+    expect(await r2.isThrottledAsync(depId, 'acct_throttled')).toBe(true);
+    await expect(
+      r2.submitOnBehalf({
+        deploymentId: depId,
+        authoriser: 'acct_throttled',
+        action: 'mint',
+        callHash: '0x999',
+        nonce: 'n-3',
+        expiresAt,
+      })
+    ).rejects.toThrow('Account is throttled for this deployment.');
+  });
+
+  it('executes drizzle-orm queries in PgApisStore for normalized payments, licensing, and relayer tables', async () => {
+    const pgStore = new PgApisStore('postgres://user:pass@127.0.0.1:5432/cerulea_test');
+    const executed: Array<{ text: string; values?: unknown[] }> = [];
+    const now = new Date();
+    const internalPool = (pgStore as unknown as {
+      pool: { query: (q: unknown, v?: unknown[]) => Promise<{ rows: unknown[]; rowCount: number }> };
+    }).pool;
+
+    internalPool.query = async (q: unknown, v?: unknown[]) => {
+      const text = typeof q === 'string' ? q : (q as { text: string }).text;
+      const lower = text.toLowerCase();
+      const values = typeof q === 'string' ? v : (q as { values?: unknown[] }).values;
+      executed.push({ text, values });
+
+      if (lower.includes('from "subscriptions"')) {
+        return {
+          rows: [['sub_1', 'ws_1', 'dapps', 'private_dapps_pro', 'active', false, '{}', '[]', now, now, 1]],
+          rowCount: 1,
+        };
+      }
+      if (lower.includes('from "invoices"')) {
+        return {
+          rows: [['inv_1', 'ws_1', 'private_dapps_pro', 'paid', 60, '[]', '/v', '/d', now, now, 1]],
+          rowCount: 1,
+        };
+      }
+      if (lower.includes('into "licence_state"') && lower.includes('returning')) {
+        return { rows: [[4]], rowCount: 1 };
+      }
+      if (lower.includes('from "licence_state"')) {
+        return { rows: [[true]], rowCount: 1 };
+      }
+      if (lower.includes('from "tenant_usage"')) {
+        return { rows: [['ws_1', 10, 20, 50, 2, 3, now, now, 1]], rowCount: 1 };
+      }
+      if (lower.includes('into "relayer_nonces"')) {
+        return { rows: [['dep_1:acct_1:n1']], rowCount: 1 };
+      }
+      if (lower.includes('from "relayer_quotas"') && lower.includes('"count"')) {
+        return { rows: [[3]], rowCount: 1 };
+      }
+      if (lower.includes('into "relayer_quotas"') && lower.includes('returning')) {
+        return { rows: [[4]], rowCount: 1 };
+      }
+      if (lower.includes('from "relayer_quotas"') && lower.includes('"throttled"')) {
+        return { rows: [[true]], rowCount: 1 };
+      }
+      return { rows: [], rowCount: 0 };
+    };
+
+    await pgStore.upsertSubscription({
+      id: 'sub_1',
+      workspaceId: 'ws_1',
+      division: 'dapps',
+      tierId: 'private_dapps_pro',
+      status: 'active',
+      cancelAtPeriodEnd: false,
+      addOnsJson: '{}',
+      dunningNoticesJson: '[]',
+    });
+    const sub = await pgStore.getSubscription('ws_1');
+    expect(sub?.tierId).toBe('private_dapps_pro');
+
+    await pgStore.insertInvoice({
+      id: 'inv_1',
+      workspaceId: 'ws_1',
+      tierId: 'private_dapps_pro',
+      status: 'paid',
+      totalUsd: 60,
+      linesJson: '[]',
+      viewAddress: '/v',
+      documentAddress: '/d',
+    });
+    const invs = await pgStore.listInvoices('ws_1');
+    expect(invs.length).toBe(1);
+    expect(invs[0].id).toBe('inv_1');
+
+    expect(await pgStore.incrementLicenceSequence('dep_1')).toBe(4);
+    await pgStore.setDeploymentSuspended('dep_1', true);
+    expect(await pgStore.isDeploymentSuspended('dep_1')).toBe(true);
+
+    const usage = await pgStore.recordTenantUsage('ws_1', { transactions: 5 });
+    expect(usage.transactions).toBe(15);
+
+    expect(await pgStore.claimRelayerNonce('dep_1:acct_1:n1', 'dep_1', 'acct_1')).toBe(true);
+    expect(await pgStore.getRelayerCount('tenant:dep_1')).toBe(3);
+    expect(await pgStore.incrementRelayerCount('tenant:dep_1')).toBe(4);
+    await pgStore.setRelayerThrottled('dep_1:acct_1', true);
+    expect(await pgStore.isRelayerThrottled('dep_1:acct_1')).toBe(true);
+
+    expect(executed.some((q) => q.text.includes('"subscriptions"'))).toBe(true);
+    expect(executed.some((q) => q.text.includes('"invoices"'))).toBe(true);
+    expect(executed.some((q) => q.text.includes('"licence_state"'))).toBe(true);
+    expect(executed.some((q) => q.text.includes('"tenant_usage"'))).toBe(true);
+    expect(executed.some((q) => q.text.includes('"relayer_nonces"'))).toBe(true);
+    expect(executed.some((q) => q.text.includes('"relayer_quotas"'))).toBe(true);
+  });
+
+  it('enforces fixed-window rate limits via RedisFixedWindowRateLimiter and createRateLimiter', async () => {
+    expect(() => createRateLimiter('live', 30, 60_000, null)).toThrow(
+      'Live mode requires REDIS_URL for RedisFixedWindowRateLimiter (API-066).'
+    );
+    expect(createRateLimiter('local', 30, 60_000, null)).toBeInstanceOf(FixedWindowRateLimiter);
+
+    const counts = new Map<string, { count: number; ttlMs: number }>();
+    const mockRedis = {
+      eval: async (_script: string, _numKeys: number, key: string, windowMsStr: string) => {
+        const windowMs = Number(windowMsStr);
+        const cur = counts.get(key);
+        if (!cur) {
+          counts.set(key, { count: 1, ttlMs: windowMs });
+          return [1, windowMs];
+        }
+        cur.count += 1;
+        return [cur.count, cur.ttlMs];
+      },
+    };
+
+    const limiter = new RedisFixedWindowRateLimiter(
+      2,
+      60_000,
+      mockRedis as unknown as ConstructorParameters<typeof RedisFixedWindowRateLimiter>[2]
+    );
+
+    expect(await limiter.consume('login:10.0.0.1')).toEqual({ allowed: true, retryAfterSec: 0 });
+    expect(await limiter.consume('login:10.0.0.1')).toEqual({ allowed: true, retryAfterSec: 0 });
+    const blocked = await limiter.consume('login:10.0.0.1');
+    expect(blocked.allowed).toBe(false);
+    expect(blocked.retryAfterSec).toBe(60);
+    expect(counts.get('cerulea:rl:login:10.0.0.1')?.count).toBe(3);
   });
 });

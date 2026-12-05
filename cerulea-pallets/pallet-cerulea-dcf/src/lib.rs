@@ -387,6 +387,8 @@ sp_api::decl_runtime_apis! {
         fn get_system_metrics() -> Vec<u8>;
         fn get_performance_indicators() -> Vec<u8>;
         fn get_metrics_last_updated() -> u32;
+        /// Returns the Assurance Engine threshold percentages `(routine, financial, structural, constitutional)`.
+        fn get_assurance_thresholds() -> (u8, u8, u8, u8);
     }
 }
 

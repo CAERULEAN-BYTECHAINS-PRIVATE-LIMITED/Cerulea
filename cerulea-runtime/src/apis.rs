@@ -442,6 +442,17 @@ impl_runtime_apis! {
         fn get_metrics_last_updated() -> u32 {
             pallet_cerulea_dcf::Pallet::<Runtime>::get_metrics_last_updated()
         }
+
+        fn get_assurance_thresholds() -> (u8, u8, u8, u8) {
+            let table = pallet_cerulea_dcf::AssuranceClassTable::<Runtime>::get();
+            use pallet_cerulea_dcf::engines::assurance::TransactionClass;
+            (
+                table.threshold_percent(TransactionClass::Routine),
+                table.threshold_percent(TransactionClass::Financial),
+                table.threshold_percent(TransactionClass::Structural),
+                table.threshold_percent(TransactionClass::Constitutional),
+            )
+        }
     }
 
     // Registry API

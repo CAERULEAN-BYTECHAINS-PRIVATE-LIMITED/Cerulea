@@ -15,17 +15,9 @@ frame_benchmarking::define_benchmarks!(
     // `SystemBench` contains performance tests specific to the system operations.
     [frame_system, SystemBench::<Runtime>]
 
-    // Benchmarks for the `pallet_balances`, which manages the account balance information.
-    // It includes benchmarking of functions like transfers, setting balances, reserving funds, etc.
-    [pallet_balances, Balances]
-
     // Benchmarks for `pallet_timestamp`, responsible for setting the on-chain timestamp.
     // Measures performance of time-setting and any time-dependent logic.
     [pallet_timestamp, Timestamp]
-
-    // Benchmarks for the `pallet_sudo`, which allows privileged access to call any function.
-    // These tests measure overhead and weight of administrative operations through sudo.
-    [pallet_sudo, Sudo]
 
     // Benchmarks for the `pallet_cerulea_dcf`, the main Dynamic Consensus Framework pallet.
     // It includes performance tests for validator management, consensus operations, governance,

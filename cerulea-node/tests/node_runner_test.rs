@@ -183,9 +183,9 @@ fn the_benchmarks_without_the_benchmark_feature_name_the_feature() {
         "--chain",
         "dev",
         "--pallet",
-        "pallet_balances",
+        "frame_system",
         "--extrinsic",
-        "transfer_keep_alive",
+        "remark",
     ]);
     assert!(!pallet.status.success());
     assert!(

@@ -330,10 +330,6 @@ fn working_calls(deployment: DeploymentId) -> Vec<RuntimeCall> {
             action: name(REGISTRY_ACTION),
             arguments: bounded(arguments.encode()),
         }),
-        RuntimeCall::Balances(cerulea_runtime::BalancesCall::transfer_keep_alive {
-            dest: bob().into(),
-            value: 5 * cerulea_runtime::EXISTENTIAL_DEPOSIT,
-        }),
         RuntimeCall::Governance(pallet_cerulea_governance::Call::vote {
             deployment,
             proposal: 0,
@@ -341,15 +337,6 @@ fn working_calls(deployment: DeploymentId) -> Vec<RuntimeCall> {
         }),
         RuntimeCall::System(cerulea_runtime::SystemCall::remark {
             remark: b"cerulea node test".to_vec(),
-        }),
-        // An offence count takes the root origin, which Alice holds through
-        // the sudo key of the development chain.
-        RuntimeCall::Sudo(pallet_sudo::Call::sudo {
-            call: Box::new(RuntimeCall::Pos(
-                cerulea_runtime::pallet_cerulea_pos::Call::slash_validator_call {
-                    validator: alice(),
-                },
-            )),
         }),
     ]
 }
