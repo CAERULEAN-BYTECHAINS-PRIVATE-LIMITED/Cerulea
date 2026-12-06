@@ -1103,7 +1103,7 @@
         ]
       },
       {
-        "name": "SlashingEvent",
+        "name": "AuditEvent",
         "fields": [
           {
             "name": "id",
@@ -1180,9 +1180,9 @@
         ]
       }
     ],
-    "tokenomics": [
+    "governance-economics": [
       {
-        "name": "TokenomicsParam",
+        "name": "GovernanceParam",
         "fields": [
           {
             "name": "key",
@@ -10824,7 +10824,7 @@
           ]
         },
         {
-          "name": "SlashingEvent",
+          "name": "AuditEvent",
           "fields": [
             {
               "name": "id",
@@ -10849,7 +10849,7 @@
           ]
         },
         {
-          "name": "TokenomicsParam",
+          "name": "GovernanceParam",
           "fields": [
             {
               "name": "key",
@@ -11029,7 +11029,7 @@
           ]
         },
         {
-          "name": "SlashingEvent",
+          "name": "AuditEvent",
           "fields": [
             {
               "name": "id",
@@ -11697,7 +11697,7 @@
           ]
         },
         {
-          "name": "TokenomicsParam",
+          "name": "GovernanceParam",
           "fields": [
             {
               "name": "key",
@@ -18616,7 +18616,7 @@
           ]
         },
         {
-          "name": "SlashingEvent",
+          "name": "AuditEvent",
           "fields": [
             {
               "name": "id",

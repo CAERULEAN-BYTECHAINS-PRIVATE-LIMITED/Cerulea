@@ -2,17 +2,15 @@ import { NextRequest, NextResponse } from 'next/server';
 import fs from 'fs/promises';
 import os from 'os';
 import path from 'path';
-import { and, eq } from 'drizzle-orm';
 import { getSession } from '@/lib/auth';
-import { db } from '@/db/client';
-import { projects } from '@/db/schema';
+import { proxyToCeruleaApis } from '@/lib/cerulea-apis';
 import { runCeruleaBridge, toBridgePosixPath } from '@/lib/chain-bridge';
 
 export const dynamic = 'force-dynamic';
 
 export async function POST(req: NextRequest) {
   const session = await getSession();
-  if (!session?.user?.id) {
+  if (!session?.user?.id || !session?.accessToken) {
     return NextResponse.json({ ok: false, error: 'Unauthorized' }, { status: 401 });
   }
 
@@ -28,45 +26,53 @@ export async function POST(req: NextRequest) {
     }
 
     const requestedRpc = typeof body?.targetRpcUrl === 'string' ? body.targetRpcUrl.trim() : '';
-    const rpcUrl =
-      /^http:\/\/(127\.0\.0\.1|localhost):\d{2,5}$/.test(requestedRpc)
-        ? requestedRpc
-        : process.env.CERULEA_NODE_RPC_URL || 'http://127.0.0.1:9944';
-    let projectName = String(body?.projectName || body?.slug || '');
+    const envRpc = process.env.CERULEA_NODE_RPC_URL?.trim();
+    const rpcUrl = /^https?:\/\/(127\.0\.0\.1|localhost):\d{2,5}$/.test(requestedRpc)
+      ? requestedRpc
+      : envRpc;
+    if (!rpcUrl) {
+      return NextResponse.json(
+        { ok: false, error: 'CERULEA_NODE_RPC_URL is not configured and no valid targetRpcUrl was provided.' },
+        { status: 503 }
+      );
+    }
+
+    const authHeaders = {
+      Authorization: `Bearer ${session.accessToken}`,
+      'x-cerulea-device': session.deviceId || 'web-browser',
+    };
+    const projectRes = await proxyToCeruleaApis<{ ok?: boolean; project?: any; error?: any }>(
+      `/api/projects/${encodeURIComponent(resolvedProjectId)}`,
+      { method: 'GET', headers: authHeaders }
+    );
+    if (!projectRes.proxied) {
+      return NextResponse.json(
+        { ok: false, error: projectRes.error || 'Cerulea APIs unreachable' },
+        { status: projectRes.status }
+      );
+    }
+    const row = projectRes.data?.project;
+    if (!projectRes.ok || !row) {
+      return NextResponse.json({ ok: false, error: 'Project not found.' }, { status: projectRes.status === 404 ? 404 : projectRes.status });
+    }
+
+    let projectName = String(row.name || body?.projectName || body?.slug || 'Cerulea App');
     let summary = String(body?.summary || '');
     let entities: any[] = Array.isArray(body?.entities) ? body.entities : [];
     let existingBlueprint: Record<string, any> = {};
-
-    const [row] = await db
-      .select()
-      .from(projects)
-      .where(and(eq(projects.id as any, resolvedProjectId), eq(projects.userId as any, session.user.id)))
-      .limit(1);
-
-    if (!row) {
-      return NextResponse.json({ ok: false, error: 'Project not found.' }, { status: 404 });
-    }
-
-    projectName = (row as any).name || projectName || 'Cerulea App';
-    summary = (row as any).description || summary;
     try {
       existingBlueprint =
-        typeof (row as any).blueprint === 'string'
-          ? JSON.parse((row as any).blueprint)
-          : (row as any).blueprint && typeof (row as any).blueprint === 'object'
-            ? (row as any).blueprint
+        typeof row.blueprintJson === 'string'
+          ? JSON.parse(row.blueprintJson)
+          : row.blueprintJson && typeof row.blueprintJson === 'object'
+            ? row.blueprintJson
             : {};
     } catch {}
-    if ((row as any).schemaJson) {
-      try {
-        const parsedSchema =
-          typeof (row as any).schemaJson === 'string'
-            ? JSON.parse((row as any).schemaJson)
-            : (row as any).schemaJson;
-        if (Array.isArray(parsedSchema?.entities) && parsedSchema.entities.length > 0) {
-          entities = parsedSchema.entities;
-        }
-      } catch {}
+    if (entities.length === 0 && Array.isArray(existingBlueprint?.entities)) {
+      entities = existingBlueprint.entities;
+    }
+    if (!summary && typeof existingBlueprint?.summary === 'string') {
+      summary = existingBlueprint.summary;
     }
 
     const payloadToWrite =
@@ -100,20 +106,27 @@ export async function POST(req: NextRequest) {
     ]);
 
     if (resolvedProjectId && parsed?.deploymentId) {
-      await db
-        .update(projects)
-        .set({
-          status: 'active',
-          blueprint: JSON.stringify({
-            ...existingBlueprint,
-            rpcUrl,
-            deploymentId: parsed.deploymentId,
-            txHash: parsed.txHash,
-            collections: parsed.collections || [],
-            actions: parsed.actions || [],
+      await proxyToCeruleaApis(
+        `/api/projects/${encodeURIComponent(resolvedProjectId)}/blueprint`,
+        {
+          method: 'PATCH',
+          headers: authHeaders,
+          body: JSON.stringify({
+            expectedVersion: Number(row.blueprintVersion || 1),
+            cause: 'Blueprint installed on-chain',
+            authorKind: 'system',
+            blueprint: {
+              ...existingBlueprint,
+              status: 'active',
+              rpcUrl,
+              deploymentId: parsed.deploymentId,
+              txHash: parsed.txHash,
+              collections: parsed.collections || [],
+              actions: parsed.actions || [],
+            },
           }),
-        })
-        .where(eq(projects.id as any, resolvedProjectId));
+        }
+      );
     }
 
     return NextResponse.json({

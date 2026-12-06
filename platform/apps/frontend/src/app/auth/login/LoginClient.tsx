@@ -13,6 +13,7 @@ export default function LoginPage() {
   const next = sp.get('next') || '/dashboard';
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [totpCode, setTotpCode] = useState('');
   const [err, setErr] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -20,9 +21,15 @@ export default function LoginPage() {
     e.preventDefault();
     setErr(null); setLoading(true);
     try {
-      const res = await signIn('credentials', { redirect: false, email, password });
+      const res = await signIn('credentials', {
+        redirect: false,
+        email,
+        password,
+        totpCode: totpCode.trim(),
+        deviceId: 'web-browser',
+      });
       setLoading(false);
-      if (res?.error) return setErr('Invalid email or password.');
+      if (res?.error) return setErr('Invalid email, password, or 2FA code.');
       // Hard redirect so middleware runs fresh and enforces the pricing gate
       window.location.href = next;
     } catch {
@@ -56,6 +63,16 @@ export default function LoginPage() {
             <TextField
               label="Password" type="password" value={password} onChange={e=>setPassword(e.target.value)} required
               size="small" fullWidth
+            />
+            <TextField
+              label="2FA Authenticator Code"
+              value={totpCode}
+              onChange={e => setTotpCode(e.target.value)}
+              placeholder="6-digit code or recovery code"
+              inputProps={{ maxLength: 16, autoComplete: 'one-time-code' }}
+              required
+              size="small"
+              fullWidth
             />
             <Button type="submit" variant="contained" disabled={loading}>
               {loading ? 'Signing in…' : 'Sign in'}

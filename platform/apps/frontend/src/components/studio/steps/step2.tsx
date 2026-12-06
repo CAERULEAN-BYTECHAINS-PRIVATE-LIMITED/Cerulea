@@ -303,7 +303,7 @@ function generateFallbackEntities(mod: ModuleInfo): Entity[] {
 
 export default function Step2({ goPrev, goNext }: { goPrev?: () => void; goNext?: () => void }) {
   const theme = useTheme();
-  const { setStudioState, selectedModules: ctxModules } = useStudio() as any;
+  const { setStudioState, selectedModules: ctxModules, projectId: ctxProjectId, step1Graph: ctxStep1Graph, step2Data: ctxStep2Data, saveDraftToApi } = useStudio();
   const router = useRouter();
 
   /* ---------- phase navigation ---------- */
@@ -323,14 +323,7 @@ export default function Step2({ goPrev, goNext }: { goPrev?: () => void; goNext?
   const [isHelpOpen, setIsHelpOpen] = useState(false);
   const [accessManifests, setAccessManifests] = useState<
     Record<string, { reads: string[]; writes: string[]; txClass: 'routine' | 'financial' | 'structural' | 'constitutional' }>
-  >(() => {
-    try {
-      const saved = typeof window !== 'undefined' ? localStorage.getItem('cerulea.step2.accessManifests') : null;
-      return saved ? JSON.parse(saved) : {};
-    } catch {
-      return {};
-    }
-  });
+  >(() => (ctxStep2Data?.accessManifests as any) || {});
   const updateAccessManifest = (
     key: string,
     patch: Partial<{ reads: string[]; writes: string[]; txClass: 'routine' | 'financial' | 'structural' | 'constitutional' }>
@@ -338,9 +331,8 @@ export default function Step2({ goPrev, goNext }: { goPrev?: () => void; goNext?
     setAccessManifests((prev) => {
       const existing = prev[key] || { reads: [], writes: [], txClass: 'routine' as const };
       const next = { ...prev, [key]: { ...existing, ...patch } };
-      try {
-        localStorage.setItem('cerulea.step2.accessManifests', JSON.stringify(next));
-      } catch {}
+      setStudioState({ step2Data: { ...ctxStep2Data, accessManifests: next } });
+      void saveDraftToApi(2, { step2Data: { ...ctxStep2Data, accessManifests: next } });
       return next;
     });
   };
@@ -381,68 +373,43 @@ export default function Step2({ goPrev, goNext }: { goPrev?: () => void; goNext?
         }));
       }
 
-      // Priority 2: localStorage step1 graph
-      if (mods.length === 0) {
-        const step1Raw = localStorage.getItem('cerulea.step1.graph');
-        const step1Graph = step1Raw ? JSON.parse(step1Raw) : null;
-        if (step1Graph?.nodes) {
-          const seen = new Set<string>();
-          step1Graph.nodes.forEach((n: any) => {
-            const mid = n.data?.moduleId;
-            if (mid && mid !== '_custom' && !seen.has(mid)) {
-              seen.add(mid);
-              mods.push({
-                id: mid,
-                label: n.data?.label || MODULE_LABELS[mid] || mid,
-                category: MODULE_CATEGORIES[mid],
-              });
-            }
-          });
-        }
-      }
-
-      // Priority 3: template modules
-      if (mods.length === 0) {
-        const tplRaw = localStorage.getItem('cerulea.templateModules');
-        if (tplRaw) {
-          const ids: string[] = JSON.parse(tplRaw);
-          mods = ids.filter((id) => id !== '_custom').map((id) => ({
-            id,
-            label: MODULE_LABELS[id] || id,
-            category: MODULE_CATEGORIES[id],
-          }));
-        }
-      }
-
-      // Priority 4: saved draft — only if it has real module IDs (not _custom stale data)
-      if (mods.length === 0) {
-        try {
-          const raw = localStorage.getItem('draft:local:3');
-          if (raw) {
-            const parsed = JSON.parse(raw);
-            if (parsed.data?.moduleEntities) {
-              const draftMods = Object.keys(parsed.data.moduleEntities).filter((id) => id !== '_custom');
-              if (draftMods.length > 0) {
-                setModuleEntities(parsed.data.moduleEntities);
-                setRelationships(parsed.data.relationships || []);
-                setBlueprintModules(
-                  draftMods.map((id) => ({
-                    id,
-                    label: MODULE_LABELS[id] || id,
-                    category: MODULE_CATEGORIES[id],
-                  }))
-                );
-                setSelectedModuleId(draftMods[0]);
-                const firstEnt = parsed.data.moduleEntities[draftMods[0]]?.[0];
-                if (firstEnt) setSelectedEntityId(firstEnt.id);
-                return;
-              }
-            }
+      // Priority 2: StudioContext step1 graph
+      if (mods.length === 0 && ctxStep1Graph?.nodes) {
+        const seen = new Set<string>();
+        ctxStep1Graph.nodes.forEach((n: any) => {
+          const mid = n.data?.moduleId;
+          if (mid && mid !== '_custom' && !seen.has(mid)) {
+            seen.add(mid);
+            mods.push({
+              id: mid,
+              label: n.data?.label || MODULE_LABELS[mid] || mid,
+              category: MODULE_CATEGORIES[mid],
+            });
           }
-        } catch { /* ignore */ }
+        });
       }
 
-      // Priority 5: minimum fallback
+      // Priority 3: StudioContext saved draft moduleEntities
+      if (mods.length === 0 && ctxStep2Data?.entities?.length) {
+        const draftMods = Object.keys((ctxStep2Data as any).moduleEntities || {}).filter((id) => id !== '_custom');
+        if (draftMods.length > 0) {
+          setModuleEntities((ctxStep2Data as any).moduleEntities);
+          setRelationships((ctxStep2Data as any).relationships || []);
+          setBlueprintModules(
+            draftMods.map((id) => ({
+              id,
+              label: MODULE_LABELS[id] || id,
+              category: MODULE_CATEGORIES[id],
+            }))
+          );
+          setSelectedModuleId(draftMods[0]);
+          const firstEnt = (ctxStep2Data as any).moduleEntities[draftMods[0]]?.[0];
+          if (firstEnt) setSelectedEntityId(firstEnt.id);
+          return;
+        }
+      }
+
+      // Priority 4: minimum fallback
       if (mods.length === 0) {
         mods = [{ id: 'user-auth', label: 'User Authentication', category: 'identity' }];
       }
@@ -450,16 +417,10 @@ export default function Step2({ goPrev, goNext }: { goPrev?: () => void; goNext?
       setBlueprintModules(mods);
       setSelectedModuleId(mods[0].id);
 
-      // Try to merge saved per-module entity edits from draft (only for matching module IDs)
-      let savedEntities: Record<string, Entity[]> = {};
-      try {
-        const raw = localStorage.getItem('draft:local:3');
-        if (raw) {
-          const parsed = JSON.parse(raw);
-          if (parsed.data?.moduleEntities) savedEntities = parsed.data.moduleEntities;
-          if (parsed.data?.relationships) setRelationships(parsed.data.relationships);
-        }
-      } catch { /* ignore */ }
+      const savedEntities: Record<string, Entity[]> = ((ctxStep2Data as any)?.moduleEntities as Record<string, Entity[]>) || {};
+      if (Array.isArray((ctxStep2Data as any)?.relationships)) {
+        setRelationships((ctxStep2Data as any).relationships);
+      }
 
       // Seed entities: use saved edits if present for this module, else presets, else fallback
       const seeded: Record<string, Entity[]> = {};
@@ -485,16 +446,15 @@ export default function Step2({ goPrev, goNext }: { goPrev?: () => void; goNext?
   /* ---------- save ---------- */
   const handleSave = async () => {
     const flatEntities = Object.values(moduleEntities).flat();
-    const snapshot = { moduleEntities, entities: flatEntities, relationships };
-    localStorage.setItem('draft:local:3', JSON.stringify({ data: snapshot, t: Date.now() }));
-    setStudioState({ schemaJson: snapshot } as any);
-    const projectId = typeof window !== 'undefined' ? localStorage.getItem('cerulea.projectId') : null;
-    if (projectId) {
-      await fetch(`/api/projects/${projectId}/schema`, {
+    const snapshot = { moduleEntities, entities: flatEntities, relationships, accessManifests };
+    setStudioState({ step2Data: snapshot as any });
+    if (ctxProjectId) {
+      await fetch(`/api/projects/${ctxProjectId}/schema`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ entities: flatEntities, relationships, track: 'dapp' }),
       }).catch(() => {});
+      await saveDraftToApi(2, { step2Data: snapshot }, ctxProjectId);
     }
     if (goNext) goNext();
   };
@@ -1042,24 +1002,29 @@ export default function Step2({ goPrev, goNext }: { goPrev?: () => void; goNext?
                                     value={currentVal}
                                     onChange={(e) => {
                                       const nextRole = String(e.target.value);
-                                      setEntities((prev) =>
-                                        prev.map((item) =>
-                                          item.id === ent.id
-                                            ? ({
-                                                ...item,
-                                                permissions: {
-                                                  ...((item as unknown as { permissions?: Record<string, string> }).permissions ?? {}),
-                                                  [action.toLowerCase()]: nextRole,
-                                                },
-                                              } as typeof item)
-                                            : item
-                                        )
-                                      );
-                                      try {
-                                        const stored = JSON.parse(localStorage.getItem(permKey) || '{}');
-                                        stored[ent.id] = { ...(stored[ent.id] || {}), [action.toLowerCase()]: nextRole };
-                                        localStorage.setItem(permKey, JSON.stringify(stored));
-                                      } catch { /* non-fatal */ }
+                                      setModuleEntities((prev) => {
+                                        const nextMap: Record<string, Entity[]> = {};
+                                        for (const [modId, list] of Object.entries(prev)) {
+                                          nextMap[modId] = list.map((item) =>
+                                            item.id === ent.id
+                                              ? ({
+                                                  ...item,
+                                                  permissions: {
+                                                    ...((item as unknown as { permissions?: Record<string, string> }).permissions ?? {}),
+                                                    [action.toLowerCase()]: nextRole,
+                                                  },
+                                                } as typeof item)
+                                              : item
+                                          );
+                                        }
+                                        return nextMap;
+                                      });
+                                      const nextPerms = {
+                                        ...(ctxStep2Data?.permissions || {}),
+                                        [ent.id]: { ...((ctxStep2Data?.permissions || {})[ent.id] || {}), [action.toLowerCase()]: nextRole },
+                                      };
+                                      setStudioState({ step2Data: { ...ctxStep2Data, permissions: nextPerms } });
+                                      void saveDraftToApi(2, { step2Data: { ...ctxStep2Data, permissions: nextPerms } });
                                     }}
                                     MenuProps={OPAQUE_MENU_PROPS as any}
                                     sx={{ borderRadius: 2 }}

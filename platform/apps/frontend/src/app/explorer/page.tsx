@@ -51,11 +51,7 @@ export default function ExplorerPage() {
   const [tab, setTab] = useState<'blocks' | 'tx' | 'proof'>('blocks');
   const [targetRpc, setTargetRpc] = useState<string>(() => {
     if (typeof window !== 'undefined') {
-      const paramRpc = new URLSearchParams(window.location.search).get('rpc');
-      if (paramRpc) return paramRpc;
-      try {
-        return localStorage.getItem('cerulea.dashboardRpcUrl') || '';
-      } catch {}
+      return new URLSearchParams(window.location.search).get('rpc') || '';
     }
     return '';
   });

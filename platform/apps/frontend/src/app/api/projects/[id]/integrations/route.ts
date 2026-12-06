@@ -1,34 +1,31 @@
-import { NextResponse } from 'next/server';
-import { proxyToCeruleaApis } from '@/lib/cerulea-apis';
+import { NextResponse } from "next/server";
+import { getSession } from "@/lib/auth";
+import { forwardToCeruleaApis } from "@/lib/cerulea-apis";
 
-export const dynamic = 'force-dynamic';
-
-export async function GET(req: Request, { params }: { params: { id: string } }) {
-  const auth = req.headers.get('authorization');
-  const proxied = await proxyToCeruleaApis(`/api/projects/${params.id}/integrations`, {
-    method: 'GET',
-    headers: auth ? { Authorization: auth } : {},
+export async function GET(
+  req: Request,
+  { params }: { params: Promise<{ id: string }> }
+) {
+  const { id } = await params;
+  const session = await getSession();
+  if (!session?.accessToken) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  return forwardToCeruleaApis(req, `/api/projects/${encodeURIComponent(id)}/integrations`, {
+    method: "GET",
+    accessToken: session.accessToken,
+    deviceId: session.deviceId,
   });
-  if (proxied.proxied) {
-    return NextResponse.json(proxied.data, { status: proxied.status ?? 200 });
-  }
-  return NextResponse.json({ ok: true, integrations: [] }, { status: 200 });
 }
 
-export async function PUT(req: Request, { params }: { params: { id: string } }) {
-  const body = await req.text();
-  const auth = req.headers.get('authorization');
-  const proxied = await proxyToCeruleaApis(`/api/projects/${params.id}/integrations`, {
-    method: 'PUT',
-    headers: auth ? { Authorization: auth } : {},
-    body,
+export async function PUT(
+  req: Request,
+  { params }: { params: Promise<{ id: string }> }
+) {
+  const { id } = await params;
+  const session = await getSession();
+  if (!session?.accessToken) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  return forwardToCeruleaApis(req, `/api/projects/${encodeURIComponent(id)}/integrations`, {
+    method: "PUT",
+    accessToken: session.accessToken,
+    deviceId: session.deviceId,
   });
-  if (proxied.proxied) {
-    return NextResponse.json(proxied.data, { status: proxied.status ?? 200 });
-  }
-  return NextResponse.json({ ok: true, integrations: JSON.parse(body || '{}').integrations ?? [] }, { status: 200 });
-}
-
-export async function PATCH(req: Request, { params }: { params: { id: string } }) {
-  return PUT(req, { params });
 }

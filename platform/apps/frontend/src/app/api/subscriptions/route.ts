@@ -1,63 +1,32 @@
-import { NextResponse } from 'next/server';
-import Stripe from 'stripe';
-import { db } from '@/db/client';
-import { subscriptions } from '@/db/schema';
-import { eq } from 'drizzle-orm';
-import { getSession } from '@/lib/auth';
-import { syncSubscriptionWithNode } from '@/lib/cerulea-node';
+import { NextResponse } from "next/server";
+import { getSession } from "@/lib/auth";
+import { forwardToCeruleaApis } from "@/lib/cerulea-apis";
 
-export const dynamic = 'force-dynamic';
-
-const stripe = process.env.STRIPE_SECRET_KEY
-  ? new Stripe(process.env.STRIPE_SECRET_KEY, { apiVersion: '2026-03-25.dahlia' })
-  : null;
-
-export async function GET() {
+export async function GET(req: Request) {
   const session = await getSession();
-  if (!session?.user?.id) return NextResponse.json({ ok: false, error: 'Unauthorized' }, { status: 401 });
-
-  const [sub] = await db
-    .select()
-    .from(subscriptions)
-    .where(eq(subscriptions.userId as any, session.user.id))
-    .limit(1);
-
-  const nodeSync = sub
-    ? await syncSubscriptionWithNode(
-        session.user.id,
-        String((sub as any).plan ?? 'free'),
-        String((sub as any).status ?? 'inactive')
-      )
-    : null;
-
-  return NextResponse.json({ ok: true, subscription: sub ?? null, nodeSync });
+  if (!session?.accessToken) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+  const url = new URL(req.url);
+  const wsId = url.searchParams.get("workspaceId") || "";
+  const target = wsId
+    ? `/api/billing/subscription?workspaceId=${encodeURIComponent(wsId)}`
+    : "/api/billing/subscription";
+  return forwardToCeruleaApis(req, target, {
+    method: "GET",
+    accessToken: session.accessToken,
+    deviceId: session.deviceId,
+  });
 }
 
-export async function DELETE() {
+export async function DELETE(req: Request) {
   const session = await getSession();
-  if (!session?.user?.id) return NextResponse.json({ ok: false, error: 'Unauthorized' }, { status: 401 });
-
-  if (!stripe) return NextResponse.json({ ok: false, error: 'Stripe not configured' }, { status: 503 });
-
-  const [sub] = await db
-    .select()
-    .from(subscriptions)
-    .where(eq(subscriptions.userId as any, session.user.id))
-    .limit(1);
-
-  if (!sub || !(sub as any).stripeSubscriptionId) {
-    return NextResponse.json({ ok: false, error: 'No active subscription found' }, { status: 404 });
+  if (!session?.accessToken) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
-
-  try {
-    await stripe.subscriptions.cancel((sub as any).stripeSubscriptionId);
-    await db
-      .update(subscriptions)
-      .set({ status: 'canceled' })
-      .where(eq(subscriptions.userId as any, session.user.id));
-
-    return NextResponse.json({ ok: true, message: 'Subscription canceled.' });
-  } catch (err: any) {
-    return NextResponse.json({ ok: false, error: err.message }, { status: 500 });
-  }
+  return forwardToCeruleaApis(req, "/api/billing/cancel", {
+    method: "POST",
+    accessToken: session.accessToken,
+    deviceId: session.deviceId,
+  });
 }

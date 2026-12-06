@@ -3,13 +3,15 @@ import "next-auth/jwt";
 
 declare module "next-auth" {
   interface Session {
+    accessToken?: string;
+    deviceId?: string;
     user: {
       id: string;
       email: string;
       name?: string | null;
       image?: string | null;
-      plan: "free" | "developer" | "pro" | "enterprise";
-      isTestAccount: boolean;
+      plan: string;
+      role: string;
     };
   }
 }
@@ -18,6 +20,9 @@ declare module "next-auth/jwt" {
   interface JWT {
     userId: string;
     plan: string;
-    isTestAccount: boolean;
+    role: string;
+    accessToken?: string;
+    refreshToken?: string;
+    deviceId?: string;
   }
 }

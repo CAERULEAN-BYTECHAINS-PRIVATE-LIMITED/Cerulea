@@ -1,25 +1,38 @@
 import { NextResponse } from 'next/server';
 import { getSession } from '@/lib/auth';
+import { proxyToCeruleaApis } from '@/lib/cerulea-apis';
 
-// Stub network data replace with real on-chain queries after deployment infrastructure is wired.
+export const dynamic = 'force-dynamic';
+
 export async function GET() {
   const session = await getSession();
-  if (!session?.user?.id) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  if (!session?.user?.id || !session?.accessToken) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
 
-  const networks = [
-    {
-      id: 'net-001',
-      name: 'Cerulea Testnet',
-      type: 'L1',
-      status: 'live',
-      blockHeight: 1842371,
-      tps: 47.2,
-      lastBlock: new Date(Date.now() - 3000).toISOString(),
-      region: 'apac-south',
-      nodeCount: 3,
-      consensusHealth: 99.7,
+  const res = await proxyToCeruleaApis<{ ok?: boolean; deployments?: any[] }>('/api/deployments', {
+    method: 'GET',
+    headers: {
+      Authorization: `Bearer ${session.accessToken}`,
+      'x-cerulea-device': session.deviceId || 'web-browser',
     },
-  ];
+  });
+
+  if (!res.proxied) {
+    return NextResponse.json(
+      { error: res.error || 'Cerulea APIs unreachable', networks: [] },
+      { status: res.status }
+    );
+  }
+
+  const deployments = Array.isArray(res.data?.deployments) ? res.data.deployments : [];
+  const networks = deployments.map((d: any) => ({
+    id: String(d.id),
+    name: String(d.name || d.projectId || d.id),
+    type: d.target === 'local' ? 'devnet' : 'L1',
+    status: String(d.status || 'live'),
+    lastBlock: String(d.updatedAt || d.createdAt || new Date().toISOString()),
+  }));
 
   return NextResponse.json({ networks });
 }

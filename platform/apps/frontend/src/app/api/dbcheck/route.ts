@@ -1,15 +1,16 @@
 import { NextResponse } from 'next/server';
-import { getDb } from '../../../server/db/sqlite';
+import { proxyToCeruleaApis } from '@/lib/cerulea-apis';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 export async function GET() {
-  try {
-    const db = getDb();
-    const tables = db.prepare(`SELECT name FROM sqlite_master WHERE type='table'`).all();
-    return NextResponse.json({ ok: true, tables }, { status: 200 });
-  } catch (e: any) {
-    return NextResponse.json({ ok: false, error: e?.message || 'Failed' }, { status: 500 });
+  const res = await proxyToCeruleaApis('/health', { method: 'GET' });
+  if (!res.proxied) {
+    return NextResponse.json(
+      { ok: false, error: res.error || 'Cerulea APIs unreachable' },
+      { status: res.status }
+    );
   }
+  return NextResponse.json(res.data ?? { ok: res.ok }, { status: res.status });
 }

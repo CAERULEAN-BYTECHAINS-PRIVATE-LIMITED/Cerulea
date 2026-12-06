@@ -94,26 +94,10 @@ export const GLOSSARY: Record<string, GlossaryEntry> = {
     definition: 'A visual representation of business logic , like "when a user places an order, notify the seller". It shows what happens step by step when an event occurs.',
   },
 
-  // ── Step 3 Economics ────────────────────────────────────────────────────
-  gasPolicy: {
-    term: 'Gas Policy',
-    definition: 'Rules for how transaction fees (gas) are calculated and distributed on your blockchain. A higher base fee prevents spam.',
-  },
-  staking: {
-    term: 'Staking',
-    definition: 'Users lock up (stake) tokens to participate in network validation or governance. In return they earn rewards. Unstaking has a time delay (unbonding period).',
-  },
-  slashing: {
-    term: 'Slashing',
-    definition: 'A penalty where a validator loses part of their staked tokens if they act maliciously or go offline. This keeps validators honest.',
-  },
+  // ── Step 3 Economics & Governance ───────────────────────────────────────
   quorum: {
     term: 'Quorum',
-    definition: 'The minimum percentage of votes required for a governance proposal to pass. For example: 10% quorum means at least 10% of all voters must participate.',
-  },
-  inflation: {
-    term: 'Inflation Rate',
-    definition: 'The rate at which new tokens are created and distributed to validators and stakers as rewards. Higher inflation = more rewards but dilutes existing holders.',
+    definition: 'The minimum percentage of votes required for a governance proposal to pass under the Dynamic Consensus Framework (51%, 67%, 80%, or 90%).',
   },
 
   // ── Step 4 Integrations ─────────────────────────────────────────────────

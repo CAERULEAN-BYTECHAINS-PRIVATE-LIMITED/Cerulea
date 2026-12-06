@@ -3,10 +3,8 @@ import fs from 'fs/promises';
 import net from 'net';
 import path from 'path';
 import { spawn } from 'child_process';
-import { and, eq } from 'drizzle-orm';
 import { getSession } from '@/lib/auth';
-import { db } from '@/db/client';
-import { projects } from '@/db/schema';
+import { proxyToCeruleaApis } from '@/lib/cerulea-apis';
 import { generateStandaloneChainProject } from '@/lib/pallet-generator';
 import { runCeruleaBridge, toBridgePosixPath } from '@/lib/chain-bridge';
 
@@ -52,7 +50,7 @@ async function checkRpcHealth(rpcUrl: string): Promise<{ online: boolean; chain?
 
 export async function POST(req: NextRequest) {
   const session = await getSession();
-  if (!session?.user?.id) {
+  if (!session?.user?.id || !session?.accessToken) {
     return NextResponse.json({ ok: false, error: 'Unauthorized' }, { status: 401 });
   }
 
@@ -66,42 +64,57 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    let [row] = await db
-      .select()
-      .from(projects)
-      .where(and(eq(projects.id as any, resolvedProjectId), eq(projects.userId as any, session.user.id)))
-      .limit(1);
+    const authHeaders = {
+      Authorization: `Bearer ${session.accessToken}`,
+      'x-cerulea-device': session.deviceId || 'web-browser',
+    };
 
+    const projectRes = await proxyToCeruleaApis<{ ok?: boolean; project?: any }>(
+      `/api/projects/${encodeURIComponent(resolvedProjectId)}`,
+      { method: 'GET', headers: authHeaders }
+    );
+    if (!projectRes.proxied) {
+      return NextResponse.json(
+        { ok: false, error: projectRes.error || 'Cerulea APIs unreachable' },
+        { status: projectRes.status }
+      );
+    }
+
+    let row = projectRes.ok ? projectRes.data?.project : null;
     if (!row && body?.projectName) {
       const candidateSlug = String(body.projectName).toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '');
       if (candidateSlug) {
-        [row] = await db
-          .select()
-          .from(projects)
-          .where(and(eq(projects.slug as any, candidateSlug), eq(projects.userId as any, session.user.id)))
-          .limit(1);
+        const listRes = await proxyToCeruleaApis<{ ok?: boolean; projects?: any[] }>(
+          '/api/projects',
+          { method: 'GET', headers: authHeaders }
+        );
+        if (listRes.ok && Array.isArray(listRes.data?.projects)) {
+          row = listRes.data.projects.find((p) => p?.slug === candidateSlug) ?? null;
+        }
       }
     }
 
     if (!row) {
       return NextResponse.json({ ok: false, error: 'Project not found.' }, { status: 404 });
     }
-    const activeProjectId = String((row as any).id);
+    const activeProjectId = String(row.id);
 
-    const projectName = String((row as any).name || body?.projectName || 'Cerulea Private Chain');
-    const summary = String((row as any).description || body?.summary || '');
+    let existingBlueprint: Record<string, any> = {};
+    try {
+      existingBlueprint =
+        typeof row.blueprintJson === 'string'
+          ? JSON.parse(row.blueprintJson)
+          : row.blueprintJson && typeof row.blueprintJson === 'object'
+            ? row.blueprintJson
+            : {};
+    } catch {}
+
+    const projectName = String(row.name || body?.projectName || 'Cerulea Private Chain');
+    const summary = String(existingBlueprint?.summary || body?.summary || '');
     const selectedModules = Array.isArray(body?.selectedModules) ? body.selectedModules : [];
     let entities: any[] = Array.isArray(body?.entities) ? body.entities : [];
-    if (entities.length === 0 && (row as any).schemaJson) {
-      try {
-        const parsedSchema =
-          typeof (row as any).schemaJson === 'string'
-            ? JSON.parse((row as any).schemaJson)
-            : (row as any).schemaJson;
-        if (Array.isArray(parsedSchema?.entities)) {
-          entities = parsedSchema.entities;
-        }
-      } catch {}
+    if (entities.length === 0 && Array.isArray(existingBlueprint?.entities)) {
+      entities = existingBlueprint.entities;
     }
     const chainConfig = body?.chainConfig && typeof body.chainConfig === 'object' ? body.chainConfig : {
       blockIntervalMs: 6000,
@@ -151,16 +164,6 @@ export async function POST(req: NextRequest) {
       await fs.mkdir(path.dirname(target), { recursive: true });
       await fs.writeFile(target, file.content, 'utf8');
     }
-
-    let existingBlueprint: Record<string, any> = {};
-    try {
-      existingBlueprint =
-        typeof (row as any).blueprint === 'string'
-          ? JSON.parse((row as any).blueprint)
-          : (row as any).blueprint && typeof (row as any).blueprint === 'object'
-            ? (row as any).blueprint
-            : {};
-    } catch {}
 
     const rpcPort = Number(
       body?.rpcPort || existingBlueprint?.rpcPort || (await findAvailablePort(9955))
@@ -300,29 +303,36 @@ wsl -e bash -lc "chmod +x '$script' && '$script'"
       }
     }
 
-    await db
-      .update(projects)
-      .set({
-        status: 'active',
-        blueprint: JSON.stringify({
-          ...existingBlueprint,
-          mode: 'private-chain',
-          chainSlug: generated.projectSlug,
-          chainDir: dataDir,
-          rpcUrl,
-          rpcPort,
-          p2pPort,
-          chainConfig,
-          privateTrustProfile,
-          ...(deploymentId ? { deploymentId } : {}),
-          ...(txHash ? { txHash } : {}),
-          collections: installedCollections,
-          actions: installedActions,
-          corePallets: generated.corePallets.map((p) => p.crateName),
-          optionalPallets: generated.optionalPallets.map((p) => p.crateName),
+    await proxyToCeruleaApis(
+      `/api/projects/${encodeURIComponent(activeProjectId)}/blueprint`,
+      {
+        method: 'PATCH',
+        headers: authHeaders,
+        body: JSON.stringify({
+          expectedVersion: Number(row.blueprintVersion || 1),
+          cause: 'Private chain provisioned',
+          authorKind: 'system',
+          blueprint: {
+            ...existingBlueprint,
+            status: 'active',
+            mode: 'private-chain',
+            chainSlug: generated.projectSlug,
+            chainDir: dataDir,
+            rpcUrl,
+            rpcPort,
+            p2pPort,
+            chainConfig,
+            privateTrustProfile,
+            ...(deploymentId ? { deploymentId } : {}),
+            ...(txHash ? { txHash } : {}),
+            collections: installedCollections,
+            actions: installedActions,
+            corePallets: generated.corePallets.map((p) => p.crateName),
+            optionalPallets: generated.optionalPallets.map((p) => p.crateName),
+          },
         }),
-      })
-      .where(eq(projects.id as any, activeProjectId));
+      }
+    );
 
     return NextResponse.json({
       ok: true,

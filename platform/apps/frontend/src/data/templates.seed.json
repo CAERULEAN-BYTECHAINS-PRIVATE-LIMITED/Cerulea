@@ -351,13 +351,13 @@
       "id": "chain-staking-pos",
       "projectType": "blockchain",
       "title": "Staking Chain (PoS)",
-      "description": "Delegated staking with validator set management, rewards, and slashing policies.",
+      "description": "Delegated staking with validator set management, rewards, and governance policies.",
       "tags": ["pos", "staking", "validators"],
-      "preinstalledModules": ["consensus", "validators", "tokenomics", "evm-config", "genesis", "p2p", "rpc", "explorer", "fees"],
-      "modules": ["consensus", "validators", "tokenomics", "evm-config", "genesis", "p2p", "rpc", "explorer", "fees", "metrics-monitoring", "chain-params-governance"],
+      "preinstalledModules": ["consensus", "validators", "governance-economics", "evm-config", "genesis", "p2p", "rpc", "explorer", "fees"],
+      "modules": ["consensus", "validators", "governance-economics", "evm-config", "genesis", "p2p", "rpc", "explorer", "fees", "metrics-monitoring", "chain-params-governance"],
       "edges": [
         { "from": "validators", "to": "consensus", "rel": "governs" },
-        { "from": "fees", "to": "tokenomics", "rel": "funds" }
+        { "from": "fees", "to": "governance-economics", "rel": "funds" }
       ],
       "ui": { "pages": ["Validators", "Staking", "Blocks"] }
     },
@@ -432,10 +432,10 @@
       "title": "Enterprise DeFi L2 (Private)",
       "description": "Private EVM environment for internal markets with configurable fees and monitoring.",
       "tags": ["defi", "l2", "enterprise"],
-      "preinstalledModules": ["consensus", "evm-config", "tokenomics", "fees", "p2p", "rpc", "explorer"],
-      "modules": ["consensus", "evm-config", "tokenomics", "fees", "p2p", "rpc", "explorer", "metrics-monitoring", "api-gateway"],
+      "preinstalledModules": ["consensus", "evm-config", "governance-economics", "fees", "p2p", "rpc", "explorer"],
+      "modules": ["consensus", "evm-config", "governance-economics", "fees", "p2p", "rpc", "explorer", "metrics-monitoring", "api-gateway"],
       "edges": [
-        { "from": "fees", "to": "tokenomics", "rel": "funds" }
+        { "from": "fees", "to": "governance-economics", "rel": "funds" }
       ],
       "ui": { "pages": ["Markets", "Explorer", "Metrics"] }
     },

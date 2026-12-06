@@ -1,6 +1,6 @@
 'use client';
 import { createTheme, responsiveFontSizes } from '@mui/material/styles';
-import { CERULEA_THEMES } from '../../../packages/ui-tokens/src';
+import { CERULEA_THEMES } from '../../../../packages/ui-tokens/src';
 
 const commonSettings = {
   typography: { fontFamily: ['Inter', 'sans-serif'].join(',') },

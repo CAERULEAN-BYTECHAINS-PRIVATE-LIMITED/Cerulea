@@ -4,17 +4,10 @@ export async function fetchNodeRpc<T = unknown>(
   rpcUrl?: string
 ): Promise<{ ok: boolean; nodeOnline?: boolean; result?: T; error?: string }> {
   try {
-    let targetRpcUrl = rpcUrl;
-    if (!targetRpcUrl && typeof window !== 'undefined') {
-      try {
-        const saved = localStorage.getItem('cerulea.dashboardRpcUrl');
-        if (saved) targetRpcUrl = saved;
-      } catch {}
-    }
     const res = await fetch('/api/node/rpc', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ method, params, ...(targetRpcUrl ? { rpcUrl: targetRpcUrl } : {}) }),
+      body: JSON.stringify({ method, params, ...(rpcUrl ? { rpcUrl } : {}) }),
     });
     const data = (await res.json()) as {
       ok?: boolean;

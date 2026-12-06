@@ -546,7 +546,7 @@
       "title": "Buyback and Burn",
       "projectType": "dapp",
       "category": "tokens-assets",
-      "tags": ["tokenomics"],
+      "tags": ["governance-economics"],
       "blurb": "Automated buybacks and token burns.",
       "longDescription": [
         "Implements periodic buybacks and token burns based on treasury policies. Can improve long term supply dynamics when used responsibly.",
@@ -917,7 +917,7 @@
       "blurb": "Stake assets and receive transferable receipt tokens.",
       "longDescription": [
         "Allows users to stake assets and receive transferable receipt tokens that represent the staked position. Improves liquidity while keeping staking rewards.",
-        "Plan redemption and slashing rules. Connect to Oracles for pricing and to Analytics for APR and utilization metrics."
+        "Plan redemption and governance rules. Connect to Oracles for pricing and to Analytics for APR and utilization metrics."
       ],
       "dependsOn": ["erc20", "oracles"],
       "recommends": ["analytics"],
@@ -2826,7 +2826,7 @@
         "Choose based on throughput needs and trust assumptions. Coordinate validator identities and consider how upgrades change quorum requirements."
       ],
       "dependsOn": [],
-      "recommends": ["validators", "tokenomics"],
+      "recommends": ["validators", "governance-economics"],
       "reasonByDepId": {},
       "configSchema": {
         "type": "object",
@@ -2895,7 +2895,7 @@
         "Plan validator sets, pre-funded accounts, and contract deployments carefully. Version genesis files and keep reproducible builds."
       ],
       "dependsOn": [],
-      "recommends": ["evm-config", "validators", "tokenomics"],
+      "recommends": ["evm-config", "validators", "governance-economics"],
       "reasonByDepId": {},
       "configSchema": {
         "type": "object",
@@ -2976,8 +2976,8 @@
       }
     },
     {
-      "moduleId": "tokenomics",
-      "title": "Native Tokenomics",
+      "moduleId": "governance-economics",
+      "title": "Native governance-economics",
       "projectType": "blockchain",
       "category": "economics-staking",
       "tags": ["economics", "supply"],
@@ -3016,10 +3016,10 @@
       "blurb": "Base gas, burn share, and priority fees.",
       "longDescription": [
         "Controls gas pricing, base fee dynamics, and distribution of collected fees between burn and validator rewards. Influences user costs and spam resistance.",
-        "Tune parameters alongside Tokenomics. Publish guidance for dApp developers and monitor fee markets during pilots."
+        "Tune parameters alongside governance-economics. Publish guidance for dApp developers and monitor fee markets during pilots."
       ],
       "dependsOn": [],
-      "recommends": ["tokenomics", "analytics"],
+      "recommends": ["governance-economics", "analytics"],
       "reasonByDepId": {},
       "configSchema": {
         "type": "object",
@@ -3040,10 +3040,10 @@
       "blurb": "Validator set, staking rules, and rewards.",
       "longDescription": [
         "Manages the validator set, staking deposits, and reward distribution. Supports dynamic membership with bonding and unbonding periods.",
-        "Decide criteria for joining and slashing policies for safety. Coordinate with Commission Curves and Delegation Lockups for predictable economics."
+        "Decide criteria for joining and governance policies for safety. Coordinate with Commission Curves and Delegation Lockups for predictable economics."
       ],
       "dependsOn": [],
-      "recommends": ["commission-curves", "delegation-lockups", "slashing-conditions"],
+      "recommends": ["commission-curves", "delegation-lockups", "governance-conditions"],
       "reasonByDepId": {},
       "configSchema": {
         "type": "object",
@@ -3107,20 +3107,20 @@
       }
     },
     {
-      "moduleId": "slashing-conditions",
-      "title": "Slashing Conditions",
+      "moduleId": "governance-conditions",
+      "title": "governance Conditions",
       "projectType": "blockchain",
       "category": "economics-staking",
-      "tags": ["slashing", "security"],
-      "blurb": "Define and enforce slashing events.",
+      "tags": ["governance", "security"],
+      "blurb": "Define and enforce governance events.",
       "longDescription": [
-        "Defines misbehaviors such as double-sign and downtime and enforces penalties including stake slashing and jailing. Protects network safety.",
+        "Defines misbehaviors such as double-sign and downtime and enforces penalties including stake governance and jailing. Protects network safety.",
         "Balance penalty sizes with recovery mechanics. Make evidence submission and appeals auditable and documented."
       ],
       "dependsOn": ["validators"],
       "recommends": ["alerts-paging", "analytics"],
       "reasonByDepId": {
-        "validators": "Slashing applies to validator operators and must integrate with staking and reward logic."
+        "validators": "governance applies to validator operators and must integrate with staking and reward logic."
       },
       "configSchema": {
         "type": "object",
@@ -3496,10 +3496,10 @@
         "Provides a faucet endpoint and basic UI to fund developer or QA accounts with small token amounts. Essential for testnets and pilots.",
         "Throttle by address and IP to prevent abuse. Keep faucet wallets isolated and funded by policy."
       ],
-      "dependsOn": ["tokenomics"],
+      "dependsOn": ["governance-economics"],
       "recommends": ["rate-limit", "analytics"],
       "reasonByDepId": {
-        "tokenomics": "Faucet issuance policies must respect the network's token supply and economics settings."
+        "governance-economics": "Faucet issuance policies must respect the network's token supply and economics settings."
       },
       "configSchema": {
         "type": "object",

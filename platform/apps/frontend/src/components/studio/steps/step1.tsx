@@ -21,6 +21,8 @@ import CloseIcon from '@mui/icons-material/Close';
 import BoltIcon from '@mui/icons-material/Bolt';
 import AutoFixHighIcon from '@mui/icons-material/AutoFixHigh';
 import QuestionMarkIcon from '@mui/icons-material/QuestionMark';
+import UndoIcon from '@mui/icons-material/Undo';
+import RedoIcon from '@mui/icons-material/Redo';
 
 import ReactFlow, {
   ReactFlowProvider, useReactFlow,
@@ -410,8 +412,15 @@ const uniq = <T,>(arr: T[]) => Array.from(new Set(arr));
 
 function Step1Inner({ goPrev, goNext }: { goPrev?: () => void; goNext?: () => void; }) {
   const theme = useTheme();
-  const { projectType: ctxProjectType, setStudioState } = useStudio();
-  const projectType = (ctxProjectType || (typeof window !== 'undefined' ? (localStorage.getItem('cerulea.projectType') as ProjectType | null) : null) || 'dapp') as ProjectType;
+  const {
+    projectType: ctxProjectType,
+    projectId: ctxProjectId,
+    selectedModules: ctxSelectedModules,
+    step1Graph: ctxStep1Graph,
+    setStudioState,
+    saveDraftToApi,
+  } = useStudio();
+  const projectType = (ctxProjectType || 'dapp') as ProjectType;
 
   // Data
   const [library, setLibrary] = React.useState<Module[]>([]);
@@ -426,6 +435,98 @@ function Step1Inner({ goPrev, goNext }: { goPrev?: () => void; goNext?: () => vo
   const [isSpotlightOpen, setIsSpotlightOpen] = React.useState(false);
   const [isHelpOpen, setIsHelpOpen] = React.useState(false);
   const [q, setQ] = React.useState('');
+
+  // 50-state Undo / Redo history stack (STU-052)
+  const MAX_HISTORY = 50;
+  const historyRef = React.useRef<Array<{ nodes: Node<ModuleNodeData>[]; edges: Edge<EdgeData>[] }>>([]);
+  const historyIndexRef = React.useRef<number>(-1);
+  const isRestoringHistoryRef = React.useRef<boolean>(false);
+  const lastSnapshotSigRef = React.useRef<string>('');
+  const [historyState, setHistoryState] = React.useState({ canUndo: false, canRedo: false });
+
+  React.useEffect(() => {
+    const sig = JSON.stringify({
+      n: nodes.map((n) => ({ id: n.id, p: n.position, d: n.data })),
+      e: edges.map((e) => ({ id: e.id, s: e.source, t: e.target, d: e.data })),
+    });
+    if (isRestoringHistoryRef.current) {
+      lastSnapshotSigRef.current = sig;
+      isRestoringHistoryRef.current = false;
+      return;
+    }
+    if (sig === lastSnapshotSigRef.current) return;
+    const timer = window.setTimeout(() => {
+      const next = historyRef.current.slice(0, historyIndexRef.current + 1);
+      next.push({
+        nodes: nodes.map((n) => ({ ...n, position: { ...n.position }, data: { ...n.data } })),
+        edges: edges.map((e) => ({ ...e, data: e.data ? { ...e.data } : undefined })),
+      });
+      if (next.length > MAX_HISTORY) next.shift();
+      historyRef.current = next;
+      historyIndexRef.current = next.length - 1;
+      lastSnapshotSigRef.current = sig;
+      setHistoryState({
+        canUndo: historyIndexRef.current > 0,
+        canRedo: false,
+      });
+    }, 150);
+    return () => window.clearTimeout(timer);
+  }, [nodes, edges]);
+
+  const handleUndo = React.useCallback(() => {
+    if (historyIndexRef.current <= 0) return;
+    const targetIdx = historyIndexRef.current - 1;
+    const snap = historyRef.current[targetIdx];
+    if (!snap) return;
+    historyIndexRef.current = targetIdx;
+    isRestoringHistoryRef.current = true;
+    setNodes(snap.nodes.map((n) => ({ ...n, position: { ...n.position }, data: { ...n.data } })));
+    setEdges(snap.edges.map((e) => ({ ...e, data: e.data ? { ...e.data } : undefined })));
+    setSelectedNodeId(null);
+    setSelectedEdgeId(null);
+    setHistoryState({
+      canUndo: targetIdx > 0,
+      canRedo: targetIdx < historyRef.current.length - 1,
+    });
+  }, [setNodes, setEdges]);
+
+  const handleRedo = React.useCallback(() => {
+    if (historyIndexRef.current >= historyRef.current.length - 1) return;
+    const targetIdx = historyIndexRef.current + 1;
+    const snap = historyRef.current[targetIdx];
+    if (!snap) return;
+    historyIndexRef.current = targetIdx;
+    isRestoringHistoryRef.current = true;
+    setNodes(snap.nodes.map((n) => ({ ...n, position: { ...n.position }, data: { ...n.data } })));
+    setEdges(snap.edges.map((e) => ({ ...e, data: e.data ? { ...e.data } : undefined })));
+    setSelectedNodeId(null);
+    setSelectedEdgeId(null);
+    setHistoryState({
+      canUndo: targetIdx > 0,
+      canRedo: targetIdx < historyRef.current.length - 1,
+    });
+  }, [setNodes, setEdges]);
+
+  React.useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) {
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+        const key = e.key.toLowerCase();
+        if (key === 'z' && !e.shiftKey) {
+          e.preventDefault();
+          handleUndo();
+        } else if ((key === 'z' && e.shiftKey) || key === 'y') {
+          e.preventDefault();
+          handleRedo();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [handleUndo, handleRedo]);
   
   const rf = useReactFlow();
 
@@ -444,30 +545,28 @@ function Step1Inner({ goPrev, goNext }: { goPrev?: () => void; goNext?: () => vo
 
   /* ------ Persistence ------ */
   async function persistBlueprintNow() {
-    if (typeof window === 'undefined') return;
-    const projectId = localStorage.getItem('cerulea.projectId');
-    if (!projectId) return;
+    if (!ctxProjectId) return;
     const mods = nodes.map((n) => ({
       moduleId: (n.data as any)?.moduleId,
       label: (n.data as any)?.label,
       group: (n.data as any)?.group,
       config: (n.data as any)?.config,
     }));
+    const moduleIds = nodes.map((n) => n.data?.moduleId).filter(Boolean) as string[];
     try {
-      await fetch(`/api/projects/${projectId}/blueprint`, {
+      await fetch(`/api/projects/${ctxProjectId}/blueprint`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ modules: mods, graph: { nodes, edges } }),
       });
+      await saveDraftToApi(1, { step1Graph: { nodes, edges }, selectedModules: moduleIds }, ctxProjectId);
     } catch (err) { console.warn(err); }
   }
   
   React.useEffect(() => {
-    if(nodes.length > 0) {
-       localStorage.setItem('cerulea.step1.graph', JSON.stringify({ nodes, edges }));
-       // Keep StudioContext.selectedModules in sync so downstream steps (step6 deploy) can read them
+    if (nodes.length > 0) {
        const moduleIds = nodes.map(n => n.data?.moduleId).filter(Boolean) as string[];
-       setStudioState({ selectedModules: moduleIds });
+       setStudioState({ selectedModules: moduleIds, step1Graph: { nodes, edges } });
     }
     const timer = setTimeout(persistBlueprintNow, 2000);
     return () => clearTimeout(timer);
@@ -480,24 +579,33 @@ function Step1Inner({ goPrev, goNext }: { goPrev?: () => void; goNext?: () => vo
     if (!library.length) return;
 
     (async () => {
-       // 1. Try restore graph
-       try {
-         const raw = localStorage.getItem('cerulea.step1.graph');
-         const saved = raw ? JSON.parse(raw) : null;
-         if (saved?.nodes?.length) { 
-            setNodes(saved.nodes); 
-            setEdges(saved.edges || []); 
-            seededRef.current = true;
-            return; 
-         }
-       } catch {}
+       // 1. Restore graph from StudioContext (hydrated from API)
+       if (ctxStep1Graph?.nodes?.length) {
+          setNodes(ctxStep1Graph.nodes);
+          setEdges(ctxStep1Graph.edges || []);
+          seededRef.current = true;
+          return;
+       }
 
-       // 2. Load from template (Fresh Start)
-       let ids: string[] = [];
-       try {
-         const rawIds = localStorage.getItem('cerulea.templateModules');
-         ids = rawIds ? JSON.parse(rawIds) : [];
-       } catch {}
+       // 2. Restore graph from Blueprint API if projectId is active
+       if (ctxProjectId) {
+          try {
+            const res = await fetch(`/api/projects/${encodeURIComponent(ctxProjectId)}/blueprint`);
+            if (res.ok) {
+              const data = await res.json();
+              const bp = data?.blueprint;
+              if (bp?.graph?.nodes?.length) {
+                setNodes(bp.graph.nodes);
+                setEdges(bp.graph.edges || []);
+                seededRef.current = true;
+                return;
+              }
+            }
+          } catch {}
+       }
+
+       // 3. Load from template modules in StudioContext (Fresh Start)
+       const ids: string[] = Array.isArray(ctxSelectedModules) ? ctxSelectedModules : [];
 
        if (ids.length > 0) {
           const toPlace = uniq(ids).map(id => libById.get(id)).filter(Boolean) as Module[];
@@ -701,6 +809,22 @@ function Step1Inner({ goPrev, goNext }: { goPrev?: () => void; goNext?: () => vo
            </Button>
 
            <Divider orientation="vertical" flexItem sx={{ height: 20, my: 'auto' }} />
+
+           <Tooltip title="Undo (Ctrl+Z)">
+             <span>
+               <IconButton size="small" onClick={handleUndo} disabled={!historyState.canUndo} aria-label="Undo">
+                 <UndoIcon fontSize="small" />
+               </IconButton>
+             </span>
+           </Tooltip>
+
+           <Tooltip title="Redo (Ctrl+Shift+Z)">
+             <span>
+               <IconButton size="small" onClick={handleRedo} disabled={!historyState.canRedo} aria-label="Redo">
+                 <RedoIcon fontSize="small" />
+               </IconButton>
+             </span>
+           </Tooltip>
 
            <Tooltip title="Clear Canvas">
              <IconButton size="small" onClick={() => {setNodes([]); setEdges([]);}} color="error">

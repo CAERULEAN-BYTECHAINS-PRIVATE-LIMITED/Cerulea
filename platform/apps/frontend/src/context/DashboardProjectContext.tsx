@@ -47,30 +47,16 @@ export function DashboardProjectProvider({ children }: { children: React.ReactNo
   }, []);
 
   useEffect(() => {
-    try {
-      const saved = localStorage.getItem('cerulea.dashboardProjectId');
-      if (saved) setSelectedProjectIdState(saved);
-    } catch {}
+    if (typeof window !== 'undefined') {
+      const paramProject = new URLSearchParams(window.location.search).get('project');
+      if (paramProject) setSelectedProjectIdState(paramProject);
+    }
     refreshProjects();
   }, [refreshProjects]);
 
   const setSelectedProjectId = useCallback((id: string) => {
     setSelectedProjectIdState(id);
-    try {
-      localStorage.setItem('cerulea.dashboardProjectId', id);
-      const proj = id !== 'all' ? projects.find((p) => p.id === id) : null;
-      const bp = proj?.blueprint
-        ? typeof proj.blueprint === 'string'
-          ? JSON.parse(proj.blueprint)
-          : proj.blueprint
-        : null;
-      if (bp?.rpcUrl) {
-        localStorage.setItem('cerulea.dashboardRpcUrl', String(bp.rpcUrl));
-      } else {
-        localStorage.removeItem('cerulea.dashboardRpcUrl');
-      }
-    } catch {}
-  }, [projects]);
+  }, []);
 
   const selectedProject =
     selectedProjectId !== 'all'
@@ -89,16 +75,6 @@ export function DashboardProjectProvider({ children }: { children: React.ReactNo
       if (bp?.rpcUrl) selectedRpcUrl = String(bp.rpcUrl);
     } catch {}
   }
-
-  useEffect(() => {
-    try {
-      if (selectedRpcUrl) {
-        localStorage.setItem('cerulea.dashboardRpcUrl', selectedRpcUrl);
-      } else {
-        localStorage.removeItem('cerulea.dashboardRpcUrl');
-      }
-    } catch {}
-  }, [selectedRpcUrl]);
 
   return (
     <DashboardProjectContext.Provider

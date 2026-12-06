@@ -3,12 +3,8 @@ const nextConfig = {
   reactStrictMode: true,
 
   typescript: { ignoreBuildErrors: true },
-  eslint: { ignoreDuringBuilds: true },
 
-  // Native modules must not be bundled by webpack
-  // (serverExternalPackages is Next.js 15+; use experimental key for 14.x)
   experimental: {
-    serverComponentsExternalPackages: ['bcrypt'],
     optimizePackageImports: [
       '@mui/material',
       '@mui/icons-material',

@@ -172,7 +172,7 @@ const OPAQUE_MENU_PROPS = {
 /* ====================================================================== */
 export default function Step0({ goNext }: { goNext: () => void }) {
   const theme = useTheme();
-  const { projectType, templateId, appMetadata, workspaceId, setStudioState } = useStudio();
+  const { projectType, templateId, appMetadata, workspaceId, dcfAnswers, setStudioState, saveDraftToApi } = useStudio();
   const { data: session } = useSession();
 
   // State
@@ -243,15 +243,15 @@ export default function Step0({ goNext }: { goNext: () => void }) {
       }
       if (div === 'govt' && phase === 'choose-type') {
         setChainDetails((p) => ({ ...p, blockIntervalMs: 12000, historyRetentionBlocks: 100000, initialValidators: 4 }));
-        try {
-          localStorage.setItem('cerulea.step3.dcfAnswers', JSON.stringify({
+        setStudioState({
+          dcfAnswers: {
             participantTrust: 'permissioned',
             finalityTarget: 'archival',
             auditability: 'selective',
             throughputProfile: 'balanced',
             upgradeControl: 'council',
-          }));
-        } catch {}
+          },
+        });
         proceedToGallery('blockchain');
         return;
       }
@@ -264,14 +264,9 @@ export default function Step0({ goNext }: { goNext: () => void }) {
   /* ---- Handlers ---- */
   const proceedToGallery = (ptype: ProjectType, lmode: LegacyMode = 'none') => {
     setDType(ptype);
-    setStudioState({ projectType: ptype, templateId: null, legacyMode: lmode } as any);
+    setStudioState({ projectType: ptype, templateId: null, selectedModules: [], legacyMode: lmode } as any);
     setSelectedTemplate(null);
     setSearch('');
-    if (typeof window !== 'undefined') {
-      localStorage.removeItem('cerulea.templateModules');
-      localStorage.setItem('cerulea.projectType', ptype);
-      localStorage.removeItem('cerulea.templateId');
-    }
     setPhase('gallery');
     loadTemplates(ptype);
   };
@@ -283,15 +278,15 @@ export default function Step0({ goNext }: { goNext: () => void }) {
     }
     if (div === 'govt') {
       setChainDetails((p) => ({ ...p, blockIntervalMs: 12000, historyRetentionBlocks: 100000, initialValidators: 4 }));
-      try {
-        localStorage.setItem('cerulea.step3.dcfAnswers', JSON.stringify({
+      setStudioState({
+        dcfAnswers: {
           participantTrust: 'permissioned',
           finalityTarget: 'archival',
           auditability: 'selective',
           throughputProfile: 'balanced',
           upgradeControl: 'council',
-        }));
-      } catch {}
+        },
+      });
     }
     chooseType('blockchain');
   };
@@ -355,29 +350,39 @@ export default function Step0({ goNext }: { goNext: () => void }) {
       const res = await fetch('/api/projects', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) });
       if (!res.ok) { alert('Failed to create project'); return; }
       const proj = await res.json();
-      setStudioState({ projectId: proj.id, slug: proj.slug, projectType: dType, appMetadata: { appName: name, appDescription: description } });
-
-      // Seed Step 1
-      if (typeof window !== 'undefined') {
-        localStorage.removeItem('cerulea.step1.graph');
-        localStorage.setItem('cerulea.projectId', proj.id);
-        localStorage.setItem('cerulea.projectType', dType);
-        if (dType === 'dapp' && typeof dappDetails.network === 'string' && dappDetails.network.startsWith('http')) {
-          localStorage.setItem('cerulea.step0.targetRpcUrl', dappDetails.network);
-        } else {
-          localStorage.removeItem('cerulea.step0.targetRpcUrl');
-        }
-        if (dType === 'blockchain') {
-          localStorage.setItem('cerulea.step0.chainConfig', JSON.stringify(chainDetails));
-        }
-        let modulesToLoad: string[] = [];
-        if (selectedTemplate && selectedTemplate !== 'scratch') {
-           const tpl = templates.find(t => t.id === selectedTemplate);
-           if (tpl) modulesToLoad = tpl.preinstalledModules || [];
-        }
-        localStorage.setItem('cerulea.templateModules', JSON.stringify(modulesToLoad));
-        localStorage.setItem('cerulea.projectType', dType);
+      let modulesToLoad: string[] = [];
+      if (selectedTemplate && selectedTemplate !== 'scratch') {
+        const tpl = templates.find(t => t.id === selectedTemplate);
+        if (tpl) modulesToLoad = tpl.preinstalledModules || [];
       }
+      const targetRpcUrl =
+        dType === 'dapp' && typeof dappDetails.network === 'string' && dappDetails.network.startsWith('http')
+          ? dappDetails.network
+          : undefined;
+      const chainConfig = dType === 'blockchain' ? chainDetails : undefined;
+
+      setStudioState({
+        projectId: proj.id,
+        slug: proj.slug,
+        projectType: dType,
+        templateId: selectedTemplate ?? null,
+        selectedModules: modulesToLoad,
+        step1Graph: null,
+        targetRpcUrl,
+        chainConfig: chainConfig ?? {},
+        appMetadata: { appName: name, appDescription: description },
+      });
+
+      await saveDraftToApi(
+        0,
+        {
+          selectedModules: modulesToLoad,
+          targetRpcUrl,
+          chainConfig,
+          dcfAnswers,
+        },
+        proj.id
+      );
 
       goNext();
     } catch (e) {

@@ -130,13 +130,7 @@ export default function StudioShell({
   const studio = useStudio();
   const { projectType } = studio;
 
-  const [disclosureLevel, setDisclosureLevel] = useState<'template' | 'outcomes' | 'designer' | 'blueprint'>(() => {
-    try {
-      const v = typeof window !== 'undefined' ? localStorage.getItem('cerulea.disclosureLevel') : null;
-      if (v === 'template' || v === 'outcomes' || v === 'designer' || v === 'blueprint') return v;
-    } catch {}
-    return 'designer';
-  });
+  const [disclosureLevel, setDisclosureLevel] = useState<'template' | 'outcomes' | 'designer' | 'blueprint'>('designer');
 
   // Build the workflow filtered by projectType AND disclosureLevel (STU-124 - STU-129):
   const currentWorkflow = useMemo(() => {
@@ -189,9 +183,7 @@ export default function StudioShell({
     if (!urlProjectId) return;
 
     setProjectId(urlProjectId);
-    try {
-      localStorage.setItem('cerulea.projectId', urlProjectId);
-    } catch {}
+    void studio.loadProjectFromApi(urlProjectId);
 
     fetch(`/api/projects/${urlProjectId}`)
       .then((r) => (r.ok ? r.json() : null))
@@ -200,24 +192,16 @@ export default function StudioShell({
         if (!proj) return;
         const bp = typeof proj.blueprint === 'string' ? JSON.parse(proj.blueprint) : proj.blueprint;
         const modules = Array.isArray(bp?.modules) ? bp.modules : [];
-        if (bp?.graph) {
-          try {
-            localStorage.setItem('cerulea.step1.graph', JSON.stringify(bp.graph));
-          } catch {}
-        }
-        if (proj.projectType) {
-          try {
-            localStorage.setItem('cerulea.projectType', proj.projectType);
-          } catch {}
-        }
         studio.setStudioState({
+          projectId: urlProjectId,
           projectType: proj.projectType || 'dapp',
           selectedModules: modules,
+          ...(bp?.graph ? { step1Graph: bp.graph } : {}),
           appMetadata: {
             appName: proj.name || '',
             appDescription: proj.description || '',
           },
-        } as any);
+        });
 
         // If no explicit ?step= was provided, jump to the step persisted on the project
         if (!sp.get('step')) {
@@ -253,10 +237,8 @@ export default function StudioShell({
       url.searchParams.set('step', String(clamped));
       window.history.pushState({ studioStep: clamped }, '', url.toString());
     }
-    const activeProjectId =
-      projectId || (typeof window !== 'undefined' ? localStorage.getItem('cerulea.projectId') : null);
-    if (activeProjectId) {
-      fetch(`/api/projects/${activeProjectId}`, {
+    if (projectId) {
+      fetch(`/api/projects/${projectId}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ lastStep: clamped }),
@@ -299,7 +281,6 @@ export default function StudioShell({
       logicFlow: (studio as any).logicFlow || {},
       customDataSchemas: (studio as any).customDataSchemas || [],
       accessControls: (studio as any).accessControls || {},
-      tokenomics: (studio as any).tokenomics || {},
       aiConfigs: (studio as any).aiConfigs || [],
       uiBuilder: (studio as any).uiBuilder || {},
       __v: 1,
@@ -457,9 +438,7 @@ export default function StudioShell({
               size="small"
               value={disclosureLevel}
               onChange={(e) => {
-                const v = e.target.value as any;
-                setDisclosureLevel(v);
-                try { localStorage.setItem('cerulea.disclosureLevel', v); } catch {}
+                setDisclosureLevel(e.target.value as any);
               }}
               sx={{ fontSize: '0.74rem' }}
             >

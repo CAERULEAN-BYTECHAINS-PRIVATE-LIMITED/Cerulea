@@ -25,21 +25,9 @@ interface StepGuidanceProps {
 
 export default function StepGuidance({ stepKey, title, subtitle, description, steps, tip }: StepGuidanceProps) {
   const theme = useTheme();
-  const [open, setOpen] = useState(false);
-
-  useEffect(() => {
-    try {
-      const dismissed = localStorage.getItem(`guidance:dismissed:${stepKey}`);
-      if (!dismissed) setOpen(true);
-    } catch {
-      // localStorage not available
-    }
-  }, [stepKey]);
+  const [open, setOpen] = useState(true);
 
   const handleDismiss = () => {
-    try {
-      localStorage.setItem(`guidance:dismissed:${stepKey}`, '1');
-    } catch {}
     setOpen(false);
   };
 

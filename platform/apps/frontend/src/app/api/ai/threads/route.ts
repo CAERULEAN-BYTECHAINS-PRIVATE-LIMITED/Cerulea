@@ -1,21 +1,27 @@
 import { NextResponse } from "next/server";
 import { getSession } from "@/lib/auth";
-import { db } from "@/db/client";
-import { aiThreads } from "@/db/schema";
-import { eq, desc } from "drizzle-orm";
-import { randomUUID } from "crypto";
+import { forwardToCeruleaApis } from "@/lib/cerulea-apis";
 
-export async function GET() {
+export async function GET(req: Request) {
   const session = await getSession();
-  if (!session?.user?.id) return NextResponse.json({ error:'Unauthorized' }, { status:401 });
-  const rows = await db.select().from(aiThreads).where(eq(aiThreads.userId, session.user.id)).orderBy(desc(aiThreads.updatedAt));
-  return NextResponse.json({ threads: rows });
+  if (!session?.accessToken) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+  return forwardToCeruleaApis(req, "/api/projects", {
+    method: "GET",
+    accessToken: session.accessToken,
+    deviceId: session.deviceId,
+  });
 }
 
 export async function POST(req: Request) {
   const session = await getSession();
-  if (!session?.user?.id) return NextResponse.json({ error:'Unauthorized' }, { status:401 });
-  const { title } = await req.json();
-  const [row] = await db.insert(aiThreads).values({ id: randomUUID(), userId: session.user.id, title: title || 'New chat' }).returning();
-  return NextResponse.json({ thread: row });
+  if (!session?.accessToken) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+  return forwardToCeruleaApis(req, "/api/ai/describe", {
+    method: "POST",
+    accessToken: session.accessToken,
+    deviceId: session.deviceId,
+  });
 }

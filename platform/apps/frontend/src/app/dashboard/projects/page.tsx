@@ -81,11 +81,6 @@ export default function ProjectsPage() {
       const data = await res.json().catch(() => ({}));
       if (res.ok) {
         setProjects((prev) => prev.filter((p) => p.id !== deleteTarget.id));
-        try {
-          if (localStorage.getItem('cerulea.projectId') === deleteTarget.id) {
-            localStorage.removeItem('cerulea.projectId');
-          }
-        } catch {}
         setDeleteTarget(null);
         await refreshProjects();
       } else {

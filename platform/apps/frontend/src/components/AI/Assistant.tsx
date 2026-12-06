@@ -42,8 +42,8 @@ function formatTime(d: Date) {
 
 const QUICK_PROMPTS = [
   'What modules should I add?',
-  'Explain smart contracts',
-  'How does tokenomics work?',
+  'Explain Access Manifests',
+  'How do governance thresholds work?',
   'What is an entity?',
 ];
 
@@ -58,7 +58,7 @@ export default function Assistant() {
     {
       id: makeId('assistant'),
       role: 'assistant',
-      text: "Hi! I'm Cerulea AI. I can help you design your app, choose modules, configure your tokenomics, or answer any question about the Studio.\n\nWhat would you like to build?",
+      text: "Hi! I'm Cerulea AI. I can help you design your app, choose outcomes, configure governance and billing, or answer any question about the Studio.\n\nWhat would you like to build?",
       createdAt: new Date(),
     },
   ]);
@@ -111,18 +111,13 @@ export default function Assistant() {
     };
   }
 
-  function readProjectMemory() {
-    try {
-      const raw = localStorage.getItem(`ceruleai:memory:${studio.projectId || 'local'}`);
-      return raw ? JSON.parse(raw) : {};
-    } catch { return {}; }
-  }
-
   function buildProjectMemory() {
-    const prev = readProjectMemory();
-    const next = { ...prev, projectType: studio.projectType, selectedModules: studio.selectedModules, appMetadata: studio.appMetadata, updatedAt: new Date().toISOString() };
-    try { localStorage.setItem(`ceruleai:memory:${studio.projectId || 'local'}`, JSON.stringify(next)); } catch {}
-    return next;
+    return {
+      projectType: studio.projectType,
+      selectedModules: studio.selectedModules,
+      appMetadata: studio.appMetadata,
+      updatedAt: new Date().toISOString(),
+    };
   }
 
   function toHistoryPayload(msgs: ChatMessage[]) {

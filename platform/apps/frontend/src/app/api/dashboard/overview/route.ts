@@ -1,42 +1,27 @@
-import { NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth';
-import { db } from '@/db/client';
-import { projects } from '@/db/schema';
-import { eq } from 'drizzle-orm';
-import { getDashboardNodeSnapshot } from '@/lib/cerulea-node';
+import { NextResponse } from "next/server";
+import { getSession } from "@/lib/auth";
+import { proxyToCeruleaApis } from "@/lib/cerulea-apis";
 
 export async function GET() {
   const session = await getSession();
-  if (!session?.user?.id) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-
-  try {
-    const userId = session.user.id;
-
-    const [allProjects, nodeSnapshot] = await Promise.all([
-      db
-        .select({ id: projects.id, name: projects.name, slug: projects.slug, status: projects.status, projectType: projects.projectType, createdAt: projects.createdAt })
-        .from(projects)
-        .where(eq(projects.userId, userId)),
-      getDashboardNodeSnapshot(),
-    ]);
-
-    const totalProjects = allProjects.length;
-    const activeDeployments = allProjects.filter((p) => p.status === 'active').length;
-    const draftProjects = allProjects.filter((p) => p.status !== 'active').length;
-
-    return NextResponse.json({
-      totalProjects,
-      activeDeployments,
-      draftProjects,
-      recentProjects: allProjects.slice(0, 5),
-      rpcCallsToday: null,
-      governanceProposals: nodeSnapshot.governanceProposals,
-      nodeOnline: nodeSnapshot.nodeOnline,
-      nodeHealth: nodeSnapshot.health,
-      onChainDeployments: nodeSnapshot.deploymentCount,
-      recentBlocks: nodeSnapshot.recentBlocks,
-    });
-  } catch (e: any) {
-    return NextResponse.json({ error: e.message }, { status: 500 });
+  if (!session?.accessToken) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const headers: Record<string, string> = {
+    Authorization: `Bearer ${session.accessToken}`,
+    ...(session.deviceId ? { "x-cerulea-device": session.deviceId } : {}),
+  };
+  const [projRes, depRes] = await Promise.all([
+    proxyToCeruleaApis<{ projects?: unknown[] }>("/api/projects", { method: "GET", headers }),
+    proxyToCeruleaApis<{ deployments?: unknown[] }>("/api/deployments", { method: "GET", headers }),
+  ]);
+  if (!projRes.proxied || !depRes.proxied) {
+    return NextResponse.json(
+      { ok: false, error: projRes.error || depRes.error || "Cerulea APIs unavailable." },
+      { status: 503 }
+    );
   }
+  return NextResponse.json({
+    ok: true,
+    projects: projRes.data?.projects ?? [],
+    deployments: depRes.data?.deployments ?? [],
+  });
 }

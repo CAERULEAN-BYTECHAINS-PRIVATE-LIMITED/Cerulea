@@ -246,10 +246,16 @@ function walkValue(current: number, min: number, max: number, volatility: number
 /* ====================================================================== */
 export default function Step6({ goPrev, projectId: propProjectId }: { goPrev?: () => void; projectId?: string | null }) {
   const theme = useTheme();
-  const { appMetadata, selectedModules, projectType: ctxProjectType, projectId: studioProjectId } = useStudio();
-  const projectType =
-    ctxProjectType ||
-    (typeof window !== 'undefined' ? (localStorage.getItem('cerulea.projectType') as 'dapp' | 'blockchain' | null) : null); 
+  const {
+    appMetadata,
+    selectedModules,
+    projectType: ctxProjectType,
+    projectId: studioProjectId,
+    step2Data,
+    chainConfig: ctxChainConfig,
+    targetRpcUrl: ctxTargetRpcUrl,
+  } = useStudio();
+  const projectType = ctxProjectType; 
 
   // State
   const [deploying, setDeploying] = useState(false);
@@ -378,18 +384,8 @@ export default function Step6({ goPrev, projectId: propProjectId }: { goPrev?: (
     };
 
     try {
-      let studioEntities: any[] = [];
-      try {
-        const draftRaw = localStorage.getItem('draft:local:3');
-        const draftParsed = draftRaw ? JSON.parse(draftRaw) : null;
-        if (Array.isArray(draftParsed?.data?.entities)) {
-          studioEntities = draftParsed.data.entities;
-        } else if (draftParsed?.data?.moduleEntities && typeof draftParsed.data.moduleEntities === 'object') {
-          studioEntities = Object.values(draftParsed.data.moduleEntities).flat();
-        }
-      } catch {}
-
-      const projectId = studioProjectId || propProjectId || (typeof window !== 'undefined' ? localStorage.getItem('cerulea.projectId') : null);
+      const studioEntities: any[] = Array.isArray(step2Data?.entities) ? step2Data.entities : [];
+      const projectId = studioProjectId || propProjectId || null;
 
       if (projectType === 'blockchain') {
         appendLog('> Validating Sovereign Private Chain configuration and DCF profile...');
@@ -405,11 +401,8 @@ export default function Step6({ goPrev, projectId: propProjectId }: { goPrev?: (
         appendLog('> Materializing standalone Rust workspace, chain spec, and launch scripts...');
         finishPhase('infra_provisioning', 'service_deployment', 68);
 
-        let chainConfig: Record<string, any> | undefined;
-        try {
-          const rawCfg = localStorage.getItem('cerulea.step0.chainConfig');
-          if (rawCfg) chainConfig = JSON.parse(rawCfg);
-        } catch {}
+        const chainConfig: Record<string, any> | undefined =
+          ctxChainConfig && Object.keys(ctxChainConfig).length > 0 ? ctxChainConfig : undefined;
 
         const privRes = await fetch('/api/chain/private', {
           method: 'POST',
@@ -459,13 +452,10 @@ export default function Step6({ goPrev, projectId: propProjectId }: { goPrev?: (
         }
         finishPhase('post_deploy_checks', 'background_finalization', 96);
       } else {
-        let targetRpcUrl: string | undefined;
-        try {
-          const savedRpc = localStorage.getItem('cerulea.step0.targetRpcUrl');
-          if (savedRpc && /^http:\/\/(127\.0\.0\.1|localhost):\d{2,5}$/.test(savedRpc)) {
-            targetRpcUrl = savedRpc;
-          }
-        } catch {}
+        const targetRpcUrl: string | undefined =
+          ctxTargetRpcUrl && /^http:\/\/(127\.0\.0\.1|localhost):\d{2,5}$/.test(ctxTargetRpcUrl)
+            ? ctxTargetRpcUrl
+            : undefined;
 
         appendLog(`> Checking blueprint modules and node licence state${targetRpcUrl ? ` (${targetRpcUrl})` : ''}...`);
         const [permRes, licenceRes] = await Promise.all([

@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import StepGuidance from '@/components/studio/StepGuidance';
+import { useStudio } from '@/context/StudioContext';
 import {
   Box, Button, Divider, IconButton, Stack, Typography, Paper, TextField, 
   Switch, FormControlLabel, Chip, Fade, InputAdornment, 
@@ -705,13 +706,13 @@ export default function Step4({ goPrev, goNext, projectId }: { goPrev?: () => vo
   const router = useRouter();
   const sp = useSearchParams();
 
-  const [resolvedId, setResolvedId] = useState<string | null>(projectId);
+  const { projectId: ctxProjectId } = useStudio();
+  const [resolvedId, setResolvedId] = useState<string | null>(projectId || ctxProjectId || null);
   useEffect(() => {
     if (!resolvedId) {
-       const ls = typeof window !== 'undefined' ? localStorage.getItem('cerulea.activeProjectId') : null;
-       setResolvedId(sp?.get('projectId') || ls);
+       setResolvedId(sp?.get('projectId') || ctxProjectId || null);
     }
-  }, [projectId, sp, resolvedId]);
+  }, [projectId, sp, resolvedId, ctxProjectId]);
 
   const [activeCat, setActiveCat] = useState<IntegrationCategory>("Payments");
   const [selectedId, setSelectedId] = useState<string>("stripe");

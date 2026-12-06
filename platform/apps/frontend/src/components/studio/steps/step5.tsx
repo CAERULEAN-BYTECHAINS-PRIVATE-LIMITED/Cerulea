@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useState, useCallback } from "react";
 import StepGuidance from '@/components/studio/StepGuidance';
+import { useStudio } from '@/context/StudioContext';
 import {
   Alert,
   Box,
@@ -472,16 +473,11 @@ export default function Step5({
     return out;
   }, [schemaInfo]);
 
-  // Track fallback from Step 0 localStorage (Fix #8)
+  // Track fallback from StudioContext
+  const { projectType: ctxProjectType } = useStudio();
   useEffect(() => {
-    const q =
-      typeof window !== "undefined"
-        ? ((window.localStorage.getItem("cerulea.projectType") ||
-            window.localStorage.getItem("cbc.projectType")) as ProjectType | null)
-        : null;
-
-    if (q === "dapp" || q === "blockchain") setProjectType(q);
-  }, []);
+    if (ctxProjectType === "dapp" || ctxProjectType === "blockchain") setProjectType(ctxProjectType);
+  }, [ctxProjectType]);
 
   // Load project + hydrate UI from DB (also sets track if project has it)
   useEffect(() => {

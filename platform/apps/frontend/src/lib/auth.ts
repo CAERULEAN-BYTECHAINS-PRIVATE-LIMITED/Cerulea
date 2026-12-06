@@ -2,10 +2,7 @@
 import type { NextAuthOptions } from "next-auth";
 import CredentialsProvider from "next-auth/providers/credentials";
 import { getServerSession } from "next-auth/next";
-import { db } from "@/db/client";
-import { users, subscriptions } from "@/db/schema";
-import { eq } from "drizzle-orm";
-import bcrypt from "bcrypt";
+import { proxyToCeruleaApis } from "@/lib/cerulea-apis";
 
 export const authOptions: NextAuthOptions = {
   session: { strategy: "jwt" },
@@ -16,12 +13,12 @@ export const authOptions: NextAuthOptions = {
     error: "/auth/login",
   },
 
-  // Cross-subdomain cookie so studio.* and main domain share the session
   cookies: {
     sessionToken: {
-      name: process.env.NODE_ENV === "production"
-        ? "__Secure-next-auth.session-token"
-        : "next-auth.session-token",
+      name:
+        process.env.NODE_ENV === "production"
+          ? "__Secure-next-auth.session-token"
+          : "next-auth.session-token",
       options: {
         httpOnly: true,
         sameSite: "lax" as const,
@@ -36,47 +33,51 @@ export const authOptions: NextAuthOptions = {
 
   providers: [
     CredentialsProvider({
-      name: "Email & Password",
+      name: "Email, Password & 2FA",
       credentials: {
         email: { label: "Email", type: "email" },
         password: { label: "Password", type: "password" },
+        totpCode: { label: "2FA Code", type: "text" },
+        deviceId: { label: "Device ID", type: "text" },
       },
       async authorize(credentials) {
-        if (!credentials?.email || !credentials?.password) return null;
+        if (!credentials?.email || !credentials?.password || !credentials?.totpCode) {
+          return null;
+        }
+        const deviceId = credentials.deviceId?.trim() || "web-browser";
+        const loginRes = await proxyToCeruleaApis<{
+          ok?: boolean;
+          accessToken?: string;
+          refreshToken?: string;
+          user?: { id: string; email: string; name?: string | null; isOperator?: boolean };
+        }>("/api/auth/login", {
+          method: "POST",
+          headers: { "x-cerulea-device": deviceId },
+          body: JSON.stringify({
+            email: credentials.email.toLowerCase().trim(),
+            password: credentials.password,
+            totpCode: credentials.totpCode.trim(),
+            deviceId,
+          }),
+        });
 
-        const [user] = await db
-          .select()
-          .from(users)
-          .where(eq(users.email, credentials.email.toLowerCase().trim()));
+        if (!loginRes.proxied || !loginRes.ok || !loginRes.data?.accessToken || !loginRes.data?.user) {
+          return null;
+        }
 
-        if (!user?.hashedPassword) return null;
-
-        const valid = await bcrypt.compare(credentials.password, user.hashedPassword);
-        if (!valid) return null;
-
-        // Fetch subscription plan to embed in token
-        const [sub] = await db
-          .select({ plan: subscriptions.plan, status: subscriptions.status })
-          .from(subscriptions)
-          .where(eq(subscriptions.userId, user.id))
-          .limit(1);
-
-        const operatorList = (process.env.CERULEA_OPERATOR_ADDRESSES ?? '')
-          .split(',')
-          .map((s) => s.trim().toLowerCase())
-          .filter(Boolean);
-        const role = operatorList.includes(user.email.toLowerCase()) ? 'operator' : 'user';
-        const plan = role === 'operator' ? 'pro' : (sub?.status === "active" ? sub.plan : "free");
-
+        const user = loginRes.data.user;
+        const role = user.isOperator ? "operator" : "user";
         return {
           id: user.id,
           email: user.email,
           name: user.name ?? null,
           image: null,
-          // custom fields — persisted in JWT via jwt callback
-          plan,
+          plan: role === "operator" ? "pro" : "free",
           role,
-        };
+          accessToken: loginRes.data.accessToken,
+          refreshToken: loginRes.data.refreshToken,
+          deviceId,
+        } as any;
       },
     }),
   ],
@@ -87,34 +88,42 @@ export const authOptions: NextAuthOptions = {
         token.userId = (user as any).id;
         token.plan = (user as any).plan ?? "free";
         token.role = (user as any).role ?? "user";
+        token.accessToken = (user as any).accessToken;
+        token.refreshToken = (user as any).refreshToken;
+        token.deviceId = (user as any).deviceId;
       }
 
-      // Re-fetch plan from DB when session is explicitly refreshed (after subscription checkout)
-      if (trigger === 'update' && token.userId) {
-        try {
-          const [sub] = await db
-            .select({ plan: subscriptions.plan, status: subscriptions.status })
-            .from(subscriptions)
-            .where(eq(subscriptions.userId, token.userId as string))
-            .limit(1);
-          token.plan = token.role === 'operator' ? 'pro' : (sub?.status === 'active' ? sub.plan : 'free');
-        } catch { /* non-fatal — keep existing plan */ }
+      if (trigger === "update" && token.accessToken) {
+        const subRes = await proxyToCeruleaApis<{ subscription?: { status?: string; tierId?: string } }>(
+          "/api/billing/subscription",
+          {
+            method: "GET",
+            headers: {
+              Authorization: `Bearer ${token.accessToken}`,
+              ...(token.deviceId ? { "x-cerulea-device": token.deviceId } : {}),
+            },
+          }
+        );
+        if (subRes.ok && subRes.data?.subscription?.status === "active") {
+          token.plan = subRes.data.subscription.tierId || token.plan;
+        }
       }
 
       return token;
     },
     async session({ session, token }) {
+      session.accessToken = token.accessToken;
+      session.deviceId = token.deviceId;
       if (session.user) {
-        (session.user as any).id = token.userId as string;
-        (session.user as any).plan = token.plan as string;
-        (session.user as any).role = (token.role as string) ?? 'user';
+        session.user.id = token.userId;
+        session.user.plan = token.plan;
+        session.user.role = token.role ?? "user";
       }
       return session;
     },
   },
 };
 
-// Typed helper so we don't repeat authOptions everywhere
 export function getSession() {
   return getServerSession(authOptions);
 }

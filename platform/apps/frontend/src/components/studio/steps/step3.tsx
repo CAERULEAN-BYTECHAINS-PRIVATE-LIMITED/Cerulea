@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import StepGuidance from '@/components/studio/StepGuidance';
+import { useStudio } from '@/context/StudioContext';
 import {
   Box, Button, Divider, IconButton, Stack, Typography, TextField,
   Select, MenuItem, Chip, Checkbox, FormControlLabel, Switch, Paper, 
@@ -147,15 +148,22 @@ export default function Step3({ goPrev, goNext, projectId }: { goPrev?: () => vo
   const theme = useTheme();
   const router = useRouter();
   const sp = useSearchParams();
+  const {
+    projectId: ctxProjectId,
+    projectType: ctxProjectType,
+    selectedModules: ctxModules,
+    dcfAnswers: ctxDcfAnswers,
+    setStudioState,
+    saveDraftToApi,
+  } = useStudio();
 
   // Resolution
-  const [resolvedId, setResolvedId] = useState<string | null>(projectId);
+  const [resolvedId, setResolvedId] = useState<string | null>(projectId || ctxProjectId || null);
   useEffect(() => {
     if (!resolvedId) {
-       const ls = typeof window !== 'undefined' ? localStorage.getItem('cerulea.activeProjectId') : null;
-       setResolvedId(sp?.get('projectId') || ls);
+       setResolvedId(sp?.get('projectId') || ctxProjectId || null);
     }
-  }, [projectId, sp, resolvedId]);
+  }, [projectId, sp, resolvedId, ctxProjectId]);
 
   // State
   const [projectType, setProjectType] = useState<"dapp" | "blockchain">("dapp");
@@ -226,18 +234,19 @@ export default function Step3({ goPrev, goNext, projectId }: { goPrev?: () => vo
   const [hasNft, setHasNft] = useState(false);
 
   useEffect(() => {
-    const lsType = typeof window !== 'undefined' ? localStorage.getItem('cerulea.projectType') : null;
-    if (lsType) setProjectType(lsType as any);
-
-    const mods = typeof window !== 'undefined' ? localStorage.getItem('cerulea.templateModules') : null;
-    if (mods) {
-       setHasErc20(mods.includes('erc20') || mods.includes('token'));
-       setHasNft(mods.includes('nft') || mods.includes('erc721'));
+    if (ctxProjectType) setProjectType(ctxProjectType);
+    if (ctxDcfAnswers && Object.keys(ctxDcfAnswers).length > 0) {
+      setDcfAnswers((prev) => ({ ...prev, ...ctxDcfAnswers }));
+    }
+    if (ctxModules?.length) {
+       const joined = ctxModules.join(',').toLowerCase();
+       setHasErc20(joined.includes('erc20') || joined.includes('token'));
+       setHasNft(joined.includes('nft') || joined.includes('erc721'));
     } else {
        setHasErc20(true);
        setHasNft(true);
     }
-  }, []);
+  }, [ctxProjectType, ctxModules, ctxDcfAnswers]);
 
   // Tabs (STU-074, STU-075: fiat Revenue, Payments, Compliance, and Governance; no token/gas/splits)
   const tabs = useMemo(() => {
@@ -262,15 +271,16 @@ export default function Step3({ goPrev, goNext, projectId }: { goPrev?: () => vo
 
   const handleSave = async () => {
      const payload = { dcfAnswers };
+     setStudioState({ step3Economics: payload, dcfAnswers });
      try {
-       localStorage.setItem('cerulea.step3.economics', JSON.stringify(payload));
-       const projectId = localStorage.getItem('cerulea.projectId');
-       if (projectId) {
-         await fetch(`/api/projects/${projectId}/build-state`, {
+       const pid = resolvedId || ctxProjectId;
+       if (pid) {
+         await fetch(`/api/projects/${pid}/build-state`, {
            method: 'PUT',
            headers: { 'Content-Type': 'application/json' },
            body: JSON.stringify({ policies: payload }),
          }).catch(() => null);
+         await saveDraftToApi(3, { step3Economics: payload, dcfAnswers }, pid);
        }
      } catch { /* non-fatal */ }
      if (goNext) goNext();

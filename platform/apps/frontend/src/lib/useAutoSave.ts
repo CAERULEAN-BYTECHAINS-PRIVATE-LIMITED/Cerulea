@@ -59,16 +59,17 @@ export function useAutoSave<T>({
 
   const storageKey = useMemo(() => {
     if (!projectId) return null;
-    return `draft:${projectId}:${String(stepCode)}`;
+    return `autosave:badge:${projectId}:${String(stepCode)}`;
   }, [projectId, stepCode]);
 
   const writeLocal = useCallback(
-    (payload: T) => {
+    (_payload: T) => {
+      // STU-163: Browser storage holds only the autosave badge timestamp, never Blueprint/draft payloads.
       if (!storageKey) return;
       try {
-        const record = { data: payload, t: Date.now() };
-        localStorage.setItem(storageKey, JSON.stringify(record));
-        setLastSavedAt(record.t);
+        const t = Date.now();
+        localStorage.setItem(storageKey, JSON.stringify({ t, status: 'saved' }));
+        setLastSavedAt(t);
       } catch {
         // ignore quota errors
       }
@@ -77,16 +78,9 @@ export function useAutoSave<T>({
   );
 
   const loadLocal = useCallback((): T | null => {
-    if (!storageKey) return null;
-    try {
-      const raw = localStorage.getItem(storageKey);
-      if (!raw) return null;
-      const parsed = JSON.parse(raw) as { data: T; t: number };
-      return parsed?.data ?? null;
-    } catch {
-      return null;
-    }
-  }, [storageKey]);
+    // STU-163: Drafts must load from remote APIs, never from localStorage.
+    return null;
+  }, []);
 
   const clearLocal = useCallback(() => {
     if (!storageKey) return;
