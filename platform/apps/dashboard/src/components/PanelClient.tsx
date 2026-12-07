@@ -2,179 +2,276 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { DASHBOARD_PANELS, fetchDashboardEndpoint, signInDashboard } from '../lib/panels';
+import { CERULEA_THEMES } from '../../../../packages/ui-tokens/src/index';
+import { tDashboard, type DashboardMessageKey } from '../lib/i18n';
+import { DASHBOARD_PANELS, fetchDashboardEndpoint } from '../lib/panels';
+import { DashboardSignInView, useDashboardAuth } from './DashboardAuthProvider';
+import PanelViews from './PanelViews';
 
 type PanelDef = (typeof DASHBOARD_PANELS)[number];
 
-let inMemoryAccessToken: string | undefined;
-
 export default function PanelClient({ panel }: { panel: PanelDef }) {
-  const [token, setToken] = useState<string | undefined>(inMemoryAccessToken);
+  const { token, themeMode, toggleTheme, setToken, signOut } = useDashboardAuth();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<{ message: string; fix: string } | null>(null);
-  const [data, setData] = useState<unknown>(null);
+  const [data, setData] = useState<Record<string, unknown>>({});
 
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [totpCode, setTotpCode] = useState('');
-  const [authError, setAuthError] = useState<{ message: string; fix: string } | null>(null);
-  const [signingIn, setSigningIn] = useState(false);
+  const [workspaces, setWorkspaces] = useState<Array<{ id: string; name: string }>>([]);
+  const [selectedWorkspaceId, setSelectedWorkspaceId] = useState<string>('');
+  const [deployments, setDeployments] = useState<Array<{ id: string; status: string }>>([]);
+  const [selectedDeploymentId, setSelectedDeploymentId] = useState<string>('');
+
+  const tokens = CERULEA_THEMES[themeMode];
 
   const loadPanel = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    const res = await fetchDashboardEndpoint(panel.endpoint, token);
-    if (!res.ok) {
-      if (res.status === 401) {
-        inMemoryAccessToken = undefined;
-        setToken(undefined);
-      }
-      setError(res.error ?? { message: 'Failed to load panel.', fix: 'Click Read again.' });
-      setData(null);
-    } else {
-      setData(res.data ?? null);
-    }
-    setLoading(false);
-  }, [panel.endpoint, token]);
-
-  useEffect(() => {
-    loadPanel();
-  }, [loadPanel]);
-
-  const handleSignIn = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setSigningIn(true);
-    setAuthError(null);
-    const res = await signInDashboard(email, password, totpCode);
-    setSigningIn(false);
-    if (!res.ok || !res.accessToken) {
-      setAuthError(res.error ?? { message: 'Sign in failed.', fix: 'Check your credentials and try again.' });
+    if (!token) {
+      setData({});
+      setLoading(false);
       return;
     }
-    inMemoryAccessToken = res.accessToken;
-    setToken(res.accessToken);
-  };
+
+    setLoading(true);
+    setError(null);
+
+    // Load workspaces & deployments for workspace gate (DSH-003)
+    let activeWsId = selectedWorkspaceId;
+    let activeDepId = selectedDeploymentId;
+
+    const [wsRes, depRes] = await Promise.all([
+      fetchDashboardEndpoint<{ workspaces?: Array<{ id: string; name: string }> }>('/api/workspaces', token),
+      fetchDashboardEndpoint<{ deployments?: Array<{ id: string; status: string }> }>('/api/deployments', token),
+    ]);
+
+    if (wsRes.status === 401 || depRes.status === 401) {
+      setToken(undefined);
+      setLoading(false);
+      return;
+    }
+
+    const wsList = wsRes.data?.workspaces ?? [];
+    const depList = depRes.data?.deployments ?? [];
+    setWorkspaces(wsList);
+    setDeployments(depList);
+    if (!activeWsId && wsList[0]?.id) {
+      activeWsId = wsList[0].id;
+      setSelectedWorkspaceId(activeWsId);
+    }
+    if (!activeDepId && depList[0]?.id) {
+      activeDepId = depList[0].id;
+      setSelectedDeploymentId(activeDepId);
+    }
+
+    // Panel-specific real API calls (DSH-004..DSH-013)
+    if (panel.id === 'overview') {
+      const [hRes, sRes] = await Promise.all([
+        fetchDashboardEndpoint<Record<string, unknown>>('/api/health', token),
+        fetchDashboardEndpoint<Record<string, unknown>>('/api/explorer/stats', token),
+      ]);
+      if (!hRes.ok) {
+        setError(hRes.error ?? { message: 'Failed to load Overview.', fix: 'Click Read again.' });
+      } else {
+        setData({ health: hRes.data ?? {}, stats: sRes.data ?? {}, deployments: depList });
+      }
+    } else if (panel.id === 'networks') {
+      const sRes = await fetchDashboardEndpoint<Record<string, unknown>>('/api/explorer/stats', token);
+      setData({ deployments: depList, stats: sRes.data ?? {} });
+    } else if (panel.id === 'nodes') {
+      const [nRes, sRes] = await Promise.all([
+        activeDepId
+          ? fetchDashboardEndpoint<Record<string, unknown>>(`/api/deployments/${encodeURIComponent(activeDepId)}/nodes`, token)
+          : Promise.resolve({ ok: true, data: { nodes: [] }, error: undefined as { message: string; fix: string } | undefined }),
+        fetchDashboardEndpoint<Record<string, unknown>>('/api/explorer/stats', token),
+      ]);
+      if (!nRes.ok) setError(nRes.error ?? { message: 'Failed to load Nodes.', fix: 'Click Read again.' });
+      else setData({ ...(nRes.data ?? {}), stats: sRes.data ?? {} });
+    } else if (panel.id === 'consensus') {
+      const [sRes, bRes] = await Promise.all([
+        fetchDashboardEndpoint<Record<string, unknown>>('/api/explorer/stats', token),
+        fetchDashboardEndpoint<Record<string, unknown>>('/api/explorer/blocks', token),
+      ]);
+      setData({ stats: sRes.data ?? {}, blocks: bRes.data?.blocks ?? [] });
+    } else if (panel.id === 'workflows') {
+      const [pRes, eRes, txRes] = await Promise.all([
+        fetchDashboardEndpoint<Record<string, unknown>>('/api/projects', token),
+        activeDepId ? fetchDashboardEndpoint<Record<string, unknown>>(`/api/deployments/${encodeURIComponent(activeDepId)}/events`, token) : Promise.resolve({ ok: true, data: { events: [] } }),
+        fetchDashboardEndpoint<Record<string, unknown>>('/api/explorer/transactions?limit=15', token),
+      ]);
+      setData({ projects: pRes.data?.projects ?? [], events: eRes.data?.events ?? [], transactions: txRes.data?.transactions ?? [] });
+    } else if (panel.id === 'interfaces') {
+      const [mRes, tRes, sRes, descRes] = await Promise.all([
+        activeDepId ? fetchDashboardEndpoint<Record<string, unknown>>(`/api/deployments/${encodeURIComponent(activeDepId)}/metrics`, token) : Promise.resolve({ ok: true, data: {} }),
+        fetchDashboardEndpoint<Record<string, unknown>>('/api/explorer/transactions', token),
+        fetchDashboardEndpoint<Record<string, unknown>>('/api/explorer/stats', token),
+        activeDepId ? fetchDashboardEndpoint<Record<string, unknown>>(`/api/v1/deployments/${encodeURIComponent(activeDepId)}/description`, token) : Promise.resolve({ ok: true, data: {} }),
+      ]);
+      setData({
+        metrics: mRes.data ?? {},
+        bridgeMessages: tRes.data?.bridgeMessages ?? [],
+        transactions: tRes.data?.transactions ?? [],
+        stats: sRes.data ?? {},
+        description: descRes.data ?? {},
+      });
+    } else if (panel.id === 'keys') {
+      if (!activeWsId) {
+        setData({ keys: [] });
+      } else {
+        const res = await fetchDashboardEndpoint<Record<string, unknown>>(`/api/workspaces/${encodeURIComponent(activeWsId)}/keys`, token);
+        if (!res.ok) setError(res.error ?? { message: 'Failed to load Keys.', fix: 'Click Read again.' });
+        else setData(res.data ?? {});
+      }
+    } else if (panel.id === 'security') {
+      const [meRes, alRes] = await Promise.all([
+        fetchDashboardEndpoint<Record<string, unknown>>('/api/auth/me', token),
+        fetchDashboardEndpoint<Record<string, unknown>>('/api/telemetry/alerts', token),
+      ]);
+      if (!meRes.ok) setError(meRes.error ?? { message: 'Failed to load Security.', fix: 'Click Read again.' });
+      else setData({ user: meRes.data?.user ?? meRes.data ?? {}, alerts: alRes.data?.alerts ?? [] });
+    } else if (panel.id === 'versions') {
+      const [pRes, snapRes, ctrRes] = await Promise.all([
+        fetchDashboardEndpoint<Record<string, unknown>>('/api/projects', token),
+        activeDepId ? fetchDashboardEndpoint<Record<string, unknown>>(`/api/deployments/${encodeURIComponent(activeDepId)}/snapshots`, token) : Promise.resolve({ ok: true, data: { snapshots: [] } }),
+        fetchDashboardEndpoint<Record<string, unknown>>('/api/explorer/contracts', token),
+      ]);
+      setData({ projects: pRes.data?.projects ?? [], snapshots: snapRes.data?.snapshots ?? [], contracts: ctrRes.data?.items ?? [] });
+    } else if (panel.id === 'billing') {
+      const wsQuery = activeWsId ? `?workspaceId=${encodeURIComponent(activeWsId)}` : '';
+      const [subRes, invRes, usageRes, quotaRes, catRes, pmRes] = await Promise.all([
+        fetchDashboardEndpoint<Record<string, unknown>>(`/api/billing/subscription${wsQuery}`, token),
+        fetchDashboardEndpoint<Record<string, unknown>>(`/api/billing/invoices${wsQuery}`, token),
+        activeWsId ? fetchDashboardEndpoint<Record<string, unknown>>(`/api/workspaces/${encodeURIComponent(activeWsId)}/usage`, token) : Promise.resolve({ ok: true, data: {} as Record<string, unknown> }),
+        activeWsId ? fetchDashboardEndpoint<Record<string, unknown>>(`/api/workspaces/${encodeURIComponent(activeWsId)}/quotas`, token) : Promise.resolve({ ok: true, data: {} as Record<string, unknown> }),
+        fetchDashboardEndpoint<Record<string, unknown>>('/api/billing/catalogue', token),
+        fetchDashboardEndpoint<Record<string, unknown>>('/api/billing/payment-methods', token),
+      ]);
+      setData({
+        subscription: subRes.data?.subscription ?? subRes.data ?? {},
+        invoices: invRes.data?.invoices ?? [],
+        usage: usageRes.data?.usage ?? usageRes.data ?? {},
+        quotas: quotaRes.data?.quotas ?? quotaRes.data ?? {},
+        catalogue: catRes.data ?? {},
+        paymentMethods: pmRes.data?.paymentMethods ?? [],
+      });
+    } else {
+      const res = await fetchDashboardEndpoint<Record<string, unknown>>(panel.endpoint, token);
+      if (!res.ok) setError(res.error ?? { message: 'Failed to load panel.', fix: 'Click Read again.' });
+      else setData(res.data ?? {});
+    }
+
+    setLoading(false);
+  }, [panel.id, panel.endpoint, token, setToken, selectedWorkspaceId, selectedDeploymentId]);
+
+  useEffect(() => {
+    void loadPanel();
+  }, [loadPanel]);
+
+  const labelKey = `dashboard.panel.${panel.id}.label` as DashboardMessageKey;
+  const summaryKey = `dashboard.panel.${panel.id}.summary` as DashboardMessageKey;
+
+  if (!token) {
+    return <DashboardSignInView />;
+  }
 
   return (
-    <main style={{ fontFamily: 'system-ui, sans-serif', maxWidth: 1080, margin: '0 auto', padding: '2rem 1rem' }}>
-      <nav style={{ marginBottom: '1.5rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <Link href="/" style={{ color: '#004AAD', textDecoration: 'none', fontWeight: 600 }}>
-          ← All 15 Dashboard Panels
-        </Link>
-        {token && (
-          <button
-            type="button"
-            onClick={() => {
-              inMemoryAccessToken = undefined;
-              setToken(undefined);
-            }}
-            style={{
-              padding: '0.35rem 0.75rem',
-              borderRadius: 6,
-              border: '1px solid #D8E2EE',
-              background: '#FFFFFF',
-              cursor: 'pointer',
-            }}
-          >
-            Sign out
-          </button>
-        )}
-      </nav>
-
-      <h1 style={{ color: '#004AAD', marginBottom: '0.25rem' }}>{panel.label}</h1>
-      <p style={{ color: '#475569', marginTop: 0 }}>{panel.summary}</p>
-
-      {!token && panel.endpoint !== '/api/health' && (
-        <section
+    <div style={{ minHeight: '100vh', background: tokens.background, color: tokens.textPrimary }}>
+      <header style={{ borderBottom: `1px solid ${tokens.border}`, background: tokens.surface }}>
+        <div
           style={{
-            padding: '1.25rem',
-            border: '1px solid #D8E2EE',
-            borderRadius: 8,
-            background: '#F6F9FC',
-            marginBottom: '1.5rem',
-            maxWidth: 420,
+            maxWidth: 1440,
+            margin: '0 auto',
+            padding: '1rem clamp(1.25rem, 3vw, 2.5rem)',
+            display: 'flex',
+            flexWrap: 'wrap',
+            gap: '0.75rem',
+            justifyContent: 'space-between',
+            alignItems: 'center',
           }}
         >
-          <h2 style={{ marginTop: 0, fontSize: 18 }}>Sign in to Cerulea APIs</h2>
-          <p style={{ fontSize: 13, color: '#475569' }}>
-            Enter your account address, password and six-digit authenticator code.
-          </p>
-          <form onSubmit={handleSignIn} style={{ display: 'grid', gap: '0.75rem' }}>
-            <input
-              type="email"
-              required
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="Email address"
-              style={{ padding: '0.5rem 0.75rem', border: '1px solid #D8E2EE', borderRadius: 6 }}
-            />
-            <input
-              type="password"
-              required
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="Password"
-              style={{ padding: '0.5rem 0.75rem', border: '1px solid #D8E2EE', borderRadius: 6 }}
-            />
-            <input
-              type="text"
-              required
-              inputMode="numeric"
-              value={totpCode}
-              onChange={(e) => setTotpCode(e.target.value)}
-              placeholder="Six-digit second factor code"
-              style={{ padding: '0.5rem 0.75rem', border: '1px solid #D8E2EE', borderRadius: 6 }}
-            />
-            {authError && (
-              <div style={{ fontSize: 13, color: '#991B1B' }}>
-                <strong>{authError.message}</strong> {authError.fix}
-              </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', flexWrap: 'wrap' }}>
+            <Link href="/" style={{ color: tokens.accent, textDecoration: 'none', fontWeight: 700, fontSize: 15 }}>
+              ← {tDashboard('dashboard.backAll')}
+            </Link>
+            {token && workspaces.length > 0 && (
+              <label style={{ fontSize: 13, color: tokens.textSecondary, display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                {tDashboard('dashboard.workspace.label')}:
+                <select
+                  value={selectedWorkspaceId}
+                  onChange={(e) => setSelectedWorkspaceId(e.target.value)}
+                  style={{ padding: '0.3rem 0.5rem', borderRadius: 6, border: `1px solid ${tokens.border}`, background: tokens.background, color: tokens.textPrimary }}
+                >
+                  {workspaces.map((w) => (
+                    <option key={w.id} value={w.id}>{w.name}</option>
+                  ))}
+                </select>
+              </label>
             )}
-            <button
-              type="submit"
-              disabled={signingIn}
-              style={{
-                padding: '0.5rem 1rem',
-                background: '#004AAD',
-                color: '#FFFFFF',
-                border: 'none',
-                borderRadius: 6,
-                cursor: 'pointer',
-                fontWeight: 600,
-              }}
-            >
-              {signingIn ? 'Signing in...' : 'Sign in'}
-            </button>
-          </form>
-        </section>
-      )}
-
-      {loading ? (
-        <div style={{ padding: '1rem', border: '1px solid #D8E2EE', borderRadius: 8, background: '#F6F9FC' }}>
-          Loading {panel.label} from Cerulea APIs...
-        </div>
-      ) : error ? (
-        <div style={{ padding: '1rem', border: '1px solid #DC2626', borderRadius: 8, background: '#FEF2F2', color: '#991B1B' }}>
-          <strong>{error.message}</strong>
-          <p style={{ margin: '0.25rem 0 0.75rem' }}>{error.fix}</p>
-          <button
-            type="button"
-            onClick={loadPanel}
-            style={{ padding: '0.4rem 0.8rem', borderRadius: 6, border: '1px solid #991B1B', background: '#FFFFFF', cursor: 'pointer' }}
-          >
-            Read again
-          </button>
-        </div>
-      ) : (
-        <div style={{ padding: '1rem', border: '1px solid #D8E2EE', borderRadius: 8, background: '#FFFFFF' }}>
-          <div style={{ fontSize: 12, color: '#475569', marginBottom: '0.5rem' }}>
-            Source: <code>{panel.endpoint}</code>
+            {token && deployments.length > 0 && (
+              <label style={{ fontSize: 13, color: tokens.textSecondary, display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                {tDashboard('dashboard.deployment.label')}:
+                <select
+                  value={selectedDeploymentId}
+                  onChange={(e) => setSelectedDeploymentId(e.target.value)}
+                  style={{ padding: '0.3rem 0.5rem', borderRadius: 6, border: `1px solid ${tokens.border}`, background: tokens.background, color: tokens.textPrimary }}
+                >
+                  {deployments.map((d) => (
+                    <option key={d.id} value={d.id}>{d.id} ({d.status})</option>
+                  ))}
+                </select>
+              </label>
+            )}
           </div>
-          <pre style={{ margin: 0, fontSize: 12, color: '#0B1220', overflowX: 'auto' }}>
-            {JSON.stringify(data, null, 2)}
-          </pre>
+          <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+            <button
+              type="button"
+              onClick={toggleTheme}
+              style={{ padding: '0.45rem 0.85rem', borderRadius: 6, border: `1px solid ${tokens.border}`, background: tokens.background, color: tokens.textPrimary, cursor: 'pointer', fontSize: 13 }}
+            >
+              {tDashboard('dashboard.theme.toggle')} ({themeMode})
+            </button>
+            <button
+              type="button"
+              onClick={signOut}
+              style={{ padding: '0.45rem 0.85rem', borderRadius: 6, border: `1px solid ${tokens.border}`, background: tokens.background, color: tokens.textPrimary, cursor: 'pointer', fontSize: 13 }}
+            >
+              {tDashboard('dashboard.signOut')}
+            </button>
+          </div>
         </div>
-      )}
-    </main>
+      </header>
+
+      <main style={{ maxWidth: 1440, margin: '0 auto', padding: '1.75rem clamp(1.25rem, 3vw, 2.5rem) 3rem' }}>
+        <h1 style={{ color: tokens.accent, margin: '0 0 0.25rem', fontSize: 24 }}>{tDashboard(labelKey)}</h1>
+        <p style={{ color: tokens.textSecondary, margin: '0 0 1.5rem', fontSize: 14 }}>{tDashboard(summaryKey)}</p>
+
+        {loading ? (
+          <div style={{ padding: '1.25rem', border: `1px solid ${tokens.border}`, borderRadius: 12, background: tokens.surface }}>
+            {tDashboard('dashboard.loading')}
+          </div>
+        ) : error ? (
+          <div style={{ padding: '1.25rem', border: '1px solid #DC2626', borderRadius: 12, background: tokens.surface, color: '#DC2626' }}>
+            <strong>{error.message}</strong>
+            <p style={{ margin: '0.25rem 0 0.75rem' }}>{error.fix}</p>
+            <button
+              type="button"
+              onClick={() => { void loadPanel(); }}
+              style={{ padding: '0.45rem 0.85rem', borderRadius: 6, border: '1px solid #DC2626', background: tokens.background, color: '#DC2626', cursor: 'pointer' }}
+            >
+              {tDashboard('dashboard.retry')}
+            </button>
+          </div>
+        ) : (
+          <section style={{ padding: '1.5rem', border: `1px solid ${tokens.border}`, borderRadius: 12, background: tokens.surface }}>
+            <PanelViews
+              panelId={panel.id}
+              data={data}
+              token={token}
+              workspaceId={selectedWorkspaceId}
+              deploymentId={selectedDeploymentId}
+              themeMode={themeMode}
+              onRefresh={() => { void loadPanel(); }}
+            />
+          </section>
+        )}
+      </main>
+    </div>
   );
 }

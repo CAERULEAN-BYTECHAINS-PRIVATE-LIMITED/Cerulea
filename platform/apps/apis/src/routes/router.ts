@@ -251,7 +251,7 @@ function applyCors(req: IncomingMessage, res: ServerResponse, pathname: string, 
   if (pathname.startsWith('/api/v1/') || pathname.startsWith('/api/explorer/')) {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Cerulea-Key');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Cerulea-Key, X-Cerulea-Device');
   } else if (origin && config.allowedOrigins.includes(origin)) {
     res.setHeader('Access-Control-Allow-Origin', origin);
     res.setHeader('Access-Control-Allow-Credentials', 'true');

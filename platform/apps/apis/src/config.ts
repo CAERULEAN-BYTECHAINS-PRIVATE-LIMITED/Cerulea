@@ -87,7 +87,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ApisConfig {
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean),
-    allowedOrigins: (env.CERULEA_ALLOWED_ORIGINS || 'http://127.0.0.1:3000,http://localhost:3000,http://127.0.0.1:3002,http://localhost:3002')
+    allowedOrigins: (env.CERULEA_ALLOWED_ORIGINS || 'http://127.0.0.1:3000,http://localhost:3000,http://127.0.0.1:3001,http://localhost:3001,http://127.0.0.1:3002,http://localhost:3002')
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean),
