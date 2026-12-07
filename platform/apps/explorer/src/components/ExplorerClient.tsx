@@ -127,10 +127,13 @@ export default function ExplorerClient({
               ? '/api/explorer/accounts/relayer'
               : `/api/explorer/${section}`;
       const qs = params.toString();
-      const [res, overviewBlocksRes] = await Promise.all([
+      const [res, overviewBlocksRes, overviewTxsRes] = await Promise.all([
         fetch(`${apisUrl}${endpoint}${qs ? `?${qs}` : ''}`, { cache: 'no-store' }),
         section === 'overview'
           ? fetch(`${apisUrl}/api/explorer/blocks`, { cache: 'no-store' }).catch(() => null)
+          : Promise.resolve(null),
+        section === 'overview'
+          ? fetch(`${apisUrl}/api/explorer/transactions?limit=8`, { cache: 'no-store' }).catch(() => null)
           : Promise.resolve(null),
       ]);
       if (res.status === 401 || res.status === 404) {
@@ -144,6 +147,10 @@ export default function ExplorerClient({
       if (section === 'overview' && overviewBlocksRes && overviewBlocksRes.ok) {
         const blocksJson = (await overviewBlocksRes.json()) as { blocks?: unknown[] };
         json.recentBlocks = blocksJson.blocks ?? [];
+      }
+      if (section === 'overview' && overviewTxsRes && overviewTxsRes.ok) {
+        const txsJson = (await overviewTxsRes.json()) as { transactions?: unknown[] };
+        json.recentTransactions = txsJson.transactions ?? [];
       }
       setData(json);
     } catch {
@@ -282,6 +289,15 @@ export default function ExplorerClient({
         >
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
+              {initialHostTheme?.logoUrl && (
+                <img
+                  src={initialHostTheme.logoUrl}
+                  alt={brandTitle}
+                  width={26}
+                  height={26}
+                  style={{ borderRadius: 6, objectFit: 'contain', flexShrink: 0 }}
+                />
+              )}
               <span
                 aria-hidden="true"
                 style={{
@@ -503,7 +519,7 @@ export default function ExplorerClient({
                         onClick={() => setSection('blocks')}
                         style={{ color: accentColor, fontSize: 13, fontWeight: 600, textDecoration: 'none' }}
                       >
-                        View all →
+                        {tExplorer('explorer.overview.viewAll', locale)} →
                       </Link>
                     </div>
                     <table style={tableStyle}>
@@ -532,6 +548,51 @@ export default function ExplorerClient({
                             <td style={tdStyle}>{String(b.author ?? 'validator-1')}</td>
                             <td style={tdStyle}>{String(b.txCount ?? 0)}</td>
                             <td style={tdStyle}>{String(b.timestamp ?? '')}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+
+                {((data?.recentTransactions ?? []) as Array<Record<string, unknown>>).length > 0 && (
+                  <div style={{ overflowX: 'auto' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
+                      <h3 style={{ margin: 0, fontSize: 16, fontWeight: 600 }}>{tExplorer('explorer.nav.transactions', locale)}</h3>
+                      <Link
+                        href="/?section=transactions"
+                        onClick={() => setSection('transactions')}
+                        style={{ color: accentColor, fontSize: 13, fontWeight: 600, textDecoration: 'none' }}
+                      >
+                        {tExplorer('explorer.overview.viewAll', locale)} →
+                      </Link>
+                    </div>
+                    <table style={tableStyle}>
+                      <thead>
+                        <tr>
+                          <th style={thStyle}>{tExplorer('explorer.col.hash', locale)}</th>
+                          <th style={thStyle}>{tExplorer('explorer.col.actor', locale)}</th>
+                          <th style={thStyle}>{tExplorer('explorer.col.action', locale)}</th>
+                          <th style={thStyle}>{tExplorer('explorer.col.block', locale)}</th>
+                          <th style={thStyle}>{tExplorer('explorer.col.status', locale)}</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {((data?.recentTransactions ?? []) as Array<Record<string, unknown>>).slice(0, 8).map((tx) => (
+                          <tr key={String(tx.hash)}>
+                            <td style={tdStyle}>
+                              <button
+                                type="button"
+                                onClick={() => { setSection('transactions'); setSelectedTx(tx); }}
+                                style={{ background: 'none', border: 'none', color: accentColor, fontWeight: 600, cursor: 'pointer', padding: 0, fontSize: 14 }}
+                              >
+                                <code>{String(tx.hash ?? '').slice(0, 18)}...</code>
+                              </button>
+                            </td>
+                            <td style={tdStyle}>{String(tx.actor ?? 'system')}</td>
+                            <td style={tdStyle}>{String(tx.action ?? '')}</td>
+                            <td style={tdStyle}>#{String(tx.block ?? 0)}</td>
+                            <td style={tdStyle}>{String(tx.status ?? 'finalized')}</td>
                           </tr>
                         ))}
                       </tbody>
@@ -575,11 +636,18 @@ export default function ExplorerClient({
               <div style={{ overflowX: 'auto' }}>
                 {selectedBlock && (
                   <div style={detailBoxStyle}>
-                    <button type="button" onClick={() => setSelectedBlock(null)} style={{ marginBottom: '0.5rem', cursor: 'pointer' }}>{tExplorer('explorer.back', locale)}</button>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
+                      <button type="button" onClick={() => setSelectedBlock(null)} style={{ cursor: 'pointer' }}>{tExplorer('explorer.back', locale)}</button>
+                      <Link href={`/blocks/${encodeURIComponent(String(selectedBlock.height))}`} style={{ color: accentColor, fontSize: 13, fontWeight: 600, textDecoration: 'none' }}>
+                        /blocks/{String(selectedBlock.height)} →
+                      </Link>
+                    </div>
                     <div><strong>{tExplorer('explorer.col.height', locale)}:</strong> {String(selectedBlock.height)}</div>
                     <div><strong>{tExplorer('explorer.col.hash', locale)}:</strong> <code>{String(selectedBlock.hash)}</code></div>
                     <div><strong>{tExplorer('explorer.col.author', locale)}:</strong> {String(selectedBlock.author)} ({tExplorer('explorer.col.slotRank', locale)} {String(selectedBlock.slotRank ?? 1)})</div>
+                    <div><strong>{tExplorer('explorer.col.txCount', locale)}:</strong> {String(selectedBlock.txCount ?? 0)}</div>
                     <div><strong>{tExplorer('explorer.col.commitWeight', locale)}:</strong> {String(selectedBlock.commitWeight ?? 100)}%</div>
+                    <div><strong>{tExplorer('explorer.col.timestamp', locale)}:</strong> {String(selectedBlock.timestamp ?? '')}</div>
                     <div><strong>{tExplorer('explorer.col.committee', locale)}:</strong> {Array.isArray(selectedBlock.committee) ? selectedBlock.committee.join(', ') : 'validator-1'}</div>
                     <div><strong>{tExplorer('explorer.col.domainRoots', locale)}:</strong> {Array.isArray(selectedBlock.domainRoots) ? selectedBlock.domainRoots.join(', ') : ''}</div>
                   </div>
@@ -640,13 +708,22 @@ export default function ExplorerClient({
 
                 {selectedTx && (
                   <div style={detailBoxStyle}>
-                    <button type="button" onClick={() => setSelectedTx(null)} style={{ marginBottom: '0.5rem', cursor: 'pointer' }}>{tExplorer('explorer.back', locale)}</button>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
+                      <button type="button" onClick={() => setSelectedTx(null)} style={{ cursor: 'pointer' }}>{tExplorer('explorer.back', locale)}</button>
+                      <Link href={`/transactions/${encodeURIComponent(String(selectedTx.hash))}`} style={{ color: accentColor, fontSize: 13, fontWeight: 600, textDecoration: 'none' }}>
+                        /transactions/{String(selectedTx.hash).slice(0, 12)}... →
+                      </Link>
+                    </div>
                     <div><strong>{tExplorer('explorer.col.hash', locale)}:</strong> <code>{String(selectedTx.hash)}</code></div>
                     <div><strong>{tExplorer('explorer.col.actor', locale)}:</strong> {String(selectedTx.actor)}</div>
                     <div><strong>{tExplorer('explorer.col.action', locale)}:</strong> {String(selectedTx.action)}</div>
                     <div><strong>{tExplorer('explorer.col.class', locale)}:</strong> {String(selectedTx.class ?? 'routine')}</div>
                     <div><strong>{tExplorer('explorer.col.domain', locale)}:</strong> {String(selectedTx.domain ?? 'default')}</div>
                     <div><strong>{tExplorer('explorer.col.status', locale)}:</strong> {String(selectedTx.status)}</div>
+                    <div style={{ marginTop: '0.5rem' }}>
+                      <strong>Inclusion proof:</strong>{' '}
+                      <code>{JSON.stringify(selectedTx.inclusionProof ?? {})}</code>
+                    </div>
                     <div style={{ marginTop: '0.5rem' }}>
                       <strong>{tExplorer('explorer.tx.linkedEvents', locale)}:</strong>{' '}
                       {JSON.stringify(selectedTx.linkedEvents ?? [])}

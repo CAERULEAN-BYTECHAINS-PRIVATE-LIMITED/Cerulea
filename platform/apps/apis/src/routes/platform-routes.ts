@@ -1010,6 +1010,9 @@ export async function handlePlatformRoutes(
   // ── 10. Explorer, Support, Operator & AI ────────────────────────────────────
   const rpcClient = ctx.config.chainRpcUrl ? new CeruleaNodeRpcClient(ctx.config.chainRpcUrl) : null;
   if (method === 'GET' && pathname === '/api/explorer/blocks') {
+    const qFilter = (url.searchParams.get('q') || '').trim().toLowerCase();
+    const matchesBlockQuery = (b: { height: number; hash: string }) =>
+      !qFilter || String(b.height) === qFilter || b.hash.toLowerCase().includes(qFilter);
     if (rpcClient) {
       try {
         const recent = await rpcClient.call<Array<{
@@ -1026,27 +1029,29 @@ export async function handlePlatformRoutes(
           commitWeight?: number | string;
         }>>('cerulea_getRecentBlocks', [25, null], 2000);
         if (Array.isArray(recent) && recent.length > 0) {
+          const mapped = recent.map((b) => ({
+            height: b.number,
+            hash: b.hash,
+            parentHash: b.parentHash,
+            stateRoot: b.stateRoot,
+            author: b.author || 'validator-1',
+            slotRank: b.slotRank ?? 1,
+            committee: (b.committee ?? []).map((c) => c.validator),
+            timestamp: b.sealedAt ? new Date(b.sealedAt).toISOString() : new Date().toISOString(),
+            domainRoots: b.domainRoots ?? [],
+            txCount: b.transactionCount ?? 0,
+            commitWeight: Number(b.commitWeight ?? 100),
+          }));
           return sendJson(res, 200, {
             ok: true,
-            blocks: recent.map((b) => ({
-              height: b.number,
-              hash: b.hash,
-              parentHash: b.parentHash,
-              stateRoot: b.stateRoot,
-              author: b.author || 'validator-1',
-              slotRank: b.slotRank ?? 1,
-              committee: (b.committee ?? []).map((c) => c.validator),
-              timestamp: b.sealedAt ? new Date(b.sealedAt).toISOString() : new Date().toISOString(),
-              domainRoots: b.domainRoots ?? [],
-              txCount: b.transactionCount ?? 0,
-              commitWeight: Number(b.commitWeight ?? 100),
-            })),
+            blocks: mapped.filter(matchesBlockQuery),
           }), true;
         }
         const status = await rpcClient.getStatus();
+        const fallbackBlk = { height: status.finalizedHeight, hash: status.finalizedHash, author: 'validator-1', slotRank: 1, committee: ['validator-1', 'validator-2', 'validator-3'], timestamp: new Date().toISOString(), domainRoots: [status.finalizedHash], txCount: 0, commitWeight: 100 };
         return sendJson(res, 200, {
           ok: true,
-          blocks: [{ height: status.finalizedHeight, hash: status.finalizedHash, author: 'validator-1', slotRank: 1, committee: ['validator-1', 'validator-2', 'validator-3'], timestamp: new Date().toISOString(), domainRoots: [status.finalizedHash], txCount: 0, commitWeight: 100 }],
+          blocks: matchesBlockQuery(fallbackBlk) ? [fallbackBlk] : [],
         }), true;
       } catch { /* fall through to local deployment state if node unreachable */ }
     }
@@ -1066,31 +1071,108 @@ export async function handlePlatformRoutes(
   }
   const expBlk = pathname.match(/^\/api\/explorer\/blocks\/([^/]+)$/);
   if (method === 'GET' && expBlk) {
+    const blkParam = decodeURIComponent(expBlk[1]);
+    const indexedBlk = await ctx.store.findExplorerBlock(blkParam);
+    if (indexedBlk) {
+      return sendJson(res, 200, { ok: true, found: true, ...indexedBlk }), true;
+    }
     if (rpcClient) {
       try {
-        const header = await rpcClient.call('chain_getHeader', [expBlk[1]]);
-        return sendJson(res, 200, { ok: true, height: Number(expBlk[1]) || 1, header }), true;
-      } catch { /* fallback */ }
+        const blkNum = Number(blkParam);
+        if (Number.isInteger(blkNum) && blkNum >= 0) {
+          const detail = await rpcClient.call<{
+            number: number;
+            hash: string;
+            parentHash?: string;
+            stateRoot?: string;
+            author?: string | null;
+            slotRank?: number | null;
+            sealedAt?: number | null;
+            committee?: Array<{ validator: string }>;
+            domainRoots?: string[];
+            transactionCount?: number;
+            commitWeight?: number | string;
+          }>('cerulea_getBlockDetail', [blkNum], 2000);
+          if (detail && typeof detail.number === 'number') {
+            const mapped = {
+              height: detail.number,
+              hash: detail.hash,
+              parentHash: detail.parentHash,
+              stateRoot: detail.stateRoot,
+              author: detail.author || 'validator-1',
+              slotRank: detail.slotRank ?? 1,
+              committee: (detail.committee ?? []).map((c) => c.validator),
+              timestamp: detail.sealedAt ? new Date(detail.sealedAt).toISOString() : new Date().toISOString(),
+              domainRoots: detail.domainRoots ?? [],
+              txCount: detail.transactionCount ?? 0,
+              commitWeight: Number(detail.commitWeight ?? 100),
+            };
+            await ctx.store.upsertExplorerBlock(mapped);
+            return sendJson(res, 200, { ok: true, found: true, ...mapped }), true;
+          }
+        }
+      } catch { /* fall through */ }
     }
-    return sendJson(res, 200, {
-      ok: true,
-      height: Number(expBlk[1]) || 1,
-      hash: `0x${sha256Hex(`blk-${expBlk[1]}`)}`,
-      author: 'validator-1',
-      slotRank: 1,
-      committee: ['validator-1', 'validator-2', 'validator-3'],
-      timestamp: new Date().toISOString(),
-      domainRoots: [`0x${sha256Hex(`dom-${expBlk[1]}`)}`],
-      txCount: 0,
-      commitWeight: 100,
-    }), true;
+    const deps = await ctx.store.listDeployments();
+    const depIdx = Number(blkParam) - 1;
+    if (Number.isInteger(depIdx) && depIdx >= 0 && deps[depIdx]) {
+      const d = deps[depIdx];
+      return sendJson(res, 200, {
+        ok: true,
+        found: true,
+        height: depIdx + 1,
+        hash: `0x${sha256Hex(`blk-${d.id}-${d.blueprintHash}`)}`,
+        author: 'validator-1',
+        slotRank: 1,
+        committee: ['validator-1'],
+        timestamp: d.updatedAt,
+        domainRoots: [d.blueprintHash],
+        txCount: 1,
+        commitWeight: 100,
+      }), true;
+    }
+    return sendJson(res, 200, { ok: true, found: false, block: null }), true;
   }
   if (method === 'GET' && pathname === '/api/explorer/transactions') {
     const deps = await ctx.store.listDeployments();
     const blockCursor = Number(url.searchParams.get('fromBlock') || 0);
     const limit = Math.min(Math.max(Number(url.searchParams.get('limit') || 25), 1), 100);
+    const qFilter = (url.searchParams.get('q') || '').trim().toLowerCase();
     const transactions: Array<Record<string, unknown>> = [];
     const bridgeMessages: Array<Record<string, unknown>> = [];
+
+    if (rpcClient) {
+      try {
+        const nodeTxs = await rpcClient.call<Array<{
+          hash: string;
+          blockNumber: number;
+          blockHash?: string;
+          actor?: string | null;
+          action: string;
+          class: string;
+          domain?: string[];
+          status: string;
+          events?: string[];
+        }>>('cerulea_getRecentTransactions', [limit, blockCursor > 0 ? blockCursor : null], 2000);
+        if (Array.isArray(nodeTxs)) {
+          for (const tx of nodeTxs) {
+            const txObj = {
+              hash: tx.hash,
+              actor: tx.actor || 'system',
+              action: tx.action,
+              class: tx.class || 'routine',
+              domain: Array.isArray(tx.domain) && tx.domain.length > 0 ? tx.domain.join(', ') : 'system',
+              block: tx.blockNumber,
+              status: tx.status === 'finalised' ? 'finalized' : tx.status,
+              inclusionProof: { stateRoot: tx.blockHash || `0x${sha256Hex(tx.hash)}`, siblings: [] },
+              linkedEvents: (tx.events ?? []).map((ev) => ({ event: ev, actor: tx.actor || 'system' })),
+              timestamp: new Date().toISOString(),
+            };
+            transactions.push(txObj);
+          }
+        }
+      } catch { /* fallback to deployment records below */ }
+    }
     for (let idx = 0; idx < deps.slice(0, 10).length; idx++) {
       const d = deps[idx];
       const blockNum = idx + 1;
@@ -1128,40 +1210,95 @@ export async function handlePlatformRoutes(
         });
       }
     }
+    const filteredTxs = qFilter
+      ? transactions.filter((tx) =>
+          String(tx.hash ?? '').toLowerCase().includes(qFilter) ||
+          String(tx.actor ?? '').toLowerCase().includes(qFilter) ||
+          String(tx.action ?? '').toLowerCase().includes(qFilter)
+        )
+      : transactions;
     return sendJson(res, 200, {
       ok: true,
-      transactions: transactions.slice(0, limit),
+      transactions: filteredTxs.slice(0, limit),
       bridgeMessages,
       nextBlockCursor: blockCursor > 1 ? blockCursor - 1 : null,
     }), true;
   }
   const expTx = pathname.match(/^\/api\/explorer\/transactions\/([^/]+)$/);
   if (method === 'GET' && expTx) {
-    const indexed = await ctx.store.getStateJson<Record<string, unknown>>(`explorer_index:tx:${expTx[1]}`);
-    if (indexed) return sendJson(res, 200, { ok: true, ...indexed }), true;
-    return sendJson(res, 200, {
-      ok: true,
-      hash: expTx[1],
-      actor: 'relayer',
-      action: 'record.write',
-      class: 'routine',
-      domain: 'default',
-      status: 'finalized',
-      inclusionProof: { stateRoot: `0x${sha256Hex(expTx[1])}`, siblings: [] },
-      linkedEvents: [{ event: 'record.committed', actor: 'relayer', timestamp: new Date().toISOString() }],
-    }), true;
+    const txParam = decodeURIComponent(expTx[1]);
+    const indexedRow = await ctx.store.findExplorerTransaction(txParam);
+    if (indexedRow) return sendJson(res, 200, { ok: true, found: true, ...indexedRow }), true;
+    const indexed = await ctx.store.getStateJson<Record<string, unknown>>(`explorer_index:tx:${txParam}`);
+    if (indexed) return sendJson(res, 200, { ok: true, found: true, ...indexed }), true;
+    if (rpcClient) {
+      try {
+        const nodeTx = await rpcClient.call<{
+          hash: string;
+          blockNumber: number;
+          blockHash?: string;
+          actor?: string | null;
+          action: string;
+          class: string;
+          domain?: string[];
+          status: string;
+          events?: string[];
+        }>('cerulea_getTransaction', [txParam], 2000);
+        if (nodeTx && nodeTx.hash) {
+          const mapped = {
+            hash: nodeTx.hash,
+            block: nodeTx.blockNumber,
+            blockHash: nodeTx.blockHash,
+            actor: nodeTx.actor || 'system',
+            action: nodeTx.action,
+            class: nodeTx.class || 'routine',
+            domain: Array.isArray(nodeTx.domain) && nodeTx.domain.length > 0 ? nodeTx.domain.join(', ') : 'system',
+            status: nodeTx.status === 'finalised' ? 'finalized' : nodeTx.status,
+            inclusionProof: { stateRoot: nodeTx.blockHash || '', siblings: [] },
+            linkedEvents: (nodeTx.events ?? []).map((ev) => ({ event: ev, actor: nodeTx.actor || 'system' })),
+            timestamp: new Date().toISOString(),
+          };
+          await ctx.store.upsertExplorerTransaction(mapped);
+          return sendJson(res, 200, { ok: true, found: true, ...mapped }), true;
+        }
+      } catch { /* not found on node */ }
+    }
+    return sendJson(res, 200, { ok: true, found: false, transaction: null }), true;
   }
   const expAcct = pathname.match(/^\/api\/explorer\/accounts\/([^/]+)$/);
   if (method === 'GET' && expAcct) {
+    const addr = decodeURIComponent(expAcct[1]);
+    const indexedTxs = await ctx.store.listExplorerTransactions({ actor: addr, limit: 25 });
+    const txs: Array<Record<string, unknown>> = indexedTxs.map((t) => ({ ...t }));
+    const seen = new Set(indexedTxs.map((t) => t.hash));
     const deps = await ctx.store.listDeployments();
-    const txs: Array<Record<string, unknown>> = [];
     for (const d of deps.slice(0, 10)) {
       const recs = await ctx.store.listDeploymentRecords(d.id, undefined, 25, 0);
-      for (const r of recs.filter((rec) => rec.actorId === expAcct[1])) {
-        txs.push({ hash: `0x${sha256Hex(`${r.id}:${r.recordKey}`)}`, action: `${r.collection}.write`, status: 'finalized', timestamp: r.createdAt });
+      for (const r of recs.filter((rec) => rec.actorId === addr)) {
+        const h = `0x${sha256Hex(`${r.id}:${r.recordKey}`)}`;
+        if (!seen.has(h)) {
+          seen.add(h);
+          txs.push({ hash: h, action: `${r.collection}.write`, status: 'finalized', timestamp: r.createdAt });
+        }
       }
     }
-    return sendJson(res, 200, { ok: true, address: expAcct[1], roles: ['member'], transactions: txs }), true;
+    const roles = new Set<string>();
+    if (rpcClient) {
+      try {
+        const [auditRes, valsRes] = await Promise.allSettled([
+          rpcClient.call<Array<{ action?: string; timestamp?: string }>>('cerulea_getAuditByActor', [addr, 25, null], 2000),
+          rpcClient.listValidators(),
+        ]);
+        if (valsRes.status === 'fulfilled' && Array.isArray(valsRes.value) && valsRes.value.includes(addr)) {
+          roles.add('validator');
+        }
+        if (auditRes.status === 'fulfilled' && Array.isArray(auditRes.value) && auditRes.value.length > 0) {
+          roles.add('actor');
+        }
+      } catch { /* node unreachable */ }
+    }
+    if (txs.length > 0 && roles.size === 0) roles.add('participant');
+    return sendJson(res, 200, { ok: true, address: addr, roles: Array.from(roles), transactions: txs }), true;
   }
   if (method === 'GET' && pathname === '/api/explorer/stats') {
     if (rpcClient) {

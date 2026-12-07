@@ -272,6 +272,42 @@ export interface ApisStore {
   createPaymentMethod(pm: { id: string; userId: string; brand: string; last4: string }): Promise<void>;
   listPaymentMethods(userId: string): Promise<Array<{ id: string; brand: string; last4: string }>>;
   deletePaymentMethod(userId: string, pmId: string): Promise<void>;
+
+  // Explorer Chain Index (EXP-015)
+  upsertExplorerBlock(b: IndexedExplorerBlock): Promise<void>;
+  findExplorerBlock(heightOrHash: string): Promise<IndexedExplorerBlock | null>;
+  listExplorerBlocks(limit?: number, q?: string): Promise<IndexedExplorerBlock[]>;
+  upsertExplorerTransaction(tx: IndexedExplorerTx): Promise<void>;
+  findExplorerTransaction(hash: string): Promise<IndexedExplorerTx | null>;
+  listExplorerTransactions(opts?: { limit?: number; fromBlock?: number; actor?: string; q?: string }): Promise<IndexedExplorerTx[]>;
+}
+
+export interface IndexedExplorerBlock {
+  height: number;
+  hash: string;
+  parentHash?: string;
+  stateRoot?: string;
+  author: string;
+  slotRank: number;
+  committee: string[];
+  domainRoots: string[];
+  txCount: number;
+  commitWeight: number;
+  timestamp: string;
+}
+
+export interface IndexedExplorerTx {
+  hash: string;
+  block: number;
+  blockHash?: string;
+  actor: string;
+  action: string;
+  class: string;
+  domain: string;
+  status: string;
+  inclusionProof: Record<string, unknown>;
+  linkedEvents: Array<Record<string, unknown>>;
+  timestamp: string;
 }
 
 const PG_DDL = `
@@ -580,6 +616,41 @@ CREATE TABLE IF NOT EXISTS payment_methods (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   row_version INTEGER NOT NULL DEFAULT 1
 );
+CREATE TABLE IF NOT EXISTS explorer_blocks (
+  height INTEGER PRIMARY KEY,
+  hash TEXT NOT NULL,
+  parent_hash TEXT,
+  state_root TEXT,
+  author TEXT NOT NULL,
+  slot_rank INTEGER NOT NULL DEFAULT 1,
+  committee_json TEXT NOT NULL DEFAULT '[]',
+  domain_roots_json TEXT NOT NULL DEFAULT '[]',
+  tx_count INTEGER NOT NULL DEFAULT 0,
+  commit_weight INTEGER NOT NULL DEFAULT 100,
+  block_ts TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  row_version INTEGER NOT NULL DEFAULT 1
+);
+CREATE INDEX IF NOT EXISTS idx_explorer_blocks_hash ON explorer_blocks(hash);
+CREATE TABLE IF NOT EXISTS explorer_transactions (
+  hash TEXT PRIMARY KEY,
+  block_number INTEGER NOT NULL,
+  block_hash TEXT,
+  actor TEXT NOT NULL,
+  action TEXT NOT NULL,
+  tx_class TEXT NOT NULL,
+  domain TEXT NOT NULL,
+  status TEXT NOT NULL,
+  inclusion_proof_json TEXT NOT NULL DEFAULT '{}',
+  linked_events_json TEXT NOT NULL DEFAULT '[]',
+  tx_ts TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  row_version INTEGER NOT NULL DEFAULT 1
+);
+CREATE INDEX IF NOT EXISTS idx_explorer_tx_actor ON explorer_transactions(actor);
+CREATE INDEX IF NOT EXISTS idx_explorer_tx_block ON explorer_transactions(block_number);
 `;
 
 const SQLITE_DDL = `
@@ -888,7 +959,74 @@ CREATE TABLE IF NOT EXISTS payment_methods (
   updated_at TEXT NOT NULL DEFAULT (datetime('now')),
   row_version INTEGER NOT NULL DEFAULT 1
 );
+CREATE TABLE IF NOT EXISTS explorer_blocks (
+  height INTEGER PRIMARY KEY,
+  hash TEXT NOT NULL,
+  parent_hash TEXT,
+  state_root TEXT,
+  author TEXT NOT NULL,
+  slot_rank INTEGER NOT NULL DEFAULT 1,
+  committee_json TEXT NOT NULL DEFAULT '[]',
+  domain_roots_json TEXT NOT NULL DEFAULT '[]',
+  tx_count INTEGER NOT NULL DEFAULT 0,
+  commit_weight INTEGER NOT NULL DEFAULT 100,
+  block_ts TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  row_version INTEGER NOT NULL DEFAULT 1
+);
+CREATE INDEX IF NOT EXISTS idx_explorer_blocks_hash ON explorer_blocks(hash);
+CREATE TABLE IF NOT EXISTS explorer_transactions (
+  hash TEXT PRIMARY KEY,
+  block_number INTEGER NOT NULL,
+  block_hash TEXT,
+  actor TEXT NOT NULL,
+  action TEXT NOT NULL,
+  tx_class TEXT NOT NULL,
+  domain TEXT NOT NULL,
+  status TEXT NOT NULL,
+  inclusion_proof_json TEXT NOT NULL DEFAULT '{}',
+  linked_events_json TEXT NOT NULL DEFAULT '[]',
+  tx_ts TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  row_version INTEGER NOT NULL DEFAULT 1
+);
+CREATE INDEX IF NOT EXISTS idx_explorer_tx_actor ON explorer_transactions(actor);
+CREATE INDEX IF NOT EXISTS idx_explorer_tx_block ON explorer_transactions(block_number);
 `;
+
+function mapIndexedBlock(r: Record<string, unknown>): IndexedExplorerBlock {
+  return {
+    height: Number(r.height),
+    hash: String(r.hash),
+    parentHash: r.parent_hash != null ? String(r.parent_hash) : undefined,
+    stateRoot: r.state_root != null ? String(r.state_root) : undefined,
+    author: String(r.author || 'validator-1'),
+    slotRank: Number(r.slot_rank ?? 1),
+    committee: JSON.parse(String(r.committee_json || '[]')) as string[],
+    domainRoots: JSON.parse(String(r.domain_roots_json || '[]')) as string[],
+    txCount: Number(r.tx_count ?? 0),
+    commitWeight: Number(r.commit_weight ?? 100),
+    timestamp: String(r.block_ts || ''),
+  };
+}
+
+function mapIndexedTx(r: Record<string, unknown>): IndexedExplorerTx {
+  return {
+    hash: String(r.hash),
+    block: Number(r.block_number),
+    blockHash: r.block_hash != null ? String(r.block_hash) : undefined,
+    actor: String(r.actor || 'system'),
+    action: String(r.action),
+    class: String(r.tx_class || 'routine'),
+    domain: String(r.domain || 'system'),
+    status: String(r.status || 'finalized'),
+    inclusionProof: JSON.parse(String(r.inclusion_proof_json || '{}')) as Record<string, unknown>,
+    linkedEvents: JSON.parse(String(r.linked_events_json || '[]')) as Array<Record<string, unknown>>,
+    timestamp: String(r.tx_ts || ''),
+  };
+}
 
 function mapUser(r: Record<string, unknown>): UserRow {
   return {
@@ -1783,6 +1921,73 @@ export class PgApisStore implements ApisStore {
   async deletePaymentMethod(userId: string, pmId: string): Promise<void> {
     await this.orm.delete(pgSchema.paymentMethods).where(and(eq(pgSchema.paymentMethods.userId, userId), eq(pgSchema.paymentMethods.id, pmId)));
   }
+
+  async upsertExplorerBlock(b: IndexedExplorerBlock): Promise<void> {
+    await this.pool.query(
+      `INSERT INTO explorer_blocks (height, hash, parent_hash, state_root, author, slot_rank, committee_json, domain_roots_json, tx_count, commit_weight, block_ts)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+       ON CONFLICT (height) DO UPDATE SET
+         hash = EXCLUDED.hash, parent_hash = EXCLUDED.parent_hash, state_root = EXCLUDED.state_root,
+         author = EXCLUDED.author, slot_rank = EXCLUDED.slot_rank, committee_json = EXCLUDED.committee_json,
+         domain_roots_json = EXCLUDED.domain_roots_json, tx_count = EXCLUDED.tx_count,
+         commit_weight = EXCLUDED.commit_weight, block_ts = EXCLUDED.block_ts, updated_at = NOW(), row_version = explorer_blocks.row_version + 1`,
+      [b.height, b.hash, b.parentHash ?? null, b.stateRoot ?? null, b.author, b.slotRank, JSON.stringify(b.committee), JSON.stringify(b.domainRoots), b.txCount, b.commitWeight, b.timestamp]
+    );
+  }
+  async findExplorerBlock(heightOrHash: string): Promise<IndexedExplorerBlock | null> {
+    const num = Number(heightOrHash);
+    const res = Number.isInteger(num) && String(num) === heightOrHash.trim()
+      ? await this.pool.query('SELECT * FROM explorer_blocks WHERE height = $1 LIMIT 1', [num])
+      : await this.pool.query('SELECT * FROM explorer_blocks WHERE LOWER(hash) = LOWER($1) LIMIT 1', [heightOrHash.trim()]);
+    const r = res.rows[0] as Record<string, unknown> | undefined;
+    return r ? mapIndexedBlock(r) : null;
+  }
+  async listExplorerBlocks(limit = 25, q?: string): Promise<IndexedExplorerBlock[]> {
+    const qTrim = q?.trim();
+    const res = qTrim
+      ? await this.pool.query(
+          'SELECT * FROM explorer_blocks WHERE CAST(height AS TEXT) = $1 OR LOWER(hash) LIKE LOWER($2) ORDER BY height DESC LIMIT $3',
+          [qTrim, `%${qTrim}%`, limit]
+        )
+      : await this.pool.query('SELECT * FROM explorer_blocks ORDER BY height DESC LIMIT $1', [limit]);
+    return (res.rows as Record<string, unknown>[]).map(mapIndexedBlock);
+  }
+  async upsertExplorerTransaction(tx: IndexedExplorerTx): Promise<void> {
+    await this.pool.query(
+      `INSERT INTO explorer_transactions (hash, block_number, block_hash, actor, action, tx_class, domain, status, inclusion_proof_json, linked_events_json, tx_ts)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+       ON CONFLICT (hash) DO UPDATE SET
+         status = EXCLUDED.status, inclusion_proof_json = EXCLUDED.inclusion_proof_json,
+         linked_events_json = EXCLUDED.linked_events_json, updated_at = NOW(), row_version = explorer_transactions.row_version + 1`,
+      [tx.hash, tx.block, tx.blockHash ?? null, tx.actor, tx.action, tx.class, tx.domain, tx.status, JSON.stringify(tx.inclusionProof), JSON.stringify(tx.linkedEvents), tx.timestamp]
+    );
+  }
+  async findExplorerTransaction(hash: string): Promise<IndexedExplorerTx | null> {
+    const res = await this.pool.query('SELECT * FROM explorer_transactions WHERE LOWER(hash) = LOWER($1) LIMIT 1', [hash.trim()]);
+    const r = res.rows[0] as Record<string, unknown> | undefined;
+    return r ? mapIndexedTx(r) : null;
+  }
+  async listExplorerTransactions(opts?: { limit?: number; fromBlock?: number; actor?: string; q?: string }): Promise<IndexedExplorerTx[]> {
+    const limit = opts?.limit ?? 25;
+    const clauses: string[] = [];
+    const params: unknown[] = [];
+    if (opts?.fromBlock && opts.fromBlock > 0) {
+      params.push(opts.fromBlock);
+      clauses.push(`block_number <= $${params.length}`);
+    }
+    if (opts?.actor) {
+      params.push(opts.actor);
+      clauses.push(`LOWER(actor) = LOWER($${params.length})`);
+    }
+    if (opts?.q?.trim()) {
+      params.push(`%${opts.q.trim()}%`);
+      clauses.push(`(LOWER(hash) LIKE LOWER($${params.length}) OR LOWER(actor) LIKE LOWER($${params.length}) OR LOWER(action) LIKE LOWER($${params.length}))`);
+    }
+    params.push(limit);
+    const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
+    const res = await this.pool.query(`SELECT * FROM explorer_transactions ${where} ORDER BY block_number DESC LIMIT $${params.length}`, params);
+    return (res.rows as Record<string, unknown>[]).map(mapIndexedTx);
+  }
 }
 
 export class SqliteApisStore implements ApisStore {
@@ -2391,6 +2596,67 @@ export class SqliteApisStore implements ApisStore {
   }
   async deletePaymentMethod(userId: string, pmId: string): Promise<void> {
     this.db.prepare('DELETE FROM payment_methods WHERE user_id = ? AND id = ?').run(userId, pmId);
+  }
+
+  async upsertExplorerBlock(b: IndexedExplorerBlock): Promise<void> {
+    this.db.prepare(
+      `INSERT INTO explorer_blocks (height, hash, parent_hash, state_root, author, slot_rank, committee_json, domain_roots_json, tx_count, commit_weight, block_ts)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(height) DO UPDATE SET
+         hash = excluded.hash, parent_hash = excluded.parent_hash, state_root = excluded.state_root,
+         author = excluded.author, slot_rank = excluded.slot_rank, committee_json = excluded.committee_json,
+         domain_roots_json = excluded.domain_roots_json, tx_count = excluded.tx_count,
+         commit_weight = excluded.commit_weight, block_ts = excluded.block_ts, updated_at = datetime('now'), row_version = explorer_blocks.row_version + 1`
+    ).run(b.height, b.hash, b.parentHash ?? null, b.stateRoot ?? null, b.author, b.slotRank, JSON.stringify(b.committee), JSON.stringify(b.domainRoots), b.txCount, b.commitWeight, b.timestamp);
+  }
+  async findExplorerBlock(heightOrHash: string): Promise<IndexedExplorerBlock | null> {
+    const num = Number(heightOrHash);
+    const r = (Number.isInteger(num) && String(num) === heightOrHash.trim()
+      ? this.db.prepare('SELECT * FROM explorer_blocks WHERE height = ? LIMIT 1').get(num)
+      : this.db.prepare('SELECT * FROM explorer_blocks WHERE LOWER(hash) = LOWER(?) LIMIT 1').get(heightOrHash.trim())) as Record<string, unknown> | undefined;
+    return r ? mapIndexedBlock(r) : null;
+  }
+  async listExplorerBlocks(limit = 25, q?: string): Promise<IndexedExplorerBlock[]> {
+    const qTrim = q?.trim();
+    const rows = (qTrim
+      ? this.db.prepare('SELECT * FROM explorer_blocks WHERE CAST(height AS TEXT) = ? OR LOWER(hash) LIKE LOWER(?) ORDER BY height DESC LIMIT ?').all(qTrim, `%${qTrim}%`, limit)
+      : this.db.prepare('SELECT * FROM explorer_blocks ORDER BY height DESC LIMIT ?').all(limit)) as Record<string, unknown>[];
+    return rows.map(mapIndexedBlock);
+  }
+  async upsertExplorerTransaction(tx: IndexedExplorerTx): Promise<void> {
+    this.db.prepare(
+      `INSERT INTO explorer_transactions (hash, block_number, block_hash, actor, action, tx_class, domain, status, inclusion_proof_json, linked_events_json, tx_ts)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(hash) DO UPDATE SET
+         status = excluded.status, inclusion_proof_json = excluded.inclusion_proof_json,
+         linked_events_json = excluded.linked_events_json, updated_at = datetime('now'), row_version = explorer_transactions.row_version + 1`
+    ).run(tx.hash, tx.block, tx.blockHash ?? null, tx.actor, tx.action, tx.class, tx.domain, tx.status, JSON.stringify(tx.inclusionProof), JSON.stringify(tx.linkedEvents), tx.timestamp);
+  }
+  async findExplorerTransaction(hash: string): Promise<IndexedExplorerTx | null> {
+    const r = this.db.prepare('SELECT * FROM explorer_transactions WHERE LOWER(hash) = LOWER(?) LIMIT 1').get(hash.trim()) as Record<string, unknown> | undefined;
+    return r ? mapIndexedTx(r) : null;
+  }
+  async listExplorerTransactions(opts?: { limit?: number; fromBlock?: number; actor?: string; q?: string }): Promise<IndexedExplorerTx[]> {
+    const limit = opts?.limit ?? 25;
+    const clauses: string[] = [];
+    const params: unknown[] = [];
+    if (opts?.fromBlock && opts.fromBlock > 0) {
+      clauses.push('block_number <= ?');
+      params.push(opts.fromBlock);
+    }
+    if (opts?.actor) {
+      clauses.push('LOWER(actor) = LOWER(?)');
+      params.push(opts.actor);
+    }
+    if (opts?.q?.trim()) {
+      const like = `%${opts.q.trim()}%`;
+      clauses.push('(LOWER(hash) LIKE LOWER(?) OR LOWER(actor) LIKE LOWER(?) OR LOWER(action) LIKE LOWER(?))');
+      params.push(like, like, like);
+    }
+    params.push(limit);
+    const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
+    const rows = this.db.prepare(`SELECT * FROM explorer_transactions ${where} ORDER BY block_number DESC LIMIT ?`).all(...params) as Record<string, unknown>[];
+    return rows.map(mapIndexedTx);
   }
 }
 

@@ -28,6 +28,7 @@ const EN_MESSAGES = {
   'explorer.error.fix': 'Start Cerulea APIs on port 4000 and click Read again.',
   'explorer.error.retry': 'Read again',
   'explorer.empty': 'No live records found for this view yet.',
+  'explorer.overview.viewAll': 'View all',
   'explorer.back': 'Back',
   'explorer.col.deployment': 'Deployment',
   'explorer.col.status': 'Status',

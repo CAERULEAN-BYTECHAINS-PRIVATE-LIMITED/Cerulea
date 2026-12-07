@@ -20,7 +20,7 @@ let chainWatcherUrl: string | null = null;
  * Maintains a live WebSocket (`chain_subscribeNewHeads`) + RPC fallback bridge
  * to `cerulea-node` while at least one Explorer SSE client is subscribed.
  */
-export function ensureExplorerChainWatcher(chainRpcUrl: string): void {
+export function ensureExplorerChainWatcher(chainRpcUrl: string, store?: ApisStore): void {
   const subs = subscribers.get('explorer-global');
   if (!subs || subs.size === 0 || !chainRpcUrl) return;
   if (chainWatcherStop && chainWatcherUrl === chainRpcUrl) return;
@@ -45,12 +45,64 @@ export function ensureExplorerChainWatcher(chainRpcUrl: string): void {
       return;
     }
     try {
-      const [recentRes, valsRes] = await Promise.allSettled([
-        rpc.call<RecentBlockSummary[]>('cerulea_getRecentBlocks', [10, null], 2000),
+      const [recentRes, valsRes, txsRes] = await Promise.allSettled([
+        rpc.call<Array<RecentBlockSummary & {
+          parentHash?: string;
+          stateRoot?: string;
+          author?: string | null;
+          slotRank?: number | null;
+          committee?: Array<{ validator: string }>;
+          domainRoots?: string[];
+          commitWeight?: number | string;
+        }>>('cerulea_getRecentBlocks', [10, null], 2000),
         rpc.listValidators(),
+        rpc.call<Array<{
+          hash: string;
+          blockNumber: number;
+          blockHash?: string;
+          actor?: string | null;
+          action: string;
+          class: string;
+          domain?: string[];
+          status: string;
+          events?: string[];
+        }>>('cerulea_getRecentTransactions', [25, null], 2000),
       ]);
       const recent = recentRes.status === 'fulfilled' && Array.isArray(recentRes.value) ? recentRes.value : [];
       const validators = valsRes.status === 'fulfilled' && Array.isArray(valsRes.value) ? valsRes.value.length : undefined;
+      const nodeTxs = txsRes.status === 'fulfilled' && Array.isArray(txsRes.value) ? txsRes.value : [];
+      if (store) {
+        for (const b of recent) {
+          await store.upsertExplorerBlock({
+            height: b.number,
+            hash: b.hash || '',
+            parentHash: b.parentHash,
+            stateRoot: b.stateRoot,
+            author: b.author || 'validator-1',
+            slotRank: b.slotRank ?? 1,
+            committee: (b.committee ?? []).map((c) => c.validator),
+            domainRoots: b.domainRoots ?? [],
+            txCount: b.transactionCount ?? 0,
+            commitWeight: Number(b.commitWeight ?? 100),
+            timestamp: b.sealedAt ? new Date(b.sealedAt).toISOString() : new Date().toISOString(),
+          });
+        }
+        for (const tx of nodeTxs) {
+          await store.upsertExplorerTransaction({
+            hash: tx.hash,
+            block: tx.blockNumber,
+            blockHash: tx.blockHash,
+            actor: tx.actor || 'system',
+            action: tx.action,
+            class: tx.class || 'routine',
+            domain: Array.isArray(tx.domain) && tx.domain.length > 0 ? tx.domain.join(', ') : 'system',
+            status: tx.status === 'finalised' ? 'finalized' : tx.status,
+            inclusionProof: { stateRoot: tx.blockHash || '', siblings: [] },
+            linkedEvents: (tx.events ?? []).map((ev) => ({ event: ev, actor: tx.actor || 'system' })),
+            timestamp: new Date().toISOString(),
+          });
+        }
+      }
       const metrics = computeChainMetrics(recent, {
         finalizedHeight: knownHeight,
         validatorsCount: validators,

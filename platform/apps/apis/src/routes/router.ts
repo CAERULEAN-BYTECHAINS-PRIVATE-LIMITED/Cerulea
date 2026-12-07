@@ -1366,7 +1366,7 @@ export function createRequestHandler(ctx: ApisContext) {
             url.searchParams.get('once') === '1'
           );
           if (ctx.config.chainRpcUrl && url.searchParams.get('once') !== '1') {
-            ensureExplorerChainWatcher(ctx.config.chainRpcUrl);
+            ensureExplorerChainWatcher(ctx.config.chainRpcUrl, ctx.store);
           }
           return;
         }
@@ -1438,6 +1438,45 @@ export function createRequestHandler(ctx: ApisContext) {
               });
             }
           }
+          if (allRecs.length === 0 && ctx.config.chainRpcUrl) {
+            try {
+              const rpc = new CeruleaNodeRpcClient(ctx.config.chainRpcUrl);
+              const cols = await rpc.call<Array<{ name: string; privacyClass?: string; recordCount?: number }>>('cerulea_getCollections', [null], 2000);
+              if (Array.isArray(cols)) {
+                for (const col of cols) {
+                  const pClass = col.privacyClass ?? 'open';
+                  if (!collectionMap.has(col.name)) {
+                    collectionMap.set(col.name, { name: col.name, privacyClass: pClass, count: col.recordCount ?? 0 });
+                  }
+                  if (collectionFilter && collectionFilter !== col.name) continue;
+                  const recs = await rpc.call<Array<{
+                    collection?: string;
+                    key?: string;
+                    commitment?: string;
+                    value?: unknown;
+                    version?: number;
+                    proof?: string[];
+                    updatedAt?: string;
+                  }>>('cerulea_getRecords', [col.name, null, 25, null], 2000);
+                  for (const r of recs ?? []) {
+                    const isEncrypted = pClass.toLowerCase().includes('encrypt') || pClass.toLowerCase() === 'hash_only';
+                    const commitment = r.commitment || `0x${sha256Hex(`${col.name}:${r.key ?? ''}`)}`;
+                    allRecs.push({
+                      deploymentId: 'chain',
+                      collection: r.collection ?? col.name,
+                      recordKey: String(r.key ?? ''),
+                      privacyClass: pClass,
+                      commitment,
+                      value: isEncrypted ? null : (r.value ?? null),
+                      versionHistory: [{ version: r.version ?? 1, commitment, updatedAt: r.updatedAt ?? new Date().toISOString(), actorId: 'chain' }],
+                      inclusionProof: { stateRoot: commitment, siblings: Array.isArray(r.proof) ? r.proof : [] },
+                      updatedAt: r.updatedAt ?? new Date().toISOString(),
+                    });
+                  }
+                }
+              }
+            } catch { /* node unreachable */ }
+          }
           return sendJson(res, 200, { ok: true, section, collections: Array.from(collectionMap.values()), items: allRecs });
         }
 
@@ -1461,6 +1500,51 @@ export function createRequestHandler(ctx: ApisContext) {
               });
             }
           }
+          if (vals.length === 0 && ctx.config.chainRpcUrl) {
+            try {
+              const rpc = new CeruleaNodeRpcClient(ctx.config.chainRpcUrl);
+              const details = await rpc.call<Array<{
+                account: string;
+                trustScore: number;
+                standing: number;
+                performance: number;
+                custody: number;
+                authoredBlocks: number;
+                missedSlots: number;
+                uptimePercent: number;
+                active: boolean;
+                custodyAnswered: number;
+                custodyMissed: number;
+                custodyFaults: number;
+                penalties: number;
+              }>>('cerulea_getValidatorDetails', [], 2000);
+              if (Array.isArray(details) && details.length > 0) {
+                for (let i = 0; i < details.length; i++) {
+                  const v = details[i];
+                  let history: unknown[] = [];
+                  try {
+                    const h = await rpc.call<unknown[]>('cerulea_getCustodyHistory', [v.account, 10], 1500);
+                    if (Array.isArray(h)) history = h;
+                  } catch { /* optional custody history */ }
+                  const totalSlots = v.authoredBlocks + v.missedSlots;
+                  vals.push({
+                    id: `node-val-${i + 1}`,
+                    identity: v.account,
+                    deploymentId: 'local-chain',
+                    standing: v.trustScore,
+                    breakdown: { service: v.standing, performance: v.performance, custody: v.custody },
+                    uptimePct: v.uptimePercent,
+                    authoredBlocks: v.authoredBlocks,
+                    missedSlots: v.missedSlots,
+                    participationPct: totalSlots > 0 ? Math.round((v.authoredBlocks / totalSlots) * 100) : v.uptimePercent,
+                    custodyChallenges: { answered: v.custodyAnswered, missed: v.custodyMissed, faults: v.custodyFaults, history },
+                    penalties: v.penalties,
+                    active: v.active,
+                  });
+                }
+              }
+            } catch { /* node unreachable */ }
+          }
           return sendJson(res, 200, { ok: true, section, items: vals });
         }
 
@@ -1482,6 +1566,38 @@ export function createRequestHandler(ctx: ApisContext) {
               governance: bp.governance ?? {},
               updatedAt: d.updatedAt,
             });
+          }
+          if (proposals.length === 0 && ctx.config.chainRpcUrl) {
+            try {
+              const rpc = new CeruleaNodeRpcClient(ctx.config.chainRpcUrl);
+              const [propsRes, execRes] = await Promise.allSettled([
+                rpc.call<Array<{ id?: number; title?: string; class?: string; status?: string; quorumPercent?: number; outcome?: string; updatedAt?: string }>>('cerulea_listProposals', [25, null], 2000),
+                rpc.call<Array<{ id?: number; title?: string; executedAt?: string }>>('cerulea_getExecutedChanges', [25, null], 2000),
+              ]);
+              const nodeProps = propsRes.status === 'fulfilled' && Array.isArray(propsRes.value) ? propsRes.value : [];
+              const execList = execRes.status === 'fulfilled' && Array.isArray(execRes.value) ? execRes.value : [];
+              for (const p of nodeProps) {
+                let votes: unknown[] = [];
+                if (typeof p.id === 'number') {
+                  try {
+                    const v = await rpc.call<unknown[]>('cerulea_getProposalVotes', [p.id, null], 1500);
+                    if (Array.isArray(v)) votes = v;
+                  } catch { /* ignore */ }
+                }
+                proposals.push({
+                  id: `prop_${p.id ?? proposals.length + 1}`,
+                  deploymentId: 'chain',
+                  title: p.title ?? `Proposal #${p.id ?? proposals.length + 1}`,
+                  class: p.class ?? 'structural',
+                  status: p.status ?? 'active',
+                  quorumPct: p.quorumPercent ?? 80,
+                  outcome: p.outcome ?? p.status ?? 'active',
+                  votes,
+                  executedChanges: execList.filter((e) => e.id === p.id),
+                  updatedAt: p.updatedAt ?? new Date().toISOString(),
+                });
+              }
+            } catch { /* node unreachable */ }
           }
           return sendJson(res, 200, { ok: true, section, items: proposals });
         }
@@ -1506,6 +1622,33 @@ export function createRequestHandler(ctx: ApisContext) {
               },
               updatedAt: d.updatedAt,
             });
+          }
+          if (contracts.length === 0 && ctx.config.chainRpcUrl) {
+            try {
+              const rpc = new CeruleaNodeRpcClient(ctx.config.chainRpcUrl);
+              const [chainDepsRes, colsRes] = await Promise.allSettled([
+                rpc.call<string[]>('cerulea_getDeployments', [], 2000),
+                rpc.call<Array<{ name: string }>>('cerulea_getCollections', [null], 2000),
+              ]);
+              const chainDeps = chainDepsRes.status === 'fulfilled' && Array.isArray(chainDepsRes.value) ? chainDepsRes.value : [];
+              const cols = colsRes.status === 'fulfilled' && Array.isArray(colsRes.value) ? colsRes.value : [];
+              for (const depHash of chainDeps) {
+                contracts.push({
+                  id: `ctr_${depHash}`,
+                  deploymentId: depHash,
+                  name: `Blueprint ${depHash.slice(0, 12)}...`,
+                  substrate: 'native',
+                  blueprintHash: depHash,
+                  status: 'active',
+                  artefacts: {
+                    collections: cols.map((c) => c.name),
+                    actions: [],
+                    codeHash: depHash,
+                  },
+                  updatedAt: new Date().toISOString(),
+                });
+              }
+            } catch { /* node unreachable */ }
           }
           return sendJson(res, 200, { ok: true, section, items: contracts });
         }
