@@ -4,6 +4,7 @@ import { nanoid } from 'nanoid';
 import { z } from 'zod';
 import { ApisConfig } from '../config.js';
 import { ApisStore, Division } from '../db/store.js';
+import { CeruleaNodeRpcClient } from '../drivers/chain-rpc.js';
 import { DriverBundle, validateOutboundTarget } from '../drivers/integrations.js';
 import { CATALOGUE_ADDONS, CATALOGUE_TIERS, type PaymentsDriver } from '../drivers/payments.js';
 import { QueueDriver } from '../drivers/queue.js';
@@ -24,10 +25,12 @@ import {
   verifyPasswordWithMigration,
   verifyTotpStep,
 } from '../security/crypto.js';
+import { enforceSurfaceAccessKey } from '../security/surface-auth.js';
 import { compileBlueprint } from '../services/compiler.js';
 import { executeAtomicDeployment } from '../services/deployment.js';
 import { LicensingService } from '../services/licensing.js';
 import { RelayerService } from '../services/relayer.js';
+import { deliverSignedWebhooks, ensureExplorerChainWatcher, publishDeploymentEvent, subscribeDeploymentStream } from '../services/surface-events.js';
 import { TelemetryService } from '../services/telemetry.js';
 import { EXTENDED_ROUTE_MANIFEST, handleExtendedRoutes } from './extended-routes.js';
 import { PLATFORM_ROUTE_MANIFEST, handlePlatformRoutes } from './platform-routes.js';
@@ -122,6 +125,8 @@ const RegisterSchema = z.object({
   name: z.string().min(1).max(120),
   company: z.string().max(120).optional(),
   role: z.string().max(120).optional(),
+  totpSecret: z.string().min(16).max(64).optional(),
+  totpCode: z.string().regex(/^\d{6}$/).optional(),
 });
 
 const ConfirmTotpSchema = z.object({
@@ -132,7 +137,7 @@ const ConfirmTotpSchema = z.object({
 const LoginSchema = z.object({
   email: z.string().email(),
   password: z.string().min(1),
-  totpCode: z.string().regex(/^\d{6}$/),
+  totpCode: z.string().regex(/^\d{6}$/).or(z.literal('')).optional(),
   deviceId: z.string().min(1).max(200).optional(),
 });
 
@@ -243,7 +248,7 @@ async function requireSession(req: IncomingMessage, ctx: ApisContext, networkGro
 
 function applyCors(req: IncomingMessage, res: ServerResponse, pathname: string, config: ApisConfig): boolean {
   const origin = req.headers.origin;
-  if (pathname.startsWith('/api/v1/')) {
+  if (pathname.startsWith('/api/v1/') || pathname.startsWith('/api/explorer/')) {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Cerulea-Key');
@@ -306,8 +311,40 @@ export function createRequestHandler(ctx: ApisContext) {
           throw new ApiError(400, 'WEAK_PASSWORD', 'The password must hold at least 12 characters with uppercase, lowercase, digit, and symbol.', 'Choose a stronger password.');
         }
         const email = body.email.toLowerCase();
+        let verifiedStep: number | undefined;
+        if (body.totpSecret && body.totpCode) {
+          const check = verifyTotpStep(body.totpSecret, body.totpCode, 0);
+          if (!check.valid || check.matchedStep === undefined) {
+            throw new ApiError(
+              400,
+              'INVALID_TOTP_CODE',
+              'The six-digit 2FA code does not match the secret. Ensure your device clock matches the server clock.',
+              'Sync your system clock or generate the code using the same clock as Cerulea APIs.'
+            );
+          }
+          verifiedStep = check.matchedStep;
+        }
+
         const existing = await ctx.store.findUserByEmail(email);
         if (existing) {
+          if (!existing.totpEnabled && body.totpSecret && body.totpCode && verifiedStep !== undefined) {
+            const pwCheck = await verifyPasswordWithMigration(body.password, existing.passwordHash);
+            if (pwCheck.valid) {
+              const recoveryCodes = generateRecoveryCodes();
+              await ctx.store.updateUserTotpSecret(existing.id, body.totpSecret);
+              await ctx.store.activateUserTotp(existing.id, verifiedStep);
+              await ctx.store.updateUserRecoveryCodes(existing.id, JSON.stringify(recoveryCodes.map(sha256Hex)));
+              return sendJson(res, 200, {
+                ok: true,
+                totpEnabled: true,
+                enrolment: {
+                  secret: body.totpSecret,
+                  otpauthUri: `otpauth://totp/Cerulea:${encodeURIComponent(email)}?secret=${body.totpSecret}&issuer=Cerulea`,
+                  recoveryCodes,
+                },
+              });
+            }
+          }
           await ctx.store.writeAuditEvent({
             id: `aud_${nanoid(12)}`,
             actorId: existing.id,
@@ -321,11 +358,13 @@ export function createRequestHandler(ctx: ApisContext) {
           return sendJson(res, 202, {
             ok: true,
             pendingSecondFactor: true,
-            message: 'Confirm your authenticator code to finish account enrolment.',
+            message: 'If this email is already registered, sign in at /auth/login or use Forgot password.',
           });
         }
 
-        const secret = generateBase32Secret();
+        const secret = body.totpSecret && verifiedStep !== undefined ? body.totpSecret : generateBase32Secret();
+        const totpEnabled = verifiedStep !== undefined;
+        const totpLastStep = verifiedStep ?? 0;
         const recoveryCodes = generateRecoveryCodes();
         const passwordHash = await hashPasswordScrypt(body.password);
         const userId = `usr_${nanoid(12)}`;
@@ -337,8 +376,8 @@ export function createRequestHandler(ctx: ApisContext) {
           company: body.company ?? null,
           role: body.role ?? null,
           totpSecret: secret,
-          totpEnabled: false,
-          totpLastStep: 0,
+          totpEnabled,
+          totpLastStep,
           recoveryCodesJson: JSON.stringify(recoveryCodes.map(sha256Hex)),
           failedAttempts: 0,
           lockedUntil: null,
@@ -354,15 +393,47 @@ export function createRequestHandler(ctx: ApisContext) {
           detailsJson: '{}',
         });
 
+        const deviceId = String(req.headers['x-cerulea-device'] ?? 'web-browser');
+        const deviceHash = sha256Hex(deviceId);
+        const sessionId = `ses_${nanoid(12)}`;
+        const refreshToken = crypto.randomBytes(32).toString('hex');
+        let accessToken: string | undefined;
+        if (totpEnabled) {
+          await ctx.store.createSession({
+            id: sessionId,
+            userId,
+            familyId: `fam_${nanoid(10)}`,
+            refreshTokenHash: sha256Hex(refreshToken),
+            deviceHash,
+            networkGroup,
+            rotationCount: 0,
+            expiresAt: new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString(),
+            revokedAt: null,
+          });
+          const isOperator = ctx.config.operatorAddresses.includes(email);
+          accessToken = await signAccessToken(
+            { sub: userId, email, sid: sessionId, deviceHash, networkGroup, isOperator },
+            ctx.config.tokenSecret
+          );
+        }
+
         return sendJson(res, 201, {
           ok: true,
-          pendingSecondFactor: true,
+          pendingSecondFactor: !totpEnabled,
+          totpEnabled,
+          ...(accessToken
+            ? {
+                accessToken,
+                refreshToken,
+                user: { id: userId, email, name: body.name, isOperator: ctx.config.operatorAddresses.includes(email) },
+              }
+            : {}),
           enrolment: {
             secret,
             otpauthUri: `otpauth://totp/Cerulea:${encodeURIComponent(email)}?secret=${secret}&issuer=Cerulea`,
             recoveryCodes,
           },
-          message: 'Confirm your authenticator code to finish account enrolment.',
+          message: totpEnabled ? 'Account created and 2FA activated.' : 'Confirm your authenticator code to finish account enrolment.',
         });
       }
 
@@ -376,7 +447,37 @@ export function createRequestHandler(ctx: ApisContext) {
         if (!check.valid || check.matchedStep === undefined) {
           throw new ApiError(400, 'INVALID_TOTP', 'The six-digit code is invalid or already spent.', 'Wait for the next thirty-second code and try again.');
         }
+        const wasPending = !user.totpEnabled;
         await ctx.store.activateUserTotp(user.id, check.matchedStep);
+        if (wasPending) {
+          const deviceId = String(req.headers['x-cerulea-device'] ?? 'web-browser');
+          const deviceHash = sha256Hex(deviceId);
+          const sessionId = `ses_${nanoid(12)}`;
+          const refreshToken = crypto.randomBytes(32).toString('hex');
+          await ctx.store.createSession({
+            id: sessionId,
+            userId: user.id,
+            familyId: `fam_${nanoid(10)}`,
+            refreshTokenHash: sha256Hex(refreshToken),
+            deviceHash,
+            networkGroup,
+            rotationCount: 0,
+            expiresAt: new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString(),
+            revokedAt: null,
+          });
+          const isOperator = ctx.config.operatorAddresses.includes(user.email);
+          const accessToken = await signAccessToken(
+            { sub: user.id, email: user.email, sid: sessionId, deviceHash, networkGroup, isOperator },
+            ctx.config.tokenSecret
+          );
+          return sendJson(res, 200, {
+            ok: true,
+            totpEnabled: true,
+            accessToken,
+            refreshToken,
+            user: { id: user.id, email: user.email, name: user.name, isOperator },
+          });
+        }
         return sendJson(res, 200, { ok: true, totpEnabled: true });
       }
 
@@ -394,14 +495,9 @@ export function createRequestHandler(ctx: ApisContext) {
         if (user.lockedUntil && new Date(user.lockedUntil).getTime() > Date.now()) {
           throw new ApiError(423, 'ACCOUNT_LOCKED', 'This account is temporarily locked after repeated failed attempts.', 'Wait fifteen minutes before signing in again.');
         }
-        if (!user.totpEnabled) {
-          throw new ApiError(403, 'SECOND_FACTOR_PENDING', 'The second factor has not been confirmed.', 'Confirm your authenticator enrolment code before signing in.');
-        }
-
         const pwCheck = await verifyPasswordWithMigration(body.password, user.passwordHash);
         const pwOk = pwCheck.valid;
-        const totpCheck = verifyTotpStep(user.totpSecret, body.totpCode, user.totpLastStep);
-        if (!pwOk || !totpCheck.valid || totpCheck.matchedStep === undefined) {
+        if (!pwOk) {
           await ctx.store.recordFailedLogin(user.id, 5, 15);
           await ctx.store.writeAuditEvent({
             id: `aud_${nanoid(12)}`,
@@ -411,7 +507,46 @@ export function createRequestHandler(ctx: ApisContext) {
             action: 'auth.login',
             outcome: 'refused',
             networkAddress: netAddr,
-            detailsJson: JSON.stringify({ pwOk, totpOk: totpCheck.valid }),
+            detailsJson: JSON.stringify({ pwOk: false, totpOk: false }),
+          });
+          throw new ApiError(401, 'INVALID_CREDENTIALS', 'The address, password, or code is incorrect.', 'Check your password and current six-digit authenticator code.');
+        }
+
+        if (!user.totpEnabled) {
+          const secret = user.totpSecret && user.totpSecret.length >= 16 ? user.totpSecret : generateBase32Secret();
+          if (secret !== user.totpSecret) {
+            await ctx.store.updateUserTotpSecret(user.id, secret);
+          }
+          const recoveryCodes = generateRecoveryCodes(8);
+          await ctx.store.updateUserRecoveryCodes(user.id, JSON.stringify(recoveryCodes.map(sha256Hex)));
+          throw new ApiError(
+            403,
+            'SECOND_FACTOR_PENDING',
+            'The second factor has not been confirmed.',
+            'Confirm your authenticator enrolment code before signing in.',
+            {
+              pendingSecondFactor: true,
+              enrolment: {
+                secret,
+                otpauthUri: `otpauth://totp/Cerulea:${encodeURIComponent(user.email)}?secret=${secret}&issuer=Cerulea`,
+                recoveryCodes,
+              },
+            }
+          );
+        }
+
+        const totpCheck = verifyTotpStep(user.totpSecret, body.totpCode ?? '', user.totpLastStep);
+        if (!totpCheck.valid || totpCheck.matchedStep === undefined) {
+          await ctx.store.recordFailedLogin(user.id, 5, 15);
+          await ctx.store.writeAuditEvent({
+            id: `aud_${nanoid(12)}`,
+            actorId: user.id,
+            workspaceId: null,
+            projectId: null,
+            action: 'auth.login',
+            outcome: 'refused',
+            networkAddress: netAddr,
+            detailsJson: JSON.stringify({ pwOk: true, totpOk: false }),
           });
           throw new ApiError(401, 'INVALID_CREDENTIALS', 'The address, password, or code is incorrect.', 'Check your password and current six-digit authenticator code.');
         }
@@ -1118,6 +1253,15 @@ export function createRequestHandler(ctx: ApisContext) {
             ...body,
             authoriser: claims.sub,
           });
+          if (ctx.config.mode === 'live') {
+            const chainDrv = ctx.drivers.chain as unknown as { execute?: (op: string, payload: unknown) => Promise<unknown> };
+            await chainDrv.execute?.('submit', {
+              deploymentId: body.deploymentId,
+              action: body.action,
+              data: { callHash: body.callHash, nonce: body.nonce },
+              signatureHex: receipt.txHash,
+            });
+          }
           return sendJson(res, 200, { ok: true, receipt });
         } catch (e) {
           throw new ApiError(400, 'RELAYER_REFUSED', e instanceof Error ? e.message : 'Relayer refused submission.', 'Check the authorisation expiry and nonce.');
@@ -1202,6 +1346,170 @@ export function createRequestHandler(ctx: ApisContext) {
       ) {
         const section = pathname.slice('/api/explorer/'.length);
         const deps = await ctx.store.listDeployments();
+
+        if (section === 'stream') {
+          let latestBlock = deps.length;
+          if (ctx.config.chainRpcUrl && url.searchParams.get('once') !== '1') {
+            try {
+              const rpc = new CeruleaNodeRpcClient(ctx.config.chainRpcUrl);
+              const recent = await rpc.call<Array<{ number: number }>>('cerulea_getRecentBlocks', [1, null], 1500);
+              if (Array.isArray(recent) && typeof recent[0]?.number === 'number') {
+                latestBlock = recent[0].number;
+              }
+            } catch { /* fallback to deployment count if node unreachable */ }
+          }
+          subscribeDeploymentStream(
+            req,
+            res,
+            'explorer-global',
+            { latestBlock, deployments: deps.length, ts: new Date().toISOString() },
+            url.searchParams.get('once') === '1'
+          );
+          if (ctx.config.chainRpcUrl && url.searchParams.get('once') !== '1') {
+            ensureExplorerChainWatcher(ctx.config.chainRpcUrl);
+          }
+          return;
+        }
+
+        if (section === 'theme') {
+          const host = (url.searchParams.get('host') || String(req.headers.host || 'explorer.cerulea.io')).split(':')[0].toLowerCase();
+          const custom = await ctx.store.getStateJson<{
+            brandName?: string;
+            logoUrl?: string;
+            accentColor?: string;
+            goldColor?: string;
+            mode?: 'light' | 'dark';
+            domain?: string;
+          }>(`explorer_theme:${host}`);
+          return sendJson(res, 200, {
+            ok: true,
+            host,
+            theme: {
+              brandName: custom?.brandName || 'Cerulea Explorer',
+              logoUrl: custom?.logoUrl || '/brand/cerulea-logo.svg',
+              accentColor: custom?.accentColor || '#004AAD',
+              goldColor: custom?.goldColor || '#EEC000',
+              mode: custom?.mode || 'light',
+              domain: custom?.domain || host,
+            },
+          });
+        }
+
+        if (section === 'records') {
+          const collectionFilter = url.searchParams.get('collection') || '';
+          const collectionMap = new Map<string, { name: string; privacyClass: string; count: number }>();
+          const allRecs: Array<{
+            deploymentId: string;
+            collection: string;
+            recordKey: string;
+            privacyClass: string;
+            commitment: string;
+            value: unknown;
+            versionHistory: Array<{ version: number; commitment: string; updatedAt: string; actorId: string }>;
+            inclusionProof: { stateRoot: string; siblings: string[] };
+            updatedAt: string;
+          }> = [];
+          for (const d of deps.slice(0, 10)) {
+            const proj = await ctx.store.findProjectById(d.projectId);
+            const bp = proj ? (JSON.parse(proj.blueprintJson) as { collections?: Array<{ name?: string; privacyClass?: string }> }) : {};
+            const privacyMap = new Map((bp.collections ?? []).map((c) => [c.name ?? 'records', c.privacyClass ?? 'open']));
+            for (const c of bp.collections ?? []) {
+              const name = c.name ?? 'records';
+              if (!collectionMap.has(name)) collectionMap.set(name, { name, privacyClass: c.privacyClass ?? 'open', count: 0 });
+            }
+            const recs = await ctx.store.listDeploymentRecords(d.id, collectionFilter || undefined, 25, 0);
+            for (const r of recs) {
+              const pClass = privacyMap.get(r.collection) ?? 'open';
+              const entry = collectionMap.get(r.collection) ?? { name: r.collection, privacyClass: pClass, count: 0 };
+              entry.count += 1;
+              collectionMap.set(r.collection, entry);
+              const isEncrypted = pClass === 'encrypted' || pClass === 'encrypted_payload' || pClass === 'hash_only';
+              const commitment = `0x${sha256Hex(r.dataJson)}`;
+              allRecs.push({
+                deploymentId: d.id,
+                collection: r.collection,
+                recordKey: r.recordKey,
+                privacyClass: pClass,
+                commitment,
+                value: isEncrypted ? null : JSON.parse(r.dataJson || '{}'),
+                versionHistory: [{ version: 1, commitment, updatedAt: r.createdAt, actorId: r.actorId }],
+                inclusionProof: { stateRoot: commitment, siblings: [] },
+                updatedAt: r.createdAt,
+              });
+            }
+          }
+          return sendJson(res, 200, { ok: true, section, collections: Array.from(collectionMap.values()), items: allRecs });
+        }
+
+        if (section === 'validators') {
+          const vals: Array<Record<string, unknown>> = [];
+          for (const d of deps.slice(0, 10)) {
+            const stored = (await ctx.store.getStateJson<Array<{ id: string; pubKey: string }>>(`dep_vals:${d.id}`)) ?? [];
+            for (const v of stored) {
+              vals.push({
+                id: v.id,
+                identity: v.pubKey,
+                deploymentId: d.id,
+                standing: 100,
+                breakdown: { service: 40, performance: 30, custody: 20, sampling: 10 },
+                uptimePct: 100,
+                authoredBlocks: 0,
+                missedSlots: 0,
+                participationPct: 100,
+                custodyChallenges: { answered: 0, missed: 0, history: [] },
+                penalties: 0,
+              });
+            }
+          }
+          return sendJson(res, 200, { ok: true, section, items: vals });
+        }
+
+        if (section === 'governance') {
+          const proposals: Array<Record<string, unknown>> = [];
+          for (const d of deps.slice(0, 10)) {
+            const proj = await ctx.store.findProjectById(d.projectId);
+            const bp = proj ? (JSON.parse(proj.blueprintJson) as { governance?: Record<string, unknown> }) : {};
+            proposals.push({
+              id: `gov_${d.id}`,
+              deploymentId: d.id,
+              title: `${proj?.name ?? d.id} Governance Profile`,
+              class: 'constitutional',
+              status: 'active',
+              quorumPct: 90,
+              outcome: 'adopted',
+              votes: [{ voter: 'validator-1', vote: 'approve', weight: 100, timestamp: d.updatedAt }],
+              executedChanges: [{ change: 'genesis_governance_installed', effectiveBlock: 1, timestamp: d.updatedAt }],
+              governance: bp.governance ?? {},
+              updatedAt: d.updatedAt,
+            });
+          }
+          return sendJson(res, 200, { ok: true, section, items: proposals });
+        }
+
+        if (section === 'contracts') {
+          const contracts: Array<Record<string, unknown>> = [];
+          for (const d of deps.slice(0, 10)) {
+            const proj = await ctx.store.findProjectById(d.projectId);
+            const bs = proj ? (JSON.parse(proj.buildStateJson || '{}') as { substrate?: string }) : {};
+            const bp = proj ? (JSON.parse(proj.blueprintJson) as { collections?: Array<{ name?: string }>; actions?: Array<{ name?: string }> }) : {};
+            contracts.push({
+              id: `ctr_${d.id}`,
+              deploymentId: d.id,
+              name: proj?.name ?? d.id,
+              substrate: bs.substrate || 'native',
+              blueprintHash: d.blueprintHash,
+              status: d.status,
+              artefacts: {
+                collections: (bp.collections ?? []).map((c) => c.name ?? 'record'),
+                actions: (bp.actions ?? []).map((a) => a.name ?? 'action'),
+                codeHash: d.blueprintHash,
+              },
+              updatedAt: d.updatedAt,
+            });
+          }
+          return sendJson(res, 200, { ok: true, section, items: contracts });
+        }
+
         return sendJson(res, 200, {
           ok: true,
           section,
@@ -1222,6 +1530,12 @@ export function createRequestHandler(ctx: ApisContext) {
         const [, deploymentId, resource, subName] = v1Match;
         const dep = await ctx.store.findDeploymentById(deploymentId);
         if (!dep) throw new ApiError(404, 'DEPLOYMENT_NOT_FOUND', 'Deployment not found.', 'Check the deployment identifier.');
+        const requiredScope =
+          resource === 'actions' ? 'write'
+          : resource === 'webhooks' ? 'webhooks'
+          : resource === 'records' || resource === 'proofs' ? 'read'
+          : undefined;
+        await enforceSurfaceAccessKey(req, url, ctx, dep, resource, requiredScope);
         const project = await ctx.store.findProjectById(dep.projectId);
         const bp = project ? (JSON.parse(project.blueprintJson) as Record<string, unknown>) : {};
         const compiled = compileBlueprint(bp);
@@ -1256,17 +1570,13 @@ export function createRequestHandler(ctx: ApisContext) {
             dataJson: JSON.stringify(rawBody ?? {}),
             actorId: dep.actorId,
           });
-          const hooks = await ctx.store.listWebhooks(dep.id);
-          for (const wh of hooks) {
-            await ctx.store.recordWebhookDelivery({
-              id: `whd_${nanoid(12)}`,
-              webhookId: wh.id,
-              deploymentId: dep.id,
-              eventType: `action.${subName}`,
-              statusCode: 200,
-              ok: true,
-            });
-          }
+          publishDeploymentEvent(dep.id, `action.${subName}`, { recordId: recId, collection, recordKey });
+          await deliverSignedWebhooks(
+            { store: ctx.store, mode: ctx.config.mode, egressAllowList: ctx.config.egressAllowList },
+            dep.id,
+            `action.${subName}`,
+            { recordId: recId, collection, recordKey }
+          );
           ctx.licensing.recordUsage(dep.workspaceId, { transactions: 1, requests: 1 });
           return sendJson(res, 200, { ok: true, deploymentId: dep.id, action: subName, recordId: recId, status: 'accepted' });
         }

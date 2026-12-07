@@ -178,13 +178,17 @@ export default function PricingPage() {
       const res = await fetch('/api/stripe/checkout', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ plan: plan.id, returnUrl }),
+        body: JSON.stringify({ plan: plan.id, planKey: plan.key, returnUrl }),
       });
 
       const data = await res.json();
 
       if (!res.ok || !data.url) {
-        throw new Error(data.error || 'Failed to start checkout');
+        const msg =
+          typeof data?.error === 'string'
+            ? data.error
+            : data?.error?.message || data?.message || 'Failed to start checkout';
+        throw new Error(msg);
       }
 
       window.location.href = data.url;

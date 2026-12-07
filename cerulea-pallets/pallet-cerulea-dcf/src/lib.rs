@@ -11680,9 +11680,9 @@ pub mod pallet {
                     log::info!("  Name: {:?}", String::from_utf8_lossy(n));
                 }
 
-                // Verify validator has sufficient balance for stake reservation
+                // Verify validator can reserve the stake (respects both real balances and NoopCurrency)
                 let free_balance = T::Currency::free_balance(validator);
-                if free_balance < *stake {
+                if !T::Currency::can_reserve(validator, *stake) {
                     if self.strict_validation {
                         panic!("Genesis validator {:?} has insufficient balance ({:?}) for stake ({:?})",
                                validator, free_balance, stake);

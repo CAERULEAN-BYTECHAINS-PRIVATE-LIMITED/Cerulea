@@ -4,6 +4,72 @@ import CredentialsProvider from "next-auth/providers/credentials";
 import { getServerSession } from "next-auth/next";
 import { proxyToCeruleaApis } from "@/lib/cerulea-apis";
 
+function isJwtExpiringSoon(jwt: string): boolean {
+  try {
+    const parts = jwt.split(".");
+    if (parts.length !== 3) return true;
+    const payload = JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8")) as { exp?: number };
+    if (typeof payload.exp !== "number") return false;
+    return Date.now() >= payload.exp * 1000 - 30_000;
+  } catch {
+    return true;
+  }
+}
+
+const inflightRefreshes = new Map<string, Promise<{ accessToken: string; refreshToken: string } | null>>();
+
+async function refreshSessionTokens(
+  refreshToken: string,
+  deviceId?: string
+): Promise<{ accessToken: string; refreshToken: string } | null> {
+  const existing = inflightRefreshes.get(refreshToken);
+  if (existing) return existing;
+
+  const p = (async () => {
+    try {
+      const res = await proxyToCeruleaApis<{ ok?: boolean; accessToken?: string; refreshToken?: string }>(
+        "/api/auth/refresh",
+        {
+          method: "POST",
+          headers: deviceId ? { "x-cerulea-device": deviceId } : {},
+          body: JSON.stringify({ refreshToken, ...(deviceId ? { deviceId } : {}) }),
+        }
+      );
+      if (res.ok && res.data?.accessToken && res.data?.refreshToken) {
+        return { accessToken: res.data.accessToken, refreshToken: res.data.refreshToken };
+      }
+      return null;
+    } finally {
+      setTimeout(() => inflightRefreshes.delete(refreshToken), 5_000);
+    }
+  })();
+
+  inflightRefreshes.set(refreshToken, p);
+  return p;
+}
+
+async function resolveActivePlan(accessToken: string, deviceId?: string): Promise<string> {
+  const headers: Record<string, string> = {
+    Authorization: `Bearer ${accessToken}`,
+    ...(deviceId ? { "x-cerulea-device": deviceId } : {}),
+  };
+  const wsRes = await proxyToCeruleaApis<{ workspaces?: Array<{ id: string; tier?: string }> }>(
+    "/api/workspaces",
+    { method: "GET", headers }
+  );
+  const workspaces = wsRes.data?.workspaces ?? [];
+  for (const ws of workspaces) {
+    const subRes = await proxyToCeruleaApis<{ subscription?: { status?: string; tierId?: string } }>(
+      `/api/billing/subscription?workspaceId=${encodeURIComponent(ws.id)}`,
+      { method: "GET", headers }
+    );
+    if (subRes.ok && subRes.data?.subscription?.status === "active") {
+      return subRes.data.subscription.tierId || ws.tier || "public_dapps";
+    }
+  }
+  return "free";
+}
+
 export const authOptions: NextAuthOptions = {
   session: { strategy: "jwt" },
 
@@ -39,12 +105,45 @@ export const authOptions: NextAuthOptions = {
         password: { label: "Password", type: "password" },
         totpCode: { label: "2FA Code", type: "text" },
         deviceId: { label: "Device ID", type: "text" },
+        accessToken: { label: "Access Token", type: "text" },
+        refreshToken: { label: "Refresh Token", type: "text" },
+        userId: { label: "User ID", type: "text" },
       },
       async authorize(credentials) {
+        const deviceId = credentials?.deviceId?.trim() || "web-browser";
+        if (credentials?.accessToken) {
+          const meRes = await proxyToCeruleaApis<{
+            ok?: boolean;
+            account?: { email?: string; name?: string | null; isOperator?: boolean };
+          }>("/api/auth/me", {
+            method: "GET",
+            headers: {
+              Authorization: `Bearer ${credentials.accessToken}`,
+              "x-cerulea-device": deviceId,
+            },
+          });
+          if (!meRes.proxied || !meRes.ok || !meRes.data?.account?.email) {
+            return null;
+          }
+          const acc = meRes.data.account;
+          const role = acc.isOperator ? "operator" : "user";
+          const plan = role === "operator" ? "pro" : await resolveActivePlan(credentials.accessToken, deviceId);
+          return {
+            id: credentials.userId || acc.email,
+            email: acc.email,
+            name: acc.name ?? null,
+            image: null,
+            plan,
+            role,
+            accessToken: credentials.accessToken,
+            refreshToken: credentials.refreshToken,
+            deviceId,
+          } as any;
+        }
+
         if (!credentials?.email || !credentials?.password || !credentials?.totpCode) {
           return null;
         }
-        const deviceId = credentials.deviceId?.trim() || "web-browser";
         const loginRes = await proxyToCeruleaApis<{
           ok?: boolean;
           accessToken?: string;
@@ -67,12 +166,13 @@ export const authOptions: NextAuthOptions = {
 
         const user = loginRes.data.user;
         const role = user.isOperator ? "operator" : "user";
+        const plan = role === "operator" ? "pro" : await resolveActivePlan(loginRes.data.accessToken, deviceId);
         return {
           id: user.id,
           email: user.email,
           name: user.name ?? null,
           image: null,
-          plan: role === "operator" ? "pro" : "free",
+          plan,
           role,
           accessToken: loginRes.data.accessToken,
           refreshToken: loginRes.data.refreshToken,
@@ -93,19 +193,21 @@ export const authOptions: NextAuthOptions = {
         token.deviceId = (user as any).deviceId;
       }
 
+      if (token.accessToken && token.refreshToken && isJwtExpiringSoon(token.accessToken)) {
+        const refreshed = await refreshSessionTokens(token.refreshToken, token.deviceId);
+        if (refreshed) {
+          token.accessToken = refreshed.accessToken;
+          token.refreshToken = refreshed.refreshToken;
+        } else {
+          token.accessToken = undefined;
+          token.refreshToken = undefined;
+        }
+      }
+
       if (trigger === "update" && token.accessToken) {
-        const subRes = await proxyToCeruleaApis<{ subscription?: { status?: string; tierId?: string } }>(
-          "/api/billing/subscription",
-          {
-            method: "GET",
-            headers: {
-              Authorization: `Bearer ${token.accessToken}`,
-              ...(token.deviceId ? { "x-cerulea-device": token.deviceId } : {}),
-            },
-          }
-        );
-        if (subRes.ok && subRes.data?.subscription?.status === "active") {
-          token.plan = subRes.data.subscription.tierId || token.plan;
+        const activePlan = await resolveActivePlan(token.accessToken, token.deviceId);
+        if (activePlan !== "free") {
+          token.plan = activePlan;
         }
       }
 

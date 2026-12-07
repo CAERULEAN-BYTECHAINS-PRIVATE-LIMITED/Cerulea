@@ -56,6 +56,16 @@ async function main() {
           const daysOverdue = Number(payload.daysOverdue ?? 0);
           if (wsId && daysOverdue > 0) {
             const dunning = payments.runDunningStep(wsId, daysOverdue);
+            const ws = await store.findWorkspaceById(wsId);
+            const owner = ws ? await store.findUserById(ws.ownerId) : null;
+            if (owner) {
+              const kind = daysOverdue >= 14 ? 'suspension' : daysOverdue >= 7 ? 'warning' : 'reminder';
+              await drivers.email.send(
+                owner.email,
+                `Cerulea billing ${kind} for workspace ${ws?.name ?? wsId}`,
+                `Your subscription is ${daysOverdue} day(s) overdue (${dunning?.status ?? 'past_due'}). Update billing at /dashboard/billing.`
+              );
+            }
             if (dunning && dunning.status === 'suspended') {
               const deps = await store.listDeployments();
               for (const d of deps.filter((dep) => dep.workspaceId === wsId)) {

@@ -108,23 +108,63 @@ export class LiveObjectStorageDriver implements ObjectStorageDriver {
   readonly driverName = 'live' as const;
   private readonly endpoint: string;
   private readonly bucket: string;
+  private readonly region: string;
   private readonly accessKeyId: string;
   private readonly secretKey: string;
 
   constructor(env: NodeJS.ProcessEnv = process.env) {
     this.endpoint = (env.CERULEA_S3_ENDPOINT || '').replace(/\/+$/, '');
     this.bucket = env.CERULEA_S3_BUCKET || 'cerulea-objects';
+    this.region = env.CERULEA_S3_REGION || 'us-east-1';
     this.accessKeyId = env.CERULEA_S3_KEY_ID || '';
     this.secretKey = env.CERULEA_S3_SECRET || '';
+  }
+
+  private signingKey(dateStamp: string): Buffer {
+    const kDate = crypto.createHmac('sha256', `AWS4${this.secretKey}`).update(dateStamp).digest();
+    const kRegion = crypto.createHmac('sha256', kDate).update(this.region).digest();
+    const kService = crypto.createHmac('sha256', kRegion).update('s3').digest();
+    return crypto.createHmac('sha256', kService).update('aws4_request').digest();
+  }
+
+  private signHeaders(method: string, urlStr: string, payloadHash: string): Record<string, string> {
+    const parsed = new URL(urlStr);
+    const amzDate = new Date().toISOString().replace(/[:-]|\.\d{3}/g, '');
+    const dateStamp = amzDate.slice(0, 8);
+    const host = parsed.host;
+    const canonicalHeaders = `host:${host}\nx-amz-content-sha256:${payloadHash}\nx-amz-date:${amzDate}\n`;
+    const signedHeaders = 'host;x-amz-content-sha256;x-amz-date';
+    const canonicalRequest = [
+      method.toUpperCase(),
+      parsed.pathname,
+      parsed.searchParams.toString(),
+      canonicalHeaders,
+      signedHeaders,
+      payloadHash,
+    ].join('\n');
+    const credentialScope = `${dateStamp}/${this.region}/s3/aws4_request`;
+    const stringToSign = [
+      'AWS4-HMAC-SHA256',
+      amzDate,
+      credentialScope,
+      crypto.createHash('sha256').update(canonicalRequest).digest('hex'),
+    ].join('\n');
+    const signature = crypto.createHmac('sha256', this.signingKey(dateStamp)).update(stringToSign).digest('hex');
+    return {
+      'x-amz-date': amzDate,
+      'x-amz-content-sha256': payloadHash,
+      Authorization: `AWS4-HMAC-SHA256 Credential=${this.accessKeyId}/${credentialScope}, SignedHeaders=${signedHeaders}, Signature=${signature}`,
+    };
   }
 
   async put(key: string, data: Buffer): Promise<{ key: string; digest: string }> {
     const url = `${this.endpoint}/${this.bucket}/${encodeURIComponent(key)}`;
     const digest = crypto.createHash('sha256').update(data).digest('hex');
+    const authHeaders = this.signHeaders('PUT', url, digest);
     const res = await fetch(url, {
       method: 'PUT',
       headers: {
-        'x-amz-content-sha256': digest,
+        ...authHeaders,
         'Content-Length': String(data.length),
       },
       body: new Uint8Array(data),
@@ -135,7 +175,8 @@ export class LiveObjectStorageDriver implements ObjectStorageDriver {
 
   async get(key: string): Promise<Buffer | null> {
     const url = `${this.endpoint}/${this.bucket}/${encodeURIComponent(key)}`;
-    const res = await fetch(url);
+    const emptyHash = crypto.createHash('sha256').update('').digest('hex');
+    const res = await fetch(url, { method: 'GET', headers: this.signHeaders('GET', url, emptyHash) });
     if (res.status === 404) return null;
     if (!res.ok) throw new Error(`S3 get failed with status ${res.status}.`);
     return Buffer.from(await res.arrayBuffer());
@@ -143,16 +184,41 @@ export class LiveObjectStorageDriver implements ObjectStorageDriver {
 
   async remove(key: string): Promise<void> {
     const url = `${this.endpoint}/${this.bucket}/${encodeURIComponent(key)}`;
-    await fetch(url, { method: 'DELETE' });
+    const emptyHash = crypto.createHash('sha256').update('').digest('hex');
+    const res = await fetch(url, { method: 'DELETE', headers: this.signHeaders('DELETE', url, emptyHash) });
+    if (!res.ok && res.status !== 404) throw new Error(`S3 delete failed with status ${res.status}.`);
   }
 
   async presign(key: string, ttlSeconds = 300): Promise<string> {
-    const exp = Math.floor(Date.now() / 1000) + ttlSeconds;
-    const sig = crypto
-      .createHmac('sha256', this.secretKey || 's3-live')
-      .update(`${this.bucket}/${key}:${exp}`)
-      .digest('hex');
-    return `${this.endpoint}/${this.bucket}/${encodeURIComponent(key)}?X-Amz-Credential=${encodeURIComponent(this.accessKeyId)}&X-Amz-Expires=${exp}&X-Amz-Signature=${sig}`;
+    const parsed = new URL(`${this.endpoint}/${this.bucket}/${encodeURIComponent(key)}`);
+    const amzDate = new Date().toISOString().replace(/[:-]|\.\d{3}/g, '');
+    const dateStamp = amzDate.slice(0, 8);
+    const credentialScope = `${dateStamp}/${this.region}/s3/aws4_request`;
+    const params = new URLSearchParams({
+      'X-Amz-Algorithm': 'AWS4-HMAC-SHA256',
+      'X-Amz-Credential': `${this.accessKeyId}/${credentialScope}`,
+      'X-Amz-Date': amzDate,
+      'X-Amz-Expires': String(ttlSeconds),
+      'X-Amz-SignedHeaders': 'host',
+    });
+    params.sort();
+    const canonicalRequest = [
+      'GET',
+      parsed.pathname,
+      params.toString(),
+      `host:${parsed.host}\n`,
+      'host',
+      'UNSIGNED-PAYLOAD',
+    ].join('\n');
+    const stringToSign = [
+      'AWS4-HMAC-SHA256',
+      amzDate,
+      credentialScope,
+      crypto.createHash('sha256').update(canonicalRequest).digest('hex'),
+    ].join('\n');
+    const sig = crypto.createHmac('sha256', this.signingKey(dateStamp)).update(stringToSign).digest('hex');
+    params.set('X-Amz-Signature', sig);
+    return `${parsed.origin}${parsed.pathname}?${params.toString()}`;
   }
 
   verifySignature(key: string, expires: string, sig: string): boolean {

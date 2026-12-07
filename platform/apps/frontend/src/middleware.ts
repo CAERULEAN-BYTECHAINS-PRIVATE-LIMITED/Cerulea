@@ -95,7 +95,7 @@ export async function middleware(req: NextRequest) {
   // Auth check — applies to all hosts
   const token = await getToken({ req, secret: process.env.NEXTAUTH_SECRET });
 
-  if (!token) {
+  if (!token || !token.accessToken) {
     const loginUrl = req.nextUrl.clone();
     loginUrl.search = '';
     loginUrl.searchParams.set('next', `${pathname}${search}`);

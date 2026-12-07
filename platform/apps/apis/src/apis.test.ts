@@ -678,4 +678,137 @@ describe('Cerulea APIs control plane', () => {
     expect(blocked.retryAfterSec).toBe(60);
     expect(counts.get('cerulea:rl:login:10.0.0.1')?.count).toBe(3);
   });
+
+  it('enforces X-Cerulea-Key scoping/revocation/query rules, Stripe webhooks, S3 SigV4, RPC client, and real compiler/snapshot handlers', async () => {
+    const user = await registerAndLogin(ctx, 'surface@cerulea.io', 'surface-box');
+    const wsRes = await ctx.call('POST', '/api/workspaces', {
+      headers: user.headers,
+      body: { name: 'Surface WS', division: 'dapps', tier: 'public_dapps' },
+    });
+    const { workspace } = (await wsRes.json()) as { workspace: { id: string } };
+
+    const projRes = await ctx.call('POST', '/api/projects', {
+      headers: user.headers,
+      body: {
+        name: 'Surface App',
+        division: 'dapps',
+        blueprint: {
+          collections: [{ name: 'items', personalData: false, fields: [{ name: 'title', kind: 'text' }] }],
+          identities: [{ name: 'member' }],
+          permissions: [{ role: 'member', collection: 'items', read: true, create: true }],
+          actions: [{ name: 'createItem', reads: [], writes: ['items'], transactionClass: 'routine' }],
+        },
+      },
+    });
+    const { project } = (await projRes.json()) as { project: { id: string } };
+    const depRes = await ctx.call('POST', '/api/deployments', { headers: user.headers, body: { projectId: project.id, target: 'local' } });
+    const { deployment } = (await depRes.json()) as { deployment: { id: string } };
+
+    // 1. Access key enforcement: valid key, wrong scope, query-param rejection, revocation
+    const keyRes = await ctx.call('POST', `/api/workspaces/${workspace.id}/keys`, {
+      headers: user.headers,
+      body: { name: 'read-only-key', scopes: ['read'], rateLimit: 50 },
+    });
+    const { keyId, secret } = (await keyRes.json()) as { keyId: string; secret: string };
+    expect((await ctx.call('GET', `/api/v1/deployments/${deployment.id}/records`, { headers: { 'X-Cerulea-Key': secret } })).status).toBe(200);
+    expect((await ctx.call('POST', `/api/v1/deployments/${deployment.id}/actions/createItem`, { headers: { 'X-Cerulea-Key': secret }, body: { collection: 'items', key: 'k1' } })).status).toBe(403);
+    expect((await ctx.call('GET', `/api/v1/deployments/${deployment.id}/records?key=${secret}`)).status).toBe(401);
+    expect((await ctx.call('GET', `/api/v1/deployments/${deployment.id}/console?key=${secret}`)).status).toBe(200);
+    await ctx.call('DELETE', `/api/workspaces/${workspace.id}/keys/${keyId}`, { headers: user.headers });
+    expect((await ctx.call('GET', `/api/v1/deployments/${deployment.id}/records`, { headers: { 'X-Cerulea-Key': secret } })).status).toBe(401);
+
+    // 2. Stripe webhook event handling & idempotency
+    const failRes = await ctx.call('POST', '/api/billing/webhooks/stripe', {
+      body: { id: 'evt_1', type: 'invoice.payment_failed', data: { object: { metadata: { workspaceId: workspace.id, daysOverdue: 14 } } } },
+    });
+    expect(failRes.status).toBe(200);
+    expect(((await failRes.json()) as { eventType: string }).eventType).toBe('invoice.payment_failed');
+    const dupRes = await ctx.call('POST', '/api/billing/webhooks/stripe', {
+      body: { id: 'evt_1', type: 'invoice.payment_failed', data: { object: { metadata: { workspaceId: workspace.id, daysOverdue: 14 } } } },
+    });
+    expect(((await dupRes.json()) as { duplicate: boolean }).duplicate).toBe(true);
+    const paidRes = await ctx.call('POST', '/api/billing/webhooks/stripe', {
+      body: { id: 'evt_2', type: 'invoice.paid', data: { object: { metadata: { workspaceId: workspace.id } } } },
+    });
+    expect(paidRes.status).toBe(200);
+
+    // 3. Real compiler & snapshot/restore handlers
+    const sdkRes = await ctx.call('POST', '/api/compiler/export-sdk', {
+      headers: user.headers,
+      body: { blueprint: { actions: [{ name: 'createItem' }] } },
+    });
+    expect(((await sdkRes.json()) as { content: string }).content).toContain('createItem');
+    const snapRes = await ctx.call('POST', `/api/deployments/${deployment.id}/snapshots`, { headers: user.headers, body: {} });
+    expect(snapRes.status).toBe(201);
+    const { snapshot } = (await snapRes.json()) as { snapshot: { id: string } };
+    const restoreRes = await ctx.call('POST', `/api/deployments/${deployment.id}/snapshots/${snapshot.id}/restore`, { headers: user.headers, body: {} });
+    expect(((await restoreRes.json()) as { restored: boolean }).restored).toBe(true);
+
+    // 4. Driver verify invokes real driver.verify()
+    const drvRes = await ctx.call('POST', '/api/drivers/objects/verify', { headers: user.headers, body: {} });
+    expect(drvRes.status).toBe(200);
+    expect(((await drvRes.json()) as { verified: boolean }).verified).toBe(true);
+    expect((await ctx.call('POST', '/api/drivers/nonexistent/verify', { headers: user.headers, body: {} })).status).toBe(404);
+
+    // 5. S3 SigV4 presign & node RPC client
+    const { LiveObjectStorageDriver } = await import('./drivers/live-drivers.js');
+    const s3 = new LiveObjectStorageDriver({
+      CERULEA_S3_ENDPOINT: 'https://s3.example.com',
+      CERULEA_S3_BUCKET: 'cerulea-test',
+      CERULEA_S3_REGION: 'ap-south-1',
+      CERULEA_S3_KEY_ID: 'AKIAIOSFODNN7EXAMPLE',
+      CERULEA_S3_SECRET: 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY',
+    });
+    const presigned = await s3.presign('snapshots/test.json', 120);
+    expect(presigned).toContain('X-Amz-Algorithm=AWS4-HMAC-SHA256');
+    expect(presigned).toContain('X-Amz-Signature=');
+
+    const { CeruleaNodeRpcClient, scaleEncodeCompactU32 } = await import('./drivers/chain-rpc.js');
+    expect(scaleEncodeCompactU32(42)).toEqual(Buffer.from([42 << 2]));
+    const rpc = new CeruleaNodeRpcClient('http://127.0.0.1:9944');
+    expect(rpc.endpoint).toBe('http://127.0.0.1:9944');
+
+    // 6. Generated surface SDK & Blueprint erasureRule validation
+    const surfaceSdk = await ctx.call('GET', `/api/v1/deployments/${deployment.id}/sdk.ts`);
+    expect(surfaceSdk.status).toBe(200);
+    const { validateBlueprintDocument } = await import('../../../packages/blueprint-schema/src/index.js');
+    const dpdpFaults = validateBlueprintDocument({
+      schemaVersion: '1.0.0',
+      types: [],
+      collections: [{ name: 'users', personalData: true, purpose: 'auth', retention: '30d', consentTracking: true }],
+      identities: [],
+      permissions: [],
+      rules: [],
+      actions: [],
+      workflows: [],
+      events: [],
+      views: [],
+      integrations: [],
+      governance: {},
+    });
+    expect(dpdpFaults.some((f) => f.code === 'DPDP_MISSING_ERASURE')).toBe(true);
+
+    // 7. Recovery code single-use consumption & TOTP/recovery regeneration on users table
+    const regenRes = await ctx.call('POST', '/api/auth/recovery-codes/regenerate', { headers: user.headers, body: {} });
+    expect(regenRes.status).toBe(200);
+    const { recoveryCodes } = (await regenRes.json()) as { recoveryCodes: string[] };
+    expect(recoveryCodes.length).toBe(8);
+    const use1 = await ctx.call('POST', '/api/auth/recovery-code', { body: { email: 'surface@cerulea.io', recoveryCode: recoveryCodes[0] } });
+    expect(use1.status).toBe(200);
+    const use2 = await ctx.call('POST', '/api/auth/recovery-code', { body: { email: 'surface@cerulea.io', recoveryCode: recoveryCodes[0] } });
+    expect(use2.status).toBe(401);
+    const rotTotp = await ctx.call('POST', '/api/auth/totp/rotate', { headers: user.headers, body: {} });
+    expect(rotTotp.status).toBe(200);
+
+    // 8. Explorer endpoints: theme, stream, records, validators, governance, contracts, transactions
+    const themeRes = await ctx.call('GET', '/api/explorer/theme?host=custom.cerulea.io');
+    expect(themeRes.status).toBe(200);
+    expect(((await themeRes.json()) as { theme: { domain: string } }).theme.domain).toBe('custom.cerulea.io');
+    expect((await ctx.call('GET', '/api/explorer/stream?once=1')).status).toBe(200);
+    expect((await ctx.call('GET', '/api/explorer/records')).status).toBe(200);
+    expect((await ctx.call('GET', '/api/explorer/validators')).status).toBe(200);
+    expect((await ctx.call('GET', '/api/explorer/governance')).status).toBe(200);
+    expect((await ctx.call('GET', '/api/explorer/contracts')).status).toBe(200);
+    expect((await ctx.call('GET', '/api/explorer/transactions')).status).toBe(200);
+  });
 });

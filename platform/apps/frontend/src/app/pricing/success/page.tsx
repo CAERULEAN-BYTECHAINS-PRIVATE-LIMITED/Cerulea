@@ -30,11 +30,10 @@ export default function PricingSuccessPage() {
   }, [status, refreshed, update]);
 
   const handleContinue = () => {
-    if (returnUrl) {
+    if (returnUrl && returnUrl.startsWith('/')) {
       window.location.href = returnUrl;
     } else {
-      const isLocal = window.location.hostname.includes('localhost');
-      window.location.href = isLocal ? 'http://studio.localhost:3000' : 'https://studio.cerulea.app';
+      window.location.href = '/dashboard';
     }
   };
 

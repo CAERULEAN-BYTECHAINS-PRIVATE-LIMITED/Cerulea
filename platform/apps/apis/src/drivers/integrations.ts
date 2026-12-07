@@ -12,6 +12,7 @@ import {
   LiveAcmeCertificatesDriver,
   LiveDnsDomainsDriver,
 } from './live-drivers.js';
+import { LiveBridgeDriver, LiveChainDriver } from './chain-rpc.js';
 
 export type IntegrationKind =
   | 'queue'
@@ -459,8 +460,14 @@ export function createDriverBundle(
     mode === 'live'
       ? new LiveSimpleHttpDriver('notifications', process.env.CERULEA_NOTIFICATIONS_ENDPOINT || '', process.env.CERULEA_NOTIFICATIONS_KEY || '', 'CERULEA_NOTIFICATIONS_ENDPOINT')
       : new LocalSimpleDriver('notifications', 'Local notification log verified.');
-  const bridge = new LocalSimpleDriver('bridge', 'Local bridge replay/node contract verified across 7 target kinds.');
-  const chain = new LocalSimpleDriver('chain', 'In-process chain write driver verified.');
+  const bridge: SimpleIntegrationDriver =
+    mode === 'live'
+      ? new LiveBridgeDriver()
+      : new LocalSimpleDriver('bridge', 'Local bridge replay/node contract verified across 7 target kinds.');
+  const chain: SimpleIntegrationDriver =
+    mode === 'live'
+      ? new LiveChainDriver()
+      : new LocalSimpleDriver('chain', 'In-process chain write driver verified.');
 
   return {
     custody,

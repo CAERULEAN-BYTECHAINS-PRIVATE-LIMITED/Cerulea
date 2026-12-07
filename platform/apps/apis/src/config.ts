@@ -29,6 +29,17 @@ const LIVE_REQUIRED_VARS = [
   'CERULEA_RESIDENCY',
   'CERULEA_ALLOWED_ORIGINS',
   'CERULEA_TRUSTED_PROXIES',
+  'CERULEA_STRIPE_SECRET_KEY',
+  'CERULEA_STRIPE_WEBHOOK_SECRET',
+  'CERULEA_EMAIL_ENDPOINT',
+  'CERULEA_EMAIL_KEY',
+  'CERULEA_S3_ENDPOINT',
+  'CERULEA_S3_KEY_ID',
+  'CERULEA_S3_SECRET',
+  'CERULEA_KMS_ENDPOINT',
+  'CERULEA_VOLUME_CIPHER',
+  'CERULEA_BACKUP_TARGET',
+  'CERULEA_NOTIFICATIONS_ENDPOINT',
 ] as const;
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): ApisConfig {
@@ -76,7 +87,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ApisConfig {
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean),
-    allowedOrigins: (env.CERULEA_ALLOWED_ORIGINS || 'http://127.0.0.1:3000,http://localhost:3000')
+    allowedOrigins: (env.CERULEA_ALLOWED_ORIGINS || 'http://127.0.0.1:3000,http://localhost:3000,http://127.0.0.1:3002,http://localhost:3002')
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean),

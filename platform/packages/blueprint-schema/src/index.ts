@@ -121,6 +121,14 @@ export function validateBlueprintDocument(input: unknown): BlueprintValidationFa
             fix: 'Enable consentTracking on the collection.',
           });
         }
+        if (!c.erasureRule && !c.erasure_rule) {
+          faults.push({
+            path: `$.collections[${idx}].erasureRule`,
+            code: 'DPDP_MISSING_ERASURE',
+            message: 'Personal data collection is missing an erasure rule.',
+            fix: 'Specify an erasureRule on the collection.',
+          });
+        }
       }
     });
   }

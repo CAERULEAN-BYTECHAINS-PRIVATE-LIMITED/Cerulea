@@ -1,6 +1,7 @@
-import ExplorerClient, { EXPLORER_NAV, type ExplorerSection } from '../components/ExplorerClient';
+import { headers } from 'next/headers';
+import ExplorerClient, { type ExplorerHostTheme, type ExplorerStats } from '../components/ExplorerClient';
+import { EXPLORER_NAV, type ExplorerSection } from '../lib/verify';
 
-export { EXPLORER_NAV };
 export const dynamic = 'force-dynamic';
 
 export default async function ExplorerHomePage({
@@ -10,11 +11,25 @@ export default async function ExplorerHomePage({
 }) {
   const { section = 'overview', q = '' } = await searchParams;
   const apisUrl = (process.env.NEXT_PUBLIC_CERULEA_APIS_URL || process.env.CERULEA_APIS_URL || 'http://127.0.0.1:4000').replace(/\/+$/, '');
+  const hdrs = await headers();
+  const host = hdrs.get('host') || 'explorer.cerulea.io';
 
   let health: { ok: boolean; mode?: string } | null = null;
+  let hostTheme: ExplorerHostTheme | null = null;
+  let stats: ExplorerStats | null = null;
+
   try {
-    const res = await fetch(`${apisUrl}/api/health`, { cache: 'no-store' });
-    if (res.ok) health = (await res.json()) as { ok: boolean; mode?: string };
+    const [healthRes, themeRes, statsRes] = await Promise.all([
+      fetch(`${apisUrl}/api/health`, { cache: 'no-store' }),
+      fetch(`${apisUrl}/api/explorer/theme?host=${encodeURIComponent(host)}`, { cache: 'no-store' }),
+      fetch(`${apisUrl}/api/explorer/stats`, { cache: 'no-store' }),
+    ]);
+    if (healthRes.ok) health = (await healthRes.json()) as { ok: boolean; mode?: string };
+    if (themeRes.ok) {
+      const tJson = (await themeRes.json()) as { theme?: ExplorerHostTheme };
+      hostTheme = tJson.theme ?? null;
+    }
+    if (statsRes.ok) stats = (await statsRes.json()) as ExplorerStats;
   } catch {
     health = null;
   }
@@ -29,6 +44,8 @@ export default async function ExplorerHomePage({
       initialSection={validSection}
       initialQuery={q}
       initialHealth={health}
+      initialHostTheme={hostTheme}
+      initialStats={stats}
     />
   );
 }

@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { verifyStripeWebhookSignature } from '../drivers/live-drivers.js';
 import { CATALOGUE_ADDONS, CATALOGUE_TIERS } from '../drivers/payments.js';
 import { ApiError } from '../errors.js';
+import { enforceSurfaceAccessKey } from '../security/surface-auth.js';
 import { sha256Hex } from '../security/crypto.js';
 import {
   executeGraphQuery,
@@ -13,6 +14,7 @@ import {
   renderOfflineWorkerJs,
 } from '../services/app-engine.js';
 import { compileBlueprint } from '../services/compiler.js';
+import { subscribeDeploymentStream } from '../services/surface-events.js';
 import type { ApisContext, RouteManifestEntry } from './router.js';
 
 export const EXTENDED_ROUTE_MANIFEST: RouteManifestEntry[] = [
@@ -137,10 +139,13 @@ export async function handleExtendedRoutes(
     if (!user) throw new ApiError(401, 'INVALID_RECOVERY_CODE', 'Recovery code is invalid.', 'Check the email and recovery code.');
     const hashes = JSON.parse(user.recoveryCodesJson) as string[];
     const candidateHash = sha256Hex(body.recoveryCode.trim());
-    if (!hashes.includes(candidateHash)) {
+    const idx = hashes.indexOf(candidateHash);
+    if (idx === -1) {
       throw new ApiError(401, 'INVALID_RECOVERY_CODE', 'Recovery code is invalid.', 'Use an unused recovery code.');
     }
-    h.sendJson(res, 200, { ok: true, verified: true, message: 'Recovery code accepted.' });
+    const remaining = hashes.filter((_, i) => i !== idx);
+    await ctx.store.updateUserRecoveryCodes(user.id, JSON.stringify(remaining));
+    h.sendJson(res, 200, { ok: true, verified: true, remaining: remaining.length, message: 'Recovery code accepted and consumed.' });
     return true;
   }
 
@@ -328,7 +333,78 @@ export async function handleExtendedRoutes(
         throw new ApiError(401, 'INVALID_WEBHOOK_SIGNATURE', 'Payment webhook signature verification failed or exceeded tolerance.', 'Verify CERULEA_STRIPE_WEBHOOK_SECRET and system clock.');
       }
     }
-    h.sendJson(res, 200, { ok: true, received: true, bytes: rawBody.length });
+    let event: { id?: string; type?: string; data?: { object?: Record<string, unknown> } } = {};
+    try {
+      event = rawBody ? (JSON.parse(rawBody) as typeof event) : {};
+    } catch {
+      throw new ApiError(400, 'INVALID_WEBHOOK_PAYLOAD', 'Webhook body must be valid JSON.', 'Send a valid Stripe event payload.');
+    }
+    const eventId = event.id ? String(event.id) : '';
+    if (eventId) {
+      const already = await ctx.store.getStateJson<{ processedAt: string }>(`stripe_event:${eventId}`);
+      if (already) {
+        h.sendJson(res, 200, { ok: true, received: true, duplicate: true, eventId });
+        return true;
+      }
+    }
+    const obj = (event.data?.object ?? {}) as Record<string, unknown>;
+    const meta = (obj.metadata && typeof obj.metadata === 'object' ? obj.metadata : {}) as Record<string, unknown>;
+    const workspaceId = String(meta.workspaceId ?? obj.client_reference_id ?? '');
+    if (workspaceId && event.type) {
+      if (event.type === 'checkout.session.completed' || event.type === 'invoice.paid') {
+        const resumed = ctx.payments.resume(workspaceId);
+        if (!resumed && meta.division && meta.tierId) {
+          await ctx.payments.checkout({
+            workspaceId,
+            division: String(meta.division) as 'dapps' | 'enterprise' | 'govt',
+            tierId: String(meta.tierId),
+          });
+        }
+        const deps = await ctx.store.listDeployments();
+        for (const d of deps.filter((dep) => dep.workspaceId === workspaceId)) {
+          ctx.licensing.resumeDeployment(d.id);
+        }
+      } else if (event.type === 'invoice.payment_failed') {
+        const daysOverdue = Number(meta.daysOverdue ?? 1);
+        const sub = ctx.payments.runDunningStep(workspaceId, daysOverdue);
+        const ws = await ctx.store.findWorkspaceById(workspaceId);
+        const owner = ws ? await ctx.store.findUserById(ws.ownerId) : null;
+        if (owner) {
+          const kind = daysOverdue >= 14 ? 'suspension' : daysOverdue >= 7 ? 'warning' : 'reminder';
+          await ctx.drivers.email.send(
+            owner.email,
+            `Cerulea billing ${kind} for workspace ${ws?.name ?? workspaceId}`,
+            `Your subscription payment is ${daysOverdue} day(s) overdue. Status: ${sub?.status ?? 'past_due'}. Visit /dashboard/billing to update payment details.`
+          );
+        }
+        if (sub && sub.status === 'suspended') {
+          const deps = await ctx.store.listDeployments();
+          for (const d of deps.filter((dep) => dep.workspaceId === workspaceId)) {
+            ctx.licensing.suspendDeployment(d.id);
+          }
+        }
+      } else if (event.type === 'customer.subscription.deleted') {
+        ctx.payments.runDunningStep(workspaceId, 14);
+        const deps = await ctx.store.listDeployments();
+        for (const d of deps.filter((dep) => dep.workspaceId === workspaceId)) {
+          ctx.licensing.suspendDeployment(d.id);
+        }
+      }
+      await ctx.store.writeAuditEvent({
+        id: `aud_${nanoid(12)}`,
+        actorId: null,
+        workspaceId,
+        projectId: null,
+        action: 'billing.webhook',
+        outcome: 'success',
+        networkAddress: h.networkGroup,
+        detailsJson: JSON.stringify({ eventId, eventType: event.type }),
+      });
+    }
+    if (eventId) {
+      await ctx.store.setStateJson(`stripe_event:${eventId}`, { type: event.type ?? 'unknown', processedAt: new Date().toISOString() });
+    }
+    h.sendJson(res, 200, { ok: true, received: true, eventId: eventId || null, eventType: event.type ?? null, bytes: rawBody.length });
     return true;
   }
 
@@ -450,6 +526,11 @@ export async function handleExtendedRoutes(
     const [, deploymentId, sub] = v1Extra;
     const dep = await ctx.store.findDeploymentById(deploymentId);
     if (!dep) throw new ApiError(404, 'DEPLOYMENT_NOT_FOUND', 'Deployment not found.', 'Check the deployment identifier.');
+    const requiredScope =
+      sub === 'graphql' || sub === 'stream' ? 'read'
+      : sub === 'webhooks/deliveries' ? 'webhooks'
+      : undefined;
+    await enforceSurfaceAccessKey(req, url, ctx, dep, sub, requiredScope);
     const project = await ctx.store.findProjectById(dep.projectId);
     const bp = project ? (JSON.parse(project.blueprintJson) as Record<string, unknown>) : {};
     const compiled = compileBlueprint(bp);
@@ -470,9 +551,13 @@ export async function handleExtendedRoutes(
     }
     if (sub === 'stream' && method === 'GET') {
       const recent = await ctx.store.listDeploymentRecords(dep.id, undefined, 10, 0);
-      res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
-      res.write(`event: ready\ndata: ${JSON.stringify({ deploymentId: dep.id, blueprintHash: dep.blueprintHash, recentCount: recent.length })}\n\n`);
-      res.end();
+      subscribeDeploymentStream(
+        req,
+        res,
+        dep.id,
+        { deploymentId: dep.id, blueprintHash: dep.blueprintHash, recentCount: recent.length },
+        url.searchParams.get('once') === '1'
+      );
       return true;
     }
     if (sub === 'console' && method === 'GET') {
