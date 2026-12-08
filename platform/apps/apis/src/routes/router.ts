@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { nanoid } from 'nanoid';
 import { z } from 'zod';
+import { validateBlueprintDocument } from '../schema/blueprint-schema.js';
 import { ApisConfig } from '../config.js';
 import { ApisStore, Division } from '../db/store.js';
 import { CeruleaNodeRpcClient } from '../drivers/chain-rpc.js';
@@ -909,8 +910,26 @@ export function createRequestHandler(ctx: ApisContext) {
 
         if (subResource === 'blueprint' && method === 'PATCH') {
           const body = parseBody(BlueprintSaveSchema, await readJsonBody(req));
+          if (body.expectedVersion !== project.blueprintVersion) {
+            throw new ApiError(
+              409,
+              'STALE_BLUEPRINT_VERSION',
+              `The Blueprint changed to version ${project.blueprintVersion} while you were editing version ${body.expectedVersion}.`,
+              `Reload version ${project.blueprintVersion} and reapply your change.`
+            );
+          }
+          const faults = validateBlueprintDocument(body.blueprint);
+          if (faults.length > 0) {
+            throw new ApiError(
+              400,
+              'BLUEPRINT_SCHEMA_INVALID',
+              `${faults[0].path}: ${faults[0].message}`,
+              faults[0].fix,
+              { faults }
+            );
+          }
           const nextHash = canonicalHash(body.blueprint);
-          if (nextHash === project.blueprintHash && body.expectedVersion === project.blueprintVersion) {
+          if (nextHash === project.blueprintHash) {
             return sendJson(res, 200, {
               ok: true,
               unchanged: true,
@@ -1689,12 +1708,92 @@ export function createRequestHandler(ctx: ApisContext) {
         if (resource === 'schema' && method === 'GET') {
           return sendJson(res, 200, { ok: true, collections: bp.collections ?? [], actions: compiled.accessManifests });
         }
+        const sealPayload = (roleKeyHex: string, plaintext: string) => {
+          const key = crypto.createHash('sha256').update(roleKeyHex).digest();
+          const iv = crypto.randomBytes(12);
+          const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+          const encrypted = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()]);
+          const tag = cipher.getAuthTag();
+          return {
+            commitment: `0x${sha256Hex(plaintext)}`,
+            iv: iv.toString('hex'),
+            tag: tag.toString('hex'),
+            ciphertext: encrypted.toString('hex'),
+          };
+        };
+        const openPayload = (roleKeyHex: string, sealed: { iv?: unknown; tag?: unknown; ciphertext?: unknown }): string | null => {
+          if (typeof sealed.iv !== 'string' || typeof sealed.tag !== 'string' || typeof sealed.ciphertext !== 'string') return null;
+          try {
+            const key = crypto.createHash('sha256').update(roleKeyHex).digest();
+            const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(sealed.iv, 'hex'));
+            decipher.setAuthTag(Buffer.from(sealed.tag, 'hex'));
+            return Buffer.concat([decipher.update(Buffer.from(sealed.ciphertext, 'hex')), decipher.final()]).toString('utf8');
+          } catch {
+            return null;
+          }
+        };
+
         if (resource === 'records' && method === 'GET') {
           ctx.licensing.recordUsage(dep.workspaceId, { requests: 1 });
           const col = url.searchParams.get('collection') || undefined;
           const limit = Math.min(Number(url.searchParams.get('limit') || 50), 200);
           const offset = Math.max(Number(url.searchParams.get('offset') || 0), 0);
-          const records = await ctx.store.listDeploymentRecords(dep.id, col, limit, offset);
+          const rawRecords = await ctx.store.listDeploymentRecords(dep.id, col, limit, offset);
+          const bpCols = Array.isArray(bp.collections) ? (bp.collections as Array<{ name?: string; privacyClass?: string }>) : [];
+          const privacyByCol = new Map(bpCols.map((c) => [String(c.name ?? 'records'), String(c.privacyClass ?? 'open')]));
+          const presentedRoleKey = String(req.headers['x-cerulea-role-key'] ?? '');
+
+          const records = rawRecords.map((r) => {
+            const pClass = privacyByCol.get(r.collection) ?? 'open';
+            const expectedRoleKey = sha256Hex(`${ctx.config.keyEncryptionKey}:${dep.id}:${r.collection}`);
+            const inclusionProof = { recordHash: sha256Hex(r.dataJson), stateRoot: dep.blueprintHash, siblings: [] as string[] };
+            let parsed: Record<string, unknown> = {};
+            try {
+              parsed = JSON.parse(r.dataJson) as Record<string, unknown>;
+            } catch { /* ignore */ }
+            if (pClass === 'hash_only' || parsed.__ceruleaHashOnly) {
+              return {
+                ...r,
+                privacyClass: 'hash_only',
+                inclusionProof,
+                dataJson: JSON.stringify({ commitment: parsed.commitment ?? `0x${sha256Hex(r.dataJson)}`, redacted: true }),
+              };
+            }
+            if (pClass === 'encrypted_payload' || parsed.__ceruleaEncrypted) {
+              if (presentedRoleKey && presentedRoleKey === expectedRoleKey) {
+                const plain = openPayload(expectedRoleKey, parsed);
+                if (plain !== null) return { ...r, privacyClass: 'encrypted_payload', inclusionProof, dataJson: plain };
+              }
+              return {
+                ...r,
+                privacyClass: 'encrypted_payload',
+                inclusionProof,
+                dataJson: JSON.stringify({ encrypted: true, commitment: parsed.commitment ?? `0x${sha256Hex(r.dataJson)}` }),
+              };
+            }
+            // Per-field encryption/redaction (BLP-030)
+            let fieldModified = false;
+            const resolvedObj: Record<string, unknown> = {};
+            for (const [fk, fv] of Object.entries(parsed)) {
+              if (fv && typeof fv === 'object' && (fv as Record<string, unknown>).__ceruleaFieldEncrypted) {
+                fieldModified = true;
+                const sealed = fv as Record<string, unknown>;
+                if (presentedRoleKey && presentedRoleKey === expectedRoleKey) {
+                  const plain = openPayload(expectedRoleKey, sealed);
+                  resolvedObj[fk] = plain !== null ? JSON.parse(plain) : { encrypted: true, commitment: sealed.commitment };
+                } else {
+                  resolvedObj[fk] = { encrypted: true, commitment: sealed.commitment };
+                }
+              } else {
+                resolvedObj[fk] = fv;
+              }
+            }
+            return {
+              ...r,
+              inclusionProof,
+              dataJson: fieldModified ? JSON.stringify(resolvedObj) : r.dataJson,
+            };
+          });
           return sendJson(res, 200, { ok: true, deploymentId: dep.id, records });
         }
         if (resource === 'actions' && subName && method === 'POST') {
@@ -1705,12 +1804,89 @@ export function createRequestHandler(ctx: ApisContext) {
           const collection = String(rawBody?.collection ?? 'records');
           const recordKey = String(rawBody?.key ?? `rec_${nanoid(10)}`);
           const recId = `rec_${nanoid(12)}`;
+          const bpCols = Array.isArray(bp.collections)
+            ? (bp.collections as Array<{
+                name?: string;
+                privacyClass?: string;
+                secondaryIndexes?: string[];
+                fields?: Array<{ name: string; kind?: string; required?: boolean; private?: boolean }>;
+              }>)
+            : [];
+          const colDef = bpCols.find((c) => c.name === collection);
+          const payloadObj: Record<string, unknown> = { ...(rawBody ?? {}) };
+
+          // Validate against declared collection schema before committing (BLP-026)
+          if (Array.isArray(colDef?.fields)) {
+            for (const field of colDef.fields) {
+              const val = payloadObj[field.name];
+              if (field.required && (val === undefined || val === null || val === '')) {
+                throw new ApiError(
+                  400,
+                  'RECORD_SCHEMA_VALIDATION_FAILED',
+                  `Required field "${field.name}" is missing for collection "${collection}".`,
+                  `Provide a valid value for "${field.name}".`
+                );
+              }
+              if (val !== undefined && val !== null) {
+                if (field.kind === 'integer' && (typeof val !== 'number' || !Number.isInteger(val))) {
+                  throw new ApiError(400, 'RECORD_SCHEMA_VALIDATION_FAILED', `Field "${field.name}" must be an integer.`, `Provide an integer for "${field.name}".`);
+                }
+                if (field.kind === 'boolean' && typeof val !== 'boolean') {
+                  throw new ApiError(400, 'RECORD_SCHEMA_VALIDATION_FAILED', `Field "${field.name}" must be a boolean.`, `Provide true or false for "${field.name}".`);
+                }
+              }
+            }
+          }
+
+          // Materialize secondary indexes (BLP-027)
+          if (Array.isArray(colDef?.secondaryIndexes)) {
+            for (const idxField of colDef.secondaryIndexes) {
+              if (payloadObj[idxField] !== undefined && payloadObj[idxField] !== null) {
+                const idxKey = `dep_sec_idx:${dep.id}:${collection}:${idxField}`;
+                const existingIdx = (await ctx.store.getStateJson<Record<string, string[]>>(idxKey)) ?? {};
+                const bucketKey = String(payloadObj[idxField]);
+                const bucket = new Set(existingIdx[bucketKey] ?? []);
+                bucket.add(recordKey);
+                existingIdx[bucketKey] = Array.from(bucket);
+                await ctx.store.setStateJson(idxKey, existingIdx);
+              }
+            }
+          }
+
+          const pClass = String(colDef?.privacyClass ?? 'open');
+          const roleKeyHex = sha256Hex(`${ctx.config.keyEncryptionKey}:${dep.id}:${collection}`);
+          const plainJson = JSON.stringify(payloadObj);
+          const commitment = `0x${sha256Hex(plainJson)}`;
+          let storedDataJson = plainJson;
+
+          if (pClass === 'hash_only') {
+            storedDataJson = JSON.stringify({ __ceruleaHashOnly: true, privacyClass: 'hash_only', commitment });
+          } else if (pClass === 'encrypted_payload') {
+            storedDataJson = JSON.stringify({
+              __ceruleaEncrypted: true,
+              privacyClass: 'encrypted_payload',
+              ...sealPayload(roleKeyHex, plainJson),
+            });
+          } else if (Array.isArray(colDef?.fields) && colDef.fields.some((f) => f.private === true)) {
+            // Per-field encryption (BLP-030)
+            const sealedRecord: Record<string, unknown> = { ...payloadObj };
+            for (const f of colDef.fields) {
+              if (f.private === true && f.name in sealedRecord && sealedRecord[f.name] !== undefined) {
+                sealedRecord[f.name] = {
+                  __ceruleaFieldEncrypted: true,
+                  ...sealPayload(roleKeyHex, JSON.stringify(sealedRecord[f.name])),
+                };
+              }
+            }
+            storedDataJson = JSON.stringify(sealedRecord);
+          }
+
           await ctx.store.insertDeploymentRecord({
             id: recId,
             deploymentId: dep.id,
             collection,
             recordKey,
-            dataJson: JSON.stringify(rawBody ?? {}),
+            dataJson: storedDataJson,
             actorId: dep.actorId,
           });
           publishDeploymentEvent(dep.id, `action.${subName}`, { recordId: recId, collection, recordKey });

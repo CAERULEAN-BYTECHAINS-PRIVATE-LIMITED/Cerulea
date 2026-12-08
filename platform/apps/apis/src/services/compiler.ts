@@ -96,14 +96,14 @@ export function compileBlueprint(rawBlueprint: unknown): CompileResult {
 
   for (let i = 0; i < collections.length; i++) {
     const col = collections[i] as Record<string, unknown>;
-    if (col?.personalData && (!col.purpose || !col.retention || !col.consentTracking)) {
+    if (col?.personalData && (!col.purpose || !col.retention || !col.consentTracking || (!col.erasureRule && !col.erasure_rule))) {
       diagnostics.push({
         stage: 1,
         path: `collections[${i}]`,
         severity: 'error',
         code: 'DPDP_METADATA_INCOMPLETE',
-        message: `Collection "${String(col.name ?? i)}" holds personal data without purpose, retention, and consent tracking.`,
-        fix: 'Add purpose, retention period, and consentTracking fields to the collection.',
+        message: `Collection "${String(col.name ?? i)}" holds personal data without purpose, retention, consent tracking, and erasureRule.`,
+        fix: 'Add purpose, retention period, consentTracking, and erasureRule fields to the collection.',
       });
     }
   }
@@ -177,7 +177,70 @@ export function compileBlueprint(rawBlueprint: unknown): CompileResult {
           });
         }
       }
+      const terminalSet = new Set(Array.isArray(wf?.terminalStates) ? wf.terminalStates.map(String) : []);
+      const hasOutgoing = new Set(transitions.map((tr) => String(tr.from ?? '')));
+      if (terminalSet.size > 0) {
+        for (const st of states) {
+          if (!terminalSet.has(st) && !hasOutgoing.has(st)) {
+            diagnostics.push({
+              stage: 1,
+              path: `workflows[${i}].states`,
+              severity: 'error',
+              code: 'WORKFLOW_DEAD_END_STATE',
+              message: `Workflow "${String(wf?.name ?? i)}" has dead-end state "${st}".`,
+              fix: `Add an outgoing transition from "${st}" or mark it in terminalStates.`,
+            });
+          }
+        }
+      }
     }
+  }
+
+  // Stage 1c2: Composed block cycle detection (BLP-018)
+  const composedBlocks = Array.isArray(bp.composedBlocks) ? (bp.composedBlocks as Array<Record<string, unknown>>) : [];
+  if (composedBlocks.length > 0) {
+    const graph = new Map<string, string[]>();
+    for (const blk of composedBlocks) {
+      if (blk?.id) graph.set(String(blk.id), Array.isArray(blk.uses) ? blk.uses.map(String) : []);
+    }
+    const visiting = new Set<string>();
+    const visited = new Set<string>();
+    const dfs = (id: string): boolean => {
+      if (visiting.has(id)) return true;
+      if (visited.has(id)) return false;
+      visiting.add(id);
+      for (const dep of graph.get(id) ?? []) {
+        if (dfs(dep)) return true;
+      }
+      visiting.delete(id);
+      visited.add(id);
+      return false;
+    };
+    for (const id of graph.keys()) {
+      if (dfs(id)) {
+        diagnostics.push({
+          stage: 1,
+          path: 'composedBlocks',
+          severity: 'error',
+          code: 'COMPOSED_BLOCK_CYCLE',
+          message: `Composed block "${id}" contains a composition cycle.`,
+          fix: 'Remove the cyclic reference between composed blocks.',
+        });
+        break;
+      }
+    }
+  }
+
+  // Stage 1c3: Government multi-organisation agreement check (BLP-015)
+  if ((governance.division === 'government' || governance.government === true) && (!Array.isArray(governance.organisations) || governance.organisations.length === 0)) {
+    diagnostics.push({
+      stage: 1,
+      path: 'governance.organisations',
+      severity: 'error',
+      code: 'GOVERNMENT_ORGS_REQUIRED',
+      message: 'Government deployment must name every organisation required for structural changes.',
+      fix: 'Add at least one organisation to governance.organisations.',
+    });
   }
 
   // Stage 1d: No-token & no-float checks (BLP-005, BLP-016, STU-075)
@@ -197,9 +260,19 @@ export function compileBlueprint(rawBlueprint: unknown): CompileResult {
   const accessManifests: AccessManifestEntry[] = actions.map((rawAct, idx) => {
     const act = (rawAct && typeof rawAct === 'object' ? rawAct : {}) as Record<string, unknown>;
     const name = String(act.name ?? `action_${idx}`);
-    const rawClass = String(act.transactionClass ?? 'routine') as TransactionClass;
+    const rawClass = act.transactionClass !== undefined ? String(act.transactionClass) : 'routine';
+    if (act.transactionClass !== undefined && !(rawClass in CLASS_THRESHOLDS)) {
+      diagnostics.push({
+        stage: 3,
+        path: `actions[${idx}].transactionClass`,
+        severity: 'error',
+        code: 'INVALID_TRANSACTION_CLASS',
+        message: `Action "${name}" declares invalid transactionClass "${rawClass}".`,
+        fix: 'Set transactionClass to routine, financial, structural, or constitutional.',
+      });
+    }
     const transactionClass: TransactionClass =
-      rawClass in CLASS_THRESHOLDS ? rawClass : 'routine';
+      rawClass in CLASS_THRESHOLDS ? (rawClass as TransactionClass) : 'routine';
 
     const reads = Array.isArray(act.reads)
       ? act.reads.map((r) =>

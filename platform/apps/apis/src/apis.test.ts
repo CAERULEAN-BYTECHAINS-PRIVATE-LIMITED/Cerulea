@@ -236,6 +236,16 @@ describe('Cerulea APIs control plane', () => {
     });
     expect(staleSave.status).toBe(409);
 
+    // Invalid Blueprint schema refused with 400 and exact fault location (BLP-002)
+    const invalidSave = await ctx.call('PATCH', `/api/projects/${project.id}/blueprint`, {
+      headers: gov.headers,
+      body: { expectedVersion: project.blueprintVersion, blueprint: { collections: [] } },
+    });
+    expect(invalidSave.status).toBe(400);
+    const invalidJson = (await invalidSave.json()) as { error: { code: string; details?: { faults?: Array<{ path: string }> } } };
+    expect(invalidJson.error.code).toBe('BLUEPRINT_SCHEMA_INVALID');
+    expect(invalidJson.error.details?.faults?.[0]?.path).toBe('$.schemaVersion');
+
     // Atomic deployment rolls back when stage 'install' fails (API-037)
     const failedDep = await ctx.call('POST', '/api/deployments', {
       headers: gov.headers,
@@ -771,7 +781,206 @@ describe('Cerulea APIs control plane', () => {
     // 6. Generated surface SDK & Blueprint erasureRule validation
     const surfaceSdk = await ctx.call('GET', `/api/v1/deployments/${deployment.id}/sdk.ts`);
     expect(surfaceSdk.status).toBe(200);
-    const { validateBlueprintDocument } = await import('../../../packages/blueprint-schema/src/index.js');
+    const { validateBlueprintDocument, migrateBlueprintSchema } = await import('./schema/blueprint-schema.js');
+    const migSource = {
+      schemaVersion: '1.0.0',
+      types: [],
+      collections: [{ name: 'citizens', personalData: true, purpose: 'identity', retention: '365d', consentTracking: true, erasureRule: 'anonymise' }],
+      identities: [{ name: 'officer' }],
+      permissions: [{ role: 'officer', collection: 'citizens', read: true }],
+      rules: [],
+      actions: [],
+      workflows: [],
+      events: [],
+      views: [],
+      integrations: [],
+      governance: {},
+    };
+    const fwd = migrateBlueprintSchema(migSource, '1.1.0');
+    expect(fwd.ok).toBe(true);
+    expect(fwd.direction).toBe('forward');
+    expect(fwd.document?.schemaVersion).toBe('1.1.0');
+    expect(validateBlueprintDocument(fwd.document)).toEqual([]);
+
+    const back = migrateBlueprintSchema(fwd.document, '1.0.0');
+    expect(back.ok).toBe(true);
+    expect(back.direction).toBe('rollback');
+    expect(back.document).toEqual(migSource);
+
+    const badTarget = migrateBlueprintSchema(migSource, '9.9.9');
+    expect(badTarget.ok).toBe(false);
+    expect(badTarget.error?.code).toBe('BLUEPRINT_UNSUPPORTED_SCHEMA_VERSION');
+
+    // Floating-point rejection (BLP-005)
+    const floatFaults = validateBlueprintDocument({
+      ...migSource,
+      types: [{ name: 'BadRate', kind: 'float', sample: 1.25 }],
+    });
+    expect(floatFaults.some((f) => f.code === 'BLUEPRINT_FLOAT_FORBIDDEN')).toBe(true);
+
+    // Economics fiat-only & no-token validation (BLP-016)
+    const econFaults = validateBlueprintDocument({
+      ...migSource,
+      economics: { tokenSymbol: 'CER', currency: 'ETH' },
+    });
+    expect(econFaults.some((f) => f.code === 'ECONOMICS_FORBIDDEN_TOKEN_FIELD')).toBe(true);
+    expect(econFaults.some((f) => f.code === 'ECONOMICS_NON_FIAT_CURRENCY')).toBe(true);
+    expect(validateBlueprintDocument({ ...migSource, economics: { currency: 'USD', billingModel: 'subscription' } })).toEqual([]);
+
+    // Disclosure levels round-trip with outcomes, modules, links (BLP-023)
+    const levelDoc = {
+      ...migSource,
+      outcomes: [{ id: 'out_audit', title: 'Audit trail', moduleIds: ['mod_audit'] }],
+      modules: [{ id: 'mod_audit', name: 'Audit Log' }],
+      links: [{ source: 'mod_audit', target: 'citizens', kind: 'feeds' as const }],
+    };
+    expect(validateBlueprintDocument(levelDoc)).toEqual([]);
+    const rtProj = await ctx.call('POST', '/api/projects', {
+      headers: user.headers,
+      body: { name: 'RoundTrip App', division: 'dapps', blueprint: levelDoc },
+    });
+    expect(rtProj.status).toBe(201);
+    const { project: rtProject } = (await rtProj.json()) as { project: { id: string; blueprintVersion: number; blueprintHash: string } };
+    const rtSave = await ctx.call('PATCH', `/api/projects/${rtProject.id}/blueprint`, {
+      headers: user.headers,
+      body: { expectedVersion: rtProject.blueprintVersion, blueprint: levelDoc },
+    });
+    expect(rtSave.status).toBe(200);
+    const rtRead = await ctx.call('GET', `/api/projects/${rtProject.id}/blueprint`, { headers: user.headers });
+    const rtJson = (await rtRead.json()) as { contentAddress: string; blueprint: typeof levelDoc };
+    expect(rtJson.contentAddress).toBe(rtProject.blueprintHash);
+    expect(rtJson.blueprint.outcomes).toEqual(levelDoc.outcomes);
+    expect(rtJson.blueprint.modules).toEqual(levelDoc.modules);
+    expect(rtJson.blueprint.links).toEqual(levelDoc.links);
+
+    // Three-copy Blueprint schema parity across package, APIs, Studio, and chain crate (BLP-024)
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const pkgSchema = fs.readFileSync(path.resolve(process.cwd(), '../../packages/blueprint-schema/src/index.ts'), 'utf8');
+    const apisSchema = fs.readFileSync(path.resolve(process.cwd(), 'src/schema/blueprint-schema.ts'), 'utf8');
+    const studioSchema = fs.readFileSync(path.resolve(process.cwd(), '../frontend/src/lib/blueprint-schema.ts'), 'utf8');
+    const rustLib = fs.readFileSync(path.resolve(process.cwd(), '../../../cerulea-blueprint/src/lib.rs'), 'utf8');
+    expect(apisSchema).toBe(pkgSchema);
+    expect(studioSchema).toBe(pkgSchema);
+    for (const sec of ['types', 'collections', 'identities', 'permissions', 'rules', 'actions', 'workflows', 'events', 'views', 'integrations', 'governance', 'economics']) {
+      expect(rustLib).toContain(`pub mod ${sec === 'interface' ? 'interface' : sec};`);
+    }
+
+    // Strict schema & compiler checks (BLP-005, BLP-007, BLP-010, BLP-011, BLP-014, BLP-015, BLP-018)
+    const strictFaults = validateBlueprintDocument({
+      ...migSource,
+      types: [{ name: 'Price', kind: 'decimal' }],
+      identities: [{ name: 'officer', delegations: [{ to: 'clerk', scope: 'read', expiresAt: '' }] }],
+      integrations: [{ providerId: 'stripe', apiKey: 'sk_should_not_be_in_bp' }],
+      governance: { division: 'government', organisations: [] },
+    });
+    expect(strictFaults.some((f) => f.code === 'BLUEPRINT_DECIMAL_MISSING_SCALE')).toBe(true);
+    expect(strictFaults.some((f) => f.code === 'BLUEPRINT_DELEGATION_INCOMPLETE')).toBe(true);
+    expect(strictFaults.some((f) => f.code === 'BLUEPRINT_CREDENTIALS_FORBIDDEN')).toBe(true);
+    expect(strictFaults.some((f) => f.code === 'BLUEPRINT_GOV_ORGS_REQUIRED')).toBe(true);
+
+    const { compileBlueprint: compileBpStrict } = await import('./services/compiler.js');
+    const strictCompile = compileBpStrict({
+      ...migSource,
+      actions: [{ name: 'badAct', transactionClass: 'unknown_class' }],
+      workflows: [{ name: 'wf1', initialState: 'open', terminalStates: ['closed'], states: ['open', 'stuck', 'closed'], transitions: [{ from: 'open', to: 'stuck' }, { from: 'open', to: 'closed' }] }],
+      composedBlocks: [{ id: 'blkA', uses: ['blkB'] }, { id: 'blkB', uses: ['blkA'] }],
+    });
+    expect(strictCompile.ok).toBe(false);
+    expect(strictCompile.diagnostics.some((d) => d.code === 'INVALID_TRANSACTION_CLASS')).toBe(true);
+    expect(strictCompile.diagnostics.some((d) => d.code === 'WORKFLOW_DEAD_END_STATE')).toBe(true);
+    expect(strictCompile.diagnostics.some((d) => d.code === 'COMPOSED_BLOCK_CYCLE')).toBe(true);
+
+    // Generated Surface: schema validation (BLP-026), secondary index (BLP-027), inclusionProof (BLP-028), per-field encryption (BLP-030)
+    const fieldProj = await ctx.call('POST', '/api/projects', {
+      headers: user.headers,
+      body: {
+        name: 'Field Privacy App',
+        division: 'dapps',
+        blueprint: {
+          ...migSource,
+          collections: [
+            {
+              name: 'profiles',
+              privacyClass: 'open',
+              secondaryIndexes: ['email'],
+              fields: [
+                { name: 'email', kind: 'text', required: true },
+                { name: 'ssn', kind: 'text', private: true },
+              ],
+            },
+          ],
+          permissions: [{ role: 'officer', collection: 'profiles', read: true, create: true }],
+          actions: [{ name: 'upsertProfile', writes: ['profiles'], transactionClass: 'routine' }],
+        },
+      },
+    });
+    expect(fieldProj.status).toBe(201);
+    const { project: fpProject } = (await fieldProj.json()) as { project: { id: string } };
+    const fpDepRes = await ctx.call('POST', '/api/deployments', { headers: user.headers, body: { projectId: fpProject.id, target: 'local' } });
+    expect(fpDepRes.status).toBe(201);
+    const { deployment: fpDep } = (await fpDepRes.json()) as { deployment: { id: string } };
+
+    const badWrite = await ctx.call('POST', `/api/v1/deployments/${fpDep.id}/actions/upsertProfile`, {
+      body: { collection: 'profiles', key: 'p-1', ssn: '123-45-6789' },
+    });
+    expect(badWrite.status).toBe(400);
+
+    const okWrite = await ctx.call('POST', `/api/v1/deployments/${fpDep.id}/actions/upsertProfile`, {
+      body: { collection: 'profiles', key: 'p-1', email: 'alice@cerulea.io', ssn: '123-45-6789' },
+    });
+    expect(okWrite.status).toBe(200);
+
+    const fpRead = await ctx.call('GET', `/api/v1/deployments/${fpDep.id}/records?collection=profiles`);
+    expect(fpRead.status).toBe(200);
+    const fpJson = (await fpRead.json()) as { records: Array<{ dataJson: string; inclusionProof?: { recordHash: string } }> };
+    expect(fpJson.records[0].inclusionProof?.recordHash).toMatch(/^[0-9a-f]{64}$/);
+    const fpData = JSON.parse(fpJson.records[0].dataJson) as { email: string; ssn: { encrypted: boolean } };
+    expect(fpData.email).toBe('alice@cerulea.io');
+    expect(fpData.ssn.encrypted).toBe(true);
+
+    // Compiler DPDP erasureRule enforcement (BLP-006)
+    const { compileBlueprint } = await import('./services/compiler.js');
+    const missingErasure = compileBlueprint({
+      ...migSource,
+      collections: [{ name: 'citizens', personalData: true, purpose: 'id', retention: '365d', consentTracking: true }],
+    });
+    expect(missingErasure.ok).toBe(false);
+    expect(missingErasure.diagnostics.some((d) => d.code === 'DPDP_METADATA_INCOMPLETE')).toBe(true);
+
+    // Encrypted collection unreadable without role key on Generated Surface (BLP-030)
+    const encProj = await ctx.call('POST', '/api/projects', {
+      headers: user.headers,
+      body: {
+        name: 'Encrypted Vault',
+        division: 'dapps',
+        blueprint: {
+          ...migSource,
+          collections: [{ name: 'secrets', privacyClass: 'encrypted_payload' }],
+          permissions: [{ role: 'officer', collection: 'secrets', read: true, create: true }],
+          actions: [{ name: 'storeSecret', writes: ['secrets'], transactionClass: 'routine' }],
+        },
+      },
+    });
+    expect(encProj.status).toBe(201);
+    const { project: encProject } = (await encProj.json()) as { project: { id: string } };
+    const encDepRes = await ctx.call('POST', '/api/deployments', {
+      headers: user.headers,
+      body: { projectId: encProject.id, target: 'local' },
+    });
+    expect(encDepRes.status).toBe(201);
+    const { deployment: encDep } = (await encDepRes.json()) as { deployment: { id: string } };
+
+    const writeSecret = await ctx.call('POST', `/api/v1/deployments/${encDep.id}/actions/storeSecret`, {
+      body: { collection: 'secrets', key: 'k-1', secretText: 'top-secret-payload' },
+    });
+    expect(writeSecret.status).toBe(200);
+
+    const readWithoutKey = await ctx.call('GET', `/api/v1/deployments/${encDep.id}/records?collection=secrets`);
+    expect(readWithoutKey.status).toBe(200);
+    const readWithoutJson = (await readWithoutKey.json()) as { records: Array<{ dataJson: string }> };
+    expect(readWithoutJson.records[0].dataJson).not.toContain('top-secret-payload');
+    expect(JSON.parse(readWithoutJson.records[0].dataJson).encrypted).toBe(true);
     const dpdpFaults = validateBlueprintDocument({
       schemaVersion: '1.0.0',
       types: [],
