@@ -1,0 +1,109 @@
+// project-state.ts
+// Single project state module for reading and saving Project, Blueprint (with expectedVersion),
+// and Build State (foundation, compose, policies, substrate, stepFlags, disclosureLevel, wizardFlag, drafts) (STU-163).
+
+export type DisclosureLevel = 'template' | 'outcomes' | 'designer' | 'blueprint';
+
+export interface BuildStateDocument {
+  foundation: Record<string, unknown>;
+  compose: Record<string, unknown>;
+  policies: Record<string, unknown>;
+  substrate: Record<string, unknown>;
+  stepFlags: Record<string, boolean>;
+  disclosureLevel: DisclosureLevel;
+  wizardFlag: boolean;
+  drafts: {
+    moduleGraph?: { nodes: unknown[]; edges: unknown[] } | null;
+    logicGraphs?: Record<string, unknown>;
+    stepDrafts?: Record<string, unknown>;
+  };
+}
+
+export interface LoadedProjectState {
+  project: Record<string, any> | null;
+  blueprint: Record<string, any> | null;
+  blueprintVersion: number;
+  buildState: BuildStateDocument;
+}
+
+export const DEFAULT_BUILD_STATE: BuildStateDocument = {
+  foundation: {},
+  compose: {},
+  policies: {},
+  substrate: {},
+  stepFlags: {
+    intent: false,
+    modules: false,
+    schema: false,
+    economics: false,
+    integrations: false,
+    interface: false,
+  },
+  disclosureLevel: 'designer',
+  wizardFlag: false,
+  drafts: {},
+};
+
+export async function loadUnifiedProjectState(projectId: string): Promise<LoadedProjectState> {
+  const [projRes, bsRes] = await Promise.all([
+    fetch(`/api/projects/${encodeURIComponent(projectId)}`, { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+    fetch(`/api/projects/${encodeURIComponent(projectId)}/build-state`, { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+  ]);
+
+  const project = projRes?.project ?? projRes ?? null;
+  const rawBp = project?.blueprint ?? null;
+  const blueprint = typeof rawBp === 'string' ? JSON.parse(rawBp) : rawBp;
+  const blueprintVersion = Number(project?.blueprintVersion ?? blueprint?.meta?.version ?? 1);
+
+  const rawBs = bsRes?.buildState ?? project?.buildState ?? {};
+  const buildState: BuildStateDocument = {
+    ...DEFAULT_BUILD_STATE,
+    ...rawBs,
+    stepFlags: {
+      ...DEFAULT_BUILD_STATE.stepFlags,
+      ...(rawBs?.stepFlags || {}),
+    },
+    drafts: {
+      ...DEFAULT_BUILD_STATE.drafts,
+      ...(rawBs?.drafts || {}),
+    },
+  };
+
+  return { project, blueprint, blueprintVersion, buildState };
+}
+
+export async function saveBlueprintWithVersion(params: {
+  projectId: string;
+  blueprint: Record<string, unknown>;
+  expectedVersion: number;
+}): Promise<{ ok: boolean; version?: number; conflict?: boolean; error?: string }> {
+  const res = await fetch(`/api/projects/${encodeURIComponent(params.projectId)}/blueprint`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      ...params.blueprint,
+      expectedVersion: params.expectedVersion,
+    }),
+  });
+
+  if (res.status === 409) {
+    return { ok: false, conflict: true, error: 'Blueprint version conflict; reload before saving.' };
+  }
+  if (!res.ok) {
+    return { ok: false, error: `Blueprint save failed (HTTP ${res.status})` };
+  }
+  const data = await res.json().catch(() => null);
+  return { ok: true, version: Number(data?.version ?? params.expectedVersion + 1) };
+}
+
+export async function saveBuildStatePatch(
+  projectId: string,
+  patch: Partial<BuildStateDocument>,
+): Promise<boolean> {
+  const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/build-state`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(patch),
+  }).catch(() => null);
+  return Boolean(res?.ok);
+}

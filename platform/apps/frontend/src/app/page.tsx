@@ -2,6 +2,7 @@
 import { headers } from 'next/headers';
 import StudioEntryClient from '@/app/_studio/StudioEntryClient';
 import DivisionChooser from '@/components/studio/DivisionChooser';
+import { isStudioHostHeader } from '@/lib/division';
 
 // Your existing landing component:
 import Landing from '@/components/landing/Hero';
@@ -16,10 +17,7 @@ export default async function Home({
   const hdrs = await headers();
   const host = hdrs.get('host') ?? '';
   const divisionHeader = hdrs.get('x-cerulea-division');
-  const isStudioHost =
-    host.startsWith('studio.') ||
-    host.includes('studio.localhost') ||
-    host.includes('studio.lvh.me');
+  const isStudioHost = isStudioHostHeader(host);
 
   const resolvedSearchParams = searchParams ? await searchParams : undefined;
   const forceStudio = !!(resolvedSearchParams && 'studio' in resolvedSearchParams);
@@ -29,7 +27,7 @@ export default async function Home({
     typeof resolvedSearchParams?.project === 'string' && resolvedSearchParams.project.length > 0;
 
   if (isStudioHost || forceStudio) {
-    if (!divisionHeader && !divisionParam && !hasProject && !forceStudio) {
+    if (!divisionHeader && !divisionParam && !hasProject) {
       return <DivisionChooser />;
     }
     return <StudioEntryClient />;

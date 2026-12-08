@@ -23,11 +23,18 @@ interface StepGuidanceProps {
   tip?: string;
 }
 
+const dismissedGuidanceSteps = new Set<string>();
+
 export default function StepGuidance({ stepKey, title, subtitle, description, steps, tip }: StepGuidanceProps) {
   const theme = useTheme();
-  const [open, setOpen] = useState(true);
+  const [open, setOpen] = useState(() => !dismissedGuidanceSteps.has(stepKey));
+
+  useEffect(() => {
+    setOpen(!dismissedGuidanceSteps.has(stepKey));
+  }, [stepKey]);
 
   const handleDismiss = () => {
+    dismissedGuidanceSteps.add(stepKey);
     setOpen(false);
   };
 

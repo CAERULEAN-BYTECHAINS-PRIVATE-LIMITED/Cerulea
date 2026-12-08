@@ -25,6 +25,12 @@ import DnsIcon from '@mui/icons-material/Dns';
 import BoltIcon from '@mui/icons-material/Bolt';
 import CheckCircleIcon from '@mui/icons-material/CheckCircle';
 import RadioButtonUncheckedIcon from '@mui/icons-material/RadioButtonUnchecked';
+import LockOutlinedIcon from '@mui/icons-material/LockOutlined';
+import CompareArrowsIcon from '@mui/icons-material/CompareArrows';
+import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome';
+import {
+  Alert, Checkbox, FormControlLabel, Switch, Table, TableBody, TableCell, TableHead, TableRow
+} from '@mui/material';
 
 /* ---------- Types ---------- */
 type Workspace = { id: string; name: string; slug: string; createdAt: string };
@@ -33,15 +39,27 @@ type ProjectType = 'dapp' | 'blockchain';
 type Template = {
   id: string;
   projectType: ProjectType;
+  division?: 'dapps' | 'enterprise' | 'govt' | 'shared';
   title: string;
   description: string;
   category: string;
+  area?: string;
+  network?: 'public' | 'private';
+  difficulty?: 'Starter' | 'Standard' | 'Advanced';
+  gated?: boolean;
   icon?: string;
   tags: string[];
   preinstalledModules: string[];
 };
 
-type Step0Phase = 'choose-type' | 'legacy-question' | 'gallery' | 'details';
+type AiProposal = {
+  track: 'dapp' | 'blockchain';
+  reason: string;
+  suggestedTemplate: string;
+  outcomes: string[];
+};
+
+type Step0Phase = 'choose-type' | 'dapps-visibility' | 'legacy-question' | 'gallery' | 'details';
 type LegacyMode = 'none' | 'connect' | 'port';
 
 /* ---------- Utils ---------- */
@@ -169,10 +187,26 @@ const OPAQUE_MENU_PROPS = {
   }
 };
 
-/* ====================================================================== */
+import {
+  type Division,
+  getDivisionProjectType,
+  isDivision,
+  resolveDivisionFromPath,
+} from '@/lib/division';
+
+function getClientActiveDivision(): Division | null {
+  if (typeof window === 'undefined') return null;
+  const qDiv = new URLSearchParams(window.location.search).get('division');
+  if (isDivision(qDiv)) return qDiv;
+  const pDiv = resolveDivisionFromPath(window.location.pathname);
+  if (pDiv) return pDiv;
+  const match = document.cookie.match(/(?:^|;\s*)cerulea_division=([^;]+)/);
+  const cDiv = match ? decodeURIComponent(match[1]) : null;
+  return isDivision(cDiv) ? cDiv : null;
+}
 export default function Step0({ goNext }: { goNext: () => void }) {
   const theme = useTheme();
-  const { projectType, templateId, appMetadata, workspaceId, dcfAnswers, setStudioState, saveDraftToApi } = useStudio();
+  const { projectType, templateId, appMetadata, workspaceId, dcfAnswers, disclosureLevel, setStudioState, saveDraftToApi } = useStudio();
   const { data: session } = useSession();
 
   // State
@@ -188,76 +222,86 @@ export default function Step0({ goNext }: { goNext: () => void }) {
   const [selectedTemplate, setSelectedTemplate] = React.useState<string | null>(templateId ?? null);
   const [search, setSearch] = React.useState('');
   const [categoryFilter, setCategoryFilter] = React.useState('All');
+  const [areaFilter, setAreaFilter] = React.useState('All');
+  const [networkFilter, setNetworkFilter] = React.useState<'all' | 'public' | 'private'>('all');
+  const [compareIds, setCompareIds] = React.useState<string[]>([]);
+  const [aiProposal, setAiProposal] = React.useState<AiProposal | null>(null);
+  const [aiLoading, setAiLoading] = React.useState(false);
+  const [aiError, setAiError] = React.useState<string | null>(null);
+  const [gatedNotice, setGatedNotice] = React.useState<string | null>(null);
+  const [publishSelectedRecords, setPublishSelectedRecords] = React.useState(false);
+  const [dappPrivateOption, setDappPrivateOption] = React.useState(false);
   
   // Form State
   const [name, setName] = React.useState(appMetadata?.appName ?? '');
+  const [nameDirty, setNameDirty] = React.useState(Boolean(appMetadata?.appName));
   const [slug, setSlug] = React.useState(slugify(appMetadata?.appName ?? ''));
   const [slugDirty, setSlugDirty] = React.useState(false);
   const [description, setDescription] = React.useState(appMetadata?.appDescription ?? '');
+  const [descriptionDirty, setDescriptionDirty] = React.useState(Boolean(appMetadata?.appDescription));
   const [wsId, setWsId] = React.useState(workspaceId ?? '');
 
   // Dialogs
   const [wsDialogOpen, setWsDialogOpen] = React.useState(false);
   const [wsNewName, setWsNewName] = React.useState('');
+  const [wsNewKind, setWsNewKind] = React.useState<'personal' | 'team'>('personal');
   const [entryIntent, setEntryIntent] = React.useState<'browse' | 'compare' | 'describe'>('browse');
   const [describePrompt, setDescribePrompt] = React.useState('');
 
-  // Deep Config
+  // Deep Config (STU-040: no token, decimals, gas, or agreement protocol fields)
   const [dappDetails, setDappDetails] = React.useState({
-    network: 'cerulea-public', tokenFocus: [] as string[], royalties: 5, monetization: [] as string[], emailSender: '',
+    network: 'cerulea-public',
   });
   const [chainDetails, setChainDetails] = React.useState({
     blockIntervalMs: 6000, historyRetentionBlocks: 10000, region: 'apac-south', initialValidators: 3,
   });
 
+  const activeDivision = React.useMemo(() => getClientActiveDivision(), []);
+
   /* ---- Effects ---- */
   React.useEffect(() => {
     (async () => {
       try {
-        const r = await fetch('/api/workspaces');
+        const wsQuery = activeDivision ? `?division=${activeDivision}&ensure=1` : '';
+        const r = await fetch(`/api/workspaces${wsQuery}`);
         const data = await r.json();
-        setWorkspaces(data);
-        if (!wsId && data.length) { setWsId(data[0].id); setStudioState({ workspaceId: data[0].id }); }
+        const list = Array.isArray(data) ? data : Array.isArray(data?.workspaces) ? data.workspaces : [];
+        setWorkspaces(list);
+        if (!wsId && list.length) { setWsId(list[0].id); setStudioState({ workspaceId: list[0].id }); }
       } catch {}
     })();
-  }, []); // eslint-disable-line
+  }, [activeDivision]); // eslint-disable-line
 
   const loadTemplates = React.useCallback(async (ptype: ProjectType) => {
     setLoadingTemplates(true);
     try {
-      const r = await fetch(`/api/templates?projectType=${ptype}`);
+      const divParam = activeDivision ? `&division=${activeDivision}` : '';
+      const r = await fetch(`/api/templates?projectType=${ptype}${divParam}`);
       setTemplates(await r.json());
     } finally { setLoadingTemplates(false); }
-  }, []);
+  }, [activeDivision]);
 
   React.useEffect(() => {
-    if (typeof window !== 'undefined' && session) {
-      const div = new URLSearchParams(window.location.search).get('division');
-      if (div === 'dapps' && phase === 'choose-type') {
-        proceedToGallery('dapp');
-        return;
-      }
-      if (div === 'enterprise' && phase === 'choose-type') {
-        proceedToGallery('blockchain');
-        return;
-      }
-      if (div === 'govt' && phase === 'choose-type') {
-        setChainDetails((p) => ({ ...p, blockIntervalMs: 12000, historyRetentionBlocks: 100000, initialValidators: 4 }));
-        setStudioState({
-          dcfAnswers: {
-            participantTrust: 'permissioned',
-            finalityTarget: 'archival',
-            auditability: 'selective',
-            throughputProfile: 'balanced',
-            upgradeControl: 'council',
-          },
-        });
-        proceedToGallery('blockchain');
+    if (typeof window !== 'undefined' && activeDivision) {
+      if (phase === 'choose-type') {
+        if (activeDivision === 'govt') {
+          setChainDetails((p) => ({ ...p, blockIntervalMs: 12000, historyRetentionBlocks: 100000, initialValidators: 4 }));
+          setStudioState({
+            dcfAnswers: {
+              participantTrust: 'permissioned',
+              finalityTarget: 'archival',
+              auditability: 'selective',
+              throughputProfile: 'balanced',
+              upgradeControl: 'council',
+            },
+          });
+        }
+        proceedToGallery(getDivisionProjectType(activeDivision));
         return;
       }
     }
     if (dType && phase === 'gallery' && templates.length === 0) loadTemplates(dType);
-  }, [dType, phase, session]);
+  }, [dType, phase, activeDivision]); // eslint-disable-line
 
   React.useEffect(() => { if (!slugDirty) setSlug(slugify(name)); }, [name, slugDirty]);
 
@@ -302,9 +346,31 @@ export default function Step0({ goNext }: { goNext: () => void }) {
       setDType(ptype);
       setLegacyStep('has-legacy');
       setPhase('legacy-question');
+    } else if (activeDivision === 'dapps' || !activeDivision) {
+      setDType('dapp');
+      setPhase('dapps-visibility');
     } else {
       proceedToGallery(ptype);
     }
+  };
+
+  const handleDappsVisibilityChoice = (visibility: 'public' | 'private') => {
+    const isOperator = session?.user?.role === 'operator';
+    const dappsPlan = session?.user?.divisionPlans?.dapps || session?.user?.plan || 'free';
+    const hasPublicPlan = isOperator || ['public_dapps', 'private_dapps', 'private_dapps_pro', 'pro'].includes(dappsPlan);
+    const hasPrivatePlan = isOperator || ['private_dapps', 'private_dapps_pro', 'pro'].includes(dappsPlan);
+
+    if (visibility === 'public' && !hasPublicPlan) {
+      window.location.href = '/pricing?division=dapps';
+      return;
+    }
+    if (visibility === 'private' && !hasPrivatePlan) {
+      window.location.href = '/pricing?division=dapps';
+      return;
+    }
+    setDappPrivateOption(visibility === 'private');
+    setDappDetails({ network: visibility === 'private' ? 'cerulea-private' : 'cerulea-public' });
+    proceedToGallery('dapp');
   };
 
   const handleLegacyChoice = (hasLegacy: boolean) => {
@@ -322,13 +388,61 @@ export default function Step0({ goNext }: { goNext: () => void }) {
   };
 
   const selectTemplate = (tpl: Template | null) => {
+    if (tpl?.gated) {
+      setGatedNotice(`"${tpl.title}" is held behind a sales conversation and cannot be opened until the gate is lifted.`);
+      return;
+    }
+    setGatedNotice(null);
     const id = tpl?.id ?? null;
     setSelectedTemplate(id);
-    
+
+    // STU-039: Changing the template refills only untouched fields; typed name & summary stay.
     if (tpl) {
-       setName(prev => prev || tpl.title);
-       setSlug(prev => prev || slugify(tpl.title));
-       setDescription(prev => prev || tpl.description);
+      if (!nameDirty) setName(tpl.title);
+      if (!slugDirty) setSlug(slugify(tpl.title));
+      if (!descriptionDirty) setDescription(tpl.description);
+    }
+  };
+
+  const toggleCompareTemplate = (id: string) => {
+    setCompareIds((prev) => {
+      if (prev.includes(id)) return prev.filter((x) => x !== id);
+      if (prev.length >= 3) return [...prev.slice(1), id];
+      return [...prev, id];
+    });
+  };
+
+  const handleDescribeSubmit = async () => {
+    if (!describePrompt.trim()) return;
+    setAiLoading(true);
+    setAiError(null);
+    try {
+      const div = activeDivision ?? (dType === 'dapp' ? 'dapps' : 'enterprise');
+      const res = await fetch('/api/ceruleai', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prompt: describePrompt.trim(), division: div }),
+      });
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.proposal) {
+        setAiProposal(data.proposal as AiProposal);
+        if (activeDivision !== 'govt' && (data.proposal.track === 'dapp' || data.proposal.track === 'blockchain')) {
+          setDType(data.proposal.track);
+        }
+        const matched =
+          templates.find((t) => t.id === data.proposal.suggestedTemplate && !t.gated) ||
+          filteredTemplates.find((t) => !t.gated) ||
+          templates.find((t) => !t.gated);
+        if (matched) selectTemplate(matched);
+      } else {
+        setAiError(data?.error?.message || data?.message || 'Unable to generate proposal right now.');
+      }
+      if (!name) setName(describePrompt.trim().slice(0, 32));
+      setDescription(describePrompt.trim());
+    } catch {
+      setAiError('Cerulea Intelligence request failed.');
+    } finally {
+      setAiLoading(false);
     }
   };
 
@@ -342,8 +456,18 @@ export default function Step0({ goNext }: { goNext: () => void }) {
     if (!dType || !name || name.trim().length < 3 || !slug) return;
 
     const payload: any = {
-      name, slug, description, projectType: dType, templateId: selectedTemplate ?? null, workspaceId: wsId || null,
-      details: dType === 'dapp' ? { dapp: dappDetails } : { blockchain: chainDetails },
+      name,
+      slug,
+      description,
+      division: activeDivision ?? (dType === 'dapp' ? 'dapps' : 'enterprise'),
+      projectType: activeDivision === 'govt' ? 'blockchain' : dType,
+      templateId: selectedTemplate ?? null,
+      workspaceId: wsId || null,
+      publishSelectedRecords: activeDivision === 'enterprise' ? publishSelectedRecords : false,
+      details:
+        dType === 'dapp'
+          ? { dapp: { ...dappDetails, network: dappPrivateOption ? 'cerulea-private' : 'cerulea-public' } }
+          : { blockchain: chainDetails },
     };
 
     try {
@@ -373,6 +497,34 @@ export default function Step0({ goNext }: { goNext: () => void }) {
         appMetadata: { appName: name, appDescription: description },
       });
 
+      // STU-042: Write foundation into buildState, write Blueprint name/summary, and mark step done
+      await fetch(`/api/projects/${encodeURIComponent(proj.id)}/build-state`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          foundation: {
+            division: activeDivision ?? (dType === 'dapp' ? 'dapps' : 'enterprise'),
+            projectType: dType,
+            templateId: selectedTemplate ?? null,
+            legacyMode,
+            publishSelectedRecords: activeDivision === 'enterprise' ? publishSelectedRecords : false,
+            dappPrivateOption: dType === 'dapp' ? dappPrivateOption : false,
+            chainDetails: dType === 'blockchain' ? chainDetails : undefined,
+          },
+          stepFlags: { foundation: true },
+        }),
+      }).catch(() => {});
+
+      await fetch(`/api/projects/${encodeURIComponent(proj.id)}/blueprint`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          expectedVersion: 1,
+          name,
+          summary: description,
+        }),
+      }).catch(() => {});
+
       await saveDraftToApi(
         0,
         {
@@ -393,7 +545,16 @@ export default function Step0({ goNext }: { goNext: () => void }) {
   const createWorkspace = async () => {
     if (!wsNewName.trim()) return;
     try {
-      const res = await fetch('/api/workspaces', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: wsNewName.trim() }) });
+      const divQuery = activeDivision ? `?division=${activeDivision}` : '';
+      const res = await fetch(`/api/workspaces${divQuery}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          name: wsNewName.trim(),
+          kind: wsNewKind,
+          ...(activeDivision ? { application: activeDivision } : {}),
+        }),
+      });
       if (!res.ok) throw new Error();
       const ws = await res.json();
       setWorkspaces((w) => [ws, ...w]);
@@ -406,16 +567,131 @@ export default function Step0({ goNext }: { goNext: () => void }) {
     return ['All', ...Array.from(cats)];
   }, [templates]);
 
+  const areas = React.useMemo(() => {
+    const set = new Set(templates.map((t) => t.area || t.category).filter(Boolean));
+    return ['All', ...Array.from(set)];
+  }, [templates]);
+
   const filteredTemplates = React.useMemo(() => {
     let arr = templates;
     if (categoryFilter !== 'All') {
        arr = arr.filter(t => t.category === categoryFilter);
+    }
+    if (areaFilter !== 'All') {
+       arr = arr.filter((t) => (t.area || t.category) === areaFilter);
+    }
+    if (networkFilter !== 'all') {
+       arr = arr.filter((t) => (t.network || (t.projectType === 'dapp' ? 'public' : 'private')) === networkFilter);
     }
     if (search.trim()) {
       arr = arr.filter(t => `${t.title} ${t.description} ${t.tags.join(' ')}`.toLowerCase().includes(search.toLowerCase()));
     }
     return arr;
   }, [templates, search, categoryFilter]);
+
+  const [templatePostureAnswers, setTemplatePostureAnswers] = React.useState({
+    audience: 'External customers and team',
+    accessModel: 'Authenticated accounts',
+    notifications: 'Email receipts',
+    approvalSpeed: 'Standard (67% majority)',
+  });
+  const activeTemplateObj = React.useMemo(
+    () => templates.find((t) => t.id === (selectedTemplate || templateId)),
+    [templates, selectedTemplate, templateId],
+  );
+
+  if (disclosureLevel === 'template' && (selectedTemplate || templateId)) {
+    return (
+      <Box sx={{ p: { xs: 2, md: 4 }, maxWidth: 760, mx: 'auto', width: '100%' }}>
+        <Paper variant="outlined" sx={{ p: 4, borderRadius: 4 }}>
+          <Typography variant="overline" color="primary" fontWeight={800}>
+            LEVEL 1 · TEMPLATE POSTURE QUESTIONS
+          </Typography>
+          <Typography variant="h5" fontWeight={900} sx={{ mt: 0.5, mb: 1 }}>
+            {activeTemplateObj?.title || appMetadata?.appName || 'Configure your template'}
+          </Typography>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
+            Answer these plain-language questions from your template posture. Cerulea builds the underlying system and sends you directly to Deploy.
+          </Typography>
+
+          <Stack spacing={2.25}>
+            <TextField
+              label="What should your application be called?"
+              value={name}
+              onChange={(e) => {
+                setName(e.target.value);
+                setNameDirty(true);
+              }}
+              fullWidth
+            />
+            <TextField
+              label="Who will use this system?"
+              value={templatePostureAnswers.audience}
+              onChange={(e) => setTemplatePostureAnswers((p) => ({ ...p, audience: e.target.value }))}
+              fullWidth
+            />
+            <TextField
+              select
+              label="Who should be able to access records?"
+              value={templatePostureAnswers.accessModel}
+              onChange={(e) => setTemplatePostureAnswers((p) => ({ ...p, accessModel: e.target.value }))}
+              fullWidth
+            >
+              <MenuItem value="Public read, authenticated write">Public read, authenticated write</MenuItem>
+              <MenuItem value="Authenticated accounts">Authenticated accounts only</MenuItem>
+              <MenuItem value="Role-restricted internal team">Role-restricted internal team</MenuItem>
+            </TextField>
+            <TextField
+              select
+              label="How should users be notified?"
+              value={templatePostureAnswers.notifications}
+              onChange={(e) => setTemplatePostureAnswers((p) => ({ ...p, notifications: e.target.value }))}
+              fullWidth
+            >
+              <MenuItem value="Email receipts">Email receipts</MenuItem>
+              <MenuItem value="In-app alerts only">In-app alerts only</MenuItem>
+              <MenuItem value="Email and webhook notifications">Email and webhook notifications</MenuItem>
+            </TextField>
+            <TextField
+              select
+              label="How should policy decisions be approved?"
+              value={templatePostureAnswers.approvalSpeed}
+              onChange={(e) => setTemplatePostureAnswers((p) => ({ ...p, approvalSpeed: e.target.value }))}
+              fullWidth
+            >
+              <MenuItem value="Fast (51% routine)">Fast (51% routine)</MenuItem>
+              <MenuItem value="Standard (67% majority)">Standard (67% majority)</MenuItem>
+              <MenuItem value="Strict (80% structural)">Strict (80% structural)</MenuItem>
+            </TextField>
+
+            <Stack direction="row" justifyContent="flex-end" spacing={1.5} pt={1}>
+              <Button
+                variant="contained"
+                size="large"
+                onClick={() => {
+                  setStudioState({
+                    appMetadata: {
+                      ...appMetadata,
+                      appName: name.trim() || activeTemplateObj?.title || 'Cerulea App',
+                      appDescription: templatePostureAnswers.audience,
+                    },
+                    dcfAnswers: {
+                      ...(dcfAnswers || {}),
+                      templatePosture: templatePostureAnswers,
+                    },
+                  });
+                  goNext();
+                }}
+                sx={{ borderRadius: 999, px: 4, fontWeight: 800 }}
+              >
+                Build &amp; Go to Deploy
+              </Button>
+            </Stack>
+          </Stack>
+        </Paper>
+      </Box>
+    );
+  }
 
   return (
     // MAIN LAYOUT: Flex Column
@@ -481,44 +757,70 @@ export default function Step0({ goNext }: { goNext: () => void }) {
         pb: 2 
       }}>
         
-        {/* PHASE 1: CHOOSE DIVISION */}
+        {/* PHASE 1: CHOOSE TYPE (outside a division: dApp and Private Blockchain only, STU-035) */}
         {phase === 'choose-type' && (
            <Fade in mountOnEnter unmountOnExit timeout={400}>
-             <Stack spacing={5} alignItems="center" justifyContent="center" sx={{ width: '100%', maxWidth: 1180, px: 4, my: 'auto' }}>
+             <Stack spacing={5} alignItems="center" justifyContent="center" sx={{ width: '100%', maxWidth: 920, px: 4, my: 'auto' }}>
                 <Stack spacing={1} textAlign="center">
-                   <Typography variant="overline" fontWeight={800} color="primary" sx={{ letterSpacing: 1 }}>STEP 1 OF 7: CHOOSE DIVISION</Typography>
+                   <Typography variant="overline" fontWeight={800} color="primary" sx={{ letterSpacing: 1 }}>STEP 1 OF 6: FOUNDATION</Typography>
                    <Typography variant="h3" fontWeight={900} sx={{ letterSpacing: -1 }}>What are you building?</Typography>
-                   <Typography variant="h6" color="text.secondary" fontWeight={400}>Select your Cerulea division to configure modules, consensus, and infrastructure.</Typography>
+                   <Typography variant="h6" color="text.secondary" fontWeight={400}>Choose a decentralised application or a private Blockchain network. No wallet setup is required.</Typography>
                 </Stack>
 
                 <Stack direction={{ xs: 'column', md: 'row' }} spacing={3} width="100%" justifyContent="center">
-                   <PortalCard onClick={() => chooseDivision('dapps')} sx={{ maxWidth: 360 }}>
+                   <PortalCard onClick={() => chooseType('dapp')} sx={{ maxWidth: 380 }}>
                       <Box sx={{ p: 2.5, mb: 2.5, borderRadius: '50%', bgcolor: alpha(theme.palette.primary.main, 0.1), color: 'primary.main' }}><AutoAwesomeMosaicIcon sx={{ fontSize: 52 }} /></Box>
                       <Typography variant="h5" fontWeight={800} gutterBottom>dApp</Typography>
                       <Typography variant="body2" color="text.secondary" align="center" sx={{ px: 2.5 }}>
-                        An application running on the Cerulea Public-Access Chain or your Private Chain, powered by the 12-section Blueprint interpreter and Access Manifests.
+                        An application running on the Cerulea public-access chain or a private option, powered by the 12-section Blueprint interpreter and Access Manifests.
                       </Typography>
                       <Typography variant="caption" color="text.secondary" sx={{ mt: 2, opacity: 0.7 }}>e.g. Registry portal, Document notary, Supply tracker</Typography>
                    </PortalCard>
 
-                   <PortalCard onClick={() => chooseDivision('enterprise')} sx={{ maxWidth: 360 }}>
+                   <PortalCard onClick={() => chooseType('blockchain')} sx={{ maxWidth: 380 }}>
                       <Box sx={{ p: 2.5, mb: 2.5, borderRadius: '50%', bgcolor: alpha(theme.palette.secondary.main, 0.1), color: 'secondary.main' }}><LanIcon sx={{ fontSize: 52 }} /></Box>
                       <Typography variant="h5" fontWeight={800} gutterBottom>Private Blockchain</Typography>
                       <Typography variant="body2" color="text.secondary" align="center" sx={{ px: 2.5 }}>
-                        A dedicated, sovereign network powered by Dynamic Consensus Framework (DCF) with organization governance admission and isolated Chain Terminal.
+                        A dedicated private Blockchain network governed by the Dynamic Consensus Framework with organisation roles and custody proofs.
                       </Typography>
                       <Typography variant="caption" color="text.secondary" sx={{ mt: 2, opacity: 0.7 }}>e.g. Consortium ledger, Enterprise settlement, Asset custody</Typography>
                    </PortalCard>
+                </Stack>
+             </Stack>
+           </Fade>
+        )}
 
-                   <PortalCard onClick={() => chooseDivision('govt')} sx={{ maxWidth: 360 }}>
-                      <Box sx={{ p: 2.5, mb: 2.5, borderRadius: '50%', bgcolor: alpha(theme.palette.warning.main, 0.12), color: 'warning.main' }}><AccountBalanceIcon sx={{ fontSize: 52 }} /></Box>
-                      <Typography variant="h5" fontWeight={800} gutterBottom>Governments &amp; Banks</Typography>
+        {/* PHASE 1.2: DAPPS VISIBILITY (STU-036) */}
+        {phase === 'dapps-visibility' && (
+           <Fade in mountOnEnter unmountOnExit timeout={400}>
+             <Stack spacing={5} alignItems="center" justifyContent="center" sx={{ width: '100%', maxWidth: 920, px: 4, my: 'auto' }}>
+                <Stack spacing={1} textAlign="center">
+                   <Typography variant="overline" fontWeight={800} color="primary" sx={{ letterSpacing: 1 }}>STEP 1 OF 6: DAPPS VISIBILITY</Typography>
+                   <Typography variant="h3" fontWeight={900} sx={{ letterSpacing: -1 }}>Choose Network Visibility</Typography>
+                   <Typography variant="h6" color="text.secondary" fontWeight={400}>Select whether your decentralised application runs on the public-access chain or a private network.</Typography>
+                </Stack>
+
+                <Stack direction={{ xs: 'column', md: 'row' }} spacing={3} width="100%" justifyContent="center">
+                   <PortalCard onClick={() => handleDappsVisibilityChoice('public')} sx={{ maxWidth: 380 }}>
+                      <Chip label="Requires Public Dapps ($40/mo)" size="small" color="primary" sx={{ mb: 2, fontWeight: 700 }} />
+                      <Typography variant="h5" fontWeight={800} gutterBottom>Public</Typography>
                       <Typography variant="body2" color="text.secondary" align="center" sx={{ px: 2.5 }}>
-                        High-assurance institutional network aligned with ISO 27001 &amp; NIST SP 800-53, featuring Selective Disclosure, High-Audit finality, and TOTP 2FA.
+                        Deploys onto the Cerulea public-access chain where anyone can read records and submit actions through the relayer.
                       </Typography>
-                      <Typography variant="caption" color="text.secondary" sx={{ mt: 2, opacity: 0.7 }}>e.g. Central bank CBDC, Regulatory registry, Interbank clearing</Typography>
+                   </PortalCard>
+
+                   <PortalCard onClick={() => handleDappsVisibilityChoice('private')} sx={{ maxWidth: 380 }}>
+                      <Chip label="Requires Private Dapps ($30/mo) or Pro ($60/mo)" size="small" color="secondary" sx={{ mb: 2, fontWeight: 700 }} />
+                      <Typography variant="h5" fontWeight={800} gutterBottom>Private</Typography>
+                      <Typography variant="body2" color="text.secondary" align="center" sx={{ px: 2.5 }}>
+                        Deploys onto an isolated private network with controlled participant access and dedicated storage.
+                      </Typography>
                    </PortalCard>
                 </Stack>
+
+                <Button variant="text" onClick={() => setPhase('choose-type')} startIcon={<ArrowBackIcon />}>
+                  Back
+                </Button>
              </Stack>
            </Fade>
         )}
@@ -528,7 +830,7 @@ export default function Step0({ goNext }: { goNext: () => void }) {
            <Fade in mountOnEnter unmountOnExit timeout={400}>
              <Stack spacing={6} alignItems="center" justifyContent="center" sx={{ width: '100%', maxWidth: 760, px: 4, my: 'auto' }}>
                 <Stack spacing={1} textAlign="center">
-                   <Typography variant="overline" fontWeight={800} color="primary" sx={{ letterSpacing: 1 }}>STEP 1 OF 7: PRIVATE BLOCKCHAIN</Typography>
+                   <Typography variant="overline" fontWeight={800} color="primary" sx={{ letterSpacing: 1 }}>STEP 1 OF 6: PRIVATE BLOCKCHAIN</Typography>
                    {legacyStep === 'has-legacy' ? (
                      <>
                        <Typography variant="h3" fontWeight={900} sx={{ letterSpacing: -1 }}>Existing Systems?</Typography>
@@ -570,22 +872,22 @@ export default function Step0({ goNext }: { goNext: () => void }) {
                         <Box sx={{ p: 3, mb: 2, borderRadius: '50%', bgcolor: alpha(theme.palette.primary.main, 0.1), color: 'primary.main' }}>
                            <DnsIcon sx={{ fontSize: 48 }} />
                         </Box>
-                        <Typography variant="h5" fontWeight={800} gutterBottom>Connect (Hybrid)</Typography>
+                        <Typography variant="h5" fontWeight={800} gutterBottom>Connect</Typography>
                         <Typography variant="body2" color="text.secondary" align="center" sx={{ px: 3 }}>
-                           Keep your existing system running. Add a blockchain layer alongside it for auditability, tokenisation, or governance.
+                           Keep your existing system running and connect it to a private Blockchain layer for auditability, record verification, or governance.
                         </Typography>
-                        <Typography variant="caption" color="text.secondary" sx={{ mt: 1, opacity: 0.7 }}>Least disruption, recommended for most enterprises</Typography>
+                        <Typography variant="caption" color="text.secondary" sx={{ mt: 1, opacity: 0.7 }}>Connects alongside your existing database</Typography>
                      </PortalCard>
 
                      <PortalCard onClick={() => handleLegacyProceed('port')} sx={{ height: 320, maxWidth: 340 }}>
                         <Box sx={{ p: 3, mb: 2, borderRadius: '50%', bgcolor: alpha(theme.palette.secondary.main, 0.1), color: 'secondary.main' }}>
                            <LanIcon sx={{ fontSize: 48 }} />
                         </Box>
-                        <Typography variant="h5" fontWeight={800} gutterBottom>Full Port (Migrate)</Typography>
+                        <Typography variant="h5" fontWeight={800} gutterBottom>Full port</Typography>
                         <Typography variant="body2" color="text.secondary" align="center" sx={{ px: 3 }}>
-                           Migrate all your data and business logic from the legacy system onto the new blockchain. Clean slate, fully decentralised.
+                           Move your data and business logic from the legacy system onto the new private Blockchain.
                         </Typography>
-                        <Typography variant="caption" color="text.secondary" sx={{ mt: 1, opacity: 0.7 }}>Maximum transformation, for greenfield replacements</Typography>
+                        <Typography variant="caption" color="text.secondary" sx={{ mt: 1, opacity: 0.7 }}>Full replacement on Cerulea</Typography>
                      </PortalCard>
                   </Stack>
                 )}
@@ -630,11 +932,12 @@ export default function Step0({ goNext }: { goNext: () => void }) {
                    </Stack>
                 </Stack>
 
-                {/* Entry by Intent Bar (STU-015 - STU-018) */}
+                {/* Entry by Intent Bar (STU-015 - STU-019) */}
                 <Stack direction="row" spacing={1.5} alignItems="center" flexWrap="wrap" mb={2.5}>
                    <Button
                       size="small"
                       variant={entryIntent === 'describe' ? 'contained' : 'outlined'}
+                      startIcon={<AutoAwesomeIcon fontSize="small" />}
                       onClick={() => setEntryIntent('describe')}
                       sx={{ borderRadius: 999, fontWeight: 700 }}
                    >
@@ -651,31 +954,85 @@ export default function Step0({ goNext }: { goNext: () => void }) {
                    <Button
                       size="small"
                       variant={entryIntent === 'compare' ? 'contained' : 'outlined'}
+                      startIcon={<CompareArrowsIcon fontSize="small" />}
                       onClick={() => setEntryIntent('compare')}
                       sx={{ borderRadius: 999, fontWeight: 700 }}
                    >
-                      Compare Templates
+                      Compare ({compareIds.length}/3)
                    </Button>
                    <Button
                       size="small"
                       variant="outlined"
                       onClick={() => {
-                        selectTemplate({ id: 'scratch', title: 'Blank Canvas', description: 'Smallest valid template.', tags: ['Custom'], preinstalledModules: [] } as any);
-                        setStudioState({ templateId: 'scratch' });
-                        setPhase('details');
+                        const candidates = templates.filter((t) => !t.gated && (t.preinstalledModules?.length ?? 0) > 0);
+                        const smallest =
+                          [...(candidates.length ? candidates : templates.filter((t) => !t.gated))].sort(
+                            (a, b) => (a.preinstalledModules?.length ?? 0) - (b.preinstalledModules?.length ?? 0),
+                          )[0] || templates[0];
+                        if (smallest) {
+                          selectTemplate(smallest);
+                          setStudioState({ templateId: smallest.id });
+                          setPhase('details');
+                        }
                       }}
                       sx={{ borderRadius: 999, fontWeight: 700 }}
                    >
-                      Start Fresh
+                      Start fresh
                    </Button>
                 </Stack>
+
+                {/* STU-019: Derived Track & Division Network Options (never shown for Government) */}
+                {activeDivision !== 'govt' && (
+                  <Paper variant="outlined" sx={{ p: 2, mb: 2.5, borderRadius: 2.5 }}>
+                    <Stack direction={{ xs: 'column', sm: 'row' }} alignItems={{ sm: 'center' }} justifyContent="space-between" spacing={2}>
+                      <Box>
+                        <Typography variant="caption" fontWeight={800} color="primary">
+                          DERIVED TECHNICAL TRACK: {dType === 'blockchain' ? 'PRIVATE BLOCKCHAIN' : 'DECENTRALISED APPLICATION'}
+                        </Typography>
+                        <Typography variant="body2" color="text.secondary">
+                          {aiProposal?.reason ||
+                            (activeDivision === 'enterprise'
+                              ? 'Enterprise defaults to a private Blockchain network with an option to publish selected records.'
+                              : 'Dapps defaults to the public-access chain with an option to run on a private network.')}
+                        </Typography>
+                      </Box>
+                      {activeDivision === 'enterprise' ? (
+                        <FormControlLabel
+                          control={
+                            <Switch
+                              checked={publishSelectedRecords}
+                              onChange={(e) => setPublishSelectedRecords(e.target.checked)}
+                            />
+                          }
+                          label="Publish selected records"
+                        />
+                      ) : (
+                        <FormControlLabel
+                          control={
+                            <Switch
+                              checked={dappPrivateOption}
+                              onChange={(e) => setDappPrivateOption(e.target.checked)}
+                            />
+                          }
+                          label="Private network option"
+                        />
+                      )}
+                    </Stack>
+                  </Paper>
+                )}
+
+                {gatedNotice && (
+                  <Alert severity="warning" onClose={() => setGatedNotice(null)} sx={{ mb: 2.5 }}>
+                    {gatedNotice}
+                  </Alert>
+                )}
 
                 {entryIntent === 'describe' && (
                    <Paper variant="outlined" sx={{ p: 2.5, mb: 3, borderRadius: 3 }}>
                       <Typography variant="subtitle2" fontWeight={800} mb={1}>
                          Describe what you want to build
                       </Typography>
-                      <Stack direction="row" spacing={1.5}>
+                      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
                          <TextField
                             fullWidth
                             size="small"
@@ -685,89 +1042,179 @@ export default function Step0({ goNext }: { goNext: () => void }) {
                          />
                          <Button
                             variant="contained"
-                            disabled={!describePrompt.trim()}
-                            onClick={() => {
-                               const q = describePrompt.toLowerCase();
-                               const matched =
-                                 templates.find((t) =>
-                                   q.split(/\s+/).some((w) => w.length > 3 && (`${t.title} ${t.description} ${t.category}`.toLowerCase().includes(w)))
-                                 ) || filteredTemplates[0] || templates[0];
-                               if (matched) selectTemplate(matched);
-                               if (!name) setName(describePrompt.trim().slice(0, 32));
-                               setDescription(describePrompt.trim());
-                               setEntryIntent('browse');
-                            }}
+                            disabled={!describePrompt.trim() || aiLoading}
+                            onClick={handleDescribeSubmit}
                          >
-                            Match Template
+                            {aiLoading ? 'Analyzing...' : 'Propose with Cerulea AI'}
                          </Button>
                       </Stack>
+                      {aiError && <Alert severity="error" sx={{ mt: 1.5 }}>{aiError}</Alert>}
+                      {aiProposal && (
+                        <Box sx={{ mt: 2, p: 2, borderRadius: 2, bgcolor: alpha(theme.palette.primary.main, 0.05) }}>
+                          <Typography variant="subtitle2" fontWeight={800} gutterBottom>
+                            Cerulea Intelligence Proposal
+                          </Typography>
+                          <Typography variant="body2" color="text.secondary" mb={1}>
+                            <strong>Track:</strong> {aiProposal.track === 'blockchain' ? 'Private Blockchain' : 'dApp'} — {aiProposal.reason}
+                          </Typography>
+                          <Typography variant="body2" color="text.secondary" mb={1}>
+                            <strong>Suggested Template:</strong> {aiProposal.suggestedTemplate}
+                          </Typography>
+                          <Stack direction="row" spacing={1} flexWrap="wrap" mb={1.5}>
+                            {aiProposal.outcomes.map((out) => (
+                              <Chip key={out} label={out} size="small" color="primary" variant="outlined" />
+                            ))}
+                          </Stack>
+                          <Button size="small" variant="contained" onClick={() => setEntryIntent('browse')}>
+                            Confirm &amp; Review in Gallery
+                          </Button>
+                        </Box>
+                      )}
                    </Paper>
                 )}
 
-                {entryIntent === 'compare' && filteredTemplates.length > 0 && (
+                {/* STU-017: Area & Network Filters */}
+                <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} mb={2.5}>
+                  <FormControl size="small" sx={{ minWidth: 160 }}>
+                    <InputLabel>Area</InputLabel>
+                    <Select label="Area" value={areaFilter} onChange={(e) => setAreaFilter(e.target.value)}>
+                      {areas.map((a) => (
+                        <MenuItem key={a} value={a}>{a}</MenuItem>
+                      ))}
+                    </Select>
+                  </FormControl>
+                  {activeDivision !== 'govt' && (
+                    <FormControl size="small" sx={{ minWidth: 160 }}>
+                      <InputLabel>Network</InputLabel>
+                      <Select label="Network" value={networkFilter} onChange={(e) => setNetworkFilter(e.target.value as any)}>
+                        <MenuItem value="all">All Networks</MenuItem>
+                        <MenuItem value="public">Public-Access</MenuItem>
+                        <MenuItem value="private">Private Network</MenuItem>
+                      </Select>
+                    </FormControl>
+                  )}
+                </Stack>
+
+                {/* STU-017: Compare Mode with Module Matrix (2 or 3 templates) */}
+                {entryIntent === 'compare' && (
                    <Paper variant="outlined" sx={{ p: 2.5, mb: 3, borderRadius: 3, overflowX: 'auto' }}>
-                      <Typography variant="subtitle2" fontWeight={800} mb={1.5}>
-                         Template Comparison Matrix
+                      <Typography variant="subtitle2" fontWeight={800} mb={1}>
+                         Template Comparison &amp; Module Matrix
                       </Typography>
-                      <Stack direction="row" spacing={2}>
-                         {filteredTemplates.slice(0, 3).map((t) => (
-                            <Paper key={t.id} variant="outlined" sx={{ p: 2, flex: 1, minWidth: 220, borderRadius: 2 }}>
-                               <Typography variant="subtitle2" fontWeight={800}>{t.title}</Typography>
-                               <Chip label={t.category} size="small" sx={{ my: 0.75, fontSize: '0.68rem' }} />
-                               <Typography variant="caption" color="text.secondary" display="block" mb={1}>
-                                  {t.preinstalledModules?.length || 0} pre-installed modules
-                               </Typography>
-                               <Button size="small" variant={selectedTemplate === t.id ? 'contained' : 'outlined'} fullWidth onClick={() => selectTemplate(t)}>
-                                  {selectedTemplate === t.id ? 'Selected' : 'Select'}
-                               </Button>
-                            </Paper>
-                         ))}
-                      </Stack>
+                      <Typography variant="caption" color="text.secondary" display="block" mb={1.5}>
+                         Select 2 or 3 templates from the gallery below to compare them side by side.
+                      </Typography>
+                      {(() => {
+                        const compared =
+                          compareIds.length >= 2
+                            ? templates.filter((t) => compareIds.includes(t.id))
+                            : filteredTemplates.slice(0, 3);
+                        const allMods = Array.from(
+                          new Set(compared.flatMap((t) => t.preinstalledModules || [])),
+                        );
+                        if (compared.length < 2) {
+                          return <Typography variant="body2" color="text.secondary">At least 2 templates are needed to compare.</Typography>;
+                        }
+                        return (
+                          <Table size="small">
+                            <TableHead>
+                              <TableRow>
+                                <TableCell sx={{ fontWeight: 800 }}>Module / Property</TableCell>
+                                {compared.map((t) => (
+                                  <TableCell key={t.id} sx={{ fontWeight: 800 }}>
+                                    <Stack spacing={0.5}>
+                                      <span>{t.title}</span>
+                                      <Chip label={t.difficulty || 'Standard'} size="small" sx={{ width: 'fit-content' }} />
+                                      <Button
+                                        size="small"
+                                        variant={selectedTemplate === t.id ? 'contained' : 'outlined'}
+                                        disabled={Boolean(t.gated)}
+                                        onClick={() => selectTemplate(t)}
+                                      >
+                                        {t.gated ? 'Gated' : selectedTemplate === t.id ? 'Selected' : 'Select'}
+                                      </Button>
+                                    </Stack>
+                                  </TableCell>
+                                ))}
+                              </TableRow>
+                            </TableHead>
+                            <TableBody>
+                              {allMods.map((mod) => (
+                                <TableRow key={mod}>
+                                  <TableCell sx={{ fontFamily: 'monospace', fontSize: '0.78rem' }}>{mod}</TableCell>
+                                  {compared.map((t) => (
+                                    <TableCell key={t.id}>
+                                      {(t.preinstalledModules || []).includes(mod) ? 'Included' : '—'}
+                                    </TableCell>
+                                  ))}
+                                </TableRow>
+                              ))}
+                            </TableBody>
+                          </Table>
+                        );
+                      })()}
                    </Paper>
                 )}
 
-                {/* Vertical Stack List */}
-                <Stack spacing={2} sx={{ pb: 4 }}>
-                   {/* Scratch */}
-                   <StackRow 
-                      selected={selectedTemplate === 'scratch'}
-                      onClick={() => selectTemplate({ id: 'scratch', title: 'Blank Canvas', description: 'Start from scratch with an empty workspace.', tags:['Custom'], preinstalledModules: [] } as any)}
-                   >
-                      <Box sx={{ width: 48, height: 48, borderRadius: 3, bgcolor: alpha(theme.palette.text.secondary, 0.1), display:'flex', alignItems:'center', justifyContent:'center', color:'text.secondary' }}>
-                         <AddIcon />
-                      </Box>
-                      <Box sx={{ flex: 1 }}>
-                         <Typography variant="h6" fontWeight={700}>Blank Canvas</Typography>
-                         <Typography variant="body2" color="text.secondary">Build from zero</Typography>
-                      </Box>
-                      {selectedTemplate === 'scratch' ? <CheckCircleIcon color="primary" /> : <RadioButtonUncheckedIcon color="disabled" />}
-                   </StackRow>
-
+                {/* STU-017 & STU-021: Two-Column Template Grid with Difficulty Badge & Gate */}
+                <Box
+                  sx={{
+                    display: 'grid',
+                    gridTemplateColumns: { xs: '1fr', md: 'repeat(2, 1fr)' },
+                    gap: 2,
+                    pb: 4,
+                  }}
+                >
                    {filteredTemplates.map(t => (
-                      <StackRow 
+                      <StackRow
                          key={t.id}
                          selected={selectedTemplate === t.id}
                          onClick={() => selectTemplate(t)}
+                         sx={{
+                           opacity: t.gated ? 0.78 : 1,
+                           alignItems: 'flex-start',
+                         }}
                       >
-                         <Box sx={{ width: 48, height: 48, borderRadius: 3, bgcolor: alpha(theme.palette.primary.main, 0.1), display:'flex', alignItems:'center', justifyContent:'center', color:'primary.main' }}>
-                            <BoltIcon />
+                         <Box sx={{ width: 42, height: 42, borderRadius: 2.5, bgcolor: alpha(theme.palette.primary.main, 0.1), display:'flex', alignItems:'center', justifyContent:'center', color:'primary.main', flexShrink: 0 }}>
+                            {t.gated ? <LockOutlinedIcon /> : <BoltIcon />}
                          </Box>
-                         <Box sx={{ flex: 1 }}>
-                            <Stack direction="row" alignItems="center" spacing={2} mb={0.5}>
-                               <Typography variant="h6" fontWeight={700}>{t.title}</Typography>
-                               <Chip label={t.category} size="small" sx={{ height: 20, fontSize: '0.65rem', fontWeight: 700 }} />
+                         <Box sx={{ flex: 1, minWidth: 0 }}>
+                            <Stack direction="row" alignItems="center" spacing={1} flexWrap="wrap" mb={0.5}>
+                               <Typography variant="subtitle1" fontWeight={800}>{t.title}</Typography>
+                               <Chip label={t.difficulty || 'Standard'} size="small" color={t.difficulty === 'Advanced' ? 'warning' : t.difficulty === 'Starter' ? 'success' : 'default'} sx={{ height: 20, fontSize: '0.65rem', fontWeight: 700 }} />
+                               <Chip label={t.area || t.category} size="small" variant="outlined" sx={{ height: 20, fontSize: '0.65rem', fontWeight: 700 }} />
+                               {t.gated && (
+                                 <Chip label="Gated · Sales Review" size="small" color="warning" sx={{ height: 20, fontSize: '0.65rem', fontWeight: 700 }} />
+                               )}
                             </Stack>
                             <Typography variant="body2" color="text.secondary">{t.description}</Typography>
-                            <Stack direction="row" spacing={1} mt={1}>
-                               {t.tags.slice(0,3).map(tag => (
-                                  <Typography key={tag} variant="caption" sx={{ opacity: 0.6, fontFamily: 'monospace' }}>#{tag}</Typography>
-                               ))}
+                            <Stack direction="row" spacing={1} alignItems="center" justifyContent="space-between" mt={1}>
+                               <Stack direction="row" spacing={1}>
+                                 {t.tags.slice(0, 3).map(tag => (
+                                    <Typography key={tag} variant="caption" sx={{ opacity: 0.6, fontFamily: 'monospace' }}>#{tag}</Typography>
+                                 ))}
+                               </Stack>
+                               <Checkbox
+                                 size="small"
+                                 checked={compareIds.includes(t.id)}
+                                 onClick={(e) => {
+                                   e.stopPropagation();
+                                   toggleCompareTemplate(t.id);
+                                 }}
+                                 inputProps={{ 'aria-label': `Compare ${t.title}` }}
+                               />
                             </Stack>
                          </Box>
-                         {selectedTemplate === t.id ? <CheckCircleIcon color="primary" /> : <RadioButtonUncheckedIcon color="disabled" />}
+                         {t.gated ? (
+                           <LockOutlinedIcon color="warning" fontSize="small" />
+                         ) : selectedTemplate === t.id ? (
+                           <CheckCircleIcon color="primary" />
+                         ) : (
+                           <RadioButtonUncheckedIcon color="disabled" />
+                         )}
                       </StackRow>
                    ))}
-                </Stack>
+                </Box>
              </Box>
            </Fade>
         )}
@@ -777,10 +1224,19 @@ export default function Step0({ goNext }: { goNext: () => void }) {
            <Fade in mountOnEnter unmountOnExit timeout={400}>
              <Box sx={{ width: '100%', height: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', px: 4 }}>
                 <Box sx={{ width: '100%', maxWidth: 1100, mb: 2 }}>
-                   <Typography variant="overline" fontWeight={800} color="primary">STEP 1 OF 6: PROJECT CONFIGURATION</Typography>
+                   <Stack direction="row" spacing={1.5} alignItems="center" mb={0.5}>
+                     <Typography variant="overline" fontWeight={800} color="primary">STEP 1 OF 6: PROJECT DETAILS</Typography>
+                     {/* STU-041: Read-only division badge from the address */}
+                     <Chip
+                       label={`Division: ${activeDivision === 'govt' ? 'Government' : activeDivision === 'enterprise' ? 'Enterprise' : 'dApps'}`}
+                       size="small"
+                       variant="outlined"
+                       sx={{ fontWeight: 700, fontSize: '0.7rem' }}
+                     />
+                   </Stack>
                    <Typography variant="h4" fontWeight={900}>Configure Your Project</Typography>
                    <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
-                     Give your project a name and configure the core parameters. These settings define how your {dType === 'blockchain' ? 'blockchain network' : 'dApp'} will be deployed.
+                     Give your project a name and configure the core parameters for your {dType === 'blockchain' ? 'private Blockchain network' : 'dApp'}.
                    </Typography>
                 </Box>
 
@@ -791,24 +1247,50 @@ export default function Step0({ goNext }: { goNext: () => void }) {
                          <DomainIcon color="primary" fontSize="large" />
                          <Box>
                             <Typography variant="h5" fontWeight={800}>Identity</Typography>
-                            <Typography variant="caption" color="text.secondary">Naming & Workspace</Typography>
+                            <Typography variant="caption" color="text.secondary">Naming &amp; Workspace</Typography>
                          </Box>
                       </Stack>
                       
                       <Stack spacing={4}>
-                         <TextField label="Project Name" fullWidth value={name} onChange={e => setName(e.target.value)} variant="outlined" />
-                         <TextField label="Slug" fullWidth value={slug} onChange={e => {setSlug(e.target.value); setSlugDirty(true);}} helperText={`cerulea.studio/${slug}`} />
+                         <TextField
+                           label="Project Name"
+                           fullWidth
+                           value={name}
+                           onChange={(e) => {
+                             setName(e.target.value);
+                             setNameDirty(true);
+                             if (!slugDirty) setSlug(slugify(e.target.value));
+                           }}
+                           error={name.length > 0 && name.trim().length < 3}
+                           helperText={name.length > 0 && name.trim().length < 3 ? 'Project name must be at least 3 characters.' : 'Three characters or more.'}
+                           variant="outlined"
+                         />
+                         <TextField
+                           label="Slug"
+                           fullWidth
+                           value={slug}
+                           onChange={(e) => { setSlug(e.target.value); setSlugDirty(true); }}
+                           helperText={`Deployed address: cerulea.studio/${slug || 'your-project'}`}
+                         />
                          <Box>
                             <Stack direction="row" alignItems="center" justifyContent="space-between" mb={1}>
                                <InputLabel>Workspace</InputLabel>
                                <Button size="small" onClick={() => {setWsDialogOpen(true); setWsNewName('');}} startIcon={<AddIcon />}>New</Button>
                             </Stack>
                             <Select fullWidth value={wsId} onChange={e => {setWsId(e.target.value); setStudioState({workspaceId: e.target.value});}} displayEmpty MenuProps={OPAQUE_MENU_PROPS as any}>
-                               <MenuItem value="">Personal Project</MenuItem>
+                               <MenuItem value="">Personal Workspace</MenuItem>
                                {workspaces.map(w => <MenuItem key={w.id} value={w.id}>{w.name}</MenuItem>)}
                             </Select>
                          </Box>
-                         <TextField label="Description" multiline rows={3} fullWidth value={description} onChange={e => setDescription(e.target.value)} placeholder="Brief description..." />
+                         <TextField
+                           label="Description"
+                           multiline
+                           rows={3}
+                           fullWidth
+                           value={description}
+                           onChange={(e) => { setDescription(e.target.value); setDescriptionDirty(true); }}
+                           placeholder="Describe what this system does (feeds intent reconciliation)..."
+                         />
                       </Stack>
                    </ConfigSection>
 
@@ -858,7 +1340,7 @@ export default function Step0({ goNext }: { goNext: () => void }) {
               )}
 
               {phase === 'details' && (
-                 <Button variant="contained" disabled={!name || !slug} onClick={onInitialize} color="primary" sx={{ borderRadius: 100, px: 4, fontWeight: 700 }}>
+                 <Button variant="contained" disabled={!name || name.trim().length < 3 || !slug} onClick={onInitialize} color="primary" sx={{ borderRadius: 100, px: 4, fontWeight: 700 }}>
                     Initialize Project
                  </Button>
               )}
@@ -870,7 +1352,20 @@ export default function Step0({ goNext }: { goNext: () => void }) {
       <Dialog open={wsDialogOpen} onClose={() => setWsDialogOpen(false)} PaperProps={{ sx: { borderRadius: 3, p: 1 } }}>
          <DialogTitle>New Workspace</DialogTitle>
          <DialogContent>
-            <TextField autoFocus margin="dense" label="Name" fullWidth value={wsNewName} onChange={e => setWsNewName(e.target.value)} />
+            <Stack spacing={2} sx={{ mt: 1, minWidth: 300 }}>
+              <TextField autoFocus label="Name" fullWidth value={wsNewName} onChange={e => setWsNewName(e.target.value)} />
+              <FormControl fullWidth size="small">
+                <InputLabel>Workspace Type</InputLabel>
+                <Select
+                  label="Workspace Type"
+                  value={wsNewKind}
+                  onChange={(e) => setWsNewKind(e.target.value as 'personal' | 'team')}
+                >
+                  <MenuItem value="personal">Personal</MenuItem>
+                  <MenuItem value="team">Team</MenuItem>
+                </Select>
+              </FormControl>
+            </Stack>
          </DialogContent>
          <DialogActions>
             <Button onClick={() => setWsDialogOpen(false)}>Cancel</Button>
@@ -905,7 +1400,7 @@ function DappDetails({ value, onChange }: { value: any, onChange: (v: any) => vo
          <FormControl fullWidth>
             <InputLabel>Target Network</InputLabel>
             <Select value={value.network} label="Target Network" onChange={e => onChange({...value, network: e.target.value})} MenuProps={OPAQUE_MENU_PROPS as any}>
-               <MenuItem value="cerulea-public">Cerulea Public-Access Chain (127.0.0.1:9944)</MenuItem>
+               <MenuItem value="cerulea-public">Cerulea Public-Access Chain</MenuItem>
                {privateChains.map((c) => (
                   <MenuItem key={c.id} value={c.rpcUrl}>
                      Private Chain: {c.name} ({c.rpcUrl})
@@ -917,49 +1412,97 @@ function DappDetails({ value, onChange }: { value: any, onChange: (v: any) => vo
    );
 }
 
-function ChainDetails({ value, onChange }: { value: any, onChange: (v: any) => void }) {
+function ChainDetails({ value, onChange }: { value: any; onChange: (v: any) => void }) {
+   const blockInterval = Number(value.blockIntervalMs ?? 6000);
+   const blockIntervalOut = blockInterval < 500 || blockInterval > 30000;
+
+   const retention = Number(value.historyRetentionBlocks ?? 10000);
+   const retentionOut = retention < 256 || retention > 10000000;
+
+   const validators = Number(value.initialValidators ?? 4);
+   const validatorsOut = validators < 4 || validators > 200;
+
    return (
-      <Stack spacing={4}>
-         <Stack direction="row" spacing={2}>
+      <Stack spacing={3}>
+         <Box>
             <TextField
               type="number"
               label="Block Interval (ms)"
               fullWidth
               value={value.blockIntervalMs ?? 6000}
-              onChange={e => onChange({ ...value, blockIntervalMs: Math.max(2000, Math.min(30000, Number(e.target.value) || 6000)) })}
-              helperText="Target block time (2,000 – 30,000 ms)"
+              onChange={(e) => onChange({ ...value, blockIntervalMs: Number(e.target.value) })}
+              error={blockIntervalOut}
             />
+            <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 0.5 }}>
+              Sets how often a new block is authored (bounds: 500 – 30,000 ms). Without a valid interval, authoring cadence stalls or floods the network.
+            </Typography>
+            {blockIntervalOut && (
+              <Stack direction="row" spacing={1} alignItems="center" mt={0.5}>
+                <Typography variant="caption" color="error">Value is outside 500 – 30,000 ms.</Typography>
+                <Button size="small" onClick={() => onChange({ ...value, blockIntervalMs: Math.min(30000, Math.max(500, blockInterval || 6000)) })}>
+                  Fix to bounds
+                </Button>
+              </Stack>
+            )}
+         </Box>
+
+         <Box>
             <TextField
               type="number"
               label="History Retention (blocks)"
               fullWidth
               value={value.historyRetentionBlocks ?? 10000}
-              onChange={e => onChange({ ...value, historyRetentionBlocks: Math.max(256, Number(e.target.value) || 10000) })}
-              helperText="Pruned state history depth"
+              onChange={(e) => onChange({ ...value, historyRetentionBlocks: Number(e.target.value) })}
+              error={retentionOut}
             />
-         </Stack>
-         <Stack direction="row" spacing={2}>
+            <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 0.5 }}>
+              Sets how many blocks of state history nodes keep (bounds: 256 – 10,000,000). Without enough retention, custody challenges and historical proofs fail.
+            </Typography>
+            {retentionOut && (
+              <Stack direction="row" spacing={1} alignItems="center" mt={0.5}>
+                <Typography variant="caption" color="error">Value is outside 256 – 10,000,000 blocks.</Typography>
+                <Button size="small" onClick={() => onChange({ ...value, historyRetentionBlocks: Math.min(10000000, Math.max(256, retention || 10000)) })}>
+                  Fix to bounds
+                </Button>
+              </Stack>
+            )}
+         </Box>
+
+         <Box>
             <TextField
               type="number"
-              label="Initial Validators"
+              label="Validator Count"
               fullWidth
-              value={value.initialValidators ?? 3}
-              onChange={e => onChange({ ...value, initialValidators: Math.max(1, Number(e.target.value) || 1) })}
+              value={value.initialValidators ?? 4}
+              onChange={(e) => onChange({ ...value, initialValidators: Number(e.target.value) })}
+              error={validatorsOut}
             />
-            <FormControl fullWidth>
-               <InputLabel>Region</InputLabel>
-               <Select
-                 value={value.region || 'apac-south'}
-                 label="Region"
-                 onChange={e => onChange({ ...value, region: e.target.value })}
-                 MenuProps={OPAQUE_MENU_PROPS as any}
-               >
-                  <MenuItem value="apac-south">APAC South</MenuItem>
-                  <MenuItem value="us-east">US East</MenuItem>
-                  <MenuItem value="eu-west">EU West</MenuItem>
-               </Select>
-            </FormControl>
-         </Stack>
+            <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 0.5 }}>
+              Sets the number of validators participating in the Dynamic Consensus Framework (bounds: 4 – 200). Fewer than four validators breaks Byzantine fault tolerance.
+            </Typography>
+            {validatorsOut && (
+              <Stack direction="row" spacing={1} alignItems="center" mt={0.5}>
+                <Typography variant="caption" color="error">Value is outside 4 – 200 validators.</Typography>
+                <Button size="small" onClick={() => onChange({ ...value, initialValidators: Math.min(200, Math.max(4, validators || 4)) })}>
+                  Fix to bounds
+                </Button>
+              </Stack>
+            )}
+         </Box>
+
+         <FormControl fullWidth>
+            <InputLabel>Region</InputLabel>
+            <Select
+              value={value.region || 'apac-south'}
+              label="Region"
+              onChange={e => onChange({ ...value, region: e.target.value })}
+              MenuProps={OPAQUE_MENU_PROPS as any}
+            >
+               <MenuItem value="apac-south">APAC South</MenuItem>
+               <MenuItem value="us-east">US East</MenuItem>
+               <MenuItem value="eu-west">EU West</MenuItem>
+            </Select>
+         </FormControl>
       </Stack>
    );
 }

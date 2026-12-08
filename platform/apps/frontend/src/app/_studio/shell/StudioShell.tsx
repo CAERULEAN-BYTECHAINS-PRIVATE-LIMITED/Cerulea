@@ -1,18 +1,28 @@
 'use client';
 
 import React, { Component, ErrorInfo, useEffect, useMemo, useState, useCallback, Suspense } from 'react';
-import { Box, Container, Stack, Typography, Paper, Button, Fab, List, ListItemButton, ListItemText, Divider, Select, MenuItem, Chip, Avatar } from '@mui/material';
+import { Box, Container, Stack, Typography, Paper, Button, Fab, List, ListItemButton, ListItemText, Divider, Select, MenuItem, Chip, Avatar, Menu } from '@mui/material';
 import HexagonOutlinedIcon from '@mui/icons-material/HexagonOutlined';
 import FolderOpenIcon from '@mui/icons-material/FolderOpen';
+import CheckCircleIcon from '@mui/icons-material/CheckCircle';
+import RadioButtonUncheckedIcon from '@mui/icons-material/RadioButtonUnchecked';
 import { alpha } from '@mui/material/styles';
-import { useSession } from 'next-auth/react';
+import { signOut, useSession } from 'next-auth/react';
 import { ALL_STEPS, StepMeta } from './StepRegistry';
 import { useStudio } from '@/context/StudioContext';
 import { useAutoSave } from '@/lib/useAutoSave';
 import dynamic from 'next/dynamic';
+import ProjectPicker from '@/components/studio/ProjectPicker';
+import {
+  type Division,
+  getDivisionProjectType,
+  isDivision,
+  resolveDivisionFromPath,
+} from '@/lib/division';
 
 const SmartContractsScreen = dynamic(() => import('@/components/SmartContractsScreen'), { ssr: false });
 const ProjectTrackBar = dynamic(() => import('@/components/studio/ProjectTrackBar'), { ssr: false });
+const BlueprintDocumentEditor = dynamic(() => import('@/components/studio/BlueprintDocumentEditor'), { ssr: false });
 
 const STEP_SECTION_KEYS = ['type', 'blueprint', 'data', 'economics', 'integrations', 'interface', 'deploy'];
 
@@ -36,10 +46,10 @@ class StepErrorBoundary extends Component<
       return (
         <Box sx={{ p: 4, textAlign: 'center' }}>
           <Typography variant="h6" color="error" gutterBottom>
-            Something went wrong loading "{this.props.stepLabel}"
+            {this.props.stepLabel} could not be displayed
           </Typography>
-          <Typography variant="body2" color="text.secondary" sx={{ mb: 2, fontFamily: 'monospace', whiteSpace: 'pre-wrap' }}>
-            {this.state.error?.message}
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+            Select Retry to reload {this.props.stepLabel}. Your saved project data in Cerulea APIs is unaffected, and the rest of Studio remains available.
           </Typography>
           <Button variant="outlined" onClick={() => this.setState({ hasError: false })}>
             Retry
@@ -128,9 +138,24 @@ export default function StudioShell({
   initialProjectId?: string | null;
 }) {
   const studio = useStudio();
-  const { projectType } = studio;
+  const { projectType, disclosureLevel } = studio;
+  const [blueprintDocOpen, setBlueprintDocOpen] = useState(false);
 
-  const [disclosureLevel, setDisclosureLevel] = useState<'template' | 'outcomes' | 'designer' | 'blueprint'>('designer');
+  const setDisclosureLevel = useCallback(
+    (nextLevel: 'template' | 'outcomes' | 'designer' | 'blueprint') => {
+      studio.setStudioState({ disclosureLevel: nextLevel });
+      if (nextLevel !== 'blueprint') setBlueprintDocOpen(false);
+      const pid = studio.projectId || initialProjectId;
+      if (pid) {
+        fetch(`/api/projects/${encodeURIComponent(pid)}/build-state`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ disclosureLevel: nextLevel }),
+        }).catch(() => {});
+      }
+    },
+    [studio, initialProjectId],
+  );
 
   // Build the workflow filtered by projectType AND disclosureLevel (STU-124 - STU-129):
   const currentWorkflow = useMemo(() => {
@@ -166,7 +191,25 @@ export default function StudioShell({
     return initialProjectId;
   });
   const { data: session } = useSession();
+  const activeDivision: Division | null = useMemo(() => {
+    if (typeof window === 'undefined') return null;
+    const sp = new URLSearchParams(window.location.search);
+    const qDiv = sp.get('division');
+    if (isDivision(qDiv)) return qDiv;
+    const pDiv = resolveDivisionFromPath(window.location.pathname);
+    if (pDiv) return pDiv;
+    const m = document.cookie.match(/(?:^|;\s*)cerulea_division=([^;]+)/);
+    const cDiv = m ? decodeURIComponent(m[1]) : null;
+    return isDivision(cDiv) ? cDiv : null;
+  }, []);
+  const [showPicker, setShowPicker] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    const sp = new URLSearchParams(window.location.search);
+    return !sp.get('project') && !sp.get('new') && !sp.get('step') && !initialProjectId;
+  });
   const [contractsOpen, setContractsOpen] = useState(false);
+  const [accountMenuAnchor, setAccountMenuAnchor] = useState<null | HTMLElement>(null);
+  const [completedSteps, setCompletedSteps] = useState<Record<number, boolean>>({});
   const [language, setLanguage] = useState<string>(() => {
     try {
       return (typeof window !== 'undefined' ? localStorage.getItem('cerulea.language') : null) || 'en';
@@ -203,14 +246,37 @@ export default function StudioShell({
           },
         });
 
-        // If no explicit ?step= was provided, jump to the step persisted on the project
+        // STU-126: Enterprise & Government open at Designer; Dapps from a template at Template, otherwise Outcomes
+        const storedLevel = proj.buildState?.disclosureLevel;
+        const resolvedLevel: 'template' | 'outcomes' | 'designer' | 'blueprint' =
+          storedLevel === 'template' || storedLevel === 'outcomes' || storedLevel === 'designer' || storedLevel === 'blueprint'
+            ? storedLevel
+            : activeDivision === 'enterprise' || activeDivision === 'govt'
+            ? 'designer'
+            : bp?.templateId || proj.templateId
+            ? 'template'
+            : 'outcomes';
+        studio.setStudioState({ disclosureLevel: resolvedLevel });
+
+        // STU-025: Read completion marks from build state and open at first unfinished area
+        const flags = proj.buildState?.stepFlags as Record<string, boolean> | undefined;
+        const doneMap: Record<number, boolean> = {
+          1: Boolean(flags?.foundation ?? (proj.name && proj.name.length >= 3)),
+          2: Boolean(flags?.blueprint ?? modules.length > 0),
+          3: Boolean(flags?.schema ?? (Array.isArray(bp?.collections) && bp.collections.length > 0)),
+          4: Boolean(flags?.economics ?? Boolean(bp?.governance && Object.keys(bp.governance).length > 0)),
+          5: Boolean(flags?.integrations ?? (Array.isArray(bp?.integrations) && bp.integrations.length > 0)),
+          6: Boolean(flags?.deploy ?? proj.status === 'deployed'),
+        };
+        setCompletedSteps(doneMap);
+
         if (!sp.get('step')) {
-          if (typeof proj.currentStep === 'number' && Number.isFinite(proj.currentStep)) {
-            setStepIndex(Math.max(0, Math.min(TOTAL_STEPS - 1, proj.currentStep)));
-          } else {
-            const schemaObj = typeof proj.schemaJson === 'string' ? JSON.parse(proj.schemaJson) : proj.schemaJson;
-            const hasSchema = Array.isArray(schemaObj?.entities) && schemaObj.entities.length > 0;
-            setStepIndex(hasSchema ? 2 : 1);
+          const firstUnfinished = [1, 2, 3, 4, 5, 6].find((n) => !doneMap[n]);
+          if (firstUnfinished !== undefined) {
+            const targetIdx = currentWorkflow.findIndex((s) => s.stepNumber === firstUnfinished);
+            setStepIndex(targetIdx >= 0 ? targetIdx : 0);
+          } else if (typeof proj.currentStep === 'number' && Number.isFinite(proj.currentStep)) {
+            setStepIndex(Math.max(0, Math.min(currentWorkflow.length - 1, proj.currentStep)));
           }
         }
       })
@@ -263,9 +329,19 @@ export default function StudioShell({
     return () => window.removeEventListener('popstate', onPopState);
   }, [TOTAL_STEPS]);
 
-  // Keyboard nav remains (hint is shown in footer)
+  // STU-028: Keyboard nav ignores text inputs so typing never jumps steps
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
       if (e.key === 'ArrowLeft') goPrev();
       if (e.key === 'ArrowRight') goNext();
     };
@@ -273,10 +349,11 @@ export default function StudioShell({
     return () => window.removeEventListener('keydown', onKey);
   }, [goPrev, goNext]);
 
-  // Autosave snapshot (unchanged)
+  // STU-029: Autosave snapshot targets Cerulea APIs with 300ms debounce
   const projectSnapshot = useMemo(
     () => ({
       ...studio,
+      disclosureLevel,
       selectedModules: (studio as any).selectedModules || [],
       logicFlow: (studio as any).logicFlow || {},
       customDataSchemas: (studio as any).customDataSchemas || [],
@@ -285,14 +362,27 @@ export default function StudioShell({
       uiBuilder: (studio as any).uiBuilder || {},
       __v: 1,
     }),
-    [studio]
+    [studio, disclosureLevel]
   );
 
   const { status } = useAutoSave({
     projectId: projectId ?? 'local',
     stepCode: 'project',
+    debounceMs: 300,
     data: projectSnapshot,
+    remote: projectId
+      ? {
+          url: `/api/projects/${encodeURIComponent(projectId)}/draft`,
+          method: 'PUT',
+          body: (payload) => ({ data: payload, step: step?.stepNumber ?? 1 }),
+        }
+      : null,
   });
+
+  const allStepsComplete = useMemo(
+    () => [1, 2, 3, 4, 5, 6].every((n) => Boolean(completedSteps[n])),
+    [completedSteps],
+  );
 
   const statusText =
     status === 'saving'
@@ -364,6 +454,35 @@ export default function StudioShell({
       </Fab>
 
       <Box sx={{ flex: 1, display: 'flex', minHeight: 0 }}>
+        {showPicker ? (
+          <Box sx={{ flex: 1, overflowY: 'auto' }}>
+            <ProjectPicker
+              division={activeDivision}
+              onOpenProject={(id) => {
+                if (typeof window !== 'undefined') {
+                  const url = new URL(window.location.href);
+                  url.searchParams.set('project', id);
+                  window.history.pushState({}, '', url.toString());
+                }
+                setProjectId(id);
+                setShowPicker(false);
+                void studio.loadProjectFromApi(id);
+              }}
+              onStartNewProject={(presetTrack) => {
+                const track =
+                  activeDivision === 'govt'
+                    ? 'blockchain'
+                    : presetTrack || (activeDivision ? getDivisionProjectType(activeDivision) : undefined);
+                if (track) {
+                  studio.setStudioState({ projectType: track });
+                }
+                setStepIndex(0);
+                setShowPicker(false);
+              }}
+            />
+          </Box>
+        ) : (
+          <>
         {/* 220px Left Glass Studio Sidebar (STU-022 - STU-031, STU-124 - STU-129) */}
         <Box
           component="aside"
@@ -380,11 +499,10 @@ export default function StudioShell({
           }}
         >
           <Button
-            component="a"
-            href="/dashboard/projects"
             variant="outlined"
             size="small"
             startIcon={<FolderOpenIcon fontSize="small" />}
+            onClick={() => setShowPicker(true)}
             sx={{ borderRadius: 2, justifyContent: 'flex-start', fontWeight: 700 }}
           >
             My Projects
@@ -392,28 +510,127 @@ export default function StudioShell({
 
           <Divider />
 
-          <Typography variant="overline" fontWeight={800} color="text.secondary" sx={{ px: 1, fontSize: '0.65rem' }}>
-            Project Steps
-          </Typography>
-          <List dense sx={{ p: 0, flex: 1 }}>
-            {currentWorkflow.map((s, idx) => (
-              <ListItemButton
-                key={`${s.id}-${idx}`}
-                selected={idx === stepIndex}
-                onClick={() => setStepIndex(idx)}
-                sx={{ borderRadius: 1.5, mb: 0.25, py: 0.5 }}
-              >
-                <ListItemText
-                  primary={`${idx + 1}. ${s.label || STEP_SECTION_KEYS[idx] || `Step ${idx + 1}`}`}
-                  primaryTypographyProps={{
-                    fontSize: '0.76rem',
-                    fontWeight: idx === stepIndex ? 800 : 500,
-                    noWrap: true,
-                  }}
-                />
-              </ListItemButton>
-            ))}
+          <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ px: 0.5 }}>
+            <Typography variant="overline" fontWeight={800} color="text.secondary" sx={{ fontSize: '0.65rem' }}>
+              Project steps
+            </Typography>
+            {allStepsComplete && (
+              <Chip label="Workspace" size="small" color="success" sx={{ height: 18, fontSize: '0.6rem', fontWeight: 700 }} />
+            )}
+          </Stack>
+
+          <List dense sx={{ p: 0, flex: 1, overflowY: 'auto' }}>
+            {(() => {
+              // Group 7 registry entries into the 6 production steps (STU-023)
+              const groupedSteps: Array<{ stepNumber: number; label: string; targetIdx: number; subSteps?: Array<{ label: string; targetIdx?: number }> }> = [];
+              const seen = new Set<number>();
+              currentWorkflow.forEach((s, idx) => {
+                if (seen.has(s.stepNumber)) {
+                  const existing = groupedSteps.find((g) => g.stepNumber === s.stepNumber);
+                  if (existing && s.id === 6) {
+                    existing.subSteps = [
+                      { label: 'Interface builder', targetIdx: existing.targetIdx },
+                      { label: 'Verify and deploy', targetIdx: idx },
+                    ];
+                  }
+                  return;
+                }
+                seen.add(s.stepNumber);
+                const visibleSubSteps =
+                  s.stepNumber === 1 && s.subSteps
+                    ? s.subSteps
+                        .filter((sub) => !(activeDivision && sub.hideInDivision))
+                        .map((sub) => ({ label: sub.label }))
+                    : s.stepNumber === 6
+                    ? [{ label: 'Interface builder', targetIdx: idx }]
+                    : undefined;
+                groupedSteps.push({
+                  stepNumber: s.stepNumber,
+                  label: s.label,
+                  targetIdx: idx,
+                  subSteps: visibleSubSteps,
+                });
+              });
+
+              const currentStepNum = step?.stepNumber ?? 1;
+
+              return groupedSteps.map((g) => {
+                const isActive = currentStepNum === g.stepNumber;
+                const isDone = Boolean(completedSteps[g.stepNumber]);
+                const isFuture = !allStepsComplete && !isDone && g.stepNumber > currentStepNum;
+
+                return (
+                  <Box key={g.stepNumber} sx={{ mb: 0.5, opacity: isFuture ? 0.55 : 1 }}>
+                    <ListItemButton
+                      selected={isActive}
+                      onClick={() => setStepIndex(g.targetIdx)}
+                      sx={{ borderRadius: 1.5, py: 0.5, gap: 1 }}
+                    >
+                      {isDone ? (
+                        <CheckCircleIcon color="success" sx={{ fontSize: 15, flexShrink: 0 }} />
+                      ) : (
+                        <RadioButtonUncheckedIcon color={isActive ? 'primary' : 'disabled'} sx={{ fontSize: 15, flexShrink: 0 }} />
+                      )}
+                      <ListItemText
+                        primary={g.label}
+                        secondary={`Step ${g.stepNumber}`}
+                        primaryTypographyProps={{
+                          fontSize: '0.76rem',
+                          fontWeight: isActive ? 800 : 600,
+                          noWrap: true,
+                        }}
+                        secondaryTypographyProps={{
+                          fontSize: '0.62rem',
+                          lineHeight: 1.1,
+                        }}
+                      />
+                    </ListItemButton>
+
+                    {g.subSteps && (isActive || g.stepNumber === 6) && (
+                      <Stack spacing={0.25} sx={{ pl: 3.5, pr: 0.5, mt: 0.25 }}>
+                        {g.subSteps.map((sub) => (
+                          <Button
+                            key={sub.label}
+                            size="small"
+                            onClick={() => {
+                              if (typeof sub.targetIdx === 'number') setStepIndex(sub.targetIdx);
+                              else setStepIndex(g.targetIdx);
+                            }}
+                            sx={{
+                              justifyContent: 'flex-start',
+                              fontSize: '0.68rem',
+                              py: 0.2,
+                              px: 1,
+                              minHeight: 0,
+                              color:
+                                typeof sub.targetIdx === 'number' && sub.targetIdx === stepIndex
+                                  ? 'primary.main'
+                                  : 'text.secondary',
+                              fontWeight:
+                                typeof sub.targetIdx === 'number' && sub.targetIdx === stepIndex ? 700 : 500,
+                            }}
+                          >
+                            {sub.label}
+                          </Button>
+                        ))}
+                      </Stack>
+                    )}
+                  </Box>
+                );
+              });
+            })()}
           </List>
+
+          {disclosureLevel === 'blueprint' && (
+            <Button
+              variant={blueprintDocOpen ? 'contained' : 'outlined'}
+              size="small"
+              onClick={() => setBlueprintDocOpen((o) => !o)}
+              sx={{ borderRadius: 2, justifyContent: 'flex-start', fontWeight: 700, mb: 0.75 }}
+            >
+              Blueprint Document
+            </Button>
+          )}
 
           <Button
             variant={contractsOpen ? 'contained' : 'outlined'}
@@ -427,35 +644,91 @@ export default function StudioShell({
 
           <Divider />
 
-          <Stack spacing={1}>
-            <Typography variant="overline" fontWeight={800} color="text.secondary" sx={{ fontSize: '0.62rem' }}>
-              Disclosure Level
-            </Typography>
-            <Typography variant="caption" color="text.secondary" sx={{ fontSize: '0.66rem', lineHeight: 1.3 }}>
-              Moving between levels changes nothing in the system.
-            </Typography>
-            <Select
+          {/* STU-022: Account pill with My Profile, Dashboard and Sign Out */}
+          <Box>
+            <Chip
+              avatar={
+                <Avatar sx={{ width: 20, height: 20, fontSize: '0.68rem' }}>
+                  {(session?.user?.name || session?.user?.email || 'U')[0].toUpperCase()}
+                </Avatar>
+              }
+              label={session?.user?.name || session?.user?.email?.split('@')[0] || 'Account'}
               size="small"
-              value={disclosureLevel}
-              onChange={(e) => {
-                setDisclosureLevel(e.target.value as any);
-              }}
-              sx={{ fontSize: '0.74rem' }}
+              variant="outlined"
+              onClick={(e) => setAccountMenuAnchor(e.currentTarget)}
+              sx={{ width: '100%', justifyContent: 'flex-start', fontSize: '0.72rem', cursor: 'pointer' }}
+            />
+            <Menu
+              anchorEl={accountMenuAnchor}
+              open={Boolean(accountMenuAnchor)}
+              onClose={() => setAccountMenuAnchor(null)}
             >
-              <MenuItem value="template">Template</MenuItem>
-              <MenuItem value="outcomes">Outcomes</MenuItem>
-              <MenuItem value="designer">Designer</MenuItem>
-              <MenuItem value="blueprint">Blueprint</MenuItem>
-            </Select>
+              <MenuItem component="a" href="/settings/profile" onClick={() => setAccountMenuAnchor(null)}>
+                My Profile
+              </MenuItem>
+              <MenuItem component="a" href="/dashboard" onClick={() => setAccountMenuAnchor(null)}>
+                Dashboard
+              </MenuItem>
+              <Divider />
+              <MenuItem
+                onClick={() => {
+                  setAccountMenuAnchor(null);
+                  void signOut({ callbackUrl: '/auth/login' });
+                }}
+              >
+                Sign Out
+              </MenuItem>
+            </Menu>
+          </Box>
+        </Box>
 
-            <Stack direction="row" justifyContent="space-between" alignItems="center">
-              <Chip
-                avatar={<Avatar sx={{ width: 18, height: 18, fontSize: '0.65rem' }}>{(session?.user?.name || session?.user?.email || 'U')[0].toUpperCase()}</Avatar>}
-                label={session?.user?.name || session?.user?.email?.split('@')[0] || 'Account'}
+        <Container maxWidth="xl" sx={{ flex: 1, py: 2.5, display: 'flex', flexDirection: 'column' }}>
+          {/* STU-031: Slim bar above step content with Disclosure Level and Language switches */}
+          <Paper
+            variant="outlined"
+            sx={{
+              px: 2,
+              py: 0.75,
+              mb: 2,
+              borderRadius: 2,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              flexWrap: 'wrap',
+              gap: 1.5,
+            }}
+          >
+            <Stack direction="row" spacing={1.5} alignItems="center">
+              <Typography variant="subtitle2" fontWeight={800}>
+                {studio.appMetadata?.appName || 'New Project'}
+              </Typography>
+              {allStepsComplete && (
+                <Chip
+                  label="Any area opens directly"
+                  size="small"
+                  color="success"
+                  variant="outlined"
+                  sx={{ height: 20, fontSize: '0.66rem', fontWeight: 700 }}
+                />
+              )}
+            </Stack>
+
+            <Stack direction="row" spacing={1.5} alignItems="center">
+              <Typography variant="caption" color="text.secondary" sx={{ display: { xs: 'none', lg: 'inline' } }}>
+                Moving between levels changes nothing in the system.
+              </Typography>
+              <Select
                 size="small"
-                variant="outlined"
-                sx={{ fontSize: '0.66rem', maxWidth: 120 }}
-              />
+                value={disclosureLevel}
+                onChange={(e) => setDisclosureLevel(e.target.value as any)}
+                sx={{ fontSize: '0.74rem', height: 28 }}
+                aria-label="Disclosure level"
+              >
+                <MenuItem value="template">1 · Template</MenuItem>
+                <MenuItem value="outcomes">2 · Outcomes</MenuItem>
+                <MenuItem value="designer">3 · Designer</MenuItem>
+                <MenuItem value="blueprint">4 · Blueprint</MenuItem>
+              </Select>
               <Select
                 size="small"
                 value={language}
@@ -464,7 +737,8 @@ export default function StudioShell({
                   setLanguage(v);
                   try { localStorage.setItem('cerulea.language', v); } catch {}
                 }}
-                sx={{ fontSize: '0.7rem', height: 26 }}
+                sx={{ fontSize: '0.72rem', height: 28 }}
+                aria-label="Language"
               >
                 <MenuItem value="en">EN</MenuItem>
                 <MenuItem value="hi">HI</MenuItem>
@@ -472,37 +746,46 @@ export default function StudioShell({
                 <MenuItem value="fr">FR</MenuItem>
               </Select>
             </Stack>
-          </Stack>
-        </Box>
+          </Paper>
 
-        <Container maxWidth="xl" sx={{ flex: 1, py: 3, display: 'flex', flexDirection: 'column' }}>
-          {/* Keep a lightweight step header; pages own Back/Next inside themselves */}
+          {/* Header with project name and step caption */}
           <Stack sx={{ mb: 2 }}>
             <Typography variant="overline" color="text.secondary">
-              STEP {stepIndex + 1} OF {TOTAL_STEPS} · {disclosureLevel.toUpperCase()} VIEW
+              STEP {step?.stepNumber ?? 1} OF {TOTAL_STEPS} · {disclosureLevel.toUpperCase()} VIEW
             </Typography>
-            <Typography variant="h5" sx={{ fontWeight: 600 }}>
+            <Typography variant="h5" sx={{ fontWeight: 700 }}>
               {step.label}
             </Typography>
           </Stack>
 
           <Box sx={{ flex: 1, display: 'flex', flexDirection: 'column', width: '100%' }}>
-            <StepErrorBoundary stepLabel={step.label || `Step ${stepIndex + 1}`}>
-              <Suspense fallback={<Typography>Loading…</Typography>}>
-                <StepView goNext={goNext} goPrev={goPrev} projectId={projectId} />
-              </Suspense>
-            </StepErrorBoundary>
+            {blueprintDocOpen && disclosureLevel === 'blueprint' ? (
+              <BlueprintDocumentEditor projectId={projectId} onClose={() => setBlueprintDocOpen(false)} />
+            ) : (
+              <StepErrorBoundary stepLabel={step.label || `Step ${stepIndex + 1}`}>
+                <Suspense fallback={<Typography>Loading…</Typography>}>
+                  <StepView goNext={goNext} goPrev={goPrev} projectId={projectId} />
+                </Suspense>
+              </StepErrorBoundary>
+            )}
           </Box>
         </Container>
+          </>
+        )}
       </Box>
 
       <Box component="footer" sx={{ borderTop: (t) => `1px solid ${t.palette.divider}`, py: 1.5, px: 2, mt: 'auto' }}>
         <Container maxWidth="xl" sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <Typography variant="caption" color="text.secondary">
-            {statusText}
-          </Typography>
-          <Typography variant="caption" color="text.secondary">
             Tip: use ← / → to navigate steps
+          </Typography>
+          {/* STU-029: Autosave indicator sits at the bottom right */}
+          <Typography
+            variant="caption"
+            fontWeight={700}
+            color={status === 'error' ? 'error.main' : status === 'saved' ? 'success.main' : 'text.secondary'}
+          >
+            {statusText}
           </Typography>
         </Container>
       </Box>

@@ -39,22 +39,35 @@ import MODULES_SEED_RAW from "@/data/modules.seed.json";
 // Internal Components
 import RelationshipCanvas, { RelationshipDef as Relationship } from "../logic/RelationshipCanvas";
 import LogicCanvas from "../logic/LogicCanvas";
+import WorkflowCanvas, { type WorkflowDef } from "../logic/WorkflowCanvas";
+import TimelineIcon from "@mui/icons-material/Timeline";
 
 /* ------------------------------------------------------------------ */
 /* Types                                                               */
 /* ------------------------------------------------------------------ */
-type Phase = "data" | "governance" | "behavior" | "exposure";
+type Phase = "data" | "governance" | "behavior" | "exposure" | "workflows";
+
+type PrivacyClass = "open" | "hash_only" | "encrypted_payload" | "external_payload";
+
+const PRIVACY_CLASS_INFO: Record<PrivacyClass, { label: string; description: string }> = {
+  open: { label: "Open", description: "Visible to permitted readers without encryption." },
+  hash_only: { label: "Hash only", description: "Only the cryptographic commitment is stored on-chain." },
+  encrypted_payload: { label: "Encrypted payload", description: "Field values are encrypted and unreadable without the role key." },
+  external_payload: { label: "External payload", description: "Content lives in external storage with a commitment on-chain." },
+};
 
 type DataType =
-  | "uuid" | "string" | "text" | "boolean" | "int" | "float"
-  | "datetime" | "json"
-  | "address" | "uint256" | "bytes32" | "ipfs-hash";
+  | "string" | "int" | "decimal" | "boolean" | "timestamp" | "identity"
+  | "hash" | "reference" | "enum" | "sum" | "list" | "map" | "optional";
 
 type StorageStrategy = "database" | "on-chain" | "ipfs";
 
 type Field = {
   id: string;
   name: string;
+  label?: string;
+  unit?: string;
+  optionList?: string;
   type: DataType;
   storage: StorageStrategy;
   required: boolean;
@@ -71,6 +84,9 @@ type Entity = {
   description?: string;
   fields: Field[];
   isCore?: boolean;
+  privacyClass?: PrivacyClass;
+  retentionDays?: number;
+  purpose?: string;
 };
 
 type ModuleInfo = { id: string; label: string; category?: string };
@@ -81,19 +97,19 @@ function uid() { return Math.random().toString(36).slice(2, 10); }
 /* Helpers: map JSON preset field → Field type                        */
 /* ------------------------------------------------------------------ */
 function mapFieldType(f: any): DataType {
-  if (f.format === "eth-address") return "address";
-  if (f.type === "uuid") return "uuid";
-  if (f.type === "string") return "string";
-  if (f.type === "text") return "text";
+  if (f.format === "eth-address" || f.type === "address") return "identity";
+  if (f.type === "uuid" || f.type === "string" || f.type === "text") return "string";
   if (f.type === "boolean") return "boolean";
-  if (f.type === "integer" || f.type === "int") return "int";
-  if (f.type === "float" || f.type === "number") return "float";
-  if (f.type === "datetime") return "datetime";
-  if (f.type === "json") return "json";
-  if (f.type === "address") return "address";
-  if (f.type === "uint256") return "uint256";
-  if (f.type === "bytes32") return "bytes32";
-  if (f.type === "ipfs-hash") return "ipfs-hash";
+  if (f.type === "integer" || f.type === "int" || f.type === "uint256") return "int";
+  if (f.type === "float" || f.type === "number" || f.type === "decimal") return "decimal";
+  if (f.type === "datetime" || f.type === "timestamp") return "timestamp";
+  if (f.type === "json" || f.type === "map") return "map";
+  if (f.type === "bytes32" || f.type === "ipfs-hash" || f.type === "hash") return "hash";
+  if (f.type === "reference") return "reference";
+  if (f.type === "enum") return "enum";
+  if (f.type === "sum") return "sum";
+  if (f.type === "list") return "list";
+  if (f.type === "optional") return "optional";
   return "string";
 }
 
@@ -229,9 +245,9 @@ function generateFallbackEntities(mod: ModuleInfo): Entity[] {
   const label = mod.label || mod.id;
 
   const makeFields = (...extra: Omit<Field, 'id'>[]): Field[] => [
-    { id: uid(), name: 'id', type: 'uuid', storage: 'database', required: true, unique: true, indexed: true, encrypted: false },
-    { id: uid(), name: 'createdAt', type: 'datetime', storage: 'database', required: false, unique: false, indexed: true, encrypted: false, defaultValue: 'now()' },
-    { id: uid(), name: 'updatedAt', type: 'datetime', storage: 'database', required: false, unique: false, indexed: false, encrypted: false, defaultValue: 'now()' },
+    { id: uid(), name: 'id', type: 'string', storage: 'database', required: true, unique: true, indexed: true, encrypted: false },
+    { id: uid(), name: 'createdAt', type: 'timestamp', storage: 'database', required: false, unique: false, indexed: true, encrypted: false, defaultValue: 'now()' },
+    { id: uid(), name: 'updatedAt', type: 'timestamp', storage: 'database', required: false, unique: false, indexed: false, encrypted: false, defaultValue: 'now()' },
     ...extra.map(f => ({ ...f, id: uid() })),
   ];
 
@@ -244,8 +260,8 @@ function generateFallbackEntities(mod: ModuleInfo): Entity[] {
       fields: makeFields(
         { name: 'name', type: 'string', storage: 'database', required: true, unique: false, indexed: true, encrypted: false },
         { name: 'status', type: 'string', storage: 'database', required: true, unique: false, indexed: true, encrypted: false, defaultValue: 'active' },
-        { name: 'ownerId', type: 'uuid', storage: 'database', required: true, unique: false, indexed: true, encrypted: false },
-        { name: 'metadata', type: 'json', storage: 'database', required: false, unique: false, indexed: false, encrypted: false },
+        { name: 'ownerId', type: 'identity', storage: 'database', required: true, unique: false, indexed: true, encrypted: false },
+        { name: 'metadata', type: 'map', storage: 'database', required: false, unique: false, indexed: false, encrypted: false },
       ),
     },
     {
@@ -255,21 +271,21 @@ function generateFallbackEntities(mod: ModuleInfo): Entity[] {
       isCore: true,
       fields: makeFields(
         { name: 'eventType', type: 'string', storage: 'database', required: true, unique: false, indexed: true, encrypted: false },
-        { name: 'actor', type: 'address', storage: 'on-chain', required: true, unique: false, indexed: true, encrypted: false },
-        { name: 'payload', type: 'json', storage: 'database', required: false, unique: false, indexed: false, encrypted: false },
+        { name: 'actor', type: 'identity', storage: 'on-chain', required: true, unique: false, indexed: true, encrypted: false },
+        { name: 'payload', type: 'map', storage: 'database', required: false, unique: false, indexed: false, encrypted: false },
         { name: 'blockNumber', type: 'int', storage: 'on-chain', required: false, unique: false, indexed: true, encrypted: false },
       ),
     },
     {
       id: uid(),
-      name: `${label}Config`,
-      description: `Configuration settings for ${label}`,
+      name: `${label}Parameters`,
+      description: `Parameters for ${label}`,
       isCore: true,
       fields: makeFields(
         { name: 'key', type: 'string', storage: 'database', required: true, unique: true, indexed: true, encrypted: false },
-        { name: 'value', type: 'text', storage: 'database', required: false, unique: false, indexed: false, encrypted: false },
+        { name: 'value', type: 'string', storage: 'database', required: false, unique: false, indexed: false, encrypted: false },
         { name: 'isActive', type: 'boolean', storage: 'database', required: true, unique: false, indexed: false, encrypted: false, defaultValue: 'true' },
-        { name: 'expiresAt', type: 'datetime', storage: 'database', required: false, unique: false, indexed: false, encrypted: false },
+        { name: 'expiresAt', type: 'timestamp', storage: 'database', required: false, unique: false, indexed: false, encrypted: false },
       ),
     },
     {
@@ -279,10 +295,10 @@ function generateFallbackEntities(mod: ModuleInfo): Entity[] {
       isCore: false,
       fields: makeFields(
         { name: 'role', type: 'string', storage: 'database', required: true, unique: false, indexed: true, encrypted: false },
-        { name: 'walletAddress', type: 'address', storage: 'on-chain', required: true, unique: false, indexed: true, encrypted: false },
+        { name: 'accountIdentity', type: 'identity', storage: 'on-chain', required: true, unique: false, indexed: true, encrypted: false },
         { name: 'canRead', type: 'boolean', storage: 'database', required: true, unique: false, indexed: false, encrypted: false, defaultValue: 'true' },
         { name: 'canWrite', type: 'boolean', storage: 'database', required: true, unique: false, indexed: false, encrypted: false, defaultValue: 'false' },
-        { name: 'grantedAt', type: 'datetime', storage: 'database', required: false, unique: false, indexed: false, encrypted: false, defaultValue: 'now()' },
+        { name: 'grantedAt', type: 'timestamp', storage: 'database', required: false, unique: false, indexed: false, encrypted: false, defaultValue: 'now()' },
       ),
     },
     {
@@ -292,9 +308,9 @@ function generateFallbackEntities(mod: ModuleInfo): Entity[] {
       isCore: false,
       fields: makeFields(
         { name: 'action', type: 'string', storage: 'database', required: true, unique: false, indexed: true, encrypted: false },
-        { name: 'actor', type: 'string', storage: 'database', required: true, unique: false, indexed: true, encrypted: false },
-        { name: 'resourceId', type: 'uuid', storage: 'database', required: true, unique: false, indexed: true, encrypted: false },
-        { name: 'changes', type: 'json', storage: 'database', required: false, unique: false, indexed: false, encrypted: false },
+        { name: 'actor', type: 'identity', storage: 'database', required: true, unique: false, indexed: true, encrypted: false },
+        { name: 'resourceId', type: 'string', storage: 'database', required: true, unique: false, indexed: true, encrypted: false },
+        { name: 'changes', type: 'map', storage: 'database', required: false, unique: false, indexed: false, encrypted: false },
         { name: 'ipAddress', type: 'string', storage: 'database', required: false, unique: false, indexed: false, encrypted: false },
       ),
     },
@@ -443,38 +459,81 @@ export default function Step2({ goPrev, goNext }: { goPrev?: () => void; goNext?
     }
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  /* ---------- save ---------- */
+  const [workflows, setWorkflows] = useState<WorkflowDef[]>([]);
+  const [customRoles, setCustomRoles] = useState<string[]>(['public', 'auth', 'owner', 'admin']);
+  const [newRoleName, setNewRoleName] = useState('');
+  const [customEntityDialogOpen, setCustomEntityDialogOpen] = useState(false);
+  const [customEntityForm, setCustomEntityForm] = useState<{ name: string; privacyClass: PrivacyClass; retentionDays: number; purpose: string }>({
+    name: '',
+    privacyClass: 'open',
+    retentionDays: 365,
+    purpose: 'Operational record storage',
+  });
+  const [customRules, setCustomRules] = useState<Array<{ id: string; modId: string; when: string; then: string; why: string }>>([]);
+  const [ruleDialogOpen, setRuleDialogOpen] = useState(false);
+  const [ruleForm, setRuleForm] = useState<{ modId: string; when: string; then: string; why: string }>({
+    modId: '',
+    when: '',
+    then: '',
+    why: '',
+  });
+  const [logicGraph, setLogicGraph] = useState<{ nodes: any[]; edges: any[] }>({ nodes: [], edges: [] });
+
+  /* ---------- save (STU-073) ---------- */
   const handleSave = async () => {
     const flatEntities = Object.values(moduleEntities).flat();
-    const snapshot = { moduleEntities, entities: flatEntities, relationships, accessManifests };
+    const snapshot = { moduleEntities, entities: flatEntities, relationships, accessManifests, workflows, customRules, logicGraph };
     setStudioState({ step2Data: snapshot as any });
     if (ctxProjectId) {
       await fetch(`/api/projects/${ctxProjectId}/schema`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ entities: flatEntities, relationships, track: 'dapp' }),
+        body: JSON.stringify({ entities: flatEntities, relationships, workflows, customRules, track: 'dapp' }),
+      }).catch(() => {});
+      const hasCollection = flatEntities.length > 0;
+      const hasPermission = Boolean(ctxStep2Data?.permissions && Object.keys(ctxStep2Data.permissions).length > 0) || flatEntities.some((e: any) => e.permissions);
+      await fetch(`/api/projects/${ctxProjectId}/build-state`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          stepFlags: { schema: hasCollection && hasPermission },
+        }),
       }).catch(() => {});
       await saveDraftToApi(2, { step2Data: snapshot }, ctxProjectId);
     }
     if (goNext) goNext();
   };
 
-  /* ---------- entity actions ---------- */
+  /* ---------- entity actions (STU-059) ---------- */
   const addBlankEntity = () => {
-    if (!selectedModuleId) return;
+    setCustomEntityForm({ name: '', privacyClass: 'open', retentionDays: 365, purpose: 'Operational record storage' });
+    setCustomEntityDialogOpen(true);
+  };
+
+  const confirmCreateCustomEntity = () => {
+    if (!selectedModuleId || !customEntityForm.name.trim()) return;
     const id = uid();
     const newEnt: Entity = {
-      id, name: 'NewEntity', description: '', isCore: false,
-      fields: [{ id: uid(), name: 'id', type: 'uuid', storage: 'database', required: true, unique: true, indexed: true, encrypted: false }],
+      id,
+      name: customEntityForm.name.trim(),
+      description: '',
+      isCore: false,
+      privacyClass: customEntityForm.privacyClass,
+      retentionDays: Number(customEntityForm.retentionDays) || 365,
+      purpose: customEntityForm.purpose.trim() || 'Operational record storage',
+      fields: [{ id: uid(), name: 'id', type: 'string', storage: 'database', required: true, unique: true, indexed: true, encrypted: false }],
     };
     setModuleEntities((prev) => ({
       ...prev,
       [selectedModuleId]: [...(prev[selectedModuleId] || []), newEnt],
     }));
     setSelectedEntityId(id);
+    setCustomEntityDialogOpen(false);
   };
 
   const deleteEntity = (modId: string, entId: string) => {
+    const target = (moduleEntities[modId] || []).find((e) => e.id === entId);
+    if (target?.isCore) return;
     setModuleEntities((prev) => ({
       ...prev,
       [modId]: (prev[modId] || []).filter((e) => e.id !== entId),
@@ -483,6 +542,18 @@ export default function Step2({ goPrev, goNext }: { goPrev?: () => void; goNext?
   };
 
   const updateEntity = (modId: string, entId: string, patch: Partial<Entity>) => {
+    const prevEnt = (moduleEntities[modId] || []).find((e) => e.id === entId);
+    if (patch.name && prevEnt && patch.name !== prevEnt.name) {
+      const oldName = prevEnt.name;
+      const newName = patch.name;
+      setRelationships((rels) =>
+        rels.map((r: any) => ({
+          ...r,
+          fromEntity: r.fromEntity === oldName ? newName : r.fromEntity,
+          toEntity: r.toEntity === oldName ? newName : r.toEntity,
+        })),
+      );
+    }
     setModuleEntities((prev) => ({
       ...prev,
       [modId]: (prev[modId] || []).map((e) => (e.id === entId ? { ...e, ...patch } : e)),
@@ -812,29 +883,31 @@ export default function Step2({ goPrev, goNext }: { goPrev?: () => void; goNext?
               <Table size="small">
                 <TableHead sx={{ bgcolor: alpha(theme.palette.action.hover, 0.05) }}>
                   <TableRow>
-                    <TableCell width="22%">
+                    <TableCell width="18%">
                       Field Name
                     </TableCell>
-                    <TableCell width="16%">
-                      Type
-                      <Tooltip title="The data type: UUID (unique ID), String (text), Int (number), Address (crypto wallet), Uint256 (large number for token amounts), DateTime, Boolean (true/false), JSON (structured data)." arrow>
+                    <TableCell width="14%">
+                      Kind
+                      <Tooltip title="The thirteen Blueprint kinds: String, Integer, Fixed-point Decimal, Boolean, Timestamp, Identity, Hash, Reference, Enum, Sum Type, List, Map, Optional." arrow>
                         <InfoOutlinedIcon sx={{ fontSize: 11, color: 'text.secondary', ml: 0.5, cursor: 'help', verticalAlign: 'middle' }} />
                       </Tooltip>
                     </TableCell>
-                    <TableCell width="16%">
+                    <TableCell width="12%">
                       Storage
-                      <Tooltip title="Database: stored off-chain in your app's database (free, fast). On-Chain: stored on the blockchain (costs gas, immutable, auditable). IPFS: stored on a decentralized file system (for files and metadata)." arrow>
+                      <Tooltip title="Database: indexed off-chain store. On-Chain: verified Blockchain record state. IPFS: content-addressed external payload." arrow>
                         <InfoOutlinedIcon sx={{ fontSize: 11, color: 'text.secondary', ml: 0.5, cursor: 'help', verticalAlign: 'middle' }} />
                       </Tooltip>
                     </TableCell>
-                    <TableCell width="28%">
+                    <TableCell width="22%">
                       Constraints
-                      <Tooltip title="Req = Required (can't be empty). Unq = Unique (no two records can have the same value). Priv = Private (data is encrypted at rest)." arrow>
+                      <Tooltip title="Req = Required. Unq = Unique (writes a Blueprint index). Priv = Private (writes encrypted class)." arrow>
                         <InfoOutlinedIcon sx={{ fontSize: 11, color: 'text.secondary', ml: 0.5, cursor: 'help', verticalAlign: 'middle' }} />
                       </Tooltip>
                     </TableCell>
-                    <TableCell width="13%">Default</TableCell>
-                    <TableCell width="5%"></TableCell>
+                    <TableCell width="10%">Default</TableCell>
+                    <TableCell width="10%">Label</TableCell>
+                    <TableCell width="8%">Unit / Options</TableCell>
+                    <TableCell width="6%"></TableCell>
                   </TableRow>
                 </TableHead>
                 <TableBody>
@@ -859,19 +932,19 @@ export default function Step2({ goPrev, goNext }: { goPrev?: () => void; goNext?
                           onChange={(e) => updateField(f.id, { type: e.target.value as DataType })}
                           MenuProps={OPAQUE_MENU_PROPS as any}
                         >
-                          <MenuItem value="uuid">UUID</MenuItem>
                           <MenuItem value="string">String</MenuItem>
-                          <MenuItem value="text">Text</MenuItem>
                           <MenuItem value="int">Integer</MenuItem>
-                          <MenuItem value="float">Float</MenuItem>
+                          <MenuItem value="decimal">Decimal (Fixed-point)</MenuItem>
                           <MenuItem value="boolean">Boolean</MenuItem>
-                          <MenuItem value="datetime">DateTime</MenuItem>
-                          <MenuItem value="json">JSON</MenuItem>
-                          <Divider />
-                          <MenuItem value="address">Address</MenuItem>
-                          <MenuItem value="uint256">Uint256</MenuItem>
-                          <MenuItem value="bytes32">Bytes32</MenuItem>
-                          <MenuItem value="ipfs-hash">IPFS Hash</MenuItem>
+                          <MenuItem value="timestamp">Timestamp</MenuItem>
+                          <MenuItem value="identity">Identity</MenuItem>
+                          <MenuItem value="hash">Hash</MenuItem>
+                          <MenuItem value="reference">Reference</MenuItem>
+                          <MenuItem value="enum">Enum</MenuItem>
+                          <MenuItem value="sum">Sum Type</MenuItem>
+                          <MenuItem value="list">List</MenuItem>
+                          <MenuItem value="map">Map</MenuItem>
+                          <MenuItem value="optional">Optional</MenuItem>
                         </Select>
                       </TableCell>
                       <TableCell>
@@ -916,6 +989,25 @@ export default function Step2({ goPrev, goNext }: { goPrev?: () => void; goNext?
                         />
                       </TableCell>
                       <TableCell>
+                        <TextField
+                          size="small" fullWidth placeholder="Label"
+                          value={f.label || ''}
+                          onChange={(e) => updateField(f.id, { label: e.target.value })}
+                        />
+                      </TableCell>
+                      <TableCell>
+                        <TextField
+                          size="small" fullWidth placeholder={f.type === 'enum' ? 'A, B, C' : 'Unit'}
+                          value={f.type === 'enum' ? (f.optionList || '') : (f.unit || '')}
+                          onChange={(e) =>
+                            updateField(
+                              f.id,
+                              f.type === 'enum' ? { optionList: e.target.value } : { unit: e.target.value },
+                            )
+                          }
+                        />
+                      </TableCell>
+                      <TableCell>
                         <IconButton size="small" color="error" onClick={() => deleteField(f.id)}>
                           <DeleteOutlineIcon sx={{ fontSize: 14 }} />
                         </IconButton>
@@ -942,10 +1034,35 @@ export default function Step2({ goPrev, goNext }: { goPrev?: () => void; goNext?
   const renderGovernance = () => (
     <Box sx={{ p: 4, height: '100%', overflowY: 'auto', display: 'flex', justifyContent: 'center' }}>
       <Box sx={{ width: '100%', maxWidth: 1000 }}>
-        <Typography variant="h5" fontWeight={800}>Access Control Rules</Typography>
-        <Typography variant="body2" color="text.secondary" sx={{ mb: 3, mt: 0.5 }}>
-          Define who can perform each action on your data. "Public" means anyone. "Owner" means only the record's creator. "Admin" means only privileged users.
+        <Typography variant="h5" fontWeight={800}>Access &amp; Roles</Typography>
+        <Typography variant="body2" color="text.secondary" sx={{ mb: 2, mt: 0.5 }}>
+          Define Blueprint roles and capabilities (Create, Read, Update, Delete) with field and row limits.
         </Typography>
+        <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" mb={3}>
+          {customRoles.map((r) => (
+            <Chip key={r} label={r} size="small" color="primary" variant="outlined" sx={{ fontWeight: 700 }} />
+          ))}
+          <TextField
+            size="small"
+            placeholder="Add role by name..."
+            value={newRoleName}
+            onChange={(e) => setNewRoleName(e.target.value)}
+            sx={{ width: 180 }}
+          />
+          <Button
+            size="small"
+            variant="outlined"
+            onClick={() => {
+              const trimmed = newRoleName.trim();
+              if (trimmed && !customRoles.includes(trimmed)) {
+                setCustomRoles((prev) => [...prev, trimmed]);
+                setNewRoleName('');
+              }
+            }}
+          >
+            Add Role
+          </Button>
+        </Stack>
 
         {blueprintModules.length === 0 ? (
           <Box sx={{ textAlign: 'center', py: 10, opacity: 0.5 }}>
@@ -1029,10 +1146,9 @@ export default function Step2({ goPrev, goNext }: { goPrev?: () => void; goNext?
                                     MenuProps={OPAQUE_MENU_PROPS as any}
                                     sx={{ borderRadius: 2 }}
                                   >
-                                    <MenuItem value="public">Public</MenuItem>
-                                    <MenuItem value="auth">Auth User</MenuItem>
-                                    <MenuItem value="owner">Owner</MenuItem>
-                                    <MenuItem value="admin">Admin</MenuItem>
+                                    {customRoles.map((rName) => (
+                                      <MenuItem key={rName} value={rName}>{rName}</MenuItem>
+                                    ))}
                                   </Select>
                                 </TableCell>
                               );
@@ -1253,16 +1369,16 @@ export default function Step2({ goPrev, goNext }: { goPrev?: () => void; goNext?
                                         <Chip key={`w-${w}`} label={`WRITE: ${w}`} size="small" variant="outlined" color="warning" sx={{ height: 20, fontSize: '0.68rem', fontFamily: 'monospace' }} />
                                       ))}
                                     </Stack>
-                                    <FormControl size="small" sx={{ minWidth: 145 }}>
+                                    <FormControl size="small" sx={{ minWidth: 230 }}>
                                       <Select
                                         value={manifest.txClass}
                                         onChange={(e) => updateAccessManifest(mKey, { ...manifest, txClass: e.target.value as any })}
-                                        sx={{ fontSize: '0.72rem', height: 26 }}
+                                        sx={{ fontSize: '0.72rem', height: 28 }}
                                       >
-                                        <MenuItem value="routine">Routine (51%)</MenuItem>
-                                        <MenuItem value="financial">Financial (67%)</MenuItem>
-                                        <MenuItem value="structural">Structural (80%)</MenuItem>
-                                        <MenuItem value="constitutional">Constitutional (90%)</MenuItem>
+                                        <MenuItem value="routine">Routine (51%) — Scans, readings, log entries</MenuItem>
+                                        <MenuItem value="financial">Financial (67%) — Transfers, settlements, payments</MenuItem>
+                                        <MenuItem value="structural">Structural (80%) — Schema, permission &amp; validator changes</MenuItem>
+                                        <MenuItem value="constitutional">Constitutional (90%) — Policy amendment &amp; upgrade authority</MenuItem>
                                       </Select>
                                     </FormControl>
                                   </Stack>
@@ -1275,15 +1391,30 @@ export default function Step2({ goPrev, goNext }: { goPrev?: () => void; goNext?
                           startIcon={<AddIcon />}
                           variant="outlined"
                           size="small"
+                          onClick={() => {
+                            setRuleForm({ modId: mod.id, when: '', then: '', why: '' });
+                            setRuleDialogOpen(true);
+                          }}
                           sx={{ borderRadius: 2, alignSelf: 'flex-start', mt: 0.5, fontWeight: 700 }}
                         >
-                          Add Custom Trigger
+                          Add Custom Rule (When, Then, Why)
                         </Button>
+                        {customRules.filter((r) => r.modId === mod.id).map((r) => (
+                          <Paper key={r.id} variant="outlined" sx={{ p: 1.5, borderRadius: 2 }}>
+                            <Typography variant="caption" fontWeight={700} display="block">WHEN: {r.when}</Typography>
+                            <Typography variant="caption" color="success.main" fontWeight={700} display="block">THEN: {r.then}</Typography>
+                            <Typography variant="caption" color="text.secondary" display="block">WHY: {r.why}</Typography>
+                          </Paper>
+                        ))}
                       </Stack>
                     )}
                     {mode === 'visual' && (
-                      <Box sx={{ height: 380 }}>
-                        <LogicCanvas />
+                      <Box sx={{ height: 420 }}>
+                        <LogicCanvas
+                          initialNodes={logicGraph.nodes}
+                          initialEdges={logicGraph.edges}
+                          onChange={setLogicGraph}
+                        />
                       </Box>
                     )}
                   </Box>
@@ -1304,7 +1435,7 @@ export default function Step2({ goPrev, goNext }: { goPrev?: () => void; goNext?
       <Box sx={{ width: '100%', maxWidth: 1000 }}>
         <Typography variant="h5" fontWeight={800}>API &amp; Visibility</Typography>
         <Typography variant="body2" color="text.secondary" sx={{ mb: 3, mt: 0.5 }}>
-          On-chain means data lives on the blockchain (auditable, immutable, costs gas). API Public means Cerulea generates REST/GraphQL endpoints for this entity. Encryption adds at-rest encryption for sensitive fields.
+          Choose the privacy class (Open, Hash only, Encrypted payload, or External payload) and generated surface endpoint visibility for each collection.
         </Typography>
 
         {blueprintModules.length === 0 ? (
@@ -1340,8 +1471,8 @@ export default function Step2({ goPrev, goNext }: { goPrev?: () => void; goNext?
                         <TableRow>
                           <TableCell width="30%">ENTITY</TableCell>
                           <TableCell width="20%" align="center">
-                            ON-CHAIN
-                            <Tooltip title="Data stored on the blockchain: immutable, auditable, and visible to all validators. Incurs gas costs on write." arrow>
+                            PRIVACY CLASS
+                            <Tooltip title="Open, Hash only, Encrypted payload, or External payload." arrow>
                               <InfoOutlinedIcon sx={{ fontSize: 11, color: 'text.secondary', ml: 0.5, cursor: 'help', verticalAlign: 'middle' }} />
                             </Tooltip>
                           </TableCell>
@@ -1360,14 +1491,34 @@ export default function Step2({ goPrev, goNext }: { goPrev?: () => void; goNext?
                         </TableRow>
                       </TableHead>
                       <TableBody>
-                        {modEnts.map((ent) => (
-                          <TableRow key={ent.id}>
-                            <TableCell sx={{ fontWeight: 700 }}>{ent.name}</TableCell>
-                            <TableCell align="center"><Switch size="small" /></TableCell>
-                            <TableCell align="center"><Switch size="small" defaultChecked /></TableCell>
-                            <TableCell align="center"><Chip label="At Rest" size="small" variant="outlined" /></TableCell>
-                          </TableRow>
-                        ))}
+                        {modEnts.map((ent) => {
+                          const pClass: PrivacyClass = ent.privacyClass || 'open';
+                          return (
+                            <TableRow key={ent.id}>
+                              <TableCell sx={{ fontWeight: 700 }}>
+                                {ent.name}
+                                <Typography variant="caption" color="text.secondary" display="block">
+                                  {PRIVACY_CLASS_INFO[pClass].description}
+                                </Typography>
+                              </TableCell>
+                              <TableCell align="center">
+                                <Select
+                                  size="small"
+                                  value={pClass}
+                                  onChange={(e) => updateEntity(mod.id, ent.id, { privacyClass: e.target.value as PrivacyClass })}
+                                  sx={{ fontSize: '0.75rem', minWidth: 150 }}
+                                >
+                                  <MenuItem value="open">Open</MenuItem>
+                                  <MenuItem value="hash_only">Hash only</MenuItem>
+                                  <MenuItem value="encrypted_payload">Encrypted payload</MenuItem>
+                                  <MenuItem value="external_payload">External payload</MenuItem>
+                                </Select>
+                              </TableCell>
+                              <TableCell align="center"><Switch size="small" defaultChecked /></TableCell>
+                              <TableCell align="center"><Chip label={PRIVACY_CLASS_INFO[pClass].label} size="small" variant="outlined" /></TableCell>
+                            </TableRow>
+                          );
+                        })}
                       </TableBody>
                     </Table>
                   </TableContainer>
@@ -1416,7 +1567,7 @@ export default function Step2({ goPrev, goNext }: { goPrev?: () => void; goNext?
             <PhaseItem active={phase === 'data'} onClick={() => setPhase('data')}>
               <StorageIcon fontSize="small" />
               <Box>
-                <Typography variant="subtitle2" fontWeight={700}>Entities</Typography>
+                <Typography variant="subtitle2" fontWeight={700}>Data Model</Typography>
                 <Typography variant="caption" color="text.secondary" sx={{ display: 'block', lineHeight: 1.2 }}>
                   {allEntities.length} entities across {blueprintModules.length} modules
                 </Typography>
@@ -1425,22 +1576,29 @@ export default function Step2({ goPrev, goNext }: { goPrev?: () => void; goNext?
             <PhaseItem active={phase === 'governance'} onClick={() => setPhase('governance')}>
               <SecurityIcon fontSize="small" />
               <Box>
-                <Typography variant="subtitle2" fontWeight={700}>Access Rules</Typography>
+                <Typography variant="subtitle2" fontWeight={700}>Access &amp; Roles</Typography>
                 <Typography variant="caption" color="text.secondary" sx={{ display: 'block', lineHeight: 1.2 }}>Who can read / write data</Typography>
               </Box>
             </PhaseItem>
             <PhaseItem active={phase === 'behavior'} onClick={() => setPhase('behavior')}>
               <BoltIcon fontSize="small" />
               <Box>
-                <Typography variant="subtitle2" fontWeight={700}>Logic &amp; Triggers</Typography>
-                <Typography variant="caption" color="text.secondary" sx={{ display: 'block', lineHeight: 1.2 }}>Automate actions on events</Typography>
+                <Typography variant="subtitle2" fontWeight={700}>Logic</Typography>
+                <Typography variant="caption" color="text.secondary" sx={{ display: 'block', lineHeight: 1.2 }}>Rules and visual flows</Typography>
               </Box>
             </PhaseItem>
             <PhaseItem active={phase === 'exposure'} onClick={() => setPhase('exposure')}>
               <PublicIcon fontSize="small" />
               <Box>
-                <Typography variant="subtitle2" fontWeight={700}>API &amp; Visibility</Typography>
-                <Typography variant="caption" color="text.secondary" sx={{ display: 'block', lineHeight: 1.2 }}>On-chain vs database exposure</Typography>
+                <Typography variant="subtitle2" fontWeight={700}>API Schema</Typography>
+                <Typography variant="caption" color="text.secondary" sx={{ display: 'block', lineHeight: 1.2 }}>Privacy class &amp; visibility</Typography>
+              </Box>
+            </PhaseItem>
+            <PhaseItem active={phase === 'workflows'} onClick={() => setPhase('workflows')}>
+              <TimelineIcon fontSize="small" />
+              <Box>
+                <Typography variant="subtitle2" fontWeight={700}>Workflows</Typography>
+                <Typography variant="caption" color="text.secondary" sx={{ display: 'block', lineHeight: 1.2 }}>States, guards &amp; timers</Typography>
               </Box>
             </PhaseItem>
           </Stack>
@@ -1452,6 +1610,11 @@ export default function Step2({ goPrev, goNext }: { goPrev?: () => void; goNext?
           <Fade in={phase === 'governance'} mountOnEnter unmountOnExit><Box height="100%">{renderGovernance()}</Box></Fade>
           <Fade in={phase === 'behavior'} mountOnEnter unmountOnExit><Box height="100%">{renderBehavior()}</Box></Fade>
           <Fade in={phase === 'exposure'} mountOnEnter unmountOnExit><Box height="100%">{renderExposure()}</Box></Fade>
+          <Fade in={phase === 'workflows'} mountOnEnter unmountOnExit>
+            <Box height="100%">
+              <WorkflowCanvas workflows={workflows} onChange={setWorkflows} />
+            </Box>
+          </Fade>
         </Workspace>
       </Box>
 
@@ -1571,11 +1734,101 @@ export default function Step2({ goPrev, goNext }: { goPrev?: () => void; goNext?
             <Typography variant="body2" fontSize={13}>
               {phase === 'data' && "Core entities (green badge) come from your module presets and are pre-configured. Custom entities (no badge) are entities you created manually."}
               {phase === 'governance' && "Start with 'Owner Only' for critical data to prevent unauthorized access."}
-              {phase === 'behavior' && "Visual flows are great for high-level logic. Switch to 'Script' for complex calculations."}
+              {phase === 'behavior' && "Rules and visual flows edit the same typed Blueprint entries without any code editor."}
               {phase === 'exposure' && "Always encrypt PII (Personally Identifiable Information) before storing it."}
             </Typography>
           </Box>
         </DialogContent>
+      </Dialog>
+
+      {/* STU-059: Add Custom Entity Dialog (privacy class, retention, purpose) */}
+      <Dialog open={customEntityDialogOpen} onClose={() => setCustomEntityDialogOpen(false)} maxWidth="sm" fullWidth>
+        <DialogTitle>Add Custom Collection</DialogTitle>
+        <DialogContent>
+          <Stack spacing={2} sx={{ mt: 1 }}>
+            <TextField
+              autoFocus
+              label="Collection Name"
+              fullWidth
+              value={customEntityForm.name}
+              onChange={(e) => setCustomEntityForm((p) => ({ ...p, name: e.target.value }))}
+            />
+            <Select
+              fullWidth
+              size="small"
+              value={customEntityForm.privacyClass}
+              onChange={(e) => setCustomEntityForm((p) => ({ ...p, privacyClass: e.target.value as PrivacyClass }))}
+            >
+              <MenuItem value="open">Open — {PRIVACY_CLASS_INFO.open.description}</MenuItem>
+              <MenuItem value="hash_only">Hash only — {PRIVACY_CLASS_INFO.hash_only.description}</MenuItem>
+              <MenuItem value="encrypted_payload">Encrypted payload — {PRIVACY_CLASS_INFO.encrypted_payload.description}</MenuItem>
+              <MenuItem value="external_payload">External payload — {PRIVACY_CLASS_INFO.external_payload.description}</MenuItem>
+            </Select>
+            <TextField
+              type="number"
+              label="Retention Period (days)"
+              fullWidth
+              value={customEntityForm.retentionDays}
+              onChange={(e) => setCustomEntityForm((p) => ({ ...p, retentionDays: Number(e.target.value) }))}
+            />
+            <TextField
+              label="Purpose Declaration"
+              fullWidth
+              value={customEntityForm.purpose}
+              onChange={(e) => setCustomEntityForm((p) => ({ ...p, purpose: e.target.value }))}
+            />
+          </Stack>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setCustomEntityDialogOpen(false)}>Cancel</Button>
+          <Button variant="contained" disabled={!customEntityForm.name.trim()} onClick={confirmCreateCustomEntity}>
+            Create Collection
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* STU-065: When, Then, Why Rule Dialog */}
+      <Dialog open={ruleDialogOpen} onClose={() => setRuleDialogOpen(false)} maxWidth="sm" fullWidth>
+        <DialogTitle>Author Rule (When, Then, Why)</DialogTitle>
+        <DialogContent>
+          <Stack spacing={2} sx={{ mt: 1 }}>
+            <TextField
+              autoFocus
+              label="WHEN (precondition or event)"
+              fullWidth
+              value={ruleForm.when}
+              onChange={(e) => setRuleForm((p) => ({ ...p, when: e.target.value }))}
+            />
+            <TextField
+              label="THEN (action or invariant)"
+              fullWidth
+              value={ruleForm.then}
+              onChange={(e) => setRuleForm((p) => ({ ...p, then: e.target.value }))}
+            />
+            <TextField
+              label="WHY (plain sentence returned on rule failure)"
+              fullWidth
+              value={ruleForm.why}
+              onChange={(e) => setRuleForm((p) => ({ ...p, why: e.target.value }))}
+            />
+          </Stack>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setRuleDialogOpen(false)}>Cancel</Button>
+          <Button
+            variant="contained"
+            disabled={!ruleForm.when.trim() || !ruleForm.then.trim() || !ruleForm.why.trim()}
+            onClick={() => {
+              setCustomRules((prev) => [
+                ...prev,
+                { id: uid(), modId: ruleForm.modId, when: ruleForm.when.trim(), then: ruleForm.then.trim(), why: ruleForm.why.trim() },
+              ]);
+              setRuleDialogOpen(false);
+            }}
+          >
+            Save Rule
+          </Button>
+        </DialogActions>
       </Dialog>
     </Box>
   );

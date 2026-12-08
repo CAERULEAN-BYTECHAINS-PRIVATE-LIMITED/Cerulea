@@ -1,13 +1,14 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
-  Box, List, ListItem, ListItemButton, ListItemIcon, ListItemText,
-  Typography, IconButton, Tooltip, Paper, FormControl, Select, MenuItem, InputLabel,
+  Avatar, Box, Chip, List, ListItem, ListItemButton, ListItemIcon, ListItemText,
+  Typography, IconButton, Tooltip, Paper, FormControl, Select, MenuItem, InputLabel, Stack,
 } from '@mui/material';
 import { alpha, useTheme } from '@mui/material/styles';
 import { usePathname } from 'next/navigation';
 import Link from 'next/link';
+import { useSession } from 'next-auth/react';
 import { DashboardProjectProvider, useDashboardProject } from '@/context/DashboardProjectContext';
 
 // Icons
@@ -19,49 +20,63 @@ import KeyIcon from '@mui/icons-material/Key';
 import AccountBalanceIcon from '@mui/icons-material/AccountBalance';
 import HexagonOutlinedIcon from '@mui/icons-material/HexagonOutlined';
 import DescriptionIcon from '@mui/icons-material/Description';
-import HistoryIcon from '@mui/icons-material/History';
 import SaveIcon from '@mui/icons-material/Save';
 import HubIcon from '@mui/icons-material/Hub';
 import SettingsIcon from '@mui/icons-material/Settings';
-import TerminalIcon from '@mui/icons-material/Terminal';
-import VerifiedUserIcon from '@mui/icons-material/VerifiedUser';
-import AccountTreeIcon from '@mui/icons-material/AccountTree';
-import LayersIcon from '@mui/icons-material/Layers';
 import ReceiptLongIcon from '@mui/icons-material/ReceiptLong';
-import SupportAgentIcon from '@mui/icons-material/SupportAgent';
-import TravelExploreIcon from '@mui/icons-material/TravelExplore';
-import SecurityIcon from '@mui/icons-material/Security';
-import SpeedIcon from '@mui/icons-material/Speed';
 import AddCircleOutlineIcon from '@mui/icons-material/AddCircleOutline';
 import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
 import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import CeruleaLogoIcon from '@mui/icons-material/Hexagon';
 
-const DRAWER_WIDTH = 240;
-const DRAWER_COLLAPSED = 64;
+const DRAWER_WIDTH = 248;
+const DRAWER_COLLAPSED = 68;
 
-const NAV_ITEMS = [
-  { label: 'Overview', href: '/dashboard', icon: <DashboardIcon fontSize="small" /> },
-  { label: 'Projects', href: '/dashboard/projects', icon: <FolderOpenIcon fontSize="small" /> },
-  { label: 'Networks', href: '/dashboard/networks', icon: <NetworkCheckIcon fontSize="small" /> },
-  { label: 'Nodes', href: '/dashboard/nodes', icon: <DnsIcon fontSize="small" /> },
-  { label: 'Chain Terminal', href: '/dashboard/terminal', icon: <TerminalIcon fontSize="small" /> },
-  { label: 'Validators', href: '/dashboard/validators', icon: <VerifiedUserIcon fontSize="small" /> },
-  { label: 'Consensus', href: '/dashboard/consensus', icon: <SpeedIcon fontSize="small" /> },
-  { label: 'Keys & Access', href: '/dashboard/keys', icon: <KeyIcon fontSize="small" /> },
-  { label: 'Governance', href: '/dashboard/governance', icon: <AccountBalanceIcon fontSize="small" /> },
-  { label: 'Workflows', href: '/dashboard/workflows', icon: <AccountTreeIcon fontSize="small" /> },
-  { label: 'Versions', href: '/dashboard/versions', icon: <LayersIcon fontSize="small" /> },
-  { label: 'Smart Contracts', href: '/dashboard/contracts', icon: <HexagonOutlinedIcon fontSize="small" /> },
-  { label: 'Audit Logs', href: '/dashboard/audit', icon: <DescriptionIcon fontSize="small" /> },
-  { label: 'Security & 2FA', href: '/dashboard/security', icon: <SecurityIcon fontSize="small" /> },
-  { label: 'History', href: '/dashboard/history', icon: <HistoryIcon fontSize="small" /> },
-  { label: 'State Snapshots', href: '/dashboard/state', icon: <SaveIcon fontSize="small" /> },
-  { label: 'Block Explorer', href: '/explorer', icon: <TravelExploreIcon fontSize="small" /> },
-  { label: 'Integrations', href: '/dashboard/integrations', icon: <HubIcon fontSize="small" /> },
-  { label: 'Billing', href: '/dashboard/billing', icon: <ReceiptLongIcon fontSize="small" /> },
-  { label: 'Support', href: '/dashboard/support', icon: <SupportAgentIcon fontSize="small" /> },
-  { label: 'Settings', href: '/dashboard/settings', icon: <SettingsIcon fontSize="small" /> },
+interface NavItem {
+  label: string;
+  href: string;
+  accent: string;
+  icon: React.ReactNode;
+}
+
+const NAV_GROUPS: Array<{ group: string; items: NavItem[] }> = [
+  {
+    group: 'PLATFORM',
+    items: [
+      { label: 'Overview', href: '/dashboard', accent: '#3b82f6', icon: <DashboardIcon fontSize="small" /> },
+      { label: 'Projects', href: '/dashboard/projects', accent: '#6366f1', icon: <FolderOpenIcon fontSize="small" /> },
+    ],
+  },
+  {
+    group: 'INFRASTRUCTURE',
+    items: [
+      { label: 'Networks', href: '/dashboard/networks', accent: '#10b981', icon: <NetworkCheckIcon fontSize="small" /> },
+      { label: 'Nodes', href: '/dashboard/nodes', accent: '#06b6d4', icon: <DnsIcon fontSize="small" /> },
+    ],
+  },
+  {
+    group: 'DEVELOP',
+    items: [
+      { label: 'Keys & Access', href: '/dashboard/keys', accent: '#f59e0b', icon: <KeyIcon fontSize="small" /> },
+      { label: 'Governance', href: '/dashboard/governance', accent: '#8b5cf6', icon: <AccountBalanceIcon fontSize="small" /> },
+      { label: 'Smart Contracts', href: '/dashboard/contracts', accent: '#ec4899', icon: <HexagonOutlinedIcon fontSize="small" /> },
+    ],
+  },
+  {
+    group: 'MANAGE',
+    items: [
+      { label: 'Audit Logs', href: '/dashboard/audit', accent: '#14b8a6', icon: <DescriptionIcon fontSize="small" /> },
+      { label: 'State Snapshots', href: '/dashboard/state', accent: '#64748b', icon: <SaveIcon fontSize="small" /> },
+      { label: 'Integrations', href: '/dashboard/integrations', accent: '#0ea5e9', icon: <HubIcon fontSize="small" /> },
+      { label: 'Billing', href: '/dashboard/billing', accent: '#22c55e', icon: <ReceiptLongIcon fontSize="small" /> },
+    ],
+  },
+  {
+    group: 'ACCOUNT',
+    items: [
+      { label: 'Settings', href: '/dashboard/settings', accent: '#94a3b8', icon: <SettingsIcon fontSize="small" /> },
+    ],
+  },
 ];
 
 function ProjectSwitcher() {
@@ -100,14 +115,35 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
 function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
   const theme = useTheme();
   const pathname = usePathname();
+  const { data: session } = useSession();
   const [collapsed, setCollapsed] = useState(false);
+  const [planName, setPlanName] = useState<string>('Free');
   const { selectedRpcUrl } = useDashboardProject();
+
+  useEffect(() => {
+    fetch('/api/entitlements', { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d?.tier) setPlanName(String(d.tier));
+        else if (d?.plan) setPlanName(String(d.plan));
+      })
+      .catch(() => {});
+  }, []);
+
+  const fullName = session?.user?.name || 'Builder';
+  const firstName = fullName.split(' ')[0] || 'Builder';
+  const initials = fullName
+    .split(' ')
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((p) => p[0]?.toUpperCase())
+    .join('') || 'B';
 
   const drawerWidth = collapsed ? DRAWER_COLLAPSED : DRAWER_WIDTH;
 
   return (
-      <Box sx={{ display: 'flex', minHeight: 'calc(100vh - 64px)', bgcolor: 'background.default' }}>
-      {/* Sidebar */}
+    <Box sx={{ display: 'flex', minHeight: 'calc(100vh - 64px)', bgcolor: 'background.default', position: 'relative' }}>
+      {/* Production Glass Sidebar (248px -> 68px) */}
       <Box
         component="nav"
         sx={{
@@ -119,7 +155,7 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
           left: 0,
           height: 'calc(100vh - 64px)',
           zIndex: 1200,
-          bgcolor: theme.palette.mode === 'dark' ? 'rgba(10,10,14,0.97)' : 'rgba(255,255,255,0.97)',
+          bgcolor: theme.palette.mode === 'dark' ? 'rgba(10,12,18,0.88)' : 'rgba(255,255,255,0.9)',
           backdropFilter: 'blur(20px)',
           borderRight: `1px solid ${theme.palette.divider}`,
           display: 'flex',
@@ -127,10 +163,13 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
           overflow: 'hidden',
         }}
       >
+        {/* Top Accent Gradient */}
+        <Box sx={{ height: 3, width: '100%', background: 'linear-gradient(90deg, #004AAD, #7c3aed, #10b981)', flexShrink: 0 }} />
+
         {/* Logo */}
         <Box
           sx={{
-            height: 64,
+            height: 60,
             display: 'flex',
             alignItems: 'center',
             px: collapsed ? 1.5 : 2.5,
@@ -139,7 +178,7 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
             flexShrink: 0,
           }}
         >
-          <CeruleaLogoIcon sx={{ color: 'primary.main', fontSize: 28 }} />
+          <CeruleaLogoIcon sx={{ color: 'primary.main', fontSize: 26 }} />
           {!collapsed && (
             <Typography variant="h6" fontWeight={900} sx={{ letterSpacing: -0.5 }}>
               Cerulea
@@ -151,7 +190,7 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
           </IconButton>
         </Box>
 
-        {/* New Project Button */}
+        {/* Gradient New Project Card */}
         {!collapsed && (
           <Box sx={{ px: 2, py: 1.5 }}>
             <Paper
@@ -164,16 +203,16 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
                 alignItems: 'center',
                 gap: 1,
                 px: 2,
-                py: 1,
-                borderRadius: 2,
+                py: 1.1,
+                borderRadius: 2.5,
                 cursor: 'pointer',
-                bgcolor: alpha(theme.palette.primary.main, 0.1),
-                border: `1px solid ${alpha(theme.palette.primary.main, 0.2)}`,
-                color: 'primary.main',
-                fontWeight: 700,
+                background: 'linear-gradient(135deg, #004AAD 0%, #7c3aed 100%)',
+                color: '#fff',
+                fontWeight: 800,
                 fontSize: '0.8rem',
-                transition: 'all 0.15s',
-                '&:hover': { bgcolor: alpha(theme.palette.primary.main, 0.18) },
+                boxShadow: '0 6px 18px rgba(0, 74, 173, 0.25)',
+                transition: 'transform 0.15s',
+                '&:hover': { transform: 'translateY(-1px)' },
               }}
               elevation={0}
             >
@@ -183,76 +222,111 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
           </Box>
         )}
 
-        {/* Active Project Switcher */}
         {!collapsed && <ProjectSwitcher />}
 
-        {/* Nav Items */}
+        {/* Grouped Nav Items */}
         <List sx={{ flex: 1, overflowY: 'auto', py: 0.5 }}>
-          {NAV_ITEMS.map((item) => {
-            const isActive =
-              item.href === '/dashboard'
-                ? pathname === '/dashboard'
-                : pathname?.startsWith(item.href);
-            const href =
-              item.href === '/explorer' && selectedRpcUrl
-                ? `/explorer?rpc=${encodeURIComponent(selectedRpcUrl)}`
-                : item.href;
-            return (
-              <Tooltip key={item.href} title={collapsed ? item.label : ''} placement="right">
-                <ListItem disablePadding>
-                  <ListItemButton
-                    component={Link}
-                    href={href}
-                    selected={isActive}
-                    sx={{
-                      mx: 1,
-                      borderRadius: 2,
-                      minHeight: 40,
-                      px: collapsed ? 1.5 : 2,
-                      color: isActive ? 'primary.main' : 'text.secondary',
-                      fontWeight: isActive ? 700 : 500,
-                      '&.Mui-selected': {
-                        bgcolor: alpha(theme.palette.primary.main, 0.1),
-                        '&:hover': { bgcolor: alpha(theme.palette.primary.main, 0.14) },
-                      },
-                      '&:hover': {
-                        bgcolor: alpha(theme.palette.action.hover, 0.5),
-                        color: 'text.primary',
-                      },
-                    }}
-                  >
-                    <ListItemIcon
-                      sx={{
-                        minWidth: collapsed ? 0 : 36,
-                        color: isActive ? 'primary.main' : 'inherit',
-                      }}
-                    >
-                      {item.icon}
-                    </ListItemIcon>
-                    {!collapsed && (
-                      <ListItemText
-                        primary={item.label}
-                        primaryTypographyProps={{ fontSize: '0.825rem', fontWeight: isActive ? 700 : 500 }}
-                      />
-                    )}
-                  </ListItemButton>
-                </ListItem>
-              </Tooltip>
-            );
-          })}
+          {NAV_GROUPS.map((grp) => (
+            <Box key={grp.group} sx={{ mb: 1 }}>
+              {!collapsed && (
+                <Typography
+                  variant="overline"
+                  sx={{
+                    px: 2.5,
+                    py: 0.5,
+                    display: 'block',
+                    fontSize: '0.64rem',
+                    fontWeight: 800,
+                    letterSpacing: 1,
+                    color: 'text.disabled',
+                  }}
+                >
+                  {grp.group}
+                </Typography>
+              )}
+              {grp.items.map((item) => {
+                const isActive =
+                  item.href === '/dashboard'
+                    ? pathname === '/dashboard'
+                    : pathname?.startsWith(item.href);
+                const href =
+                  item.href === '/explorer' && selectedRpcUrl
+                    ? `/explorer?rpc=${encodeURIComponent(selectedRpcUrl)}`
+                    : item.href;
+                return (
+                  <Tooltip key={item.href} title={collapsed ? item.label : ''} placement="right">
+                    <ListItem disablePadding>
+                      <ListItemButton
+                        component={Link}
+                        href={href}
+                        selected={isActive}
+                        sx={{
+                          mx: 1,
+                          borderRadius: 2,
+                          minHeight: 38,
+                          px: collapsed ? 1.75 : 2,
+                          color: isActive ? item.accent : 'text.secondary',
+                          fontWeight: isActive ? 700 : 500,
+                          '&.Mui-selected': {
+                            bgcolor: alpha(item.accent, 0.12),
+                            '&:hover': { bgcolor: alpha(item.accent, 0.18) },
+                          },
+                          '&:hover': {
+                            bgcolor: alpha(item.accent, 0.08),
+                            color: 'text.primary',
+                          },
+                        }}
+                      >
+                        <ListItemIcon
+                          sx={{
+                            minWidth: collapsed ? 0 : 34,
+                            color: item.accent,
+                          }}
+                        >
+                          {item.icon}
+                        </ListItemIcon>
+                        {!collapsed && (
+                          <ListItemText
+                            primary={item.label}
+                            primaryTypographyProps={{ fontSize: '0.82rem', fontWeight: isActive ? 700 : 500 }}
+                          />
+                        )}
+                      </ListItemButton>
+                    </ListItem>
+                  </Tooltip>
+                );
+              })}
+            </Box>
+          ))}
         </List>
 
-        {/* Footer */}
-        {!collapsed && (
-          <Box sx={{ p: 2, borderTop: `1px solid ${theme.palette.divider}` }}>
-            <Typography variant="caption" color="text.disabled">
-              Cerulea Studio v0.1
-            </Typography>
-          </Box>
-        )}
+        {/* Footer with initials, first name & real plan chip */}
+        <Box sx={{ p: collapsed ? 1.25 : 1.75, borderTop: `1px solid ${theme.palette.divider}` }}>
+          <Stack direction="row" alignItems="center" justifyContent={collapsed ? 'center' : 'space-between'} spacing={1}>
+            <Stack direction="row" alignItems="center" spacing={1}>
+              <Avatar sx={{ width: 30, height: 30, fontSize: '0.78rem', fontWeight: 800, bgcolor: 'primary.main' }}>
+                {initials}
+              </Avatar>
+              {!collapsed && (
+                <Typography variant="caption" fontWeight={700} noWrap>
+                  {firstName}
+                </Typography>
+              )}
+            </Stack>
+            {!collapsed && (
+              <Chip
+                size="small"
+                label={planName}
+                color="primary"
+                variant="outlined"
+                sx={{ height: 20, fontSize: '0.64rem', fontWeight: 800, textTransform: 'capitalize' }}
+              />
+            )}
+          </Stack>
+        </Box>
       </Box>
 
-      {/* Main Content */}
+      {/* Main Content with Dot Grid */}
       <Box
         component="main"
         sx={{
@@ -262,6 +336,11 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
           minHeight: '100%',
           display: 'flex',
           flexDirection: 'column',
+          backgroundImage:
+            theme.palette.mode === 'light'
+              ? 'radial-gradient(rgba(0,0,0,0.08) 1px, transparent 1px)'
+              : 'radial-gradient(rgba(255,255,255,0.07) 1px, transparent 1px)',
+          backgroundSize: '24px 24px',
         }}
       >
         {children}

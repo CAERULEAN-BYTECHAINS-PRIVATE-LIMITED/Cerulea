@@ -32,6 +32,13 @@ import DeleteIcon from "@mui/icons-material/Delete";
 import AddIcon from "@mui/icons-material/Add";
 
 import { DragDropContext, Droppable, Draggable, DropResult } from "@hello-pangea/dnd";
+import {
+  generateScreensFromModel,
+  getLegalBindingsForRole,
+  runWcag22AaCheck,
+  extractTranslationCoverage,
+  listProjectEndpoints,
+} from "@/lib/interface-builder-engine";
 
 import GridLayout, { Layout } from "react-grid-layout";
 import { WidthProvider } from "react-grid-layout";
@@ -157,7 +164,7 @@ function buildPalette(track: ProjectType): PaletteItem[] {
     { id: "c_hero", kind: "component", label: "Hero", category: "Components", type: "Hero", preview: { title: "Your headline", subtitle: "A clear value prop", cta: "Get Started" } },
     { id: "c_navbar", kind: "component", label: "Navbar", category: "Components", type: "Navbar", preview: { brand: "App", links: ["Home", "Pricing", "Docs"], cta: "Sign In" } },
     { id: "c_footer", kind: "component", label: "Footer", category: "Components", type: "Footer", preview: { text: "© Your Company" } },
-    { id: "c_pricing", kind: "component", label: "Pricing Card", category: "Components", type: "PricingCard", preview: { plan: "Starter", price: "₹0", features: ["Feature A", "Feature B"], cta: "Choose" } },
+    { id: "c_pricing", kind: "component", label: "Pricing Card", category: "Components", type: "PricingCard", preview: { plan: "Public Dapps", price: "$40/mo", features: ["Feature A", "Feature B"], cta: "Choose" } },
     { id: "c_features", kind: "component", label: "Feature List", category: "Components", type: "FeatureList", preview: { title: "Features", items: ["Fast", "Secure", "Customizable"] } },
   ];
 
@@ -384,9 +391,9 @@ function renderElement(el: UiElement, binding?: UiBinding) {
     case "PricingCard":
       return (
         <Paper sx={{ p: 2, borderRadius: 3, border: "1px solid rgba(255,255,255,0.10)", background: "rgba(255,255,255,0.03)" }}>
-          <Typography sx={{ fontWeight: 800, pl: 1.25 }}>{p.plan ?? "Starter"}</Typography>
+          <Typography sx={{ fontWeight: 800, pl: 1.25 }}>{p.plan ?? "Public Dapps"}</Typography>
           <Typography variant="h6" sx={{ fontWeight: 900, my: 1 }}>
-            {p.price ?? "₹0"}
+            {p.price ?? "$40/mo"}
           </Typography>
           <Stack spacing={0.5} sx={{ mb: 1 }}>
             {(Array.isArray(p.features) ? p.features : []).slice(0, 6).map((f: any, i: number) => (
@@ -456,6 +463,34 @@ export default function Step5({
   const activeLayout = ui.layoutByPage[ui.activePageId] ?? [];
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [previewRole, setPreviewRole] = useState<string>('owner');
+  const [previewBreakpoint, setPreviewBreakpoint] = useState<'desktop' | 'tablet' | 'mobile'>('desktop');
+  const [previewMode, setPreviewMode] = useState<'light' | 'dark'>('light');
+  const [inspectorTab, setInspectorTab] = useState<'props' | 'a11y' | 'i18n' | 'endpoints'>('props');
+  const [themeTokens, setThemeTokens] = useState({
+    primaryColor: '#004AAD',
+    backgroundColor: '#FFFFFF',
+    fontSizeScale: 1,
+    spacingUnit: 8,
+  });
+  const [conflictRulesByPage, setConflictRulesByPage] = useState<Record<string, 'server-wins' | 'client-wins' | 'manual-merge' | 'latest-timestamp'>>({});
+
+  const { projectType: ctxProjectType, step2Data: ctxStep2Data } = useStudio();
+
+  const modelEntities = useMemo(() => {
+    const raw = (ctxStep2Data as any)?.entities || project?.schema?.entities || [];
+    return Array.isArray(raw) ? raw : [];
+  }, [ctxStep2Data, project]);
+
+  const modelWorkflows = useMemo(() => {
+    const raw = (ctxStep2Data as any)?.workflows || project?.schema?.workflows || [];
+    return Array.isArray(raw) ? raw : [];
+  }, [ctxStep2Data, project]);
+
+  const legalBindings = useMemo(
+    () => getLegalBindingsForRole(modelEntities, previewRole),
+    [modelEntities, previewRole],
+  );
 
   const schemaInfo = useMemo(() => {
     const schema = project?.schema ?? null;
@@ -464,17 +499,19 @@ export default function Step5({
 
   const allBindingOptions = useMemo(() => {
     const out: { label: string; value: string }[] = [];
-    for (const e of schemaInfo.entities) {
-      const fields = schemaInfo.fieldsByEntity[e] ?? [];
-      for (const f of fields) out.push({ label: `${e}.${f}`, value: `${e}.${f}` });
-      out.push({ label: `${e}[]`, value: `${e}[]` });
+    for (const ref of legalBindings.fieldRefs) out.push({ label: ref, value: ref });
+    for (const listRef of legalBindings.listRefs) out.push({ label: `${listRef}[]`, value: `${listRef}[]` });
+    if (out.length === 0) {
+      for (const e of schemaInfo.entities) {
+        const fields = schemaInfo.fieldsByEntity[e] ?? [];
+        for (const f of fields) out.push({ label: `${e}.${f}`, value: `${e}.${f}` });
+        out.push({ label: `${e}[]`, value: `${e}[]` });
+      }
     }
-    if (!out.length) out.push({ label: "No schema found", value: "" });
+    if (!out.length) out.push({ label: "No schema bindings for this role", value: "" });
     return out;
-  }, [schemaInfo]);
+  }, [legalBindings, schemaInfo]);
 
-  // Track fallback from StudioContext
-  const { projectType: ctxProjectType } = useStudio();
   useEffect(() => {
     if (ctxProjectType === "dapp" || ctxProjectType === "blockchain") setProjectType(ctxProjectType);
   }, [ctxProjectType]);
@@ -502,6 +539,30 @@ export default function Step5({
         const stored = data?.ui ?? null;
         if (stored?.pages && stored?.activePageId && stored?.elementsByPage && stored?.layoutByPage) {
           setUi((prev) => ({ ...prev, ...stored }));
+        } else if (modelEntities.length > 0) {
+          // STU-089: On entry generate list, detail, create, edit, and approval screens respecting permissions
+          const generated = generateScreensFromModel(modelEntities, modelWorkflows, previewRole);
+          if (generated.length > 0) {
+            const pages = generated.map((g) => ({ id: g.id, name: g.name }));
+            const elementsByPage: Record<string, UiElement[]> = {};
+            const layoutByPage: Record<string, Layout[]> = {};
+            const rules: Record<string, 'server-wins' | 'client-wins' | 'manual-merge' | 'latest-timestamp'> = {};
+            for (const g of generated) {
+              rules[g.id] = g.conflictRule;
+              const elId = uid('el');
+              const elType: UiElementType = g.kind === 'list' ? 'Table' : g.kind === 'create' || g.kind === 'edit' ? 'Form' : 'Card';
+              elementsByPage[g.id] = [{ id: elId, type: elType, props: { title: g.name } }];
+              layoutByPage[g.id] = [{ i: elId, x: 0, y: 0, w: 12, h: 4 }];
+            }
+            setConflictRulesByPage(rules);
+            setUi((prev) => ({
+              ...prev,
+              pages,
+              activePageId: pages[0].id,
+              elementsByPage,
+              layoutByPage,
+            }));
+          }
         }
       } catch (e: any) {
         setToast({ open: true, msg: e?.message ?? "Failed to load project", kind: "error" });
@@ -568,7 +629,7 @@ export default function Step5({
         const nav = make("Navbar", { brand: "Your App", links: ["Home", "Pricing", "Docs"], cta: "Sign In" });
         const hero = make("Hero", { title: "Build your dApp faster", subtitle: "Drag, bind, deploy.", cta: "Get Started" });
         const feat = make("FeatureList", { title: "Why it works", items: ["Fast", "Secure", "Composable", "Beautiful UI"] });
-        const price = make("PricingCard", { plan: "Starter", price: "₹0", features: ["1 project", "Basic analytics", "Email support"], cta: "Choose" });
+        const price = make("PricingCard", { plan: "Public Dapps", price: "$40/mo", features: ["1 project", "Standard analytics", "Email support"], cta: "Choose" });
         const foot = make("Footer", { text: "© Caerulean Bytechains Pvt Ltd" });
         return {
           elements: [nav, hero, feat, price, foot],
@@ -596,9 +657,9 @@ export default function Step5({
 
       if (templateId === "dapp_pricing") {
         const h = make("Heading", { text: "Pricing", variant: "h5" });
-        const p1 = make("PricingCard", { plan: "Starter", price: "₹0", features: ["Core builder", "1 project"], cta: "Choose" });
-        const p2 = make("PricingCard", { plan: "Pro", price: "₹999/mo", features: ["Unlimited projects", "Team access"], cta: "Upgrade" });
-        const p3 = make("PricingCard", { plan: "Enterprise", price: "Talk to us", features: ["SSO", "Support", "Compliance"], cta: "Contact" });
+        const p1 = make("PricingCard", { plan: "Private Dapps", price: "$30/mo", features: ["Core builder", "3 projects"], cta: "Choose" });
+        const p2 = make("PricingCard", { plan: "Private Dapps Pro", price: "$60/mo", features: ["10 projects", "Agentic Cerulea AI"], cta: "Upgrade" });
+        const p3 = make("PricingCard", { plan: "Enterprise", price: "$30,000 once", features: ["SSO", "Support", "Compliance"], cta: "Contact" });
         return {
           elements: [h, p1, p2, p3],
           layout: [
@@ -814,23 +875,59 @@ export default function Step5({
     setSelectedId(null);
   }, [selectedId]);
 
+  const a11yReport = useMemo(
+    () => runWcag22AaCheck(activeElements, themeTokens),
+    [activeElements, themeTokens],
+  );
+  const translationReport = useMemo(
+    () => extractTranslationCoverage(ui.pages, ui.elementsByPage),
+    [ui.pages, ui.elementsByPage],
+  );
+  const endpointsList = useMemo(
+    () => listProjectEndpoints(modelEntities),
+    [modelEntities],
+  );
+
   const saveUi = useCallback(async () => {
     if (!projectId) {
       setToast({ open: true, msg: "No projectId found. Open the studio with ?projectId=...", kind: "error" });
       return;
     }
     try {
+      const viewsPayload = {
+        ...ui,
+        themeTokens,
+        conflictRulesByPage,
+        accessibilityPassed: a11yReport.passed,
+      };
       const r = await fetch(`/api/projects/${projectId}/ui`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ui }),
+        body: JSON.stringify({ ui: viewsPayload }),
       });
       if (!r.ok) throw new Error(`Save failed: ${r.status}`);
-      setToast({ open: true, msg: "UI saved", kind: "success" });
+
+      // STU-097: Persist Views section into Blueprint and mark interface authored
+      await fetch(`/api/projects/${projectId}/blueprint`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ views: viewsPayload }),
+      }).catch(() => {});
+
+      await fetch(`/api/projects/${projectId}/build-state`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          stepFlags: { interface: true },
+          accessibilityPassed: a11yReport.passed,
+        }),
+      }).catch(() => {});
+
+      setToast({ open: true, msg: "Views saved to Blueprint", kind: "success" });
     } catch (e: any) {
       setToast({ open: true, msg: e?.message ?? "Save failed", kind: "error" });
     }
-  }, [projectId, ui]);
+  }, [projectId, ui, themeTokens, conflictRulesByPage, a11yReport.passed]);
 
   const handleNext = useCallback(() => {
     if (goNext) goNext();
@@ -861,8 +958,8 @@ export default function Step5({
     <Box sx={{ minHeight: "calc(100vh - 64px)", px: 1 }}>
       <StepGuidance
         stepKey="step5"
-        title="UI Builder"
-        subtitle="STEP 6 OF 7"
+        title="Interface Builder"
+        subtitle="STEP 6 OF 6"
         description="Design the user interface for your application. Choose from pre-built page templates and customize the layout, colors, and components to match your brand."
         steps={[
           { first: 'Choose a page template', next: 'Select from Dashboard, Marketplace, Portfolio, Governance, or a blank canvas.' },
@@ -888,12 +985,27 @@ export default function Step5({
           </Box>
         </Stack>
 
-        <Stack direction="row" spacing={1}>
+        <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
+          {/* STU-093: Role-aware preview, breakpoint width, and light/dark mode */}
+          <Select size="small" value={previewRole} onChange={(e) => setPreviewRole(e.target.value)} sx={{ fontSize: '0.75rem', height: 32 }}>
+            <MenuItem value="public">Role: Public</MenuItem>
+            <MenuItem value="auth">Role: Auth User</MenuItem>
+            <MenuItem value="owner">Role: Owner</MenuItem>
+            <MenuItem value="admin">Role: Admin</MenuItem>
+          </Select>
+          <Select size="small" value={previewBreakpoint} onChange={(e) => setPreviewBreakpoint(e.target.value as any)} sx={{ fontSize: '0.75rem', height: 32 }}>
+            <MenuItem value="desktop">Desktop (1280px)</MenuItem>
+            <MenuItem value="tablet">Tablet (768px)</MenuItem>
+            <MenuItem value="mobile">Mobile (390px)</MenuItem>
+          </Select>
+          <Button size="small" variant="outlined" onClick={() => setPreviewMode((m) => (m === 'light' ? 'dark' : 'light'))}>
+            {previewMode === 'light' ? 'Light' : 'Dark'}
+          </Button>
           <Button variant="outlined" startIcon={<SaveIcon />} onClick={saveUi} sx={{ borderRadius: 999 }}>
             Save
           </Button>
-          <Button variant="contained" onClick={handleNext} sx={{ borderRadius: 999 }} disabled={!goNext}>
-            Next
+          <Button variant="contained" onClick={handleNext} sx={{ borderRadius: 999 }} disabled={!goNext || !a11yReport.passed}>
+            {a11yReport.passed ? 'Next' : 'Fix WCAG Gate'}
           </Button>
         </Stack>
       </Stack>
@@ -1127,13 +1239,167 @@ export default function Step5({
               overflow: "hidden",
             }}
           >
-            <Typography sx={{ fontWeight: 900, mb: 1, pl: 2.25 }}>Inspector</Typography>
+            <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ mb: 1, pl: 1 }}>
+              <Typography sx={{ fontWeight: 900 }}>Inspector</Typography>
+              <Chip
+                size="small"
+                color={a11yReport.passed ? "success" : "error"}
+                label={a11yReport.passed ? "WCAG AA Pass" : "WCAG AA Fail"}
+              />
+            </Stack>
+            <Tabs
+              value={inspectorTab}
+              onChange={(_, v) => setInspectorTab(v)}
+              variant="scrollable"
+              scrollButtons="auto"
+              sx={{ minHeight: 34, mb: 1, "& .MuiTab-root": { minHeight: 34, fontSize: 12, px: 1 } }}
+            >
+              <Tab value="props" label="Properties" />
+              <Tab value="a11y" label="Accessibility" />
+              <Tab value="i18n" label="Translations" />
+              <Tab value="endpoints" label="Endpoints" />
+            </Tabs>
             <Divider sx={{ opacity: 0.18, mb: 1.5 }} />
 
-            {!selectedElement ? (
-              <Typography variant="body2" color="text.secondary">
-                Select a component on the canvas to edit properties, styles, and bindings.
-              </Typography>
+            {inspectorTab === "a11y" ? (
+              <Stack spacing={1.2} sx={{ maxHeight: "70vh", overflow: "auto", pr: 0.5 }}>
+                <Alert severity={a11yReport.passed ? "success" : "error"} variant="outlined">
+                  {a11yReport.passed
+                    ? "All WCAG 2.2 Level AA checks passed. Publication gate is open."
+                    : "Accessibility issues detected. Resolve all failures before publishing."}
+                </Alert>
+                {a11yReport.findings.map((f) => (
+                  <Paper key={f.id} variant="outlined" sx={{ p: 1.2, borderRadius: 2.5 }}>
+                    <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 0.5 }}>
+                      <Typography variant="caption" sx={{ fontWeight: 800 }}>
+                        {f.criterion}
+                      </Typography>
+                      <Chip
+                        size="small"
+                        label={f.status.toUpperCase()}
+                        color={f.status === "pass" ? "success" : "error"}
+                      />
+                    </Stack>
+                    <Typography variant="body2" color="text.secondary">
+                      {f.message}
+                    </Typography>
+                  </Paper>
+                ))}
+              </Stack>
+            ) : inspectorTab === "i18n" ? (
+              <Stack spacing={1.2} sx={{ maxHeight: "70vh", overflow: "auto", pr: 0.5 }}>
+                <Stack direction="row" spacing={1}>
+                  <Chip size="small" label={`Extracted: ${translationReport.extractedCount} keys`} />
+                  <Chip size="small" color="success" label={`Coverage: ${translationReport.coveragePct}%`} />
+                </Stack>
+                <Typography variant="caption" color="text.secondary">
+                  Generated locale bundle (en.json) saved alongside the application:
+                </Typography>
+                <Paper
+                  variant="outlined"
+                  sx={{
+                    p: 1.2,
+                    borderRadius: 2.5,
+                    fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
+                    fontSize: 11,
+                    whiteSpace: "pre-wrap",
+                    maxHeight: 360,
+                    overflow: "auto",
+                  }}
+                >
+                  {JSON.stringify(translationReport.sampleKeys, null, 2)}
+                </Paper>
+              </Stack>
+            ) : inspectorTab === "endpoints" ? (
+              <Stack spacing={1} sx={{ maxHeight: "70vh", overflow: "auto", pr: 0.5 }}>
+                {endpointsList.length === 0 ? (
+                  <Typography variant="body2" color="text.secondary">
+                    No generated endpoints yet. Add collections in Data schema to generate API routes.
+                  </Typography>
+                ) : (
+                  endpointsList.map((ep, idx) => (
+                    <Paper key={`${ep.method}-${ep.path}-${idx}`} variant="outlined" sx={{ p: 1.1, borderRadius: 2.5 }}>
+                      <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1}>
+                        <Chip size="small" label={ep.method} color="primary" variant="outlined" />
+                        <Chip
+                          size="small"
+                          label={ep.visibility}
+                          color={ep.visibility === "public" ? "success" : ep.visibility === "authenticated" ? "info" : "warning"}
+                        />
+                      </Stack>
+                      <Typography variant="caption" sx={{ display: "block", mt: 0.6, fontFamily: "ui-monospace, monospace" }}>
+                        {ep.path}
+                      </Typography>
+                    </Paper>
+                  ))
+                )}
+              </Stack>
+            ) : !selectedElement ? (
+              <Stack spacing={1.5} sx={{ maxHeight: "70vh", overflow: "auto", pr: 0.5 }}>
+                <Typography variant="body2" color="text.secondary">
+                  Select a component on the canvas to edit properties, bindings, and visibility rules.
+                </Typography>
+                <Divider sx={{ opacity: 0.18 }} />
+                <Typography sx={{ fontWeight: 900 }}>Offline Conflict Rule (Screen)</Typography>
+                <TextField
+                  select
+                  label="Conflict resolution"
+                  value={conflictRulesByPage[ui.activePageId] ?? "server-wins"}
+                  onChange={(e) =>
+                    setConflictRulesByPage((prev) => ({
+                      ...prev,
+                      [ui.activePageId]: e.target.value as 'server-wins' | 'client-wins' | 'manual-merge' | 'latest-timestamp',
+                    }))
+                  }
+                  size="small"
+                  fullWidth
+                  sx={{ "& .MuiInputBase-root": { borderRadius: 3 } }}
+                >
+                  <MenuItem value="server-wins">Server wins</MenuItem>
+                  <MenuItem value="client-wins">Client wins</MenuItem>
+                  <MenuItem value="latest-timestamp">Latest timestamp wins</MenuItem>
+                  <MenuItem value="manual-merge">Manual merge prompt</MenuItem>
+                </TextField>
+
+                <Divider sx={{ opacity: 0.18 }} />
+                <Typography sx={{ fontWeight: 900 }}>Theme Tokens (Global)</Typography>
+                <TextField
+                  label="Primary colour"
+                  value={themeTokens.primaryColor}
+                  onChange={(e) => setThemeTokens((p) => ({ ...p, primaryColor: e.target.value }))}
+                  size="small"
+                  fullWidth
+                  sx={{ "& .MuiInputBase-root": { borderRadius: 3 } }}
+                />
+                <TextField
+                  label="Background colour"
+                  value={themeTokens.backgroundColor}
+                  onChange={(e) => setThemeTokens((p) => ({ ...p, backgroundColor: e.target.value }))}
+                  size="small"
+                  fullWidth
+                  sx={{ "& .MuiInputBase-root": { borderRadius: 3 } }}
+                />
+                <TextField
+                  label="Type scale"
+                  type="number"
+                  inputProps={{ step: 0.05, min: 0.75, max: 1.5 }}
+                  value={themeTokens.fontSizeScale}
+                  onChange={(e) => setThemeTokens((p) => ({ ...p, fontSizeScale: Number(e.target.value || 1) }))}
+                  size="small"
+                  fullWidth
+                  sx={{ "& .MuiInputBase-root": { borderRadius: 3 } }}
+                />
+                <TextField
+                  label="Spacing unit (px)"
+                  type="number"
+                  inputProps={{ step: 2, min: 4, max: 16 }}
+                  value={themeTokens.spacingUnit}
+                  onChange={(e) => setThemeTokens((p) => ({ ...p, spacingUnit: Number(e.target.value || 8) }))}
+                  size="small"
+                  fullWidth
+                  sx={{ "& .MuiInputBase-root": { borderRadius: 3 } }}
+                />
+              </Stack>
             ) : (
               <Stack spacing={1.4} sx={{ maxHeight: "72vh", overflow: "auto", pr: 0.5 }}>
                 <Stack direction="row" alignItems="center" justifyContent="space-between">
@@ -1228,18 +1494,25 @@ export default function Step5({
 
                 {selectedElement.type === "Button" ? (
                   <TextField
-                    label="Action binding"
+                    select
+                    label="Action binding (role-filtered)"
                     value={selectedBinding?.kind === "action" ? selectedBinding.ref : ""}
                     onChange={(e) => {
-                      const v = e.target.value.trim();
+                      const v = String(e.target.value || "");
                       if (!v) return setBinding(undefined);
                       setBinding({ kind: "action", ref: v });
                     }}
                     size="small"
                     fullWidth
-                    placeholder="e.g., flow:createUser"
                     sx={{ "& .MuiInputBase-root": { borderRadius: 3 } }}
-                  />
+                  >
+                    <MenuItem value="">None</MenuItem>
+                    {legalBindings.actionRefs.map((act) => (
+                      <MenuItem key={act} value={act}>
+                        {act}
+                      </MenuItem>
+                    ))}
+                  </TextField>
                 ) : selectedElement.type === "Table" ? (
                   <TextField
                     select
@@ -1311,6 +1584,129 @@ export default function Step5({
                     No bindings for this component yet.
                   </Typography>
                 )}
+
+                <Divider sx={{ opacity: 0.18 }} />
+                <Typography sx={{ fontWeight: 900 }}>Conditional Visibility</Typography>
+                <TextField
+                  select
+                  label="Visible to role"
+                  value={selectedElement.props?.visibilityRole ?? "all"}
+                  onChange={(e) => updateSelectedProps({ visibilityRole: e.target.value })}
+                  size="small"
+                  fullWidth
+                  sx={{ "& .MuiInputBase-root": { borderRadius: 3 } }}
+                >
+                  <MenuItem value="all">All permitted roles</MenuItem>
+                  <MenuItem value="owner">Owner</MenuItem>
+                  <MenuItem value="admin">Admin</MenuItem>
+                  <MenuItem value="member">Member</MenuItem>
+                  <MenuItem value="public">Public</MenuItem>
+                </TextField>
+                <TextField
+                  label="Workflow state guard"
+                  value={selectedElement.props?.visibilityWorkflowState ?? ""}
+                  onChange={(e) => updateSelectedProps({ visibilityWorkflowState: e.target.value })}
+                  size="small"
+                  fullWidth
+                  placeholder="e.g., pending_approval"
+                  sx={{ "& .MuiInputBase-root": { borderRadius: 3 } }}
+                />
+                <TextField
+                  label="Data value condition"
+                  value={selectedElement.props?.visibilityDataCondition ?? ""}
+                  onChange={(e) => updateSelectedProps({ visibilityDataCondition: e.target.value })}
+                  size="small"
+                  fullWidth
+                  placeholder="e.g., status == 'active'"
+                  sx={{ "& .MuiInputBase-root": { borderRadius: 3 } }}
+                />
+
+                <Divider sx={{ opacity: 0.18 }} />
+                <Typography sx={{ fontWeight: 900 }}>Responsive Breakpoint ({previewBreakpoint})</Typography>
+                <FormControlLabel
+                  control={
+                    <Switch
+                      checked={selectedElement.props?.[`hideOn_${previewBreakpoint}`] !== true}
+                      onChange={(e) =>
+                        updateSelectedProps({ [`hideOn_${previewBreakpoint}`]: !e.target.checked })
+                      }
+                    />
+                  }
+                  label={`Visible on ${previewBreakpoint}`}
+                />
+                <TextField
+                  label={`Column span on ${previewBreakpoint} (1-12)`}
+                  type="number"
+                  inputProps={{ min: 1, max: 12 }}
+                  value={selectedElement.props?.[`cols_${previewBreakpoint}`] ?? 12}
+                  onChange={(e) =>
+                    updateSelectedProps({ [`cols_${previewBreakpoint}`]: Number(e.target.value || 12) })
+                  }
+                  size="small"
+                  fullWidth
+                  sx={{ "& .MuiInputBase-root": { borderRadius: 3 } }}
+                />
+
+                <Divider sx={{ opacity: 0.18 }} />
+                <Typography sx={{ fontWeight: 900 }}>Offline Conflict Rule (Screen)</Typography>
+                <TextField
+                  select
+                  label="Conflict resolution"
+                  value={conflictRulesByPage[ui.activePageId] ?? "server-wins"}
+                  onChange={(e) =>
+                    setConflictRulesByPage((prev) => ({
+                      ...prev,
+                      [ui.activePageId]: e.target.value as 'server-wins' | 'client-wins' | 'manual-merge' | 'latest-timestamp',
+                    }))
+                  }
+                  size="small"
+                  fullWidth
+                  sx={{ "& .MuiInputBase-root": { borderRadius: 3 } }}
+                >
+                  <MenuItem value="server-wins">Server wins</MenuItem>
+                  <MenuItem value="client-wins">Client wins</MenuItem>
+                  <MenuItem value="latest-timestamp">Latest timestamp wins</MenuItem>
+                  <MenuItem value="manual-merge">Manual merge prompt</MenuItem>
+                </TextField>
+
+                <Divider sx={{ opacity: 0.18 }} />
+                <Typography sx={{ fontWeight: 900 }}>Theme Tokens (Global)</Typography>
+                <TextField
+                  label="Primary colour"
+                  value={themeTokens.primaryColor}
+                  onChange={(e) => setThemeTokens((p) => ({ ...p, primaryColor: e.target.value }))}
+                  size="small"
+                  fullWidth
+                  sx={{ "& .MuiInputBase-root": { borderRadius: 3 } }}
+                />
+                <TextField
+                  label="Background colour"
+                  value={themeTokens.backgroundColor}
+                  onChange={(e) => setThemeTokens((p) => ({ ...p, backgroundColor: e.target.value }))}
+                  size="small"
+                  fullWidth
+                  sx={{ "& .MuiInputBase-root": { borderRadius: 3 } }}
+                />
+                <TextField
+                  label="Type scale"
+                  type="number"
+                  inputProps={{ step: 0.05, min: 0.75, max: 1.5 }}
+                  value={themeTokens.fontSizeScale}
+                  onChange={(e) => setThemeTokens((p) => ({ ...p, fontSizeScale: Number(e.target.value || 1) }))}
+                  size="small"
+                  fullWidth
+                  sx={{ "& .MuiInputBase-root": { borderRadius: 3 } }}
+                />
+                <TextField
+                  label="Spacing unit (px)"
+                  type="number"
+                  inputProps={{ step: 2, min: 4, max: 16 }}
+                  value={themeTokens.spacingUnit}
+                  onChange={(e) => setThemeTokens((p) => ({ ...p, spacingUnit: Number(e.target.value || 8) }))}
+                  size="small"
+                  fullWidth
+                  sx={{ "& .MuiInputBase-root": { borderRadius: 3 } }}
+                />
 
                 <Divider sx={{ opacity: 0.18 }} />
                 <Typography sx={{ fontWeight: 900 }}>Styles</Typography>

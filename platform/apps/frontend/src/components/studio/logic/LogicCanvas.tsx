@@ -1,810 +1,357 @@
 // FILE: src/components/studio/logic/LogicCanvas.tsx
-"use client";
+'use client';
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  Alert,
   Box,
   Button,
   Chip,
   Divider,
-  IconButton,
+  MenuItem,
+  Paper,
+  Select,
   Stack,
   TextField,
   Typography,
-} from "@mui/material";
-import AddIcon from "@mui/icons-material/Add";
-import DeleteIcon from "@mui/icons-material/Delete";
-import CloseIcon from "@mui/icons-material/Close";
+} from '@mui/material';
+import AddIcon from '@mui/icons-material/Add';
+import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import {
   Background,
   Connection,
   Controls,
   Edge,
+  Handle,
   MiniMap,
   Node,
+  Position,
   ReactFlow,
   ReactFlowProvider,
   addEdge,
-  Handle,
-  Position,
   useEdgesState,
   useNodesState,
-} from "reactflow";
-import "reactflow/dist/style.css";
+} from 'reactflow';
+import 'reactflow/dist/style.css';
+import FormulaBar from './FormulaBar';
 
-type BlockCategory =
-  | "AUTH"
-  | "AI"
-  | "CONTROL"
-  | "DATA"
-  | "HTTP"
-  | "WEB3"
-  | "UTIL";
-
-type Port = {
+export interface PaletteBlock {
   id: string;
-  name: string;
-  kind: "in" | "out";
-};
-
-type BlockType =
-  | "auth.signIn"
-  | "auth.signUp"
-  | "auth.requireRole"
-  | "ai.llmCall"
-  | "ai.classify"
-  | "control.if"
-  | "control.delay"
-  | "data.query"
-  | "data.insert"
-  | "http.request"
-  | "web3.read"
-  | "web3.write"
-  | "util.log";
-
-type BlockDef = {
-  type: BlockType;
-  category: BlockCategory;
   label: string;
-  description: string;
-  ports: Port[];
-  defaultProps: Record<string, any>;
-};
-
-type BlockNodeData = {
-  blockType: BlockType;
-  label: string;
-  props: Record<string, any>;
-  ports: Port[];
-};
-
-function uid(prefix = "id") {
-  return `${prefix}_${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36)}`;
+  category: string;
+  primitive: string;
+  formula?: string;
 }
 
-const CANVAS_STYLE: React.CSSProperties = {
-  width: "100%",
-  height: "calc(100vh - 290px)",
-  borderRadius: 28,
-  overflow: "hidden",
-  border: "1px solid rgba(255,255,255,0.12)",
-  background: "rgba(10,12,18,0.35)",
-  backdropFilter: "blur(16px)",
-};
+export interface LogicEdgeData {
+  label?: string;
+  condition?: string;
+  retries?: number;
+  timeoutMs?: number;
+  onError?: 'abort' | 'compensate' | 'retry';
+}
 
-const BLOCKS: BlockDef[] = [
-  {
-    type: "auth.signIn",
-    category: "AUTH",
-    label: "Auth Sign-In",
-    description: "Authenticate a user with credentials.",
-    ports: [
-      { id: "in", name: "in", kind: "in" },
-      { id: "ok", name: "ok", kind: "out" },
-      { id: "fail", name: "fail", kind: "out" },
-    ],
-    defaultProps: { provider: "email", redirectTo: "/app" },
-  },
-  {
-    type: "auth.signUp",
-    category: "AUTH",
-    label: "Auth Sign-Up",
-    description: "Create a new user account.",
-    ports: [
-      { id: "in", name: "in", kind: "in" },
-      { id: "ok", name: "ok", kind: "out" },
-      { id: "fail", name: "fail", kind: "out" },
-    ],
-    defaultProps: { provider: "email", sendVerification: true },
-  },
-  {
-    type: "auth.requireRole",
-    category: "AUTH",
-    label: "Require Role",
-    description: "Gate execution by role.",
-    ports: [
-      { id: "in", name: "in", kind: "in" },
-      { id: "pass", name: "pass", kind: "out" },
-      { id: "deny", name: "deny", kind: "out" },
-    ],
-    defaultProps: { role: "admin" },
-  },
-  {
-    type: "ai.llmCall",
-    category: "AI",
-    label: "LLM Call",
-    description: "Call an LLM model with a prompt.",
-    ports: [
-      { id: "in", name: "in", kind: "in" },
-      { id: "out", name: "out", kind: "out" },
-      { id: "error", name: "error", kind: "out" },
-    ],
-    defaultProps: {
-      model: "gpt-4o-mini",
-      temperature: 0.2,
-      maxTokens: 512,
-      prompt: "Write a concise summary of {{input}}",
-      system: "You are a helpful assistant.",
-    },
-  },
-  {
-    type: "ai.classify",
-    category: "AI",
-    label: "Classifier",
-    description: "Classify input into categories.",
-    ports: [
-      { id: "in", name: "in", kind: "in" },
-      { id: "out", name: "out", kind: "out" },
-      { id: "error", name: "error", kind: "out" },
-    ],
-    defaultProps: { labels: ["safe", "unsafe"], threshold: 0.5 },
-  },
-  {
-    type: "control.if",
-    category: "CONTROL",
-    label: "If",
-    description: "Conditional branch based on expression.",
-    ports: [
-      { id: "in", name: "in", kind: "in" },
-      { id: "true", name: "true", kind: "out" },
-      { id: "false", name: "false", kind: "out" },
-    ],
-    defaultProps: { expression: "ctx.ok === true" },
-  },
-  {
-    type: "control.delay",
-    category: "CONTROL",
-    label: "Delay",
-    description: "Wait for N milliseconds.",
-    ports: [
-      { id: "in", name: "in", kind: "in" },
-      { id: "out", name: "out", kind: "out" },
-    ],
-    defaultProps: { ms: 1000 },
-  },
-  {
-    type: "data.query",
-    category: "DATA",
-    label: "DB Query",
-    description: "Read from DB using a query.",
-    ports: [
-      { id: "in", name: "in", kind: "in" },
-      { id: "rows", name: "rows", kind: "out" },
-      { id: "error", name: "error", kind: "out" },
-    ],
-    defaultProps: { entity: "User", where: "id = {{ctx.userId}}", limit: 1 },
-  },
-  {
-    type: "data.insert",
-    category: "DATA",
-    label: "DB Insert",
-    description: "Insert a record into DB.",
-    ports: [
-      { id: "in", name: "in", kind: "in" },
-      { id: "ok", name: "ok", kind: "out" },
-      { id: "error", name: "error", kind: "out" },
-    ],
-    defaultProps: { entity: "User", values: { name: "{{ctx.name}}" } },
-  },
-  {
-    type: "http.request",
-    category: "HTTP",
-    label: "HTTP Request",
-    description: "Call an HTTP endpoint.",
-    ports: [
-      { id: "in", name: "in", kind: "in" },
-      { id: "ok", name: "ok", kind: "out" },
-      { id: "error", name: "error", kind: "out" },
-    ],
-    defaultProps: {
-      method: "GET",
-      url: "https://api.example.com",
-      headers: {},
-      body: "",
-      timeoutMs: 10000,
-    },
-  },
-  {
-    type: "web3.read",
-    category: "WEB3",
-    label: "Web3 Read",
-    description: "Read from chain (RPC call).",
-    ports: [
-      { id: "in", name: "in", kind: "in" },
-      { id: "out", name: "out", kind: "out" },
-      { id: "error", name: "error", kind: "out" },
-    ],
-    defaultProps: { chain: "cerulea", method: "getBalance", params: ["{{ctx.address}}"] },
-  },
-  {
-    type: "web3.write",
-    category: "WEB3",
-    label: "Web3 Write",
-    description: "Submit tx to chain.",
-    ports: [
-      { id: "in", name: "in", kind: "in" },
-      { id: "ok", name: "ok", kind: "out" },
-      { id: "error", name: "error", kind: "out" },
-    ],
-    defaultProps: { chain: "cerulea", method: "transfer", params: ["{{ctx.to}}", "{{ctx.amount}}"] },
-  },
-  {
-    type: "util.log",
-    category: "UTIL",
-    label: "Log",
-    description: "Log a message.",
-    ports: [
-      { id: "in", name: "in", kind: "in" },
-      { id: "out", name: "out", kind: "out" },
-    ],
-    defaultProps: { message: "ctx={{ctx}}" },
-  },
-];
+function wouldCreateCycle(
+  edges: Edge[],
+  source: string,
+  target: string,
+): boolean {
+  if (source === target) return true;
+  const adj = new Map<string, string[]>();
+  for (const e of edges) {
+    const list = adj.get(e.source) ?? [];
+    list.push(e.target);
+    adj.set(e.source, list);
+  }
+  const stack = [target];
+  const visited = new Set<string>();
+  while (stack.length > 0) {
+    const cur = stack.pop()!;
+    if (cur === source) return true;
+    if (visited.has(cur)) continue;
+    visited.add(cur);
+    for (const nxt of adj.get(cur) ?? []) {
+      stack.push(nxt);
+    }
+  }
+  return false;
+}
 
-function BlockNode({ data }: { data: BlockNodeData }) {
-  const inPorts = data.ports.filter((p) => p.kind === "in");
-  const outPorts = data.ports.filter((p) => p.kind === "out");
-
+function LogicBlockNode({ data, selected }: { data: any; selected: boolean }) {
   return (
-    <Box
+    <Paper
+      variant="outlined"
       sx={{
-        minWidth: 240,
-        borderRadius: 999,
-        border: "1px solid rgba(255,255,255,0.16)",
-        bgcolor: "rgba(10,12,18,0.55)",
-        backdropFilter: "blur(14px)",
-        boxShadow: "0 18px 55px rgba(0,0,0,0.35)",
-        px: 2.2,
-        py: 1.6,
-        position: "relative",
+        minWidth: 190,
+        p: 1.25,
+        borderRadius: 2,
+        borderColor: selected ? 'primary.main' : 'divider',
+        bgcolor: 'background.paper',
       }}
     >
-      {inPorts.map((p, idx) => (
-        <Handle
-          key={p.id}
-          type="target"
-          id={p.id}
-          position={Position.Left}
-          style={{
-            top: 38 + idx * 18,
-            width: 10,
-            height: 10,
-            borderRadius: 999,
-            border: "2px solid rgba(255,255,255,0.55)",
-          }}
-        />
-      ))}
-
-      {outPorts.map((p, idx) => (
-        <Handle
-          key={p.id}
-          type="source"
-          id={p.id}
-          position={Position.Right}
-          style={{
-            top: 38 + idx * 18,
-            width: 10,
-            height: 10,
-            borderRadius: 999,
-            border: "2px solid rgba(59,130,246,0.75)",
-          }}
-        />
-      ))}
-
-      <Typography sx={{ fontWeight: 900, fontSize: 14, lineHeight: 1.1 }}>
+      <Handle type="target" position={Position.Left} />
+      <Chip label={data.primitive || 'rule'} size="small" sx={{ height: 18, fontSize: '0.6rem', mb: 0.5 }} />
+      <Typography variant="subtitle2" fontWeight={700} noWrap>
         {data.label}
       </Typography>
-      <Typography sx={{ opacity: 0.75, fontSize: 12, mt: 0.4 }}>
-        {data.blockType}
-      </Typography>
-    </Box>
+      {data.formula && (
+        <Typography variant="caption" color="text.secondary" sx={{ fontFamily: 'monospace', display: 'block' }} noWrap>
+          {data.formula}
+        </Typography>
+      )}
+      <Handle type="source" position={Position.Right} />
+    </Paper>
   );
 }
 
-const nodeTypes = { block: BlockNode };
+const nodeTypes = { logicBlock: LogicBlockNode };
 
-type PropertiesDrawerProps = {
-  open: boolean;
-  onClose: () => void;
-  selectedNode: Node<BlockNodeData> | null;
-  selectedEdge: Edge | null;
-  onUpdateEdge: (edgeId: string, patch: Partial<Edge>) => void;
-};
-
-function PropertiesDrawer({ open, onClose, selectedNode, selectedEdge, onUpdateEdge }: PropertiesDrawerProps) {
-  const [edgeLabel, setEdgeLabel] = useState<string>("");
-  const [edgeCondition, setEdgeCondition] = useState<string>("");
-  const [edgeRetries, setEdgeRetries] = useState<number>(0);
-  const [edgeTimeoutMs, setEdgeTimeoutMs] = useState<number>(0);
-  const [edgeOnError, setEdgeOnError] = useState<string>("halt");
-  const [edgeNotes, setEdgeNotes] = useState<string>("");
-
-  const [nodeLabel, setNodeLabel] = useState<string>("");
-  const [nodePropsJson, setNodePropsJson] = useState<string>("{}");
-
-  useEffect(() => {
-    if (selectedEdge) {
-      setEdgeLabel((selectedEdge.label as string) || "");
-      const d: any = (selectedEdge as any).data || {};
-      setEdgeCondition(d.condition || "");
-      setEdgeRetries(typeof d.retries === "number" ? d.retries : 0);
-      setEdgeTimeoutMs(typeof d.timeoutMs === "number" ? d.timeoutMs : 0);
-      setEdgeOnError(d.onError || "halt");
-      setEdgeNotes(d.notes || "");
-    }
-  }, [selectedEdge]);
-
-  useEffect(() => {
-    if (selectedNode) {
-      setNodeLabel(selectedNode.data?.label || "");
-      setNodePropsJson(JSON.stringify(selectedNode.data?.props || {}, null, 2));
-    }
-  }, [selectedNode]);
-
-  if (!open) return null;
-
-  return (
-    <Box
-      sx={{
-        position: "fixed",
-        right: 16,
-        top: 96,
-        width: 380,
-        maxHeight: "calc(100vh - 120px)",
-        overflowY: "auto",
-        borderRadius: 5,
-        border: "1px solid rgba(255,255,255,0.12)",
-        bgcolor: "rgba(10,12,18,0.55)",
-        backdropFilter: "blur(18px)",
-        boxShadow: "0 30px 85px rgba(0,0,0,0.55)",
-        p: 2,
-        zIndex: 1300,
-      }}
-    >
-      <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1 }}>
-        <Typography sx={{ fontWeight: 900 }}>Properties</Typography>
-        <IconButton
-          onClick={onClose}
-          sx={{ border: "1px solid rgba(255,255,255,0.10)", bgcolor: "rgba(255,255,255,0.04)" }}
-        >
-          <CloseIcon fontSize="small" />
-        </IconButton>
-      </Stack>
-
-      <Divider sx={{ opacity: 0.12, mb: 2 }} />
-
-      {selectedEdge && (
-        <Stack spacing={1.25} sx={{ mb: 2 }}>
-          <Typography sx={{ fontWeight: 800 }}>Edge</Typography>
-
-          <TextField
-            size="small"
-            label="Edge label"
-            value={edgeLabel}
-            onChange={(e) => setEdgeLabel(e.target.value)}
-            onBlur={() => {
-              if (!selectedEdge) return;
-              onUpdateEdge(selectedEdge.id, {
-                label: edgeLabel,
-                data: {
-                  ...(selectedEdge as any).data,
-                  condition: edgeCondition,
-                  retries: edgeRetries,
-                  timeoutMs: edgeTimeoutMs,
-                  onError: edgeOnError,
-                  notes: edgeNotes,
-                },
-              });
-            }}
-            sx={{ "& .MuiInputBase-root": { borderRadius: 999 } }}
-          />
-
-          <TextField
-            size="small"
-            label="Condition (optional)"
-            placeholder="e.g. ctx.ok === true"
-            value={edgeCondition}
-            onChange={(e) => setEdgeCondition(e.target.value)}
-            onBlur={() => {
-              if (!selectedEdge) return;
-              onUpdateEdge(selectedEdge.id, {
-                data: {
-                  ...(selectedEdge as any).data,
-                  condition: edgeCondition,
-                  retries: edgeRetries,
-                  timeoutMs: edgeTimeoutMs,
-                  onError: edgeOnError,
-                  notes: edgeNotes,
-                },
-              });
-            }}
-            sx={{ "& .MuiInputBase-root": { borderRadius: 999 } }}
-          />
-
-          <Stack direction="row" spacing={1}>
-            <TextField
-              size="small"
-              type="number"
-              label="Retries"
-              value={edgeRetries}
-              onChange={(e) => setEdgeRetries(Number(e.target.value || 0))}
-              onBlur={() => {
-                if (!selectedEdge) return;
-                onUpdateEdge(selectedEdge.id, {
-                  data: {
-                    ...(selectedEdge as any).data,
-                    condition: edgeCondition,
-                    retries: edgeRetries,
-                    timeoutMs: edgeTimeoutMs,
-                    onError: edgeOnError,
-                    notes: edgeNotes,
-                  },
-                });
-              }}
-              sx={{ flex: 1, "& .MuiInputBase-root": { borderRadius: 999 } }}
-            />
-            <TextField
-              size="small"
-              type="number"
-              label="Timeout (ms)"
-              value={edgeTimeoutMs}
-              onChange={(e) => setEdgeTimeoutMs(Number(e.target.value || 0))}
-              onBlur={() => {
-                if (!selectedEdge) return;
-                onUpdateEdge(selectedEdge.id, {
-                  data: {
-                    ...(selectedEdge as any).data,
-                    condition: edgeCondition,
-                    retries: edgeRetries,
-                    timeoutMs: edgeTimeoutMs,
-                    onError: edgeOnError,
-                    notes: edgeNotes,
-                  },
-                });
-              }}
-              sx={{ flex: 1, "& .MuiInputBase-root": { borderRadius: 999 } }}
-            />
-          </Stack>
-
-          <TextField
-            size="small"
-            label="On error"
-            value={edgeOnError}
-            onChange={(e) => setEdgeOnError(e.target.value)}
-            onBlur={() => {
-              if (!selectedEdge) return;
-              onUpdateEdge(selectedEdge.id, {
-                data: {
-                  ...(selectedEdge as any).data,
-                  condition: edgeCondition,
-                  retries: edgeRetries,
-                  timeoutMs: edgeTimeoutMs,
-                  onError: edgeOnError,
-                  notes: edgeNotes,
-                },
-              });
-            }}
-            select
-            SelectProps={{ native: true }}
-            sx={{ "& .MuiInputBase-root": { borderRadius: 999 } }}
-          >
-            <option value="halt">halt</option>
-            <option value="retry">retry</option>
-            <option value="fallback">fallback</option>
-          </TextField>
-
-          <TextField
-            size="small"
-            label="Notes"
-            value={edgeNotes}
-            onChange={(e) => setEdgeNotes(e.target.value)}
-            onBlur={() => {
-              if (!selectedEdge) return;
-              onUpdateEdge(selectedEdge.id, {
-                data: {
-                  ...(selectedEdge as any).data,
-                  condition: edgeCondition,
-                  retries: edgeRetries,
-                  timeoutMs: edgeTimeoutMs,
-                  onError: edgeOnError,
-                  notes: edgeNotes,
-                },
-              });
-            }}
-            multiline
-            minRows={2}
-            sx={{ "& .MuiInputBase-root": { borderRadius: 18 } }}
-          />
-        </Stack>
-      )}
-
-      {selectedNode && (
-        <Stack spacing={1.25}>
-          <Typography sx={{ fontWeight: 800 }}>Block</Typography>
-
-          <TextField
-            size="small"
-            label="Block label"
-            value={nodeLabel}
-            onChange={(e) => setNodeLabel(e.target.value)}
-            onBlur={() => {
-              if (!selectedNode) return;
-              (selectedNode.data as any).label = nodeLabel;
-            }}
-            sx={{ "& .MuiInputBase-root": { borderRadius: 999 } }}
-          />
-
-          <TextField
-            size="small"
-            label="Block properties (JSON)"
-            value={nodePropsJson}
-            onChange={(e) => setNodePropsJson(e.target.value)}
-            onBlur={() => {
-              if (!selectedNode) return;
-              try {
-                const parsed = JSON.parse(nodePropsJson || "{}");
-                (selectedNode.data as any).props = parsed;
-              } catch {
-                // ignore invalid JSON (user can fix)
-              }
-            }}
-            multiline
-            minRows={8}
-            sx={{ "& .MuiInputBase-root": { borderRadius: 18 } }}
-          />
-        </Stack>
-      )}
-
-      {!selectedNode && !selectedEdge && (
-        <Typography sx={{ opacity: 0.75 }}>Click a block or edge to edit properties.</Typography>
-      )}
-    </Box>
-  );
+interface LogicCanvasProps {
+  initialNodes?: Node[];
+  initialEdges?: Edge<LogicEdgeData>[];
+  onChange?: (graph: { nodes: Node[]; edges: Edge<LogicEdgeData>[] }) => void;
 }
 
-function LogicCanvasInner() {
-  const [track] = useState<"dapp" | "blockchain">("dapp");
-  const [search, setSearch] = useState("");
+function LogicCanvasInner({ initialNodes = [], initialEdges = [], onChange }: LogicCanvasProps) {
+  const [nodes, setNodes, onNodesChange] = useNodesState(initialNodes);
+  const [edges, setEdges, onEdgesChange] = useEdgesState<LogicEdgeData>(initialEdges);
+  const [palette, setPalette] = useState<PaletteBlock[]>([]);
+  const [search, setSearch] = useState('');
+  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
+  const [cycleError, setCycleError] = useState<string | null>(null);
 
-  const palette = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    if (!q) return BLOCKS;
-    return BLOCKS.filter(
-      (b) =>
-        b.label.toLowerCase().includes(q) ||
-        b.type.toLowerCase().includes(q) ||
-        b.category.toLowerCase().includes(q)
-    );
-  }, [search]);
-
-  const initialNodes = useMemo<Node<BlockNodeData>[]>(() => [], []);
-  const initialEdges = useMemo<Edge[]>(() => [], []);
-
-  const [nodes, setNodes, onNodesChange] = useNodesState<BlockNodeData>(initialNodes);
-  const [edges, setEdges, onEdgesChange] = useEdgesState(initialEdges);
-
-  const [drawerOpen, setDrawerOpen] = useState(false);
-  const [selectedNode, setSelectedNode] = useState<Node<BlockNodeData> | null>(null);
-  const [selectedEdge, setSelectedEdge] = useState<Edge | null>(null);
-
-  const hydratedRef = useRef(false);
   useEffect(() => {
-    if (hydratedRef.current) return;
-    hydratedRef.current = true;
+    Promise.all([
+      fetch('/api/static/logic-palette?track=dapp').then((r) => (r.ok ? r.json() : { items: [] })),
+      fetch('/api/static/logic-palette?track=blockchain').then((r) => (r.ok ? r.json() : { items: [] })),
+    ])
+      .then(([dRes, bRes]) => {
+        const merged = [...(dRes?.items || []), ...(bRes?.items || [])];
+        const byId = new Map<string, PaletteBlock>();
+        for (const item of merged) {
+          const id = String(item.id || item.type || item.label);
+          if (!byId.has(id)) {
+            byId.set(id, {
+              id,
+              label: String(item.label || item.title || id),
+              category: String(item.category || 'Blueprint'),
+              primitive: String(item.primitive || item.kind || 'action'),
+              formula: typeof item.formula === 'string' ? item.formula : '',
+            });
+          }
+        }
+        setPalette(Array.from(byId.values()));
+      })
+      .catch(() => {});
   }, []);
 
-  const addBlock = useCallback(
-    (def: BlockDef) => {
-      const n: Node<BlockNodeData> = {
-        id: uid("blk"),
-        type: "block",
-        position: { x: 300 + Math.random() * 300, y: 140 + Math.random() * 260 },
-        data: {
-          blockType: def.type,
-          label: def.label,
-          props: { ...def.defaultProps },
-          ports: def.ports,
-        },
-      };
-      setNodes((prev) => [...prev, n]);
-    },
-    [setNodes]
-  );
-
-  const clearAll = useCallback(() => {
-    setNodes([]);
-    setEdges([]);
-    setSelectedEdge(null);
-    setSelectedNode(null);
-    setDrawerOpen(false);
-  }, [setNodes, setEdges]);
+  useEffect(() => {
+    onChange?.({ nodes, edges });
+  }, [nodes, edges, onChange]);
 
   const onConnect = useCallback(
-    (c: Connection) => {
-      if (!c.source || !c.target) return;
-
-      const next = addEdge(
-        {
-          ...c,
-          animated: false,
-          type: "smoothstep",
-          label: "next",
-          data: {
-            condition: "",
-            mapping: {},
-            retries: 0,
-            timeoutMs: 0,
-            onError: "halt",
-            notes: "",
+    (conn: Connection) => {
+      if (!conn.source || !conn.target) return;
+      if (wouldCreateCycle(edges, conn.source, conn.target)) {
+        setCycleError('Connection refused: a loop is not permitted in Blueprint logic.');
+        return;
+      }
+      setCycleError(null);
+      setEdges((eds) =>
+        addEdge(
+          {
+            ...conn,
+            type: 'smoothstep',
+            label: 'then',
+            data: { label: 'then', condition: 'true', retries: 0, timeoutMs: 5000, onError: 'abort' },
           },
-        },
-        edges
+          eds,
+        ),
       );
-      setEdges(next);
     },
-    [edges, setEdges]
+    [edges, setEdges],
   );
 
-  const onSelectionChange = useCallback(
-    (sel: { nodes: Node[]; edges: Edge[] }) => {
-      const n = (sel.nodes?.[0] as Node<BlockNodeData> | undefined) ?? null;
-      const e = (sel.edges?.[0] as Edge | undefined) ?? null;
+  const addBlock = (b: PaletteBlock) => {
+    const id = `lb_${Date.now().toString(36)}`;
+    setNodes((nds) => [
+      ...nds,
+      {
+        id,
+        type: 'logicBlock',
+        position: { x: 120 + (nds.length % 4) * 210, y: 80 + Math.floor(nds.length / 4) * 110 },
+        data: { label: b.label, primitive: b.primitive, formula: b.formula || '' },
+      },
+    ]);
+    setSelectedNodeId(id);
+    setSelectedEdgeId(null);
+  };
 
-      setSelectedNode(n);
-      setSelectedEdge(e);
-      setDrawerOpen(Boolean(n || e));
-    },
-    []
-  );
+  const selectedNode = useMemo(() => nodes.find((n) => n.id === selectedNodeId) || null, [nodes, selectedNodeId]);
+  const selectedEdge = useMemo(() => edges.find((e) => e.id === selectedEdgeId) || null, [edges, selectedEdgeId]);
+
+  const filteredPalette = useMemo(() => {
+    if (!search.trim()) return palette;
+    const q = search.toLowerCase();
+    return palette.filter((p) => `${p.label} ${p.category} ${p.primitive}`.toLowerCase().includes(q));
+  }, [palette, search]);
 
   return (
-    <Stack spacing={2}>
-      <Stack direction="row" justifyContent="space-between" alignItems="center">
-        <Typography sx={{ fontWeight: 900 }}>Logic & Actions</Typography>
-        <Chip
-          label={track.toUpperCase()}
-          size="small"
-          sx={{
-            fontWeight: 900,
-            bgcolor: "rgba(59,130,246,0.18)",
-            border: "1px solid rgba(59,130,246,0.28)",
-          }}
-        />
-      </Stack>
-
-      <Stack direction="row" spacing={2} alignItems="flex-start">
-        {/* Palette */}
-        <Box
-          sx={{
-            width: 360,
-            borderRadius: 5,
-            overflow: "hidden",
-            border: "1px solid rgba(255,255,255,0.12)",
-            bgcolor: "rgba(10,12,18,0.38)",
-            backdropFilter: "blur(18px)",
-          }}
-        >
-          <Stack sx={{ px: 2.5, py: 2 }} spacing={1.2}>
-            <Typography sx={{ fontWeight: 900, pl: 0.5 }}>Blocks</Typography>
-            <TextField
+    <Box sx={{ display: 'flex', height: '100%', minHeight: 380, border: '1px solid', borderColor: 'divider', borderRadius: 2, overflow: 'hidden' }}>
+      {/* Palette */}
+      <Box sx={{ width: 220, borderRight: '1px solid', borderColor: 'divider', p: 1.25, display: 'flex', flexDirection: 'column', gap: 1, overflowY: 'auto' }}>
+        <Typography variant="caption" fontWeight={800}>
+          LOGIC PALETTE ({palette.length})
+        </Typography>
+        <TextField size="small" placeholder="Search blocks..." value={search} onChange={(e) => setSearch(e.target.value)} />
+        <Stack spacing={0.75}>
+          {filteredPalette.map((b) => (
+            <Button
+              key={b.id}
               size="small"
-              placeholder="Search blocks..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              sx={{ "& .MuiInputBase-root": { borderRadius: 999 } }}
-            />
-            <Stack direction="row" spacing={1}>
+              variant="outlined"
+              startIcon={<AddIcon fontSize="small" />}
+              onClick={() => addBlock(b)}
+              sx={{ justifyContent: 'flex-start', textAlign: 'left', fontSize: '0.72rem' }}
+            >
+              {b.label}
+            </Button>
+          ))}
+        </Stack>
+      </Box>
+
+      {/* Flow Canvas */}
+      <Box sx={{ flex: 1, position: 'relative' }}>
+        {cycleError && (
+          <Alert severity="error" onClose={() => setCycleError(null)} sx={{ position: 'absolute', top: 8, left: 8, right: 8, zIndex: 20 }}>
+            {cycleError}
+          </Alert>
+        )}
+        <ReactFlow
+          nodes={nodes}
+          edges={edges}
+          onNodesChange={onNodesChange}
+          onEdgesChange={onEdgesChange}
+          onConnect={onConnect}
+          onNodeClick={(_, n) => { setSelectedNodeId(n.id); setSelectedEdgeId(null); }}
+          onEdgeClick={(_, e) => { setSelectedEdgeId(e.id); setSelectedNodeId(null); }}
+          onPaneClick={() => { setSelectedNodeId(null); setSelectedEdgeId(null); }}
+          nodeTypes={nodeTypes}
+          fitView
+        >
+          <Background />
+          <Controls />
+          <MiniMap />
+        </ReactFlow>
+      </Box>
+
+      {/* Block / Edge Inspector (STU-068, STU-071) */}
+      {(selectedNode || selectedEdge) && (
+        <Box sx={{ width: 270, borderLeft: '1px solid', borderColor: 'divider', p: 1.5, overflowY: 'auto' }}>
+          {selectedNode && (
+            <Stack spacing={1.5}>
+              <Typography variant="subtitle2" fontWeight={800}>Block Properties</Typography>
+              <TextField
+                size="small"
+                label="Label"
+                value={selectedNode.data.label || ''}
+                onChange={(e) =>
+                  setNodes((nds) => nds.map((n) => (n.id === selectedNode.id ? { ...n, data: { ...n.data, label: e.target.value } } : n)))
+                }
+              />
+              <FormulaBar
+                label="Expression"
+                value={selectedNode.data.formula || ''}
+                onChange={(val) =>
+                  setNodes((nds) => nds.map((n) => (n.id === selectedNode.id ? { ...n, data: { ...n.data, formula: val } } : n)))
+                }
+              />
               <Button
                 size="small"
-                onClick={clearAll}
-                startIcon={<DeleteIcon />}
-                sx={{
-                  borderRadius: 999,
-                  border: "1px solid rgba(255,255,255,0.12)",
-                  bgcolor: "rgba(255,255,255,0.04)",
-                  fontWeight: 900,
+                color="error"
+                startIcon={<DeleteOutlineIcon />}
+                onClick={() => {
+                  setNodes((nds) => nds.filter((n) => n.id !== selectedNode.id));
+                  setEdges((eds) => eds.filter((e) => e.source !== selectedNode.id && e.target !== selectedNode.id));
+                  setSelectedNodeId(null);
                 }}
               >
-                Clear All
+                Remove Block
               </Button>
             </Stack>
-          </Stack>
+          )}
 
-          <Divider sx={{ opacity: 0.12 }} />
-
-          <Box sx={{ maxHeight: "calc(100vh - 360px)", overflowY: "auto", px: 2, py: 2 }}>
-            <Stack spacing={1.25}>
-              {palette.map((b) => (
-                <Box
-                  key={b.type}
-                  onClick={() => addBlock(b)}
-                  sx={{
-                    cursor: "pointer",
-                    borderRadius: 4,
-                    border: "1px solid rgba(255,255,255,0.12)",
-                    bgcolor: "rgba(255,255,255,0.04)",
-                    px: 2,
-                    py: 1.4,
-                  }}
-                >
-                  <Stack direction="row" justifyContent="space-between" alignItems="center">
-                    <Typography sx={{ fontWeight: 900 }}>{b.label}</Typography>
-                    <IconButton
-                      size="small"
-                      sx={{
-                        border: "1px solid rgba(59,130,246,0.28)",
-                        bgcolor: "rgba(59,130,246,0.12)",
-                      }}
-                    >
-                      <AddIcon fontSize="small" />
-                    </IconButton>
-                  </Stack>
-                  <Typography sx={{ opacity: 0.7, fontSize: 12 }}>{b.category}</Typography>
-                </Box>
-              ))}
+          {selectedEdge && (
+            <Stack spacing={1.5}>
+              <Typography variant="subtitle2" fontWeight={800}>Edge Properties</Typography>
+              <TextField
+                size="small"
+                label="Label"
+                value={selectedEdge.data?.label || ''}
+                onChange={(e) =>
+                  setEdges((eds) => eds.map((ed) => (ed.id === selectedEdge.id ? { ...ed, label: e.target.value, data: { ...ed.data, label: e.target.value } } : ed)))
+                }
+              />
+              <FormulaBar
+                label="Condition"
+                value={selectedEdge.data?.condition || ''}
+                onChange={(val) =>
+                  setEdges((eds) => eds.map((ed) => (ed.id === selectedEdge.id ? { ...ed, data: { ...ed.data, condition: val } } : ed)))
+                }
+              />
+              <TextField
+                size="small"
+                type="number"
+                label="Retries"
+                value={selectedEdge.data?.retries ?? 0}
+                onChange={(e) =>
+                  setEdges((eds) => eds.map((ed) => (ed.id === selectedEdge.id ? { ...ed, data: { ...ed.data, retries: Number(e.target.value) } } : ed)))
+                }
+              />
+              <TextField
+                size="small"
+                type="number"
+                label="Timeout (ms)"
+                value={selectedEdge.data?.timeoutMs ?? 5000}
+                onChange={(e) =>
+                  setEdges((eds) => eds.map((ed) => (ed.id === selectedEdge.id ? { ...ed, data: { ...ed.data, timeoutMs: Number(e.target.value) } } : ed)))
+                }
+              />
+              <Select
+                size="small"
+                value={selectedEdge.data?.onError || 'abort'}
+                onChange={(e) =>
+                  setEdges((eds) => eds.map((ed) => (ed.id === selectedEdge.id ? { ...ed, data: { ...ed.data, onError: e.target.value as any } } : ed)))
+                }
+              >
+                <MenuItem value="abort">On error: Abort</MenuItem>
+                <MenuItem value="compensate">On error: Compensate</MenuItem>
+                <MenuItem value="retry">On error: Retry</MenuItem>
+              </Select>
+              <Divider />
+              <Button
+                size="small"
+                color="error"
+                onClick={() => {
+                  setEdges((eds) => eds.filter((ed) => ed.id !== selectedEdge.id));
+                  setSelectedEdgeId(null);
+                }}
+              >
+                Delete Edge
+              </Button>
             </Stack>
-          </Box>
+          )}
         </Box>
-
-        {/* Canvas */}
-        <Box sx={{ flex: 1 }}>
-          <Box sx={CANVAS_STYLE}>
-            <ReactFlow
-              nodes={nodes}
-              edges={edges}
-              nodeTypes={nodeTypes}
-              onNodesChange={onNodesChange}
-              onEdgesChange={onEdgesChange}
-              onConnect={onConnect}
-              onSelectionChange={onSelectionChange}
-              fitView
-              fitViewOptions={{ padding: 0.2 }}
-            >
-              <Background gap={20} size={1} />
-              <MiniMap />
-              <Controls />
-            </ReactFlow>
-          </Box>
-
-          <PropertiesDrawer
-            open={drawerOpen}
-            onClose={() => setDrawerOpen(false)}
-            selectedNode={selectedNode}
-            selectedEdge={selectedEdge}
-            onUpdateEdge={(edgeId, patch) =>
-              setEdges((eds) => eds.map((e) => (e.id === edgeId ? { ...e, ...patch } : e)))
-            }
-          />
-        </Box>
-      </Stack>
-    </Stack>
+      )}
+    </Box>
   );
 }
 
-export default function LogicCanvas() {
+export default function LogicCanvas(props: LogicCanvasProps) {
   return (
     <ReactFlowProvider>
-      <LogicCanvasInner />
+      <LogicCanvasInner {...props} />
     </ReactFlowProvider>
   );
 }

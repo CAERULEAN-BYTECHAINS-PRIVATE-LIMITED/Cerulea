@@ -6,7 +6,7 @@ import { useTheme, alpha, styled } from '@mui/material/styles';
 import {
   Box, Stack, Paper, Typography, TextField, Chip, Button,
   Divider, CircularProgress, Alert, MenuItem, Select, InputLabel, FormControl,
-  IconButton, Tooltip, Collapse, Fade, Dialog, DialogContent
+  IconButton, Tooltip, Collapse, Fade, Dialog, DialogTitle, DialogContent, DialogActions
 } from '@mui/material';
 
 // Icons
@@ -36,6 +36,14 @@ import ReactFlow, {
 import 'reactflow/dist/style.css';
 
 import { useStudio } from '@/context/StudioContext';
+import {
+  OUTCOME_CATALOGUE,
+  resolveDependencyClosure,
+  detectConflictsAndCycles,
+  getDependantsOf,
+  getValidConnectionPairs,
+  type OutcomeEntry,
+} from '@/lib/blueprint-canvas-engine';
 
 /* ------------------ Types ------------------ */
 type ProjectType = 'dapp' | 'blockchain';
@@ -55,8 +63,8 @@ type Module = {
   __custom?: boolean;
 };
 
-type EdgeRel = 'requires' | 'feeds' | 'triggers' | 'governs' | 'reads' | 'writes' | 'calls' | 'pays' | 'custom';
-type EdgeData = { rel: EdgeRel };
+type EdgeRel = 'requires' | 'feeds' | 'triggers' | 'governs';
+type EdgeData = { rel: EdgeRel; derived?: boolean };
 
 /* ---------------- Styled Components ---------------- */
 
@@ -141,17 +149,13 @@ const EDGE_LABEL: Record<EdgeRel, string> = {
   feeds: 'FEEDS',
   triggers: 'TRIGGERS',
   governs: 'GOVERNS',
-  reads: 'READS',
-  writes: 'WRITES',
-  calls: 'CALLS',
-  pays: 'PAYS',
-  custom: 'LINKS',
 };
 
-const DEP_REASON: Record<string, string> = {
-  'nft-mint->erc721': 'Minting NFTs requires the ERC-721 contract.',
-  'royalties->erc721': 'EIP-2981 metadata attaches to ERC-721 tokens.',
-  'erc4626->erc20': 'Vault shares track deposits of an ERC-20 asset.',
+const EDGE_STYLE: Record<EdgeRel, { stroke: string; dash?: string }> = {
+  requires: { stroke: '#64748b' },
+  feeds: { stroke: '#004AAD' },
+  triggers: { stroke: '#EEC000', dash: '6 4' },
+  governs: { stroke: '#30B700', dash: '2 4' },
 };
 
 /* ---------------- Custom Node ---------------- */
@@ -162,6 +166,8 @@ type ModuleNodeData = {
   blurb?: string;
   category?: string;
   tags?: string[];
+  outcomeStatement?: string;
+  removalImpact?: string;
   config?: Record<string, any>;
 };
 
@@ -191,11 +197,19 @@ function ModuleNode({ data, selected }: { data: ModuleNodeData; selected: boolea
           )}
         </Box>
       </Stack>
-      {data.blurb && (
-        <Typography variant="body2" sx={{ lineHeight: 1.55, mb: 1, color: 'text.primary', fontSize: '0.8rem' }}>
-          {data.blurb}
+      {data.outcomeStatement && (
+        <Typography variant="caption" sx={{ display: 'block', mb: 0.75, color: 'primary.main', fontWeight: 700 }}>
+          Outcome: {data.outcomeStatement}
         </Typography>
       )}
+      {data.blurb && (
+        <Typography variant="body2" sx={{ lineHeight: 1.55, mb: 0.75, color: 'text.primary', fontSize: '0.8rem' }}>
+          Contributes: {data.blurb}
+        </Typography>
+      )}
+      <Typography variant="caption" sx={{ display: 'block', mb: 1, color: 'text.secondary' }}>
+        If removed: {data.removalImpact || 'Features depending on this module will stop working.'}
+      </Typography>
       {data.tags && data.tags.length > 0 && (
         <Box sx={{ mb: 1 }}>
           <Typography variant="caption" fontWeight={800} sx={{ opacity: 0.5, letterSpacing: 0.5, display: 'block', mb: 0.5 }}>GENERATES</Typography>
@@ -283,21 +297,29 @@ const nodeTypes = { module: ModuleNode };
 function RelationEdge(props: EdgeProps<EdgeData>) {
   const { id, sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, markerEnd, data, selected } = props;
   const [edgePath, labelX, labelY] = getSmoothStepPath({ sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, borderRadius: 16 });
-  const rel = (data?.rel ?? 'custom') as EdgeRel;
+  const rel = (data?.rel ?? 'feeds') as EdgeRel;
+  const edgeStyle = EDGE_STYLE[rel] || EDGE_STYLE.feeds;
 
   return (
     <>
-      <BaseEdge 
-        id={id} path={edgePath} markerEnd={markerEnd} 
-        style={{ strokeWidth: selected ? 3 : 2, stroke: selected ? '#6366f1' : 'rgba(120,120,120, 0.3)', transition: 'all 0.3s' }} 
+      <BaseEdge
+        id={id}
+        path={edgePath}
+        markerEnd={rel === 'feeds' || rel === 'triggers' ? markerEnd : undefined}
+        style={{
+          strokeWidth: selected ? 3 : 2,
+          stroke: selected ? '#6366f1' : edgeStyle.stroke,
+          strokeDasharray: edgeStyle.dash,
+          transition: 'all 0.2s',
+        }}
       />
       <EdgeLabelRenderer>
         <div style={{ position: 'absolute', transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)`, pointerEvents: 'all', zIndex: 10 }}>
-          <Box sx={{ 
-             bgcolor: selected ? '#6366f1' : (t => t.palette.background.paper), 
+          <Box sx={{
+             bgcolor: selected ? edgeStyle.stroke : (t => t.palette.background.paper),
              color: selected ? 'white' : 'text.secondary',
-             border: '1px solid', borderColor: selected ? 'transparent' : 'divider',
-             borderRadius: 20, px: 1, py: 0.2, fontSize: '0.65rem', fontWeight: 800, letterSpacing: 0.5,
+             border: '1px solid', borderColor: selected ? 'transparent' : edgeStyle.stroke,
+             borderRadius: 20, px: 1, py: 0.2, fontSize: '0.62rem', fontWeight: 800, letterSpacing: 0.5,
              boxShadow: '0 2px 8px rgba(0,0,0,0.08)'
           }}>
              {EDGE_LABEL[rel]}
@@ -435,6 +457,13 @@ function Step1Inner({ goPrev, goNext }: { goPrev?: () => void; goNext?: () => vo
   const [isSpotlightOpen, setIsSpotlightOpen] = React.useState(false);
   const [isHelpOpen, setIsHelpOpen] = React.useState(false);
   const [q, setQ] = React.useState('');
+  const [selectedOutcomeIds, setSelectedOutcomeIds] = React.useState<string[]>([]);
+  const [outcomeSearch, setOutcomeSearch] = React.useState('');
+  const [outcomeArea, setOutcomeArea] = React.useState('All');
+  const [outcomesOpen, setOutcomesOpen] = React.useState(true);
+  const [pendingConn, setPendingConn] = React.useState<Connection | null>(null);
+  const [confirmClearOpen, setConfirmClearOpen] = React.useState(false);
+  const [confirmRemoveId, setConfirmRemoveId] = React.useState<string | null>(null);
 
   // 50-state Undo / Redo history stack (STU-052)
   const MAX_HISTORY = 50;
@@ -543,7 +572,7 @@ function Step1Inner({ goPrev, goNext }: { goPrev?: () => void; goNext?: () => vo
 
   const libById = React.useMemo(() => new Map(library.map((m) => [m.moduleId, m] as const)), [library]);
 
-  /* ------ Persistence ------ */
+  /* ------ Persistence (STU-055, STU-057) ------ */
   async function persistBlueprintNow() {
     if (!ctxProjectId) return;
     const mods = nodes.map((n) => ({
@@ -551,26 +580,43 @@ function Step1Inner({ goPrev, goNext }: { goPrev?: () => void; goNext?: () => vo
       label: (n.data as any)?.label,
       group: (n.data as any)?.group,
       config: (n.data as any)?.config,
+      outcomeStatement: (n.data as any)?.outcomeStatement,
     }));
     const moduleIds = nodes.map((n) => n.data?.moduleId).filter(Boolean) as string[];
     try {
-      await fetch(`/api/projects/${ctxProjectId}/blueprint`, {
+      await fetch(`/api/projects/${encodeURIComponent(ctxProjectId)}/blueprint`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ modules: mods, graph: { nodes, edges } }),
+        body: JSON.stringify({
+          modules: mods,
+          outcomes: selectedOutcomeIds,
+          graph: { nodes, edges },
+        }),
       });
-      await saveDraftToApi(1, { step1Graph: { nodes, edges }, selectedModules: moduleIds }, ctxProjectId);
+      await fetch(`/api/projects/${encodeURIComponent(ctxProjectId)}/build-state`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          compose: { outcomes: selectedOutcomeIds, moduleIds, graph: { nodes, edges } },
+          stepFlags: { blueprint: moduleIds.length > 0 },
+        }),
+      });
+      await saveDraftToApi(
+        1,
+        { step1Graph: { nodes, edges }, selectedModules: moduleIds, outcomes: selectedOutcomeIds },
+        ctxProjectId,
+      );
     } catch (err) { console.warn(err); }
   }
-  
+
   React.useEffect(() => {
     if (nodes.length > 0) {
        const moduleIds = nodes.map(n => n.data?.moduleId).filter(Boolean) as string[];
        setStudioState({ selectedModules: moduleIds, step1Graph: { nodes, edges } });
     }
-    const timer = setTimeout(persistBlueprintNow, 2000);
+    const timer = setTimeout(persistBlueprintNow, 600);
     return () => clearTimeout(timer);
-  }, [nodes, edges]);
+  }, [nodes, edges, selectedOutcomeIds]);
 
   // Seed canvas & Check if help needed
   const seededRef = React.useRef(false);
@@ -628,44 +674,115 @@ function Step1Inner({ goPrev, goNext }: { goPrev?: () => void; goNext?: () => vo
   function nodeIdFor(modId: string) { return `n_${modId}`; }
   function modIdFromNodeId(nodeId: string) { return nodeId.startsWith('n_') ? nodeId.slice(2) : nodeId; }
   
-  function addModule(moduleId: string) {
-    const mod = libById.get(moduleId);
-    if (!mod) return;
-    const id = nodeIdFor(moduleId);
-    
-    // If module already exists, just select it and pan to it
-    if (nodes.find(n => n.id === id)) {
-       setSelectedNodeId(id);
-       setIsSpotlightOpen(false);
-       rf.fitView({ nodes: [{ id }], duration: 800, padding: 2 });
-       return;
-    }
-
-    // Determine position: Center of view + small random offset
-    const center = rf.project({ 
-      x: (window.innerWidth / 2) - 130, // half node width roughly
-      y: (window.innerHeight / 2) - 50 
+  function addModule(moduleId: string, causingOutcome?: string) {
+    const closure = resolveDependencyClosure([moduleId], libById);
+    const center = rf.project({
+      x: (window.innerWidth / 2) - 130,
+      y: (window.innerHeight / 2) - 50,
     });
 
-    const newNode: Node = {
-      id, type: 'module',
-      position: center.x ? center : { x: 100, y: 100 },
-      data: {
-        moduleId: mod.moduleId,
-        title: mod.title,
-        blurb: blurbFromJson(mod),
-        category: mod.category,
-        tags: mod.tags,
-      },
-    };
+    setNodes((prevNodes) => {
+      const existingIds = new Set(prevNodes.map((n) => n.id));
+      const added: Node<ModuleNodeData>[] = [];
+      closure.forEach((cid, idx) => {
+        const mod = libById.get(cid);
+        if (!mod) return;
+        const nid = nodeIdFor(cid);
+        if (existingIds.has(nid)) return;
+        existingIds.add(nid);
+        const dependants = getDependantsOf(cid, closure, libById);
+        added.push({
+          id: nid,
+          type: 'module',
+          position: {
+            x: (center.x || 120) + idx * 40,
+            y: (center.y || 120) + (idx % 2) * 40,
+          },
+          data: {
+            moduleId: mod.moduleId,
+            title: mod.title,
+            blurb: blurbFromJson(mod),
+            category: mod.category,
+            tags: mod.tags,
+            outcomeStatement: causingOutcome || (cid === moduleId ? 'Added from Spotlight' : `Required by ${libById.get(moduleId)?.title || moduleId}`),
+            removalImpact: dependants.length
+              ? `Stops ${dependants.join(', ')} from working.`
+              : `Removes ${mod.title} capabilities from this Blueprint.`,
+          },
+        });
+      });
+      return [...prevNodes, ...added];
+    });
 
-    setNodes(nds => [...nds, newNode]);
+    // Derive fixed Requires edges for dependency closure
+    setEdges((prevEdges) => {
+      const next = [...prevEdges];
+      const existingPairs = new Set(prevEdges.map((e) => `${e.source}->${e.target}:${e.data?.rel}`));
+      for (const cid of closure) {
+        const mod = libById.get(cid);
+        for (const dep of mod?.dependsOn ?? []) {
+          if (!libById.has(dep)) continue;
+          const s = nodeIdFor(cid);
+          const t = nodeIdFor(dep);
+          const key = `${s}->${t}:requires`;
+          if (!existingPairs.has(key)) {
+            existingPairs.add(key);
+            next.push({
+              id: `req_${s}_${t}`,
+              source: s,
+              target: t,
+              type: 'relation',
+              data: { rel: 'requires', derived: true },
+            });
+          }
+        }
+      }
+      return next;
+    });
+
     setIsSpotlightOpen(false);
-    setSelectedNodeId(id);
+    setSelectedNodeId(nodeIdFor(moduleId));
   }
 
+  function applyOutcome(outcome: OutcomeEntry) {
+    const already = selectedOutcomeIds.includes(outcome.id);
+    if (already) {
+      setSelectedOutcomeIds((prev) => prev.filter((id) => id !== outcome.id));
+      return;
+    }
+    setSelectedOutcomeIds((prev) => [...prev, outcome.id]);
+    for (const modId of outcome.modules) {
+      if (libById.has(modId)) {
+        addModule(modId, outcome.statement);
+      }
+    }
+  }
+
+  // STU-054: Cerulea AI typed canvas action bridge
+  React.useEffect(() => {
+    const onAiAction = (e: Event) => {
+      const detail = (e as CustomEvent<{ action: 'place' | 'remove' | 'connect'; moduleId?: string; source?: string; target?: string; rel?: 'feeds' | 'triggers' }>).detail;
+      if (!detail) return;
+      if (detail.action === 'place' && detail.moduleId) {
+        addModule(detail.moduleId, 'Proposed by Cerulea AI');
+      } else if (detail.action === 'remove' && detail.moduleId) {
+        const nid = nodeIdFor(detail.moduleId);
+        setNodes((nds) => nds.filter((n) => n.id !== nid));
+        setEdges((eds) => eds.filter((ed) => ed.source !== nid && ed.target !== nid));
+      } else if (detail.action === 'connect' && detail.source && detail.target) {
+        const s = nodeIdFor(detail.source);
+        const t = nodeIdFor(detail.target);
+        setEdges((eds) => addEdge({ id: `ai_${s}_${t}_${Date.now()}`, source: s, target: t, type: 'relation', markerEnd: { type: MarkerType.ArrowClosed }, data: { rel: detail.rel || 'feeds' } }, eds) as any);
+      }
+    };
+    window.addEventListener('cerulea:canvas-action', onAiAction);
+    return () => window.removeEventListener('cerulea:canvas-action', onAiAction);
+  });
+
+  // STU-048: Guided connection picker offering only valid Feeds and Triggers pairs
   const onConnect = (c: Connection) => {
-    setEdges((eds) => addEdge({ ...c, type: 'relation', markerEnd: { type: MarkerType.ArrowClosed }, data: { rel: 'requires' } }, eds) as any);
+    if (!c.source || !c.target || c.source === c.target) return;
+    setPendingConn(c);
   };
   const onNodeClick = (_: any, n: Node) => { setSelectedEdgeId(null); setSelectedNodeId(n.id); };
   const onEdgeClick = (_: any, e: Edge) => { setSelectedNodeId(null); setSelectedEdgeId(e.id); };
@@ -683,13 +800,27 @@ function Step1Inner({ goPrev, goNext }: { goPrev?: () => void; goNext?: () => vo
 
   function addMissing(depId: string) {
     addModule(depId);
-    setTimeout(() => {
-       const targetId = nodeIdFor(depId);
-       if(selectedNodeId && nodes.some(n => n.id === targetId)) {
-          setEdges(eds => [...eds, { id: `e_${selectedNodeId}_${targetId}_${Date.now()}`, source: selectedNodeId, target: targetId, type: 'relation', markerEnd: { type: MarkerType.ArrowClosed }, data: { rel: 'reads' } } as any]);
-       }
-    }, 200);
   }
+
+  const installedIds = React.useMemo(
+    () => nodes.map((n) => modIdFromNodeId(n.id)),
+    [nodes],
+  );
+  const conflictReport = React.useMemo(
+    () => detectConflictsAndCycles(installedIds, libById, edges),
+    [installedIds, libById, edges],
+  );
+  const outcomeAreas = React.useMemo(
+    () => ['All', ...Array.from(new Set(OUTCOME_CATALOGUE.map((o) => o.area)))],
+    [],
+  );
+  const filteredOutcomes = React.useMemo(() => {
+    return OUTCOME_CATALOGUE.filter((o) => {
+      if (outcomeArea !== 'All' && o.area !== outcomeArea) return false;
+      if (outcomeSearch.trim() && !o.statement.toLowerCase().includes(outcomeSearch.toLowerCase())) return false;
+      return true;
+    });
+  }, [outcomeArea, outcomeSearch]);
 
   const [saving, setSaving] = React.useState(false);
   const [savedNotice, setSavedNotice] = React.useState(false);
@@ -718,15 +849,130 @@ function Step1Inner({ goPrev, goNext }: { goPrev?: () => void; goNext?: () => vo
       <StepGuidance
         stepKey="step1"
         title="Blueprint Builder"
-        subtitle="STEP 2 OF 7"
-        description="Design the architecture of your application by placing and connecting modules on the canvas. Each module represents a feature or capability."
+        subtitle="STEP 2 OF 6"
+        description="Select plain-language outcomes or add modules on the canvas to compose your Blueprint."
         steps={[
-          { first: 'Add modules', next: 'Click "Add Extra Modules" or use the search (Ctrl+K) to find and place modules on the canvas.' },
-          { first: 'Connect modules', next: 'Drag from a module\'s right handle to another module to define how they interact.' },
-          { first: 'Configure each module', next: 'Click a module node to open the configuration panel on the right and set its parameters.' },
+          { first: 'Select outcomes', next: 'Choose outcomes from the left catalogue to install module bundles with their dependencies.' },
+          { first: 'Connect modules', next: 'Drag between handles to create Feeds or Triggers links. Requires and Governs links are derived automatically.' },
+          { first: 'Configure parameters', next: 'Click any module node to inspect its three sentences and edit its schema parameters.' },
         ]}
-        tip="Start with the core modules your use case requires. You can always add more later. Connected modules automatically share relevant data entities."
+        tip="Start with outcomes or use the Spotlight search (Add Extra Modules). Every change autosaves to your build state and Blueprint."
       />
+
+      {/* Left Outcome Catalogue Panel + Conflict Report (STU-044, STU-045, STU-056) */}
+      <Box
+        sx={{
+          position: 'absolute',
+          top: 90,
+          left: 20,
+          bottom: 96,
+          width: outcomesOpen ? 310 : 44,
+          zIndex: 35,
+          transition: 'width 0.2s ease',
+        }}
+      >
+        <FloatingIsland sx={{ height: '100%', display: 'flex', flexDirection: 'column', p: outcomesOpen ? 2 : 0.75 }}>
+          <Stack direction="row" alignItems="center" justifyContent="space-between" mb={outcomesOpen ? 1.5 : 0}>
+            {outcomesOpen && (
+              <Typography variant="subtitle2" fontWeight={800}>
+                Outcomes Catalogue
+              </Typography>
+            )}
+            <IconButton size="small" onClick={() => setOutcomesOpen((o) => !o)} aria-label="Toggle outcomes panel">
+              {outcomesOpen ? <KeyboardArrowLeftIcon fontSize="small" /> : <KeyboardArrowRightIcon fontSize="small" />}
+            </IconButton>
+          </Stack>
+
+          {outcomesOpen && (
+            <>
+              <TextField
+                size="small"
+                fullWidth
+                placeholder="Search outcomes..."
+                value={outcomeSearch}
+                onChange={(e) => setOutcomeSearch(e.target.value)}
+                sx={{ mb: 1 }}
+              />
+              <FormControl size="small" fullWidth sx={{ mb: 1.5 }}>
+                <InputLabel>Area</InputLabel>
+                <Select label="Area" value={outcomeArea} onChange={(e) => setOutcomeArea(e.target.value)}>
+                  {outcomeAreas.map((a) => (
+                    <MenuItem key={a} value={a}>{a}</MenuItem>
+                  ))}
+                </Select>
+              </FormControl>
+
+              {/* STU-055: Read-back summary */}
+              <Paper variant="outlined" sx={{ p: 1.25, mb: 1.5, borderRadius: 2 }}>
+                <Typography variant="caption" fontWeight={800} color="primary" display="block">
+                  READ-BACK SUMMARY
+                </Typography>
+                <Typography variant="caption" color="text.secondary">
+                  {nodes.length} module{nodes.length === 1 ? '' : 's'} installed across {selectedOutcomeIds.length} outcome{selectedOutcomeIds.length === 1 ? '' : 's'}. Entity presets compose into Blueprint collections.
+                </Typography>
+              </Paper>
+
+              {/* STU-045: Conflict & Cycle Report with one-action fixes */}
+              {conflictReport.length > 0 && (
+                <Alert severity="warning" sx={{ mb: 1.5, py: 0.5 }}>
+                  <Typography variant="caption" fontWeight={800} display="block">
+                    {conflictReport.length} dependency or cycle issue{conflictReport.length === 1 ? '' : 's'}
+                  </Typography>
+                  {conflictReport.slice(0, 2).map((c) => (
+                    <Box key={c.id} sx={{ mt: 0.5 }}>
+                      <Typography variant="caption" display="block">{c.message}</Typography>
+                      {c.fixModuleId && (
+                        <Button size="small" onClick={() => addModule(c.fixModuleId!)} sx={{ p: 0, fontSize: '0.68rem' }}>
+                          {c.fixLabel}
+                        </Button>
+                      )}
+                      {c.removeEdgeIds && (
+                        <Button
+                          size="small"
+                          onClick={() => setEdges((eds) => eds.filter((e) => !c.removeEdgeIds!.includes(e.id)))}
+                          sx={{ p: 0, fontSize: '0.68rem' }}
+                        >
+                          {c.fixLabel}
+                        </Button>
+                      )}
+                    </Box>
+                  ))}
+                </Alert>
+              )}
+
+              <ScrollBox sx={{ flex: 1 }}>
+                <Stack spacing={1}>
+                  {filteredOutcomes.map((o) => {
+                    const active = selectedOutcomeIds.includes(o.id);
+                    return (
+                      <Paper
+                        key={o.id}
+                        variant="outlined"
+                        onClick={() => applyOutcome(o)}
+                        sx={{
+                          p: 1.25,
+                          borderRadius: 2,
+                          cursor: 'pointer',
+                          borderColor: active ? 'primary.main' : 'divider',
+                          bgcolor: active ? alpha(theme.palette.primary.main, 0.06) : 'transparent',
+                        }}
+                      >
+                        <Stack direction="row" justifyContent="space-between" alignItems="center" mb={0.5}>
+                          <Chip label={o.area} size="small" sx={{ height: 18, fontSize: '0.6rem', fontWeight: 700 }} />
+                          {active && <Chip label="Installed" size="small" color="primary" sx={{ height: 18, fontSize: '0.6rem' }} />}
+                        </Stack>
+                        <Typography variant="caption" fontWeight={600} display="block" sx={{ lineHeight: 1.4 }}>
+                          {o.statement}
+                        </Typography>
+                      </Paper>
+                    );
+                  })}
+                </Stack>
+              </ScrollBox>
+            </>
+          )}
+        </FloatingIsland>
+      </Box>
 
       {/* 1. Infinite Canvas */}
       <ReactFlow
@@ -771,9 +1017,7 @@ function Step1Inner({ goPrev, goNext }: { goPrev?: () => void; goNext?: () => vo
           }}>
             <Typography variant="h6" fontWeight={700} sx={{ mb: 1 }}>Build your application blueprint</Typography>
             <Typography variant="body2" sx={{ opacity: 0.7, lineHeight: 1.6 }}>
-              Click <strong>"Add Extra Modules"</strong> below to choose the features
-              your app needs: like wallets, tokens, governance, or payments.
-              Each module becomes a building block on this canvas.
+              Select an outcome on the left or click <strong>"Add Extra Modules"</strong> below to install capabilities such as records, identity, workflows, or fiat billing.
             </Typography>
             <Typography variant="caption" sx={{ display: 'block', mt: 1.5, opacity: 0.5 }}>
               Drag modules to reposition them. Draw lines between modules to define how they interact.
@@ -827,7 +1071,7 @@ function Step1Inner({ goPrev, goNext }: { goPrev?: () => void; goNext?: () => vo
            </Tooltip>
 
            <Tooltip title="Clear Canvas">
-             <IconButton size="small" onClick={() => {setNodes([]); setEdges([]);}} color="error">
+             <IconButton size="small" onClick={() => setConfirmClearOpen(true)} color="error" aria-label="Clear Canvas">
                 <DeleteOutlineIcon />
              </IconButton>
            </Tooltip>
@@ -931,12 +1175,12 @@ function Step1Inner({ goPrev, goNext }: { goPrev?: () => void; goNext?: () => vo
                <Divider />
                <Box>
                   <Typography variant="subtitle2" fontWeight={700} color="text.primary">2. Configuration</Typography>
-                  <Typography variant="body2">Select any module on the canvas to open the <b>Inspector</b>. Here you can configure parameters (e.g., token name) and see dependencies.</Typography>
+                  <Typography variant="body2">Select any module on the canvas to open the <b>Inspector</b>. Here you can configure parameters and see dependencies.</Typography>
                </Box>
                <Divider />
                <Box>
                   <Typography variant="subtitle2" fontWeight={700} color="text.primary">3. Connections</Typography>
-                  <Typography variant="body2">Drag from one module&apos;s handle to another to link them. Click the line to define the relationship (e.g., <i>Reads</i>, <i>Pays</i>).</Typography>
+                  <Typography variant="body2">Drag from one module&apos;s handle to another to create <i>Feeds</i> or <i>Triggers</i> links. <i>Requires</i> and <i>Governs</i> links are derived automatically.</Typography>
                </Box>
             </Stack>
             
@@ -979,9 +1223,17 @@ function Step1Inner({ goPrev, goNext }: { goPrev?: () => void; goNext?: () => vo
                               )}
                             </Box>
                           </Stack>
-                          <Typography variant="body2" color="text.secondary" sx={{ lineHeight: 1.65 }}>
-                            {selectedModule.blurb || selectedModule.longDescription?.[0] || ''}
-                          </Typography>
+                          <Paper variant="outlined" sx={{ p: 1.5, mt: 1.5, borderRadius: 2 }}>
+                            <Typography variant="caption" fontWeight={700} color="primary" display="block" gutterBottom>
+                              Outcome: {selectedNode.data.outcomeStatement || 'Added to Blueprint'}
+                            </Typography>
+                            <Typography variant="body2" color="text.secondary" sx={{ lineHeight: 1.5, mb: 0.75 }}>
+                              Contributes: {selectedModule.blurb || selectedModule.longDescription?.[0] || selectedModule.title}
+                            </Typography>
+                            <Typography variant="caption" color="text.secondary" display="block">
+                              If removed: {selectedNode.data.removalImpact || 'Features depending on this module stop working.'}
+                            </Typography>
+                          </Paper>
                           {selectedModule.tags && selectedModule.tags.length > 0 && (
                             <Box sx={{ mt: 1.5 }}>
                               <Typography variant="caption" fontWeight={700} color="text.disabled" sx={{ letterSpacing: 0.5, mb: 0.75, display: 'block' }}>
@@ -1048,9 +1300,7 @@ function Step1Inner({ goPrev, goNext }: { goPrev?: () => void; goNext?: () => vo
                             </Stack>
                             <Stack spacing={1}>
                                {selectedModule.dependsOn.map(dep => {
-                                  const key1 = `${selectedModule.moduleId}->${dep}`;
-                                  const key2 = `${dep}->${selectedModule.moduleId}`;
-                                  const reason = selectedModule.reasonByDepId?.[dep] || DEP_REASON[key1] || DEP_REASON[key2] || 'Recommended dependency';
+                                  const reason = selectedModule.reasonByDepId?.[dep] || 'Required dependency';
                                   
                                   return (
                                      <Box key={dep} sx={{p:1, border:'1px dashed', borderColor:'divider', borderRadius:1}}>
@@ -1114,7 +1364,12 @@ function Step1Inner({ goPrev, goNext }: { goPrev?: () => void; goNext?: () => vo
                          >
                            {saving ? 'Saving…' : savedNotice ? 'Saved!' : 'Save'}
                          </Button>
-                         <Button color="error" variant="outlined" startIcon={<DeleteOutlineIcon />} onClick={() => { setNodes(n => n.filter(x => x.id !== selectedNodeId)); setSelectedNodeId(null); }}>
+                         <Button
+                           color="error"
+                           variant="outlined"
+                           startIcon={<DeleteOutlineIcon />}
+                           onClick={() => setConfirmRemoveId(selectedNodeId)}
+                         >
                            Remove Module
                          </Button>
                        </Stack>
@@ -1126,7 +1381,9 @@ function Step1Inner({ goPrev, goNext }: { goPrev?: () => void; goNext?: () => vo
                        <Box>
                          <Typography variant="subtitle1" fontWeight={800} sx={{ mb: 0.5 }}>Connection Type</Typography>
                          <Typography variant="body2" color="text.secondary">
-                           How does one module interact with the other? This defines the data or control flow between them.
+                           {selectedEdge.data?.rel === 'requires' || selectedEdge.data?.rel === 'governs'
+                             ? 'This link is derived automatically from dependencies or permissions and cannot be edited or deleted.'
+                             : 'Choose whether this link passes data (Feeds) or activates an action (Triggers).'}
                          </Typography>
                        </Box>
                        <Box>
@@ -1134,29 +1391,137 @@ function Step1Inner({ goPrev, goNext }: { goPrev?: () => void; goNext?: () => vo
                            <InputLabel>Relationship</InputLabel>
                            <Select
                              label="Relationship"
-                             value={selectedEdge.data?.rel || 'requires'}
+                             value={selectedEdge.data?.rel || 'feeds'}
+                             disabled={selectedEdge.data?.rel === 'requires' || selectedEdge.data?.rel === 'governs'}
                              onChange={e => setEdges(eds => eds.map(ed => ed.id === selectedEdgeId ? { ...ed, data: { ...ed.data, rel: e.target.value as EdgeRel } } : ed))}
                            >
-                             <MenuItem value="requires"><strong>REQUIRES</strong>: dependency requirement</MenuItem>
+                             <MenuItem value="requires" disabled><strong>REQUIRES</strong>: derived dependency</MenuItem>
                              <MenuItem value="feeds"><strong>FEEDS</strong>: passes data to</MenuItem>
                              <MenuItem value="triggers"><strong>TRIGGERS</strong>: activates or starts</MenuItem>
-                             <MenuItem value="governs"><strong>GOVERNS</strong>: enforces policy/quorum on</MenuItem>
-                             <MenuItem value="reads"><strong>READS</strong>: reads data from</MenuItem>
-                             <MenuItem value="writes"><strong>WRITES</strong>: writes/saves data to</MenuItem>
-                             <MenuItem value="calls"><strong>CALLS</strong>: invokes a function on</MenuItem>
-                             <MenuItem value="custom"><strong>LINKS</strong>: general connection</MenuItem>
+                             <MenuItem value="governs" disabled><strong>GOVERNS</strong>: derived from permission matrix</MenuItem>
                            </Select>
                          </FormControl>
                        </Box>
-                       <Button color="error" variant="outlined" onClick={() => { setEdges(e => e.filter(x => x.id !== selectedEdgeId)); setSelectedEdgeId(null); }}>
-                          Delete Connection
-                       </Button>
+                       {selectedEdge.data?.rel !== 'requires' && selectedEdge.data?.rel !== 'governs' && (
+                         <Button color="error" variant="outlined" onClick={() => { setEdges(e => e.filter(x => x.id !== selectedEdgeId)); setSelectedEdgeId(null); }}>
+                           Delete Connection
+                         </Button>
+                       )}
                     </Stack>
                  )}
               </ScrollBox>
            </FloatingIsland>
          </Box>
       </Fade>
+
+      {/* STU-048: Guided Connection Picker Dialog */}
+      <Dialog open={Boolean(pendingConn)} onClose={() => setPendingConn(null)}>
+        <DialogTitle>Choose Link Type</DialogTitle>
+        <DialogContent>
+          <Stack spacing={1.5} sx={{ mt: 1, minWidth: 320 }}>
+            {(() => {
+              const sMod = pendingConn?.source ? libById.get(modIdFromNodeId(pendingConn.source)) : null;
+              const tMod = pendingConn?.target ? libById.get(modIdFromNodeId(pendingConn.target)) : null;
+              return getValidConnectionPairs(sMod, tMod).map((pair) => (
+                <Paper
+                  key={pair.rel}
+                  variant="outlined"
+                  onClick={() => {
+                    if (!pendingConn) return;
+                    setEdges((eds) =>
+                      addEdge(
+                        {
+                          ...pendingConn,
+                          type: 'relation',
+                          markerEnd: { type: MarkerType.ArrowClosed },
+                          data: { rel: pair.rel },
+                        },
+                        eds,
+                      ) as any,
+                    );
+                    setPendingConn(null);
+                  }}
+                  sx={{ p: 1.5, borderRadius: 2, cursor: 'pointer', '&:hover': { borderColor: 'primary.main' } }}
+                >
+                  <Typography variant="subtitle2" fontWeight={800}>{pair.label}</Typography>
+                  <Typography variant="caption" color="text.secondary">{pair.description}</Typography>
+                </Paper>
+              ));
+            })()}
+          </Stack>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setPendingConn(null)}>Cancel</Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* STU-050: Confirm Remove Module naming every dependant */}
+      <Dialog open={Boolean(confirmRemoveId)} onClose={() => setConfirmRemoveId(null)}>
+        <DialogTitle>Remove Module?</DialogTitle>
+        <DialogContent>
+          {(() => {
+            const modId = confirmRemoveId ? modIdFromNodeId(confirmRemoveId) : '';
+            const modTitle = libById.get(modId)?.title || modId;
+            const dependants = getDependantsOf(modId, installedIds, libById);
+            return (
+              <Stack spacing={1.5} sx={{ mt: 0.5 }}>
+                <Typography variant="body2">
+                  Removing <strong>{modTitle}</strong> removes its capabilities from this Blueprint.
+                </Typography>
+                {dependants.length > 0 && (
+                  <Alert severity="warning">
+                    The following dependants will stop working: <strong>{dependants.join(', ')}</strong>.
+                  </Alert>
+                )}
+              </Stack>
+            );
+          })()}
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setConfirmRemoveId(null)}>Cancel</Button>
+          <Button
+            color="error"
+            variant="contained"
+            onClick={() => {
+              if (confirmRemoveId) {
+                setNodes((n) => n.filter((x) => x.id !== confirmRemoveId));
+                setEdges((ed) => ed.filter((e) => e.source !== confirmRemoveId && e.target !== confirmRemoveId));
+                if (selectedNodeId === confirmRemoveId) setSelectedNodeId(null);
+              }
+              setConfirmRemoveId(null);
+            }}
+          >
+            Remove
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* STU-052: Confirm Clear Canvas */}
+      <Dialog open={confirmClearOpen} onClose={() => setConfirmClearOpen(false)}>
+        <DialogTitle>Clear Canvas?</DialogTitle>
+        <DialogContent>
+          <Typography variant="body2">
+            This removes all modules and links from the canvas. You can undo this action with Ctrl+Z.
+          </Typography>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setConfirmClearOpen(false)}>Cancel</Button>
+          <Button
+            color="error"
+            variant="contained"
+            onClick={() => {
+              setNodes([]);
+              setEdges([]);
+              setSelectedOutcomeIds([]);
+              setSelectedNodeId(null);
+              setSelectedEdgeId(null);
+              setConfirmClearOpen(false);
+            }}
+          >
+            Clear Canvas
+          </Button>
+        </DialogActions>
+      </Dialog>
 
     </Box>
   );

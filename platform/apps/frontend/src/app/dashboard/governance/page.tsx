@@ -157,13 +157,32 @@ export default function GovernancePage() {
             <AccountBalanceIcon sx={{ fontSize: 32, color: 'primary.main' }} />
           </Box>
           <Typography variant="h6" fontWeight={800} gutterBottom>
-            Governance is for Blockchain Projects
+            Transaction Class Governance &amp; Quorum Table
           </Typography>
-          <Typography variant="body2" color="text.secondary" sx={{ mb: 3, maxWidth: 460, mx: 'auto' }}>
-            Governance lets validator node operators and token holders vote on proposals, manage
-            multi-signature treasury transactions, and control protocol parameters. This requires
-            a Private Blockchain project with a native token and governance module.
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 3, maxWidth: 520, mx: 'auto' }}>
+            Every Cerulea project governs state changes through the Dynamic Consensus Framework (DCF) four-class threshold model without any native token.
           </Typography>
+
+          <Paper variant="outlined" sx={{ p: 2, mb: 3, borderRadius: 2, textAlign: 'left', maxWidth: 580, mx: 'auto' }}>
+            <Typography variant="caption" fontWeight={800} color="primary.main" display="block" mb={1}>
+              TRANSACTION CLASS THRESHOLDS &amp; QUORUM
+            </Typography>
+            <Stack spacing={0.75}>
+              {[
+                { cls: 'Routine', threshold: '51%', delay: '0 blocks', process: 'Standard operational vote' },
+                { cls: 'Financial', threshold: '67%', delay: '0 blocks', process: 'Supermajority approval' },
+                { cls: 'Structural', threshold: '80%', delay: '0 blocks', process: 'Schema & module change vote' },
+                { cls: 'Constitutional', threshold: '90%', delay: '100 blocks', process: 'Enactment delay + authority sign-off' },
+              ].map((row) => (
+                <Stack key={row.cls} direction="row" justifyContent="space-between" alignItems="center">
+                  <Typography variant="caption" fontWeight={700}>{row.cls}</Typography>
+                  <Typography variant="caption" color="text.secondary">
+                    Quorum: <b>{row.threshold}</b> · Delay: {row.delay} · {row.process}
+                  </Typography>
+                </Stack>
+              ))}
+            </Stack>
+          </Paper>
 
           <Stack direction="row" spacing={2} justifyContent="center">
             <Button

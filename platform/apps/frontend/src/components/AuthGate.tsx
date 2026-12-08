@@ -10,17 +10,23 @@ export default function AuthGate({ children }: { children: React.ReactNode }) {
   const [ok, setOk] = useState<boolean | null>(null);
 
   useEffect(() => {
+    const nextPath =
+      typeof window !== 'undefined'
+        ? `${window.location.pathname}${window.location.search}`
+        : '/dashboard';
+    const loginTarget = `/auth/login?next=${encodeURIComponent(nextPath)}`;
+
     (async () => {
       try {
         const r = await fetch('/api/auth/me', { credentials: 'include' });
         if (r.ok) setOk(true);
         else {
           setOk(false);
-          router.replace('/auth/login?next=/dashboard');
+          router.replace(loginTarget);
         }
       } catch {
         setOk(false);
-        router.replace('/auth/login?next=/dashboard');
+        router.replace(loginTarget);
       }
     })();
   }, [router]);

@@ -1,20 +1,18 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   Box, Typography, Paper, Button, Stack, Chip,
   TextField, MenuItem, Select, FormControl, InputLabel,
-  CircularProgress, Alert, Avatar, InputAdornment,
-  Dialog, DialogTitle, DialogContent, DialogActions, IconButton, Tooltip,
+  InputAdornment, Table, TableHead, TableRow, TableCell, TableBody,
+  Dialog, DialogTitle, DialogContent, DialogActions,
 } from '@mui/material';
-import Grid from '@mui/material/GridLegacy';
-import { alpha, useTheme } from '@mui/material/styles';
 import SearchIcon from '@mui/icons-material/Search';
 import AddIcon from '@mui/icons-material/Add';
-import FolderOpenIcon from '@mui/icons-material/FolderOpen';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
-import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
+import CloseIcon from '@mui/icons-material/Close';
 import { useDashboardProject } from '@/context/DashboardProjectContext';
+import { DashboardStatePanel } from '@/components/dashboard/DashboardStatePanel';
 
 type Project = {
   id: string;
@@ -22,244 +20,260 @@ type Project = {
   slug: string;
   status: string;
   projectType: string;
+  division?: string;
+  currentStep?: number;
   createdAt: string;
   updatedAt?: string;
 };
 
 const STATUS_COLOR: Record<string, 'success' | 'warning' | 'default' | 'error' | 'info'> = {
   active: 'success',
+  deployed: 'success',
   deploying: 'warning',
   draft: 'default',
+  closed: 'default',
   failed: 'error',
 };
 
-const TYPE_LABEL: Record<string, string> = {
-  blockchain: 'Blockchain',
-  dapp: 'dApp',
-};
-
-function getStudioUrl(projectId: string) {
+function getStudioUrl(project: Project) {
   const isLocal = typeof window !== 'undefined' && window.location.hostname.includes('localhost');
   const base = isLocal ? 'http://studio.localhost:3000' : 'https://studio.cerulea.app';
-  return `${base}/?project=${projectId}`;
+  const divQuery = project.division ? `&division=${encodeURIComponent(project.division)}` : '';
+  return `${base}/?project=${project.id}${divQuery}`;
 }
 
 export default function ProjectsPage() {
-  const theme = useTheme();
   const [projects, setProjects] = useState<Project[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState('all');
-  const [deleteTarget, setDeleteTarget] = useState<Project | null>(null);
-  const [deleting, setDeleting] = useState(false);
-
-  const loadProjects = async () => {
-    try {
-      const res = await fetch('/api/projects');
-      if (!res.ok) { setError('Failed to load projects'); return; }
-      const j = await res.json();
-      setProjects(j.projects || []);
-    } catch {
-      setError('Failed to connect to server');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => { loadProjects(); }, []);
+  const [closeTarget, setCloseTarget] = useState<Project | null>(null);
+  const [closing, setClosing] = useState(false);
 
   const { refreshProjects } = useDashboardProject();
 
-  const handleDelete = async () => {
-    if (!deleteTarget) return;
-    setDeleting(true);
+  const loadProjects = useCallback(async () => {
+    setLoading(true);
     setError(null);
     try {
-      const res = await fetch(`/api/projects/${deleteTarget.id}`, { method: 'DELETE' });
-      const data = await res.json().catch(() => ({}));
+      const res = await fetch('/api/projects', { cache: 'no-store' });
+      if (!res.ok) {
+        setError('Failed to load projects');
+        return;
+      }
+      const j = await res.json();
+      setProjects(j.projects || []);
+    } catch {
+      setError('Failed to connect to Cerulea APIs');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadProjects();
+  }, [loadProjects]);
+
+  const handleCloseProject = async () => {
+    if (!closeTarget) return;
+    setClosing(true);
+    try {
+      // STU-133: Close keeps every version readable (updates status to closed rather than destroying versions)
+      const res = await fetch(`/api/projects/${closeTarget.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: 'closed' }),
+      });
       if (res.ok) {
-        setProjects((prev) => prev.filter((p) => p.id !== deleteTarget.id));
-        setDeleteTarget(null);
+        setProjects((prev) => prev.map((p) => (p.id === closeTarget.id ? { ...p, status: 'closed' } : p)));
+        setCloseTarget(null);
         await refreshProjects();
       } else {
-        setError(data?.error || 'Failed to delete project');
+        setError('Failed to close project');
       }
     } catch {
-      setError('Failed to delete project');
+      setError('Failed to close project');
     } finally {
-      setDeleting(false);
+      setClosing(false);
     }
   };
 
   const filtered = projects.filter((p) => {
-    const matchSearch = p.name.toLowerCase().includes(search.toLowerCase()) ||
+    const matchSearch =
+      p.name.toLowerCase().includes(search.toLowerCase()) ||
       p.slug.toLowerCase().includes(search.toLowerCase());
     const matchType = typeFilter === 'all' || p.projectType === typeFilter;
     const matchStatus = statusFilter === 'all' || p.status === statusFilter;
     return matchSearch && matchType && matchStatus;
   });
 
-  const typeColor = (t: string) =>
-    t === 'blockchain'
-      ? alpha(theme.palette.secondary.main, 0.15)
-      : alpha(theme.palette.primary.main, 0.15);
-
   return (
-    <Box sx={{ p: 4, maxWidth: 1200 }}>
-      <Stack direction="row" alignItems="flex-start" justifyContent="space-between" mb={4}>
+    <Box sx={{ p: { xs: 2.5, md: 4 }, maxWidth: 1240 }}>
+      <Stack direction={{ xs: 'column', sm: 'row' }} alignItems={{ sm: 'center' }} justifyContent="space-between" mb={3} gap={2}>
         <Box>
-          <Typography variant="h4" fontWeight={900} gutterBottom>Projects</Typography>
-          <Typography variant="body1" color="text.secondary">
-            All your blockchain networks and dApps in one place.
+          <Typography variant="overline" fontWeight={800} color="primary.main" sx={{ letterSpacing: 1 }}>
+            WORKSPACE
+          </Typography>
+          <Typography variant="h4" fontWeight={900}>
+            Projects
           </Typography>
         </Box>
         <Button
           variant="contained"
           startIcon={<AddIcon />}
-          sx={{ borderRadius: 999, fontWeight: 700 }}
-          onClick={() => { window.location.href = getStudioUrl('new'); }}
+          onClick={() => {
+            const isLocal = window.location.hostname.includes('localhost');
+            window.location.href = isLocal ? 'http://studio.localhost:3000' : 'https://studio.cerulea.app';
+          }}
+          sx={{ borderRadius: 999, px: 3, fontWeight: 800 }}
         >
           New Project
         </Button>
       </Stack>
 
-      <Paper variant="outlined" sx={{ p: 2, mb: 3, borderRadius: 3, display: 'flex', gap: 2, flexWrap: 'wrap', alignItems: 'center' }}>
-        <TextField
-          size="small"
-          placeholder="Search projects"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment> }}
-          sx={{ flex: 1, minWidth: 220 }}
-        />
-        <FormControl size="small" sx={{ minWidth: 140 }}>
-          <InputLabel>Type</InputLabel>
-          <Select value={typeFilter} label="Type" onChange={(e) => setTypeFilter(e.target.value)}>
-            <MenuItem value="all">All Types</MenuItem>
-            <MenuItem value="blockchain">Blockchain</MenuItem>
-            <MenuItem value="dapp">dApp</MenuItem>
-          </Select>
-        </FormControl>
-        <FormControl size="small" sx={{ minWidth: 140 }}>
-          <InputLabel>Status</InputLabel>
-          <Select value={statusFilter} label="Status" onChange={(e) => setStatusFilter(e.target.value)}>
-            <MenuItem value="all">All Statuses</MenuItem>
-            <MenuItem value="active">Active</MenuItem>
-            <MenuItem value="draft">Draft</MenuItem>
-            <MenuItem value="deploying">Deploying</MenuItem>
-            <MenuItem value="failed">Failed</MenuItem>
-          </Select>
-        </FormControl>
-        <Typography variant="caption" color="text.secondary" sx={{ ml: 'auto' }}>
-          {filtered.length} of {projects.length} projects
-        </Typography>
+      {/* Filter Bar */}
+      <Paper variant="outlined" sx={{ p: 2, mb: 3, borderRadius: 3 }}>
+        <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} alignItems={{ md: 'center' }}>
+          <TextField
+            size="small"
+            placeholder="Search projects..."
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            sx={{ flex: 1 }}
+            InputProps={{
+              startAdornment: (
+                <InputAdornment position="start">
+                  <SearchIcon fontSize="small" />
+                </InputAdornment>
+              ),
+            }}
+          />
+          <FormControl size="small" sx={{ minWidth: 140 }}>
+            <InputLabel>Type</InputLabel>
+            <Select label="Type" value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)}>
+              <MenuItem value="all">All Types</MenuItem>
+              <MenuItem value="dapp">dApp</MenuItem>
+              <MenuItem value="blockchain">Blockchain</MenuItem>
+            </Select>
+          </FormControl>
+          <FormControl size="small" sx={{ minWidth: 140 }}>
+            <InputLabel>Status</InputLabel>
+            <Select label="Status" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
+              <MenuItem value="all">All Statuses</MenuItem>
+              <MenuItem value="active">Live</MenuItem>
+              <MenuItem value="draft">Draft</MenuItem>
+              <MenuItem value="closed">Closed</MenuItem>
+            </Select>
+          </FormControl>
+          <Chip label={`${filtered.length} shown`} size="small" variant="outlined" />
+        </Stack>
       </Paper>
 
-      {loading ? (
-        <Box sx={{ display: 'flex', justifyContent: 'center', py: 8 }}><CircularProgress /></Box>
-      ) : error ? (
-        <Alert severity="error">{error}</Alert>
-      ) : filtered.length === 0 ? (
-        <Paper variant="outlined" sx={{ borderRadius: 3, py: 10, textAlign: 'center', borderStyle: 'dashed' }}>
-          <FolderOpenIcon sx={{ fontSize: 48, color: 'text.disabled', mb: 1 }} />
-          <Typography variant="body1" color="text.secondary" gutterBottom>
-            {projects.length === 0 ? 'No projects yet.' : 'No projects match your filters.'}
-          </Typography>
-          {projects.length === 0 && (
-            <Button
-              variant="contained"
-              startIcon={<AddIcon />}
-              sx={{ mt: 1, borderRadius: 999 }}
-              onClick={() => { window.location.href = getStudioUrl('new'); }}
-            >
-              Create First Project
-            </Button>
-          )}
+      <DashboardStatePanel
+        loading={loading}
+        error={error}
+        fixHint="Verify Cerulea APIs is running and try Read again."
+        onRetry={() => void loadProjects()}
+        empty={filtered.length === 0}
+        emptyTitle="No matching projects"
+        emptyDescription="Create a new project in Studio or adjust your filters."
+        action={
+          <Button
+            variant="contained"
+            startIcon={<AddIcon />}
+            onClick={() => {
+              const isLocal = window.location.hostname.includes('localhost');
+              window.location.href = isLocal ? 'http://studio.localhost:3000' : 'https://studio.cerulea.app';
+            }}
+          >
+            New Project
+          </Button>
+        }
+      >
+        <Paper variant="outlined" sx={{ borderRadius: 3, overflow: 'hidden' }}>
+          <Table>
+            <TableHead>
+              <TableRow>
+                <TableCell sx={{ fontWeight: 800 }}>Project</TableCell>
+                <TableCell sx={{ fontWeight: 800 }}>Type</TableCell>
+                <TableCell sx={{ fontWeight: 800 }}>Status</TableCell>
+                <TableCell sx={{ fontWeight: 800 }}>Readiness</TableCell>
+                <TableCell sx={{ fontWeight: 800 }}>Updated</TableCell>
+                <TableCell align="right" sx={{ fontWeight: 800 }}>Actions</TableCell>
+              </TableRow>
+            </TableHead>
+            <TableBody>
+              {filtered.map((p) => {
+                const readinessLabel =
+                  p.status === 'active' || p.status === 'deployed'
+                    ? 'Ready (Live)'
+                    : `Step ${Math.min(6, (p.currentStep ?? 0) + 1)} of 6`;
+                return (
+                  <TableRow key={p.id} hover>
+                    <TableCell>
+                      <Typography variant="subtitle2" fontWeight={700}>{p.name}</Typography>
+                      <Typography variant="caption" color="text.secondary">{p.slug}</Typography>
+                    </TableCell>
+                    <TableCell>
+                      <Chip size="small" label={p.projectType === 'blockchain' ? 'Blockchain' : 'dApp'} variant="outlined" />
+                    </TableCell>
+                    <TableCell>
+                      <Chip size="small" label={p.status} color={STATUS_COLOR[p.status] ?? 'default'} />
+                    </TableCell>
+                    <TableCell>
+                      <Typography variant="caption" fontWeight={600}>{readinessLabel}</Typography>
+                    </TableCell>
+                    <TableCell>
+                      <Typography variant="caption" color="text.secondary">
+                        {new Date(p.updatedAt || p.createdAt).toLocaleDateString()}
+                      </Typography>
+                    </TableCell>
+                    <TableCell align="right">
+                      <Stack direction="row" spacing={1} justifyContent="flex-end">
+                        <Button
+                          size="small"
+                          variant="outlined"
+                          endIcon={<OpenInNewIcon fontSize="small" />}
+                          onClick={() => {
+                            window.location.href = getStudioUrl(p);
+                          }}
+                        >
+                          Open
+                        </Button>
+                        {p.status !== 'closed' && (
+                          <Button
+                            size="small"
+                            color="warning"
+                            variant="text"
+                            startIcon={<CloseIcon fontSize="small" />}
+                            onClick={() => setCloseTarget(p)}
+                          >
+                            Close
+                          </Button>
+                        )}
+                      </Stack>
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
+            </TableBody>
+          </Table>
         </Paper>
-      ) : (
-        <Grid container spacing={2.5}>
-          {filtered.map((p) => (
-            <Grid xs={12} sm={6} md={4} key={p.id}>
-              <Paper
-                variant="outlined"
-                sx={{
-                  p: 2.5, borderRadius: 3, height: '100%',
-                  display: 'flex', flexDirection: 'column', gap: 1.5,
-                  transition: 'border-color 0.15s, box-shadow 0.15s',
-                  '&:hover': {
-                    borderColor: theme.palette.primary.main,
-                    boxShadow: `0 0 0 1px ${alpha(theme.palette.primary.main, 0.15)}`,
-                  },
-                }}
-              >
-                <Stack direction="row" alignItems="center" gap={1.5}>
-                  <Avatar sx={{ width: 40, height: 40, bgcolor: typeColor(p.projectType), color: p.projectType === 'blockchain' ? 'secondary.main' : 'primary.main', fontWeight: 900, fontSize: 16 }}>
-                    {p.name[0]?.toUpperCase()}
-                  </Avatar>
-                  <Box sx={{ flex: 1, minWidth: 0 }}>
-                    <Typography variant="body1" fontWeight={800} noWrap>{p.name}</Typography>
-                    <Typography variant="caption" color="text.secondary" noWrap>/{p.slug}</Typography>
-                  </Box>
-                  <Tooltip title="Delete project">
-                    <IconButton
-                      size="small"
-                      onClick={() => setDeleteTarget(p)}
-                      sx={{ color: 'text.disabled', '&:hover': { color: 'error.main' } }}
-                    >
-                      <DeleteOutlineIcon fontSize="small" />
-                    </IconButton>
-                  </Tooltip>
-                </Stack>
+      </DashboardStatePanel>
 
-                <Stack direction="row" spacing={1} flexWrap="wrap">
-                  <Chip
-                    label={TYPE_LABEL[p.projectType] || p.projectType}
-                    size="small" variant="outlined"
-                    sx={{ fontWeight: 700, fontSize: '0.7rem', borderColor: p.projectType === 'blockchain' ? alpha(theme.palette.secondary.main, 0.4) : alpha(theme.palette.primary.main, 0.4), color: p.projectType === 'blockchain' ? 'secondary.main' : 'primary.main' }}
-                  />
-                  <Chip label={p.status || 'draft'} size="small" color={STATUS_COLOR[p.status] || 'default'} variant="filled" sx={{ fontWeight: 700, fontSize: '0.7rem' }} />
-                </Stack>
-
-                <Typography variant="caption" color="text.secondary">
-                  Last modified:{' '}
-                  {new Date(p.updatedAt || p.createdAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}
-                </Typography>
-
-                <Box sx={{ mt: 'auto', pt: 1 }}>
-                  <Button
-                    fullWidth variant="outlined" size="small"
-                    endIcon={<OpenInNewIcon fontSize="small" />}
-                    sx={{ borderRadius: 999, fontWeight: 700 }}
-                    onClick={() => { window.location.href = getStudioUrl(p.id); }}
-                  >
-                    Open in Studio
-                  </Button>
-                </Box>
-              </Paper>
-            </Grid>
-          ))}
-        </Grid>
-      )}
-
-      {/* Delete confirmation dialog */}
-      <Dialog open={Boolean(deleteTarget)} onClose={() => setDeleteTarget(null)} maxWidth="xs" fullWidth>
-        <DialogTitle sx={{ fontWeight: 700 }}>Delete Project</DialogTitle>
+      <Dialog open={!!closeTarget} onClose={() => !closing && setCloseTarget(null)} maxWidth="xs" fullWidth>
+        <DialogTitle fontWeight={800}>Close Project</DialogTitle>
         <DialogContent>
-          <Typography>
-            Are you sure you want to delete <strong>{deleteTarget?.name}</strong>? This cannot be undone.
+          <Typography variant="body2" color="text.secondary">
+            Closing <b>{closeTarget?.name}</b> marks it closed while keeping every Blueprint version and snapshot readable.
           </Typography>
         </DialogContent>
-        <DialogActions sx={{ px: 3, pb: 2 }}>
-          <Button onClick={() => setDeleteTarget(null)} disabled={deleting}>Cancel</Button>
-          <Button
-            variant="contained" color="error"
-            onClick={handleDelete}
-            disabled={deleting}
-            startIcon={deleting ? <CircularProgress size={14} /> : <DeleteOutlineIcon />}
-          >
-            Delete
+        <DialogActions>
+          <Button onClick={() => setCloseTarget(null)} disabled={closing}>Cancel</Button>
+          <Button variant="contained" color="warning" onClick={handleCloseProject} disabled={closing}>
+            {closing ? 'Closing…' : 'Close Project'}
           </Button>
         </DialogActions>
       </Dialog>

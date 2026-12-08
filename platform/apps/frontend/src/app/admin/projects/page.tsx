@@ -356,11 +356,6 @@ export default function AdminProjectsPage() {
                   </TableCell>
                   <TableCell>
                     <Stack direction="row" spacing={0.25}>
-                      <Tooltip title="Open in Studio">
-                        <IconButton size="small" sx={{ color: '#448aff', '&:hover': { bgcolor: alpha('#448aff', 0.1) } }}>
-                          <OpenInNewIcon sx={{ fontSize: 15 }} />
-                        </IconButton>
-                      </Tooltip>
                       <Tooltip title="Suspend Project">
                         <IconButton size="small" sx={{ color: '#ff9800', '&:hover': { bgcolor: alpha('#ff9800', 0.1) } }}>
                           <PauseCircleIcon sx={{ fontSize: 15 }} />

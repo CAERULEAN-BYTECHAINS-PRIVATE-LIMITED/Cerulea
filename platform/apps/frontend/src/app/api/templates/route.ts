@@ -1,17 +1,21 @@
-//apps\frontend\src\app\api\templates\route.ts
+// apps/frontend/src/app/api/templates/route.ts
 import { NextResponse } from 'next/server';
 import { promises as fs } from 'fs';
 import { join } from 'path';
 
-export const dynamic = 'force-dynamic'; // read fresh from disk in dev
+export const dynamic = 'force-dynamic';
 
 type Edge = { from: string; to: string; rel: string };
 
-type Template = {
+type RawTemplate = {
   id: string;
   projectType: 'dapp' | 'blockchain';
   division?: 'dapps' | 'enterprise' | 'govt' | 'shared';
   gated?: boolean;
+  area?: string;
+  network?: 'public' | 'private';
+  difficulty?: 'Starter' | 'Standard' | 'Advanced';
+  category?: string;
   title: string;
   description?: string;
   tags?: string[];
@@ -21,11 +25,30 @@ type Template = {
   ui?: { pages?: string[] };
 };
 
+export type EnrichedTemplate = RawTemplate & {
+  area: string;
+  category: string;
+  network: 'public' | 'private';
+  difficulty: 'Starter' | 'Standard' | 'Advanced';
+  gated: boolean;
+};
+
 type Catalog = {
   version: number;
   updatedAt: string;
-  templates: Template[];
+  templates: RawTemplate[];
 };
+
+const GATED_TEMPLATE_IDS = new Set([
+  'enterprise-cbdc-settlement',
+  'enterprise-interbank-clearing',
+  'enterprise-sovereign-custody',
+  'enterprise-regulatory-reporting',
+  'govt-national-id-registry',
+  'govt-central-bank-ledger',
+  'govt-customs-clearance',
+  'govt-land-title-sovereign',
+]);
 
 async function readCatalog(): Promise<Catalog> {
   const candidates = [
@@ -44,44 +67,79 @@ async function readCatalog(): Promise<Catalog> {
   throw lastErr ?? new Error('templates.seed.json not found');
 }
 
-// GET /api/templates?projectType=&q=&ids=a,b,c
+function inferArea(t: RawTemplate): string {
+  if (t.area) return t.area;
+  if (t.category) return t.category;
+  const hay = `${t.id} ${t.title} ${(t.tags || []).join(' ')}`.toLowerCase();
+  if (hay.includes('supply') || hay.includes('trace') || hay.includes('logistics')) return 'Supply Chain';
+  if (hay.includes('gov') || hay.includes('procure') || hay.includes('land') || hay.includes('permit')) return 'Public Sector';
+  if (hay.includes('health') || hay.includes('clinical') || hay.includes('pharma')) return 'Healthcare';
+  if (hay.includes('identity') || hay.includes('kyc') || hay.includes('credential')) return 'Identity';
+  if (hay.includes('finance') || hay.includes('settlement') || hay.includes('invoice') || hay.includes('defi')) return 'Finance';
+  if (hay.includes('governance') || hay.includes('vote') || hay.includes('dao')) return 'Governance';
+  return t.projectType === 'dapp' ? 'Applications' : 'Enterprise Networks';
+}
+
+function inferDifficulty(t: RawTemplate): 'Starter' | 'Standard' | 'Advanced' {
+  if (t.difficulty) return t.difficulty;
+  const count = t.preinstalledModules?.length ?? t.modules?.length ?? 0;
+  if (count <= 5) return 'Starter';
+  if (count <= 10) return 'Standard';
+  return 'Advanced';
+}
+
+function enrichTemplate(t: RawTemplate): EnrichedTemplate {
+  const area = inferArea(t);
+  return {
+    ...t,
+    area,
+    category: t.category || area,
+    network: t.network || (t.projectType === 'dapp' ? 'public' : 'private'),
+    difficulty: inferDifficulty(t),
+    gated: Boolean(t.gated || GATED_TEMPLATE_IDS.has(t.id)),
+  };
+}
+
+// GET /api/templates?projectType=&division=&area=&network=&difficulty=&q=&ids=a,b,c
 export async function GET(req: Request) {
   try {
     const url = new URL(req.url);
-    const projectType = url.searchParams.get('projectType') as
-      | 'dapp'
-      | 'blockchain'
-      | null;
-    const division = url.searchParams.get('division') as
-      | 'dapps'
-      | 'enterprise'
-      | 'govt'
-      | null;
+    const projectType = url.searchParams.get('projectType') as 'dapp' | 'blockchain' | null;
+    const division = url.searchParams.get('division') as 'dapps' | 'enterprise' | 'govt' | null;
+    const area = (url.searchParams.get('area') || '').toLowerCase();
+    const network = (url.searchParams.get('network') || '').toLowerCase();
+    const difficulty = (url.searchParams.get('difficulty') || '').toLowerCase();
     const q = (url.searchParams.get('q') || '').toLowerCase();
     const ids = (url.searchParams.get('ids') || '')
       .split(',')
-      .map(s => s.trim())
+      .map((s) => s.trim())
       .filter(Boolean);
 
     const catalog = await readCatalog();
-    let list = catalog.templates.slice();
+    let list = catalog.templates.map(enrichTemplate);
 
-    if (projectType) list = list.filter(t => t.projectType === projectType);
+    if (projectType) list = list.filter((t) => t.projectType === projectType);
     if (division) {
       list = list
-        .filter(t => !t.division || t.division === 'shared' || t.division === division)
+        .filter((t) => !t.division || t.division === 'shared' || t.division === division)
         .sort((a, b) => {
           const aMatch = a.division === division ? 0 : 1;
           const bMatch = b.division === division ? 0 : 1;
           return aMatch - bMatch;
         });
     }
-    if (ids.length) list = list.filter(t => ids.includes(t.id));
+    if (area && area !== 'all') list = list.filter((t) => t.area.toLowerCase() === area);
+    if (network && network !== 'all') list = list.filter((t) => t.network.toLowerCase() === network);
+    if (difficulty && difficulty !== 'all') {
+      list = list.filter((t) => t.difficulty.toLowerCase() === difficulty);
+    }
+    if (ids.length) list = list.filter((t) => ids.includes(t.id));
     if (q) {
-      list = list.filter(t => {
+      list = list.filter((t) => {
         const hay = [
           t.title,
           t.description || '',
+          t.area,
           ...(t.tags || []),
           ...(t.ui?.pages || []),
         ]

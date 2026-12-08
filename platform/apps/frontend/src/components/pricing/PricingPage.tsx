@@ -162,41 +162,30 @@ export default function PricingPage() {
   const { data: session } = useSession();
   const searchParams = useSearchParams();
   const returnUrl = searchParams.get('return') || '';
+  const divisionFromQuery = searchParams.get('division');
+  const divisionFromCookie =
+    typeof document !== 'undefined'
+      ? document.cookie.match(/(?:^|;\s*)cerulea_division=([^;]+)/)?.[1] ?? null
+      : null;
+  const activeDivision = divisionFromQuery || (divisionFromCookie ? decodeURIComponent(divisionFromCookie) : null);
   const [loading, setLoading] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const handleSelect = async (plan: Plan) => {
+  const handleSelect = (plan: Plan) => {
     if (plan.id === 'enterprise') {
       window.location.href = 'mailto:sales@cerulea.app?subject=Enterprise Plan Inquiry';
       return;
     }
-
-    setLoading(plan.id);
-    setError(null);
-
-    try {
-      const res = await fetch('/api/stripe/checkout', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ plan: plan.id, planKey: plan.key, returnUrl }),
-      });
-
-      const data = await res.json();
-
-      if (!res.ok || !data.url) {
-        const msg =
-          typeof data?.error === 'string'
-            ? data.error
-            : data?.error?.message || data?.message || 'Failed to start checkout';
-        throw new Error(msg);
-      }
-
-      window.location.href = data.url;
-    } catch (err: any) {
-      setError(err.message || 'Something went wrong. Please try again.');
-      setLoading(null);
-    }
+    const div = activeDivision === 'enterprise' || activeDivision === 'govt' ? activeDivision : 'dapps';
+    window.location.href = `/checkout?tier=${encodeURIComponent(plan.key)}&division=${encodeURIComponent(div)}`;
   };
+
+  const visiblePlans = PLANS.filter((p) => {
+    if (activeDivision === 'enterprise') return p.division === 'Enterprise Private Chain';
+    if (activeDivision === 'govt') return p.division === 'Governments & Banks';
+    if (activeDivision === 'dapps') return p.division === 'dApps';
+    return true;
+  });
 
   const isDark = theme.palette.mode === 'dark';
 
@@ -386,7 +375,7 @@ export default function PricingPage() {
         gap={3}
         sx={{ width: '100%', maxWidth: 1180, alignItems: 'stretch', justifyContent: 'center' }}
       >
-        {PLANS.map((plan) => {
+        {visiblePlans.map((plan) => {
           const isPopular = plan.popular;
           const isLoading = loading === plan.id;
 
@@ -539,6 +528,41 @@ export default function PricingPage() {
             </Card>
           );
         })}
+        {(!activeDivision || activeDivision === 'dapps') && (
+          <Card
+            elevation={0}
+            sx={{
+              flex: '1 1 300px',
+              maxWidth: 360,
+              borderRadius: 3,
+              border: `1px solid ${alpha(theme.palette.divider, 0.3)}`,
+              background: isDark ? alpha(theme.palette.background.paper, 0.6) : theme.palette.background.paper,
+            }}
+          >
+            <CardContent sx={{ p: 4, display: 'flex', flexDirection: 'column', height: '100%' }}>
+              <Typography variant="overline" fontWeight={800} color="primary.main">
+                ENTERPRISE
+              </Typography>
+              <Typography variant="h4" fontWeight={900} sx={{ my: 1 }}>
+                Custom
+              </Typography>
+              <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
+                Dedicated private chains, custom SLAs, BYOC deployment, and institutional compliance.
+              </Typography>
+              <Button
+                variant="outlined"
+                fullWidth
+                size="large"
+                onClick={() => {
+                  window.location.href = 'mailto:sales@cerulea.app?subject=Enterprise Plan Inquiry';
+                }}
+                sx={{ borderRadius: 999, fontWeight: 800, mt: 'auto' }}
+              >
+                Contact Enterprise Sales
+              </Button>
+            </CardContent>
+          </Card>
+        )}
       </Stack>
 
       {/* 35 Enterprise & Institutional Add-On SKUs (STU-145 - STU-148) */}

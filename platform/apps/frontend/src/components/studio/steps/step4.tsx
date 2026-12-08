@@ -64,6 +64,8 @@ const DEFAULT_CONFIG: IntegrationConfig = {
   credentials: {}
 };
 
+const WALLET_CENTRIC_IDS = new Set(["coinbase", "privy", "dynamic"]);
+
 /* ------------------ 1. EXTENDED CATALOG (5+ Per Category) ------------------ */
 const CATALOG: IntegrationDef[] = [
   // --- PAYMENTS ---
@@ -649,12 +651,27 @@ async function apiGetProject(projectId: string) {
   return await res.json();
 }
 
-async function apiPatchIntegrations(projectId: string, configs: any) {
+async function apiSaveIntegrations(projectId: string, configs: Record<string, IntegrationConfig>) {
+  // STU-086: Send provider enable/environment + credentials to Cerulea APIs;
+  // Cerulea APIs withholds credentials from the Blueprint document.
+  const integrations = Object.entries(configs).map(([providerId, cfg]) => ({
+    providerId,
+    enabled: Boolean(cfg.enabled),
+    environment: cfg.environment === 'prod' ? 'live' : 'test',
+    credentials: cfg.credentials || {},
+  }));
   await fetch(`/api/projects/${encodeURIComponent(projectId)}/integrations`, {
-    method: "PATCH",
+    method: "PUT",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ configs }),
+    body: JSON.stringify({ integrations, configs }),
   });
+  await fetch(`/api/projects/${encodeURIComponent(projectId)}/build-state`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      stepFlags: { integrations: true },
+    }),
+  }).catch(() => {});
 }
 
 // Extracted to safe hook usage
@@ -662,12 +679,14 @@ function IntegrationFieldRow({
   field, 
   value, 
   onChange, 
-  error 
+  error,
+  docsUrl,
 }: { 
   field: IntegrationDef['fields'][0];
   value: string;
   onChange: (val: string) => void;
   error: string | null;
+  docsUrl?: string;
 }) {
   const [show, setShow] = useState(false);
 
@@ -675,7 +694,15 @@ function IntegrationFieldRow({
     <Box>
        <Stack direction="row" justifyContent="space-between" mb={0.5}>
           <Typography variant="subtitle2" fontWeight={700}>{field.label}</Typography>
-          <Link component="button" variant="caption" underline="hover">Get {field.label}</Link>
+          <Link
+            href={docsUrl || 'https://docs.cerulea.io/integrations'}
+            target="_blank"
+            rel="noopener noreferrer"
+            variant="caption"
+            underline="hover"
+          >
+            Get {field.label}
+          </Link>
        </Stack>
        <TextField 
           fullWidth size="small" 
@@ -722,14 +749,15 @@ export default function Step4({ goPrev, goNext, projectId }: { goPrev?: () => vo
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<'success'|'error'|null>(null);
 
-  const providers = useMemo(() => CATALOG.filter(c => c.category === activeCat), [activeCat]);
+  const visibleCatalog = useMemo(() => CATALOG.filter(c => !WALLET_CENTRIC_IDS.has(c.id)), []);
+  const providers = useMemo(() => visibleCatalog.filter(c => c.category === activeCat), [visibleCatalog, activeCat]);
   
   // Safe Default Initialization
   const activeConfig = useMemo(() => {
     return configs[selectedId] || { ...DEFAULT_CONFIG };
   }, [configs, selectedId]);
   
-  const activeDef = useMemo(() => CATALOG.find(c => c.id === selectedId), [selectedId]);
+  const activeDef = useMemo(() => visibleCatalog.find(c => c.id === selectedId), [visibleCatalog, selectedId]);
 
   useEffect(() => {
     (async () => {
@@ -771,14 +799,23 @@ export default function Step4({ goPrev, goNext, projectId }: { goPrev?: () => vo
     setTesting(true);
     setTestResult(null);
     try {
+      const env = activeConfig.environment || 'dev';
+      const fieldValues: Record<string, string> = {};
+      for (const f of activeDef?.fields || []) {
+        fieldValues[f.key] = activeConfig.credentials?.[`${env}_${f.key}`] || '';
+      }
       const res = await fetch('/api/integrations/test', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ providerId: selectedId }),
+        body: JSON.stringify({
+          providerId: selectedId,
+          category: activeDef?.category,
+          environment: env === 'prod' ? 'live' : 'test',
+          credentials: fieldValues,
+        }),
       });
       const fieldValid = activeDef?.fields.every(f => {
-        const envKey = `${activeConfig.environment || 'dev'}_${f.key}`;
-        const val = activeConfig.credentials?.[envKey];
+        const val = fieldValues[f.key];
         return val && (!f.validate || !f.validate(val));
       });
       setTestResult(res.ok && fieldValid ? 'success' : 'error');
@@ -790,7 +827,7 @@ export default function Step4({ goPrev, goNext, projectId }: { goPrev?: () => vo
   };
 
   const handleSave = async () => {
-    if (resolvedId) await apiPatchIntegrations(resolvedId, configs);
+    if (resolvedId) await apiSaveIntegrations(resolvedId, configs);
     if (goNext) goNext();
   };
 
@@ -799,7 +836,7 @@ export default function Step4({ goPrev, goNext, projectId }: { goPrev?: () => vo
       <StepGuidance
         stepKey="step4"
         title="Integrations"
-        subtitle="STEP 5 OF 7"
+        subtitle="STEP 5 OF 6"
         description="Connect your application to external services: payment processors, KYC providers, storage, oracles, and more. Each integration adds a pre-built connector to your deployment."
         steps={[
           { first: 'Review available integrations', next: 'Browse the list of supported services like Stripe, Sumsub KYC, Chainlink Oracle, and IPFS.' },
@@ -834,12 +871,16 @@ export default function Step4({ goPrev, goNext, projectId }: { goPrev?: () => vo
                </Typography>
              </Box>
              <Stack spacing={0.5} sx={{ px: 2 }}>
-                {(["Payments", "Auth", "Communication", "Storage", "Data", "Analytics", "Webhooks"] as IntegrationCategory[]).map(cat => (
-                   <CategoryItem key={cat} active={activeCat === cat} onClick={() => { setActiveCat(cat); const first = CATALOG.find(c => c.category === cat); if (first) setSelectedId(first.id); }}>
-                      {getIcon(cat)}
-                      <Typography variant="subtitle2" fontWeight={700}>{cat}</Typography>
-                   </CategoryItem>
-                ))}
+                {(["Payments", "Auth", "Communication", "Storage", "Data", "Analytics", "Webhooks"] as IntegrationCategory[]).map(cat => {
+                   const count = visibleCatalog.filter(c => c.category === cat).length;
+                   return (
+                     <CategoryItem key={cat} active={activeCat === cat} onClick={() => { setActiveCat(cat); const first = visibleCatalog.find(c => c.category === cat); if (first) setSelectedId(first.id); }}>
+                        {getIcon(cat)}
+                        <Typography variant="subtitle2" fontWeight={700} sx={{ flex: 1 }}>{cat}</Typography>
+                        <Chip label={count} size="small" sx={{ height: 18, fontSize: '0.65rem', fontWeight: 700 }} />
+                     </CategoryItem>
+                   );
+                })}
              </Stack>
           </CategoryRail>
 
@@ -922,6 +963,7 @@ export default function Step4({ goPrev, goNext, projectId }: { goPrev?: () => vo
                                   value={val}
                                   onChange={(v) => updateCred(field.key, v)}
                                   error={error}
+                                  docsUrl={activeDef.docsUrl}
                                 />
                              );
                           })}

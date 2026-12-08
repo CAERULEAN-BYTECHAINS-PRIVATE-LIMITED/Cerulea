@@ -1,6 +1,7 @@
 'use client';
 
 import { createContext, useContext, useState, useRef, useCallback, ReactNode } from 'react';
+import { loadUnifiedProjectState } from '@/lib/project-state';
 
 // --- CORE TYPES ---
 
@@ -42,6 +43,8 @@ export interface NetworkConfig {
 
 // --- MAIN STATE & CONTEXT TYPE ---
 
+export type DisclosureLevel = 'template' | 'outcomes' | 'designer' | 'blueprint';
+
 export interface StudioState {
   // NEW: set when project is created
   projectId?: string;
@@ -51,6 +54,7 @@ export interface StudioState {
   projectType: 'dapp' | 'blockchain' | null;
   templateId: string | null;
   workspaceId: string;
+  disclosureLevel: DisclosureLevel;
 
   // Step-specific state
   appMetadata: AppMetadata;
@@ -89,6 +93,7 @@ const initialState: StudioState = {
   projectType: null,
   templateId: null,
   workspaceId: 'personal',
+  disclosureLevel: 'designer',
   appMetadata: { appName: '', appDescription: '' },
   networkConfig: {},
   appGoal: {
@@ -198,17 +203,21 @@ export const StudioProvider = ({ children }: { children: ReactNode }) => {
   const loadProjectFromApi = useCallback(async (pid: string) => {
     if (!pid || pid === 'local') return;
     try {
-      const [projRes, draftRes] = await Promise.all([
-        fetch(`/api/projects/${encodeURIComponent(pid)}`),
+      const [unified, draftRes] = await Promise.all([
+        loadUnifiedProjectState(pid),
         fetch(`/api/projects/${encodeURIComponent(pid)}/draft`),
       ]);
       const patch: Partial<StudioState> = { projectId: pid };
-      if (projRes.ok) {
-        const pJson = (await projRes.json().catch(() => ({}))) as any;
-        const proj = pJson?.project ?? pJson;
-        if (proj?.projectType === 'dapp' || proj?.projectType === 'blockchain') {
-          patch.projectType = proj.projectType;
-        }
+      const proj = unified.project;
+      if (proj?.projectType === 'dapp' || proj?.projectType === 'blockchain') {
+        patch.projectType = proj.projectType;
+      }
+      if (unified.buildState?.disclosureLevel) {
+        patch.disclosureLevel = unified.buildState.disclosureLevel;
+      }
+      if (typeof unified.blueprintVersion === 'number') {
+        versionRef.current = unified.blueprintVersion;
+        patch.blueprintVersion = unified.blueprintVersion;
       }
       if (draftRes.ok) {
         const dJson = (await draftRes.json().catch(() => ({}))) as { draft?: { data?: { payload?: any } }; version?: number };

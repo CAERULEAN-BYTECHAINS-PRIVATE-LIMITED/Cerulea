@@ -1,0 +1,11 @@
+{
+  "name": "Cerulea Studio",
+  "short_name": "Cerulea",
+  "icons": [
+    { "src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml" },
+    { "src": "/apple-touch-icon.svg", "sizes": "180x180", "type": "image/svg+xml" }
+  ],
+  "theme_color": "#004AAD",
+  "background_color": "#F4F6F8",
+  "display": "standalone"
+}

@@ -144,7 +144,10 @@ export default function NetworksPage() {
     <Box sx={{ p: 4, maxWidth: 1200 }}>
       <Stack direction="row" alignItems="flex-start" justifyContent="space-between" mb={4}>
         <Box>
-          <Typography variant="h4" fontWeight={900} gutterBottom>Networks / Fleet</Typography>
+          <Typography variant="overline" fontWeight={800} color="primary.main" sx={{ letterSpacing: 1 }}>
+            FLEET MANAGEMENT
+          </Typography>
+          <Typography variant="h4" fontWeight={900} gutterBottom>Networks</Typography>
           <Typography variant="body1" color="text.secondary">
             Monitor deployed blockchain networks and their real-time telemetry.
           </Typography>

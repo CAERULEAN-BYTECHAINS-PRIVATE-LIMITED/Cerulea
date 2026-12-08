@@ -3,6 +3,7 @@ import type { NextAuthOptions } from "next-auth";
 import CredentialsProvider from "next-auth/providers/credentials";
 import { getServerSession } from "next-auth/next";
 import { proxyToCeruleaApis } from "@/lib/cerulea-apis";
+import { isDivision, type Division } from "@/lib/division";
 
 function isJwtExpiringSoon(jwt: string): boolean {
   try {
@@ -48,26 +49,36 @@ async function refreshSessionTokens(
   return p;
 }
 
-async function resolveActivePlan(accessToken: string, deviceId?: string): Promise<string> {
+async function resolveActivePlans(
+  accessToken: string,
+  deviceId?: string
+): Promise<{ plan: string; divisionPlans: Partial<Record<Division, string>> }> {
   const headers: Record<string, string> = {
     Authorization: `Bearer ${accessToken}`,
     ...(deviceId ? { "x-cerulea-device": deviceId } : {}),
   };
-  const wsRes = await proxyToCeruleaApis<{ workspaces?: Array<{ id: string; tier?: string }> }>(
-    "/api/workspaces",
-    { method: "GET", headers }
-  );
+  const wsRes = await proxyToCeruleaApis<{
+    workspaces?: Array<{ id: string; tier?: string; application?: string; division?: string }>;
+  }>("/api/workspaces", { method: "GET", headers });
   const workspaces = wsRes.data?.workspaces ?? [];
+  const divisionPlans: Partial<Record<Division, string>> = {};
+  let primaryPlan = "free";
+
   for (const ws of workspaces) {
-    const subRes = await proxyToCeruleaApis<{ subscription?: { status?: string; tierId?: string } }>(
+    const subRes = await proxyToCeruleaApis<{ subscription?: { status?: string; tierId?: string; division?: string } }>(
       `/api/billing/subscription?workspaceId=${encodeURIComponent(ws.id)}`,
       { method: "GET", headers }
     );
     if (subRes.ok && subRes.data?.subscription?.status === "active") {
-      return subRes.data.subscription.tierId || ws.tier || "public_dapps";
+      const tier = subRes.data.subscription.tierId || ws.tier || "public_dapps";
+      if (primaryPlan === "free") primaryPlan = tier;
+      const rawDiv = subRes.data.subscription.division || ws.application || ws.division;
+      if (isDivision(rawDiv)) {
+        divisionPlans[rawDiv] = tier;
+      }
     }
   }
-  return "free";
+  return { plan: primaryPlan, divisionPlans };
 }
 
 export const authOptions: NextAuthOptions = {
@@ -127,13 +138,17 @@ export const authOptions: NextAuthOptions = {
           }
           const acc = meRes.data.account;
           const role = acc.isOperator ? "operator" : "user";
-          const plan = role === "operator" ? "pro" : await resolveActivePlan(credentials.accessToken, deviceId);
+          const resolved =
+            role === "operator"
+              ? { plan: "pro", divisionPlans: { dapps: "pro", enterprise: "enterprise", govt: "government" } as Partial<Record<Division, string>> }
+              : await resolveActivePlans(credentials.accessToken, deviceId);
           return {
             id: credentials.userId || acc.email,
             email: acc.email,
             name: acc.name ?? null,
             image: null,
-            plan,
+            plan: resolved.plan,
+            divisionPlans: resolved.divisionPlans,
             role,
             accessToken: credentials.accessToken,
             refreshToken: credentials.refreshToken,
@@ -166,13 +181,17 @@ export const authOptions: NextAuthOptions = {
 
         const user = loginRes.data.user;
         const role = user.isOperator ? "operator" : "user";
-        const plan = role === "operator" ? "pro" : await resolveActivePlan(loginRes.data.accessToken, deviceId);
+        const resolved =
+          role === "operator"
+            ? { plan: "pro", divisionPlans: { dapps: "pro", enterprise: "enterprise", govt: "government" } as Partial<Record<Division, string>> }
+            : await resolveActivePlans(loginRes.data.accessToken, deviceId);
         return {
           id: user.id,
           email: user.email,
           name: user.name ?? null,
           image: null,
-          plan,
+          plan: resolved.plan,
+          divisionPlans: resolved.divisionPlans,
           role,
           accessToken: loginRes.data.accessToken,
           refreshToken: loginRes.data.refreshToken,
@@ -187,6 +206,7 @@ export const authOptions: NextAuthOptions = {
       if (user) {
         token.userId = (user as any).id;
         token.plan = (user as any).plan ?? "free";
+        token.divisionPlans = (user as any).divisionPlans ?? {};
         token.role = (user as any).role ?? "user";
         token.accessToken = (user as any).accessToken;
         token.refreshToken = (user as any).refreshToken;
@@ -205,10 +225,11 @@ export const authOptions: NextAuthOptions = {
       }
 
       if (trigger === "update" && token.accessToken) {
-        const activePlan = await resolveActivePlan(token.accessToken, token.deviceId);
-        if (activePlan !== "free") {
-          token.plan = activePlan;
+        const resolved = await resolveActivePlans(token.accessToken, token.deviceId);
+        if (resolved.plan !== "free") {
+          token.plan = resolved.plan;
         }
+        token.divisionPlans = { ...(token.divisionPlans ?? {}), ...resolved.divisionPlans };
       }
 
       return token;
@@ -219,6 +240,7 @@ export const authOptions: NextAuthOptions = {
       if (session.user) {
         session.user.id = token.userId;
         session.user.plan = token.plan;
+        session.user.divisionPlans = token.divisionPlans;
         session.user.role = token.role ?? "user";
       }
       return session;

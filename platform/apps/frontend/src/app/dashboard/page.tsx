@@ -29,6 +29,8 @@ import SpeedIcon from '@mui/icons-material/Speed';
 import StorageIcon from '@mui/icons-material/Storage';
 import Link from 'next/link';
 import { fetchNodeRpc } from '@/lib/node-rpc-client';
+import DeploymentManifestViewer from '@/components/studio/DeploymentManifestViewer';
+import { buildUnifiedManifest, type UnifiedDeploymentManifest } from '@/lib/deployment-manifest-engine';
 
 type Project = {
   id: string;
@@ -107,18 +109,32 @@ export default function DashboardPage() {
   const [deleteTarget, setDeleteTarget] = useState<Project | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [blockHeight, setBlockHeight] = useState<number | null>(null);
+  const [deployments, setDeployments] = useState<Array<{
+    id: string;
+    blueprintHash?: string;
+    target?: string;
+    status?: string;
+    liveAddress?: string | null;
+    durationMs?: number | null;
+    manifestJson?: string;
+  }>>([]);
+  const [selectedManifest, setSelectedManifest] = useState<UnifiedDeploymentManifest | null>(null);
 
   const firstName = (session?.user?.name || 'Builder')?.split(' ')[0];
   const user = session?.user as any;
 
   const loadProjects = useCallback(async () => {
     try {
-      const [res, blocksRes] = await Promise.all([
+      const [res, blocksRes, depsRes] = await Promise.all([
         fetch('/api/projects'),
         fetchNodeRpc<any[]>('cerulea_getRecentBlocks', [1, null]),
+        fetch('/api/deployments').then((r) => (r.ok ? r.json() : null)).catch(() => null),
       ]);
       if (blocksRes.ok && Array.isArray(blocksRes.result) && typeof blocksRes.result[0]?.number === 'number') {
         setBlockHeight(blocksRes.result[0].number);
+      }
+      if (depsRes?.deployments && Array.isArray(depsRes.deployments)) {
+        setDeployments(depsRes.deployments);
       }
       if (!res.ok) { setErr('Failed to load projects'); return; }
       const j = await res.json();
@@ -161,6 +177,9 @@ export default function DashboardPage() {
 
   return (
     <Box sx={{ p: { xs: 2.5, md: 4 } }}>
+      <Typography variant="h4" fontWeight={900} sx={{ mb: 2 }}>
+        Overview
+      </Typography>
 
       {/* ── Hero Header ─────────────────────────────── */}
       <Paper
@@ -227,51 +246,37 @@ export default function DashboardPage() {
       <Grid container spacing={3} sx={{ mb: 5 }}>
         {[
           {
-            label: 'Total Projects',
+            label: 'Projects',
             value: loading ? '...' : projects.length,
             sub: loading ? undefined : `${dappCount} dApp · ${chainCount} Chain`,
             color: theme.palette.primary.main,
             icon: <FolderOpenIcon sx={{ fontSize: 24 }} />,
           },
           {
-            label: 'Live Deployments',
+            label: 'Live',
             value: loading ? '...' : activeCount,
             sub: 'Running in production',
             color: '#10b981',
             icon: <RocketLaunchIcon sx={{ fontSize: 24 }} />,
           },
           {
-            label: 'In Progress',
+            label: 'Drafts',
             value: loading ? '...' : draftCount,
             sub: 'Drafts not yet deployed',
             color: '#f59e0b',
             icon: <PendingIcon sx={{ fontSize: 24 }} />,
           },
           {
-            label: 'Smart Contracts',
-            value: loading
-              ? '...'
-              : projects.reduce((sum, p: any) => {
-                  const bp =
-                    typeof p?.blueprint === 'string'
-                      ? (() => { try { return JSON.parse(p.blueprint); } catch { return null; } })()
-                      : p?.blueprint;
-                  if (Array.isArray(bp?.collections) && bp.collections.length > 0) {
-                    return sum + bp.collections.length;
-                  }
-                  if (Array.isArray(bp?.modules) && bp.modules.length > 0) {
-                    return sum + bp.modules.length;
-                  }
-                  return sum;
-                }, 0),
-            sub: 'Deployed & derived blueprints',
+            label: 'Chains',
+            value: loading ? '...' : chainCount,
+            sub: blockHeight !== null ? `Height #${blockHeight.toLocaleString()}` : 'Node offline',
             color: '#8b5cf6',
             icon: <HexagonOutlinedIcon sx={{ fontSize: 24 }} />,
           },
           {
-            label: 'Block Height',
-            value: loading ? '...' : blockHeight !== null ? `#${blockHeight.toLocaleString()}` : 'Offline',
-            sub: blockHeight !== null ? 'cerulea-node live' : 'Node offline',
+            label: 'Requests',
+            value: loading ? '...' : deployments.length,
+            sub: 'Recorded deployments',
             color: '#06b6d4',
             icon: <SpeedIcon sx={{ fontSize: 24 }} />,
           },
@@ -561,6 +566,97 @@ export default function DashboardPage() {
               </Box>
             </Paper>
 
+            {/* Attention List (STU-132) */}
+            {draftCount > 0 && (
+              <Paper variant="outlined" sx={{ borderRadius: 3, p: 2 }}>
+                <Typography variant="subtitle2" fontWeight={800} sx={{ mb: 1 }}>
+                  Attention Needed ({draftCount})
+                </Typography>
+                <Stack spacing={0.75}>
+                  {projects.filter((p) => p.status === 'draft').slice(0, 3).map((p) => (
+                    <Stack key={p.id} direction="row" justifyContent="space-between" alignItems="center">
+                      <Typography variant="caption" color="text.secondary">
+                        <b>{p.name}</b> is in draft — open Verify &amp; Deploy to publish.
+                      </Typography>
+                      <Button size="small" onClick={() => { window.location.href = getStudioUrl(p.id, 6); }}>
+                        Fix
+                      </Button>
+                    </Stack>
+                  ))}
+                </Stack>
+              </Paper>
+            )}
+
+            {/* Deployment Manifests (STU-103) */}
+            <Paper variant="outlined" sx={{ borderRadius: 3, overflow: 'hidden' }}>
+              <Stack
+                direction="row" alignItems="center" justifyContent="space-between"
+                sx={{ px: 2.5, py: 1.75, borderBottom: `1px solid ${theme.palette.divider}` }}
+              >
+                <Typography variant="subtitle2" fontWeight={800}>Deployment Manifests</Typography>
+                <Chip label={`${deployments.length}`} size="small" sx={{ height: 20, fontSize: '0.62rem', fontWeight: 700 }} />
+              </Stack>
+              <Box sx={{ p: 2 }}>
+                {deployments.length === 0 ? (
+                  <Typography variant="caption" color="text.secondary">
+                    No deployments recorded yet. Run Verify &amp; Deploy in Studio to publish a manifest.
+                  </Typography>
+                ) : (
+                  <Stack spacing={1.25}>
+                    {deployments.slice(0, 4).map((d) => {
+                      let summary: any = null;
+                      try {
+                        summary = d.manifestJson ? JSON.parse(d.manifestJson)?.summary : null;
+                      } catch {
+                        summary = null;
+                      }
+                      return (
+                        <Paper key={d.id} variant="outlined" sx={{ p: 1.25, borderRadius: 2 }}>
+                          <Stack direction="row" justifyContent="space-between" alignItems="center" mb={0.5}>
+                            <Typography variant="caption" fontWeight={800} fontFamily="monospace">
+                              {d.id}
+                            </Typography>
+                            <Chip size="small" label={d.status || 'unknown'} color={d.status === 'deployed' ? 'success' : 'default'} />
+                          </Stack>
+                          <Typography variant="caption" color="text.secondary" display="block">
+                            Hash: {d.blueprintHash ? d.blueprintHash.slice(0, 12) : 'n/a'} · Target: {d.target || 'live'}
+                            {d.durationMs != null ? ` · ${(d.durationMs / 1000).toFixed(2)}s` : ''}
+                          </Typography>
+                          {d.liveAddress && (
+                            <Typography variant="caption" color="primary.main" display="block" sx={{ wordBreak: 'break-all' }}>
+                              {d.liveAddress}
+                            </Typography>
+                          )}
+                          {summary && (
+                            <Typography variant="caption" color="text.secondary" display="block">
+                              Collections: {summary.collections ?? 0} · Actions: {summary.actions ?? 0} · Workflows: {summary.workflows ?? 0}
+                            </Typography>
+                          )}
+                          <Button
+                            size="small"
+                            variant="text"
+                            sx={{ mt: 0.5, px: 0, fontSize: '0.7rem' }}
+                            onClick={() =>
+                              setSelectedManifest(
+                                buildUnifiedManifest({
+                                  deploymentRecord: d,
+                                  blueprintHash: d.blueprintHash,
+                                  projectName: d.id,
+                                  compiledManifest: d.manifestJson ? JSON.parse(d.manifestJson) : null,
+                                }),
+                              )
+                            }
+                          >
+                            Inspect Full Manifest
+                          </Button>
+                        </Paper>
+                      );
+                    })}
+                  </Stack>
+                )}
+              </Box>
+            </Paper>
+
             {/* Platform Status */}
             <Paper
               variant="outlined"
@@ -610,6 +706,23 @@ export default function DashboardPage() {
           </Stack>
         </Grid>
       </Grid>
+
+      {/* Deployment Manifest Dialog (STU-103, STU-107 - STU-123) */}
+      <Dialog
+        open={!!selectedManifest}
+        onClose={() => setSelectedManifest(null)}
+        maxWidth="md"
+        fullWidth
+        PaperProps={{ sx: { borderRadius: 3 } }}
+      >
+        <DialogTitle sx={{ fontWeight: 800 }}>Deployment Manifest</DialogTitle>
+        <DialogContent dividers>
+          {selectedManifest && <DeploymentManifestViewer manifest={selectedManifest} />}
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setSelectedManifest(null)}>Close</Button>
+        </DialogActions>
+      </Dialog>
 
       {/* Delete Confirmation Dialog */}
       <Dialog

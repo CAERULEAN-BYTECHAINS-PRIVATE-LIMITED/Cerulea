@@ -2,48 +2,61 @@
 import type { NextRequest } from 'next/server';
 import { NextResponse } from 'next/server';
 import { getToken } from 'next-auth/jwt';
+import {
+  type Division,
+  isControlHostHeader,
+  isStudioHostHeader,
+  resolveDivisionFromPath,
+} from '@/lib/division';
 
 const PUBLIC_PATHS = [
   '/auth/',
   '/pricing',
   '/explorer',
+  '/app/',
   '/api/',
   '/_next/',
   '/favicon.ico',
   '/brand/',
   '/.well-known/',
+  '/docs',
   '/robots.txt',
+  '/icon',
+  '/apple-icon',
 ];
-
-const DIVISION_PREFIXES = [
-  { prefix: '/dapps', division: 'dapps' },
-  { prefix: '/enterprise', division: 'enterprise' },
-  { prefix: '/govt', division: 'govt' },
-] as const;
-
-function resolveDivision(pathname: string): string | null {
-  for (const entry of DIVISION_PREFIXES) {
-    if (pathname === entry.prefix || pathname.startsWith(`${entry.prefix}/`)) {
-      return entry.division;
-    }
-  }
-  return null;
-}
 
 function isPublicPath(pathname: string, isStudioHost: boolean): boolean {
   if (PUBLIC_PATHS.some((p) => pathname.startsWith(p))) {
     return true;
   }
-  if (!isStudioHost && resolveDivision(pathname) !== null) {
+  if (!isStudioHost && resolveDivisionFromPath(pathname) !== null) {
     return true;
   }
   return false;
 }
 
-function withDivisionHeadersAndCookie(
-  req: NextRequest,
+function buildCspHeader(nonce: string): string {
+  const isDev = process.env.NODE_ENV !== 'production';
+  const scriptSrc = isDev
+    ? `script-src 'self' 'nonce-${nonce}' 'strict-dynamic' 'unsafe-inline' 'unsafe-eval'`
+    : `script-src 'self' 'nonce-${nonce}' 'strict-dynamic' 'unsafe-inline'`;
+  return [
+    "default-src 'self'",
+    scriptSrc,
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob:",
+    "font-src 'self' data:",
+    "connect-src 'self' ws: wss: http: https:",
+    "frame-ancestors 'self'",
+    "base-uri 'self'",
+    "form-action 'self'",
+  ].join('; ');
+}
+
+function finalizeResponse(
   res: NextResponse,
-  division: string | null,
+  division: Division | null,
+  nonce: string,
 ): NextResponse {
   if (division) {
     res.cookies.set('cerulea_division', division, {
@@ -51,48 +64,58 @@ function withDivisionHeadersAndCookie(
       sameSite: 'lax',
     });
   }
+  res.headers.set('Content-Security-Policy', buildCspHeader(nonce));
   return res;
 }
 
 export async function middleware(req: NextRequest) {
   const host = req.headers.get('host') || '';
   const { pathname, search } = req.nextUrl;
-  const division = resolveDivision(pathname);
+  const division = resolveDivisionFromPath(pathname);
+  const nonce = Buffer.from(crypto.randomUUID()).toString('base64');
 
-  const isStudioHost =
-    host.startsWith('studio.') ||
-    host === 'studio.localhost:3000' ||
-    host === 'studio.localhost';
-
-  const isAdminHost =
-    host.startsWith('control.') ||
-    host === 'control.localhost:3000' ||
-    host === 'control.localhost';
+  const isStudioHost = isStudioHostHeader(host);
+  const isAdminHost = isControlHostHeader(host);
 
   const requestHeaders = new Headers(req.headers);
+  requestHeaders.set('x-nonce', nonce);
   if (division) {
     requestHeaders.set('x-cerulea-division', division);
   }
 
-  // Always allow public paths through (auth, pricing, api, _next, and marketing division pages on main host)
+  // Studio host root ("/") without division or project shows the DivisionChooser (STU-001)
+  if (
+    isStudioHost &&
+    pathname === '/' &&
+    !req.nextUrl.searchParams.has('division') &&
+    !req.nextUrl.searchParams.has('project')
+  ) {
+    const res = NextResponse.next({ request: { headers: requestHeaders } });
+    return finalizeResponse(res, division, nonce);
+  }
+
+  // Public paths (auth, pricing, interface routes, assets, brand, well-known, docs, robots.txt)
   if (isPublicPath(pathname, isStudioHost)) {
     if (isStudioHost) {
       const url = req.nextUrl.clone();
-      if (!url.searchParams.has('studio')) url.searchParams.set('studio', '1');
       if (division && !url.searchParams.has('division')) url.searchParams.set('division', division);
+      if (division || pathname.startsWith('/studio')) {
+        if (!url.searchParams.has('studio')) url.searchParams.set('studio', '1');
+      }
       const res = NextResponse.rewrite(url, { request: { headers: requestHeaders } });
-      return withDivisionHeadersAndCookie(req, res, division);
+      return finalizeResponse(res, division, nonce);
     }
     if (isAdminHost) {
       const url = req.nextUrl.clone();
       if (!url.searchParams.has('admin')) url.searchParams.set('admin', '1');
-      return NextResponse.rewrite(url, { request: { headers: requestHeaders } });
+      const res = NextResponse.rewrite(url, { request: { headers: requestHeaders } });
+      return finalizeResponse(res, division, nonce);
     }
     const res = NextResponse.next({ request: { headers: requestHeaders } });
-    return withDivisionHeadersAndCookie(req, res, division);
+    return finalizeResponse(res, division, nonce);
   }
 
-  // Auth check — applies to all hosts
+  // Auth check — applies to all protected routes across all hosts
   const token = await getToken({ req, secret: process.env.NEXTAUTH_SECRET });
 
   if (!token || !token.accessToken) {
@@ -110,10 +133,10 @@ export async function middleware(req: NextRequest) {
       signoutUrl.pathname = '/api/auth/force-signout';
       signoutUrl.search = '';
       signoutUrl.searchParams.set('next', loginUrl.toString());
-      return withDivisionHeadersAndCookie(req, NextResponse.redirect(signoutUrl), division);
+      return finalizeResponse(NextResponse.redirect(signoutUrl), division, nonce);
     }
 
-    return withDivisionHeadersAndCookie(req, NextResponse.redirect(loginUrl), division);
+    return finalizeResponse(NextResponse.redirect(loginUrl), division, nonce);
   }
 
   // Admin subdomain: only allow operator role
@@ -125,7 +148,7 @@ export async function middleware(req: NextRequest) {
       mainUrl.host = host.replace(/^control\./, '');
       mainUrl.pathname = '/dashboard';
       mainUrl.search = '';
-      return NextResponse.redirect(mainUrl);
+      return finalizeResponse(NextResponse.redirect(mainUrl), division, nonce);
     }
 
     const url = req.nextUrl.clone();
@@ -135,21 +158,39 @@ export async function middleware(req: NextRequest) {
     } else if (!pathname.startsWith('/admin')) {
       url.pathname = `/admin${pathname}`;
     }
-    return NextResponse.rewrite(url, { request: { headers: requestHeaders } });
+    return finalizeResponse(NextResponse.rewrite(url, { request: { headers: requestHeaders } }), division, nonce);
   }
 
   const plan = token.plan as string | undefined;
+  const divisionPlans = (token.divisionPlans as Partial<Record<Division, string>> | undefined) ?? {};
   const isOperator = (token.role as string) === 'operator';
-  if (!isOperator && (!plan || plan === 'free') && pathname !== '/pricing' && pathname !== '/dashboard/billing') {
-    const pricingUrl = req.nextUrl.clone();
-    if (isStudioHost && process.env.NODE_ENV === 'production') {
-      pricingUrl.host = host.replace(/^studio\./, '');
+
+  // STU-008 & STU-009: Per-division subscription gate and planless gate
+  if (!isOperator && pathname !== '/pricing' && pathname !== '/dashboard/billing') {
+    const hasDivisionSub = division
+      ? Boolean(divisionPlans[division]) || (Object.keys(divisionPlans).length === 0 && Boolean(plan) && plan !== 'free')
+      : Boolean(plan) && plan !== 'free';
+
+    if (!hasDivisionSub) {
+      const pricingUrl = req.nextUrl.clone();
+      if (isStudioHost && process.env.NODE_ENV === 'production') {
+        pricingUrl.host = host.replace(/^studio\./, '');
+      }
+      pricingUrl.pathname = '/pricing';
+      pricingUrl.search = '';
+      if (division) {
+        pricingUrl.searchParams.set('division', division);
+      } else {
+        const cookieDiv = req.cookies.get('cerulea_division')?.value;
+        if (cookieDiv === 'dapps' || cookieDiv === 'enterprise' || cookieDiv === 'govt') {
+          pricingUrl.searchParams.set('division', cookieDiv);
+        }
+      }
+      return finalizeResponse(NextResponse.redirect(pricingUrl), division, nonce);
     }
-    pricingUrl.pathname = '/pricing';
-    return withDivisionHeadersAndCookie(req, NextResponse.redirect(pricingUrl), division);
   }
 
-  // Apply studio subdomain rewrite AFTER auth/pricing checks pass
+  // Apply studio subdomain rewrite AFTER auth/pricing checks pass (STU-002)
   if (isStudioHost) {
     const url = req.nextUrl.clone();
     if (division) {
@@ -158,11 +199,11 @@ export async function middleware(req: NextRequest) {
     }
     if (!url.searchParams.has('studio')) url.searchParams.set('studio', '1');
     const res = NextResponse.rewrite(url, { request: { headers: requestHeaders } });
-    return withDivisionHeadersAndCookie(req, res, division);
+    return finalizeResponse(res, division, nonce);
   }
 
   const res = NextResponse.next({ request: { headers: requestHeaders } });
-  return withDivisionHeadersAndCookie(req, res, division);
+  return finalizeResponse(res, division, nonce);
 }
 
 export const config = {

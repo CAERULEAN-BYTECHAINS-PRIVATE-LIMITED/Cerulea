@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Box, List, ListItem, ListItemButton, ListItemIcon, ListItemText,
   Typography, IconButton, Tooltip, Badge, Stack, Avatar, Chip,
@@ -48,12 +48,12 @@ const NAV_ITEMS: NavItem[] = [
   { label: 'Projects', href: '/admin/projects', icon: <FolderIcon fontSize="small" />, section: 'Platform' },
   { label: 'Deployments', href: '/admin/deployments', icon: <RocketLaunchIcon fontSize="small" />, section: 'Platform' },
   { label: 'Blockchain Ops', href: '/admin/blockchain', icon: <HexagonOutlinedIcon fontSize="small" />, section: 'Infrastructure' },
-  { label: 'AI Monitor', href: '/admin/ai', icon: <SmartToyIcon fontSize="small" />, section: 'Infrastructure' },
-  { label: 'Security', href: '/admin/security', icon: <ShieldIcon fontSize="small" />, badge: 3, section: 'Operations' },
+  { label: 'Intelligence Monitor', href: '/admin/intelligence', icon: <SmartToyIcon fontSize="small" />, section: 'Infrastructure' },
+  { label: 'Security', href: '/admin/security', icon: <ShieldIcon fontSize="small" />, section: 'Operations' },
   { label: 'Billing', href: '/admin/billing', icon: <PaymentIcon fontSize="small" />, section: 'Operations' },
-  { label: 'Support', href: '/admin/support', icon: <SupportAgentIcon fontSize="small" />, badge: 7, section: 'Operations' },
+  { label: 'Support', href: '/admin/support', icon: <SupportAgentIcon fontSize="small" />, section: 'Operations' },
   { label: 'Audit Logs', href: '/admin/audit', icon: <AssignmentIcon fontSize="small" />, section: 'Operations' },
-  { label: 'Config', href: '/admin/config', icon: <TuneIcon fontSize="small" />, section: 'System' },
+  { label: 'Limits', href: '/admin/limits', icon: <TuneIcon fontSize="small" />, section: 'System' },
 ];
 
 const SECTIONS = ['Platform', 'Infrastructure', 'Operations', 'System'];
@@ -97,6 +97,28 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   const router = useRouter();
   const { data: session, status } = useSession();
   const [collapsed, setCollapsed] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [modeLabel, setModeLabel] = useState('LOCAL');
+  const [securityCount, setSecurityCount] = useState(0);
+  const [supportCount, setSupportCount] = useState(0);
+  const [alertCount, setAlertCount] = useState(0);
+
+  useEffect(() => {
+    Promise.all([
+      fetch('/api/operator?endpoint=summary').then((r) => (r.ok ? r.json() : null)).catch(() => null),
+      fetch('/api/operator?endpoint=security').then((r) => (r.ok ? r.json() : null)).catch(() => null),
+      fetch('/api/operator?endpoint=support').then((r) => (r.ok ? r.json() : null)).catch(() => null),
+      fetch('/api/operator?endpoint=telemetry').then((r) => (r.ok ? r.json() : null)).catch(() => null),
+    ]).then(([sum, sec, sup, tel]) => {
+      if (sum?.mode) setModeLabel(String(sum.mode).toUpperCase());
+      const secAlerts = Array.isArray(sec?.refusals) ? sec.refusals.length : Number(sec?.alertCount || 0);
+      const supOpen = Array.isArray(sup?.requests) ? sup.requests.length : Number(sup?.openCount || 0);
+      const telAlerts = Array.isArray(tel?.alerts) ? tel.alerts.length : Number(tel?.alertCount || 0);
+      setSecurityCount(secAlerts);
+      setSupportCount(supOpen);
+      setAlertCount(telAlerts + secAlerts);
+    });
+  }, []);
 
   const drawerWidth = collapsed ? DRAWER_COLLAPSED : DRAWER_WIDTH;
 
@@ -170,23 +192,11 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
             {!collapsed && (
               <Box>
                 <Typography variant="subtitle2" fontWeight={900} sx={{ letterSpacing: -0.3, lineHeight: 1.1 }}>
-                  Cerulea
+                  Cerulea operator
                 </Typography>
-                <Chip
-                  label="SUPER ADMIN"
-                  size="small"
-                  icon={<AdminPanelSettingsIcon sx={{ fontSize: '0.6rem !important' }} />}
-                  sx={{
-                    height: 16,
-                    fontSize: '0.58rem',
-                    fontWeight: 800,
-                    bgcolor: alpha('#f44336', 0.15),
-                    color: '#f44336',
-                    border: `1px solid ${alpha('#f44336', 0.25)}`,
-                    letterSpacing: 0.5,
-                    '& .MuiChip-icon': { color: '#f44336 !important', mr: '-2px' },
-                  }}
-                />
+                <Typography variant="caption" sx={{ display: 'block', fontSize: '0.6rem', color: 'text.secondary', lineHeight: 1.2 }}>
+                  Upgrades the platform and reads its health; reads no customer record.
+                </Typography>
               </Box>
             )}
             <Box sx={{ flex: 1 }} />
@@ -225,6 +235,12 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
                         item.href === '/admin'
                           ? pathname === '/admin'
                           : pathname?.startsWith(item.href);
+                      const dynamicBadge =
+                        item.href === '/admin/security'
+                          ? securityCount
+                          : item.href === '/admin/support'
+                          ? supportCount
+                          : 0;
                       return (
                         <Tooltip key={item.href} title={collapsed ? item.label : ''} placement="right">
                           <ListItem disablePadding>
@@ -255,8 +271,8 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
                                   color: isActive ? '#448aff' : 'inherit',
                                 }}
                               >
-                                {item.badge ? (
-                                  <Badge badgeContent={item.badge} color="error" sx={{ '& .MuiBadge-badge': { fontSize: '0.55rem', height: 14, minWidth: 14 } }}>
+                                {dynamicBadge > 0 ? (
+                                  <Badge badgeContent={dynamicBadge} color="error" sx={{ '& .MuiBadge-badge': { fontSize: '0.55rem', height: 14, minWidth: 14 } }}>
                                     {item.icon}
                                   </Badge>
                                 ) : item.icon}
@@ -267,9 +283,9 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
                                   primaryTypographyProps={{ fontSize: '0.82rem', fontWeight: isActive ? 700 : 500 }}
                                 />
                               )}
-                              {!collapsed && item.badge && (
+                              {!collapsed && dynamicBadge > 0 && (
                                 <Chip
-                                  label={item.badge}
+                                  label={dynamicBadge}
                                   size="small"
                                   sx={{
                                     height: 18,
@@ -354,6 +370,16 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
             {/* Global search */}
             <TextField
               size="small"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && searchQuery.trim()) {
+                  const q = searchQuery.trim().toLowerCase();
+                  if (q.includes('user')) router.push('/admin/users');
+                  else if (q.includes('proj')) router.push('/admin/projects');
+                  else router.push('/admin/audit');
+                }
+              }}
               placeholder="Search users, projects, events..."
               InputProps={{
                 startAdornment: (
@@ -376,7 +402,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
 
             {/* Environment badge */}
             <Chip
-              label="PRODUCTION"
+              label={modeLabel}
               size="small"
               sx={{
                 bgcolor: alpha('#4caf50', 0.12),
@@ -390,9 +416,9 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
             />
 
             {/* Alerts bell */}
-            <Tooltip title="3 critical alerts">
-              <IconButton size="small" sx={{ color: 'rgba(255,255,255,0.5)' }}>
-                <Badge badgeContent={3} color="error" sx={{ '& .MuiBadge-badge': { fontSize: '0.55rem', height: 14, minWidth: 14 } }}>
+            <Tooltip title={alertCount > 0 ? `${alertCount} active alerts` : 'No active alerts'}>
+              <IconButton size="small" onClick={() => router.push('/admin/security')} sx={{ color: 'rgba(255,255,255,0.5)' }}>
+                <Badge badgeContent={alertCount} color="error" invisible={alertCount === 0} sx={{ '& .MuiBadge-badge': { fontSize: '0.55rem', height: 14, minWidth: 14 } }}>
                   <NotificationsIcon fontSize="small" />
                 </Badge>
               </IconButton>
