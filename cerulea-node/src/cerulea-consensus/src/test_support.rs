@@ -49,10 +49,10 @@ use pallet_cerulea_dcf::{
     DcfApi, EpochStats, RuntimeEpochHistory, ScoreBreakdown, SystemConstants, UptimeStats,
     ValidatorProfile,
 };
-use pallet_cerulea_dvf::keys::{PublishedDraw, SlotCommitteeSeat, ValidatorKeySet};
-use pallet_cerulea_dvf::{CeruleaAuthoringApi, DvfApi, FinalityInfo};
+use pallet_cerulea_registry::keys::{PublishedDraw, SlotCommitteeSeat, ValidatorKeySet};
+use pallet_cerulea_registry::{CeruleaAuthoringApi, CommitApi, FinalityInfo};
 
-use crate::dvf_gossip::{DvfVoteMessage, RoundTimeoutMessage};
+use crate::dvf_gossip::{CommitVoteMessage, RoundTimeoutMessage};
 
 /// The block type every client-backed test runs on.
 pub(crate) type Block = cerulea_runtime::opaque::Block;
@@ -76,7 +76,7 @@ type AnswerKey = (&'static str, Option<H256>, Vec<u8>);
 /// The table of runtime answers one test fills.
 ///
 /// Each answer sits under the name the runtime export carries, such as
-/// `DvfApi_get_current_round`. An answer set without a block answers at every
+/// `CommitApi_get_current_round`. An answer set without a block answers at every
 /// block. An answer set for one block wins at that block.
 #[derive(Default)]
 pub(crate) struct RuntimeAnswers {
@@ -225,7 +225,7 @@ sp_api::mock_impl_runtime_apis! {
             self.ask("DcfApi_get_validator_uptime", at, validator)
         }
         #[advanced]
-        fn get_slashing_history(&self, at: H256, validator: AccountId) -> Result<Vec<pallet_cerulea_pos::SlashingRecord<u128, u32>>, ApiError> {
+        fn get_slashing_history(&self, at: H256, validator: AccountId) -> Result<Vec<pallet_cerulea_dcf::SlashingRecord<u128, u32>>, ApiError> {
             self.ask("DcfApi_get_slashing_history", at, validator)
         }
         #[advanced]
@@ -378,58 +378,58 @@ sp_api::mock_impl_runtime_apis! {
         }
     }
 
-    impl DvfApi<Block, u32, AccountId, H256> for RuntimeView {
+    impl CommitApi<Block, u32, AccountId, H256> for RuntimeView {
         #[advanced]
-        fn get_dvf_finalized_block(&self, at: H256) -> Result<u32, ApiError> {
-            self.ask("DvfApi_get_dvf_finalized_block", at, ())
+        fn get_finalized_block(&self, at: H256) -> Result<u32, ApiError> {
+            self.ask("CommitApi_get_finalized_block", at, ())
         }
         #[advanced]
         fn get_current_epoch(&self, at: H256) -> Result<u32, ApiError> {
-            self.ask("DvfApi_get_current_epoch", at, ())
+            self.ask("CommitApi_get_current_epoch", at, ())
         }
         #[advanced]
         fn get_validator_set(&self, at: H256) -> Result<Vec<AccountId>, ApiError> {
-            self.ask("DvfApi_get_validator_set", at, ())
+            self.ask("CommitApi_get_validator_set", at, ())
         }
         #[advanced]
         fn get_validator_weights(&self, at: H256) -> Result<Vec<(AccountId, u128)>, ApiError> {
-            self.ask("DvfApi_get_validator_weights", at, ())
+            self.ask("CommitApi_get_validator_weights", at, ())
         }
         #[advanced]
         fn get_finality_threshold_perbill(&self, at: H256) -> Result<sp_runtime::Perbill, ApiError> {
-            self.ask("DvfApi_get_finality_threshold_perbill", at, ())
+            self.ask("CommitApi_get_finality_threshold_perbill", at, ())
         }
         #[advanced]
         fn get_finality_info(&self, at: H256, block_number: u32) -> Result<FinalityInfo<u32, H256>, ApiError> {
-            self.ask("DvfApi_get_finality_info", at, block_number)
+            self.ask("CommitApi_get_finality_info", at, block_number)
         }
         #[advanced]
         fn get_finality_checkpoint_interval(&self, at: H256) -> Result<u32, ApiError> {
-            self.ask("DvfApi_get_finality_checkpoint_interval", at, ())
+            self.ask("CommitApi_get_finality_checkpoint_interval", at, ())
         }
         #[advanced]
         fn get_validator_set_id(&self, at: H256) -> Result<u32, ApiError> {
-            self.ask("DvfApi_get_validator_set_id", at, ())
+            self.ask("CommitApi_get_validator_set_id", at, ())
         }
         #[advanced]
         fn get_current_round(&self, at: H256) -> Result<u32, ApiError> {
-            self.ask("DvfApi_get_current_round", at, ())
+            self.ask("CommitApi_get_current_round", at, ())
         }
         #[advanced]
         fn get_validator_set_id_changed_at(&self, at: H256) -> Result<Option<u32>, ApiError> {
-            self.ask("DvfApi_get_validator_set_id_changed_at", at, ())
+            self.ask("CommitApi_get_validator_set_id_changed_at", at, ())
         }
         #[advanced]
         fn get_vote_retention_rounds(&self, at: H256) -> Result<u32, ApiError> {
-            self.ask("DvfApi_get_vote_retention_rounds", at, ())
+            self.ask("CommitApi_get_vote_retention_rounds", at, ())
         }
         #[advanced]
         fn get_vote_tally(&self, at: H256, block_hash: H256) -> Result<u128, ApiError> {
-            self.ask("DvfApi_get_vote_tally", at, block_hash)
+            self.ask("CommitApi_get_vote_tally", at, block_hash)
         }
         #[advanced]
-        fn submit_dvf_justification(&self, at: H256, justification: pallet_cerulea_dvf::DvfJustification<H256, AccountId, sp_runtime::MultiSignature>) -> Result<Result<(), sp_runtime::DispatchError>, ApiError> {
-            self.ask("DvfApi_submit_dvf_justification", at, justification)
+        fn submit_commit_justification(&self, at: H256, justification: pallet_cerulea_registry::CommitJustification<H256, AccountId, sp_runtime::MultiSignature>) -> Result<Result<(), sp_runtime::DispatchError>, ApiError> {
+            self.ask("CommitApi_submit_commit_justification", at, justification)
         }
     }
 
@@ -1106,8 +1106,8 @@ impl Voter {
         round: u32,
         height: u32,
         block: H256,
-    ) -> DvfVoteMessage<H256, AccountId> {
-        let mut vote = DvfVoteMessage {
+    ) -> CommitVoteMessage<H256, AccountId> {
+        let mut vote = CommitVoteMessage {
             epoch_id: epoch,
             validator_set_id: set,
             round_number: round,

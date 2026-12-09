@@ -133,42 +133,6 @@ impl_runtime_apis! {
         }
     }
 
-    // POS API
-    impl pallet_cerulea_pos::PosApi<Block, AccountId, Balance> for Runtime {
-        fn get_validator_stake(validator: AccountId) -> Balance {
-            pallet_cerulea_pos::Pallet::<Runtime>::stake(&validator)
-        }
-
-        fn get_validator_score(validator: AccountId) -> u32 {
-            pallet_cerulea_pos::Pallet::<Runtime>::validator_scores(&validator)
-                .unwrap_or_default()
-        }
-
-        fn get_active_validators() -> Vec<AccountId> {
-            pallet_cerulea_pos::Pallet::<Runtime>::get_active_validators()
-        }
-
-        fn get_slashing_count(validator: AccountId) -> u32 {
-            pallet_cerulea_pos::Pallet::<Runtime>::slashing_count(&validator)
-                .unwrap_or_default()
-        }
-    }
-
-    // POI API
-    impl pallet_cerulea_poi::PoiApi<Block, AccountId> for Runtime {
-        fn get_inference_result(validator: AccountId) -> Option<(u32, u32)> {
-            pallet_cerulea_poi::Pallet::<Runtime>::inference_results(&validator)
-        }
-
-        fn get_challenge(validator: AccountId) -> Option<(AccountId, u32, u32)> {
-            pallet_cerulea_poi::Pallet::<Runtime>::challenges(&validator)
-        }
-
-        fn get_current_epoch() -> u32 {
-            pallet_cerulea_poi::Pallet::<Runtime>::current_epoch()
-        }
-    }
-
     // DCF API
     impl pallet_cerulea_dcf::DcfApi<Block, AccountId, Balance, BlockNumber> for Runtime {
         fn get_api_version() -> u32 {
@@ -259,7 +223,7 @@ impl_runtime_apis! {
             pallet_cerulea_dcf::Pallet::<Runtime>::get_validator_uptime_stats(validator)
         }
 
-        fn get_slashing_history(validator: AccountId) -> Vec<pallet_cerulea_pos::SlashingRecord<Balance, BlockNumber>> {
+        fn get_slashing_history(validator: AccountId) -> Vec<pallet_cerulea_dcf::SlashingRecord<Balance, BlockNumber>> {
             pallet_cerulea_dcf::Pallet::<Runtime>::get_slashing_history(validator)
         }
 
@@ -332,22 +296,22 @@ impl_runtime_apis! {
         }
 
         fn get_validator_leave_request(validator: AccountId) -> Option<u32> {
-            pallet_cerulea_dvf::ValidatorLeaveRequests::<Runtime>::get(&validator)
+            pallet_cerulea_registry::ValidatorLeaveRequests::<Runtime>::get(&validator)
         }
 
         fn validate_expected_author(block_number: u32, actual_author: AccountId) -> bool {
             pallet_cerulea_dcf::Pallet::<Runtime>::validate_expected_author(block_number, actual_author)
         }
 
-        fn get_validator_stake(validator: AccountId) -> u128 {
-            pallet_cerulea_pos::Pallet::<Runtime>::stake(&validator)
+        fn get_validator_stake(_validator: AccountId) -> u128 {
+            0
         }
 
         fn get_leave_request_status(validator: AccountId) -> Option<(u32, u32, bool)> {
-            if let Some(request_block) = pallet_cerulea_dvf::ValidatorLeaveRequests::<Runtime>::get(&validator) {
+            if let Some(request_block) = pallet_cerulea_registry::ValidatorLeaveRequests::<Runtime>::get(&validator) {
                 use sp_runtime::traits::SaturatedConversion;
                 let current_block = frame_system::Pallet::<Runtime>::block_number().saturated_into::<u32>();
-                let cooldown_period: u32 = <Runtime as pallet_cerulea_pos::Config>::LeaveCooldown::get();
+                let cooldown_period: u32 = <Runtime as pallet_cerulea_dcf::Config>::LeaveCooldown::get();
                 let expires_at = request_block + cooldown_period;
                 let can_execute = current_block >= expires_at;
                 Some((request_block, expires_at, can_execute))
@@ -359,7 +323,7 @@ impl_runtime_apis! {
         fn get_epoch_manager_config() -> (u64, u64, u32, u32, u32, u32, u64, u32, u32, u32, u32) {
             (
                 <Runtime as pallet_cerulea_dcf::Config>::MinPerformanceScore::get(),
-                <Runtime as pallet_cerulea_pos::Config>::HighPerformanceScore::get(),
+                <Runtime as pallet_cerulea_dcf::Config>::HighPerformanceScore::get(),
                 <Runtime as pallet_cerulea_dcf::Config>::MinParticipationRate::get(),
                 <Runtime as pallet_cerulea_dcf::Config>::HighParticipationRate::get(),
                 <Runtime as pallet_cerulea_dcf::Config>::MaxMissedBlocks::get(),
@@ -367,7 +331,7 @@ impl_runtime_apis! {
                 <Runtime as pallet_cerulea_dcf::Config>::HealthyValidatorScore::get(),
                 <Runtime as pallet_cerulea_dcf::Config>::HealthyParticipationRate::get(),
                 <Runtime as pallet_cerulea_dcf::Config>::HealthyMissedBlocksMax::get(),
-                <Runtime as pallet_cerulea_pos::Config>::LeaveCooldown::get(),
+                <Runtime as pallet_cerulea_dcf::Config>::LeaveCooldown::get(),
                 <Runtime as pallet_cerulea_dcf::Config>::TopValidatorsDisplayCount::get()
             )
         }
@@ -456,9 +420,9 @@ impl_runtime_apis! {
     }
 
     // Registry API
-    impl pallet_cerulea_dvf::DvfApi<Block, BlockNumber, AccountId, <Block as BlockT>::Hash> for Runtime {
-        fn get_dvf_finalized_block() -> BlockNumber {
-            pallet_cerulea_dvf::Pallet::<Runtime>::finalized_block_number()
+    impl pallet_cerulea_registry::CommitApi<Block, BlockNumber, AccountId, <Block as BlockT>::Hash> for Runtime {
+        fn get_finalized_block() -> BlockNumber {
+            pallet_cerulea_registry::Pallet::<Runtime>::finalized_block_number()
         }
 
         fn get_current_epoch() -> u32 {
@@ -473,56 +437,56 @@ impl_runtime_apis! {
         // registry froze the share of the epoch Trust Score total each
         // validator holds, and this call reads that table back.
         fn get_validator_weights() -> Vec<(AccountId, u128)> {
-            pallet_cerulea_dvf::EpochVotingWeight::<Runtime>::iter().collect()
+            pallet_cerulea_registry::EpochVotingWeight::<Runtime>::iter().collect()
         }
 
         fn get_finality_threshold_perbill() -> sp_runtime::Perbill {
-            <Runtime as pallet_cerulea_dvf::Config>::FinalityThreshold::get()
+            <Runtime as pallet_cerulea_registry::Config>::FinalityThreshold::get()
         }
 
-        fn get_finality_info(block_number: BlockNumber) -> pallet_cerulea_dvf::FinalityInfo<BlockNumber, <Block as BlockT>::Hash> {
-            pallet_cerulea_dvf::Pallet::<Runtime>::get_finality_info(block_number)
+        fn get_finality_info(block_number: BlockNumber) -> pallet_cerulea_registry::FinalityInfo<BlockNumber, <Block as BlockT>::Hash> {
+            pallet_cerulea_registry::Pallet::<Runtime>::get_finality_info(block_number)
         }
 
         fn get_finality_checkpoint_interval() -> BlockNumber {
-            <Runtime as pallet_cerulea_dvf::Config>::FinalityCheckpointInterval::get()
+            <Runtime as pallet_cerulea_registry::Config>::FinalityCheckpointInterval::get()
         }
 
         fn get_validator_set_id() -> u32 {
-            pallet_cerulea_dvf::Pallet::<Runtime>::validator_set_id()
+            pallet_cerulea_registry::Pallet::<Runtime>::validator_set_id()
         }
 
         fn get_current_round() -> u32 {
-            pallet_cerulea_dvf::Pallet::<Runtime>::current_round()
+            pallet_cerulea_registry::Pallet::<Runtime>::current_round()
         }
 
         fn get_validator_set_id_changed_at() -> Option<BlockNumber> {
-            pallet_cerulea_dvf::ValidatorSetIdChangedAt::<Runtime>::get()
+            pallet_cerulea_registry::ValidatorSetIdChangedAt::<Runtime>::get()
         }
 
         fn get_vote_retention_rounds() -> u32 {
-            <Runtime as pallet_cerulea_dvf::Config>::VoteRetentionRounds::get()
+            <Runtime as pallet_cerulea_registry::Config>::VoteRetentionRounds::get()
         }
 
         fn get_vote_tally(block_hash: <Block as BlockT>::Hash) -> u128 {
-            pallet_cerulea_dvf::VoteTallies::<Runtime>::get(block_hash)
+            pallet_cerulea_registry::VoteTallies::<Runtime>::get(block_hash)
         }
 
-        fn submit_dvf_justification(
-            justification: pallet_cerulea_dvf::DvfJustification<
+        fn submit_commit_justification(
+            justification: pallet_cerulea_registry::CommitJustification<
                 <Block as BlockT>::Hash,
                 AccountId,
                 sp_runtime::MultiSignature
             >
         ) -> Result<(), sp_runtime::DispatchError> {
-            pallet_cerulea_dvf::Pallet::<Runtime>::verify_and_finalize_justification(justification)
+            pallet_cerulea_registry::Pallet::<Runtime>::verify_and_finalize_justification(justification)
         }
     }
 
     // The Authoring Engine interface the node reads.
-    impl pallet_cerulea_dvf::CeruleaAuthoringApi<Block, AccountId> for Runtime {
-        fn active_validator_keys() -> Vec<(AccountId, pallet_cerulea_dvf::keys::ValidatorKeySet)> {
-            pallet_cerulea_dvf::Pallet::<Runtime>::active_validator_keys()
+    impl pallet_cerulea_registry::CeruleaAuthoringApi<Block, AccountId> for Runtime {
+        fn active_validator_keys() -> Vec<(AccountId, pallet_cerulea_registry::keys::ValidatorKeySet)> {
+            pallet_cerulea_registry::Pallet::<Runtime>::active_validator_keys()
         }
 
         fn validator_commit_weights() -> Vec<(AccountId, u32)> {
@@ -536,8 +500,8 @@ impl_runtime_apis! {
                 .collect()
         }
 
-        fn slot_committee(slot: u64, parent_hash: [u8; 32]) -> Vec<pallet_cerulea_dvf::keys::SlotCommitteeSeat<AccountId>> {
-            pallet_cerulea_dvf::Pallet::<Runtime>::slot_committee(slot, parent_hash, |validator| {
+        fn slot_committee(slot: u64, parent_hash: [u8; 32]) -> Vec<pallet_cerulea_registry::keys::SlotCommitteeSeat<AccountId>> {
+            pallet_cerulea_registry::Pallet::<Runtime>::slot_committee(slot, parent_hash, |validator| {
                 pallet_cerulea_dcf::Pallet::<Runtime>::trust_score(validator).parts_per_million()
             })
         }
@@ -546,8 +510,8 @@ impl_runtime_apis! {
             pallet_cerulea_dcf::Pallet::<Runtime>::current_epoch()
         }
 
-        fn published_epoch_draw(validator: AccountId, epoch: u32) -> Option<pallet_cerulea_dvf::keys::PublishedDraw> {
-            pallet_cerulea_dvf::EpochDraws::<Runtime>::get(epoch, &validator)
+        fn published_epoch_draw(validator: AccountId, epoch: u32) -> Option<pallet_cerulea_registry::keys::PublishedDraw> {
+            pallet_cerulea_registry::EpochDraws::<Runtime>::get(epoch, &validator)
         }
     }
 

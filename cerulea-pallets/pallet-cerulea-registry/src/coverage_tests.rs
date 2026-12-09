@@ -22,7 +22,7 @@ use sp_runtime::transaction_validity::{
 use sp_runtime::{BuildStorage, DispatchError, DispatchResult, MultiSignature};
 
 /// One vote as the mock runtime carries it.
-type Vote = crate::DvfVote<H256, AccountId, MultiSignature>;
+type Vote = crate::CommitVote<H256, AccountId, MultiSignature>;
 
 /// One licence attestation as the mock runtime carries it.
 type Licence = LicenceAttestation<AccountId, u64>;
@@ -140,7 +140,7 @@ fn vote_payload(vote: &Vote) -> Vec<u8> {
 fn signed_vote(name: &str, set_id: u32, round: u32, height: u32, hash: H256) -> Vote {
     let pair = sr25519::Pair::from_string(&format!("//{}", name), None)
         .expect("the derivation path is valid");
-    let mut vote = crate::DvfVote {
+    let mut vote = crate::CommitVote {
         epoch_id: 1,
         validator_set_id: set_id,
         round_id: round,
@@ -1486,7 +1486,7 @@ fn faulty_justification_votes_are_refused() {
         let justify = |votes: Vec<Vote>| {
             Registry::submit_justification(
                 RuntimeOrigin::none(),
-                crate::DvfJustification {
+                crate::CommitJustification {
                     round_number: 0,
                     block_hash: hash,
                     votes,
@@ -1541,7 +1541,7 @@ fn the_genesis_validators_commit_through_a_justification() {
             .collect();
         assert_ok!(Registry::submit_justification(
             RuntimeOrigin::none(),
-            crate::DvfJustification {
+            crate::CommitJustification {
                 round_number: 0,
                 block_hash: hash,
                 votes,
@@ -1570,7 +1570,7 @@ fn unsigned_justifications_are_validated_against_the_head() {
         let hash = H256::repeat_byte(5);
         let validate = |votes: Vec<Vote>| {
             let call = crate::Call::<Test>::submit_justification {
-                justification: crate::DvfJustification {
+                justification: crate::CommitJustification {
                     round_number: 0,
                     block_hash: hash,
                     votes,

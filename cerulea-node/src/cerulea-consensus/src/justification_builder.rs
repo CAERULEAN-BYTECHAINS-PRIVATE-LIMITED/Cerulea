@@ -11,13 +11,13 @@ use sp_runtime::traits::{Block as BlockT, NumberFor};
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use crate::dvf_gossip::{DvfJustification, DvfVoteMessage, DvfVotePool};
+use crate::dvf_gossip::{CommitJustification, CommitVoteMessage, CommitVotePool};
 use crate::engines::commit::submission::{
     SubmissionPolicy, MAX_SUBMISSION_BYTES, MAX_VOTES_PER_SUBMISSION,
 };
 use crate::metrics::DvfMetrics;
 use pallet_cerulea_dcf::DcfApi as RuntimeDcfApi;
-use pallet_cerulea_dvf::DvfApi;
+use pallet_cerulea_registry::CommitApi;
 
 /// Maximum encoded size for a justification (1 MB)
 const MAX_JUSTIFICATION_SIZE: usize = 1_048_576;
@@ -36,7 +36,7 @@ where
     Block: BlockT,
 {
     client: Arc<Client>,
-    vote_pool: Arc<DvfVotePool<Block::Hash, AccountId>>,
+    vote_pool: Arc<CommitVotePool<Block::Hash, AccountId>>,
     metrics: Option<Arc<DvfMetrics>>,
 }
 
@@ -45,7 +45,7 @@ where
     Block: BlockT,
     Client: ProvideRuntimeApi<Block> + HeaderBackend<Block> + Send + Sync + 'static,
     Client::Api: RuntimeDcfApi<Block, AccountId, u128, NumberFor<Block>>
-        + DvfApi<Block, NumberFor<Block>, AccountId, Block::Hash>,
+        + CommitApi<Block, NumberFor<Block>, AccountId, Block::Hash>,
     AccountId: Clone
         + Encode
         + codec::Codec
@@ -62,7 +62,7 @@ where
     /// # Arguments
     /// * `client` - The blockchain client for querying runtime state
     /// * `vote_pool` - The vote pool containing accumulated votes
-    pub fn new(client: Arc<Client>, vote_pool: Arc<DvfVotePool<Block::Hash, AccountId>>) -> Self {
+    pub fn new(client: Arc<Client>, vote_pool: Arc<CommitVotePool<Block::Hash, AccountId>>) -> Self {
         info!("Commit Engine Justification Builder: Initializing");
         Self {
             client,
@@ -83,7 +83,7 @@ where
     Block: BlockT,
     Client: ProvideRuntimeApi<Block> + HeaderBackend<Block> + Send + Sync + 'static,
     Client::Api: RuntimeDcfApi<Block, AccountId, u128, NumberFor<Block>>
-        + DvfApi<Block, NumberFor<Block>, AccountId, Block::Hash>,
+        + CommitApi<Block, NumberFor<Block>, AccountId, Block::Hash>,
     AccountId: Clone
         + Encode
         + codec::Codec
@@ -111,7 +111,7 @@ where
         &self,
         round: u32,
         block_hash: &Block::Hash,
-    ) -> Result<Vec<DvfVoteMessage<Block::Hash, AccountId>>, String> {
+    ) -> Result<Vec<CommitVoteMessage<Block::Hash, AccountId>>, String> {
         debug!(
             "Commit Engine Justification Builder: Selecting votes for block {:?} in round {}",
             block_hash, round
@@ -141,7 +141,7 @@ where
         let weight_map: std::collections::HashMap<_, _> = validator_weights.into_iter().collect();
 
         // 3. Create weighted votes (vote, weight) pairs
-        let mut weighted_votes: Vec<(DvfVoteMessage<Block::Hash, AccountId>, u128)> = votes
+        let mut weighted_votes: Vec<(CommitVoteMessage<Block::Hash, AccountId>, u128)> = votes
             .into_iter()
             .filter_map(|vote| {
                 weight_map
@@ -204,7 +204,7 @@ where
     Block: BlockT,
     Client: ProvideRuntimeApi<Block> + HeaderBackend<Block> + Send + Sync + 'static,
     Client::Api: RuntimeDcfApi<Block, AccountId, u128, NumberFor<Block>>
-        + DvfApi<Block, NumberFor<Block>, AccountId, Block::Hash>,
+        + CommitApi<Block, NumberFor<Block>, AccountId, Block::Hash>,
     AccountId: Clone
         + Encode
         + codec::Codec
@@ -218,7 +218,7 @@ where
 {
     /// Constructs a justification for a block
     ///
-    /// This method constructs a DvfJustification with the round number, block hash,
+    /// This method constructs a CommitJustification with the round number, block hash,
     /// and selected votes. It verifies no duplicate validators and ensures accumulated
     /// weight meets the threshold.
     ///
@@ -227,12 +227,12 @@ where
     /// * `block_hash` - The block hash to construct justification for
     ///
     /// # Returns
-    /// A verified DvfJustification
+    /// A verified CommitJustification
     pub fn construct_justification(
         &self,
         round: u32,
         block_hash: Block::Hash,
-    ) -> Result<DvfJustification<Block::Hash, AccountId>, String> {
+    ) -> Result<CommitJustification<Block::Hash, AccountId>, String> {
         info!(
             "Commit Engine Justification Builder: Constructing justification for block {:?} in round {}",
             block_hash, round
@@ -258,7 +258,7 @@ where
         );
 
         // 3. Construct justification
-        let justification = DvfJustification {
+        let justification = CommitJustification {
             round_number: round,
             block_hash,
             votes: selected_votes,
@@ -326,7 +326,7 @@ where
     /// Ok if size limits are satisfied, Err otherwise
     fn enforce_size_limits(
         &self,
-        justification: &DvfJustification<Block::Hash, AccountId>,
+        justification: &CommitJustification<Block::Hash, AccountId>,
     ) -> Result<(), String> {
         // 1. Check encoded size doesn't exceed 1 MB
         let encoded = justification.encode();
@@ -375,7 +375,7 @@ where
     Block: BlockT,
     Client: ProvideRuntimeApi<Block> + HeaderBackend<Block> + Send + Sync + 'static,
     Client::Api: RuntimeDcfApi<Block, AccountId, u128, NumberFor<Block>>
-        + DvfApi<Block, NumberFor<Block>, AccountId, Block::Hash>,
+        + CommitApi<Block, NumberFor<Block>, AccountId, Block::Hash>,
     AccountId: Clone
         + Encode
         + codec::Codec
@@ -400,7 +400,7 @@ where
     /// Ok if justification is valid, Err with reason otherwise
     pub fn verify_justification(
         &self,
-        justification: &DvfJustification<Block::Hash, AccountId>,
+        justification: &CommitJustification<Block::Hash, AccountId>,
     ) -> Result<(), String> {
         info!(
             "Commit Engine Justification Builder: Verifying justification for block {:?} in round {}",
@@ -577,7 +577,7 @@ mod coverage_tests {
     use sp_core::{Pair as _, H256};
     use sp_runtime::Perbill;
 
-    type Pool = DvfVotePool<H256, AccountId>;
+    type Pool = CommitVotePool<H256, AccountId>;
     type Builder = JustificationBuilder<Block, TestChain, AccountId>;
 
     struct Scene {
@@ -596,12 +596,12 @@ mod coverage_tests {
             Voter::from_seed(3),
         ];
         chain.answers.set(
-            "DvfApi_get_finality_threshold_perbill",
+            "CommitApi_get_finality_threshold_perbill",
             (),
             Perbill::from_percent(67),
         );
         chain.answers.set(
-            "DvfApi_get_validator_weights",
+            "CommitApi_get_validator_weights",
             (),
             vec![
                 (voters[0].account.clone(), 500u128),
@@ -610,7 +610,7 @@ mod coverage_tests {
             ],
         );
         chain.answers.set(
-            "DvfApi_get_validator_set",
+            "CommitApi_get_validator_set",
             (),
             voters
                 .iter()
@@ -629,15 +629,15 @@ mod coverage_tests {
         }
     }
 
-    fn signed(scene: &Scene, index: usize) -> DvfVoteMessage<H256, AccountId> {
+    fn signed(scene: &Scene, index: usize) -> CommitVoteMessage<H256, AccountId> {
         scene.voters[index].vote(1, 4, 5, 10, scene.target)
     }
 
     fn justification(
         scene: &Scene,
-        votes: Vec<DvfVoteMessage<H256, AccountId>>,
-    ) -> DvfJustification<H256, AccountId> {
-        DvfJustification {
+        votes: Vec<CommitVoteMessage<H256, AccountId>>,
+    ) -> CommitJustification<H256, AccountId> {
+        CommitJustification {
             round_number: 5,
             block_hash: scene.target,
             votes,
@@ -711,7 +711,7 @@ mod coverage_tests {
         scene.pool.insert_vote(signed(&scene, 0));
         scene.pool.insert_vote(signed(&scene, 1));
         scene.chain.answers.set(
-            "DvfApi_get_validator_set",
+            "CommitApi_get_validator_set",
             (),
             vec![scene.voters[0].account.clone()],
         );
@@ -725,14 +725,14 @@ mod coverage_tests {
     fn construction_names_each_missing_runtime_answer() {
         let cases = [
             (
-                "DvfApi_get_validator_weights",
+                "CommitApi_get_validator_weights",
                 "Failed to get validator weights: ",
             ),
             (
-                "DvfApi_get_finality_threshold_perbill",
+                "CommitApi_get_finality_threshold_perbill",
                 "Failed to get finality threshold: ",
             ),
-            ("DvfApi_get_validator_set", "Failed to get validator set: "),
+            ("CommitApi_get_validator_set", "Failed to get validator set: "),
         ];
         for (call, opening) in cases {
             let scene = scene();
@@ -888,7 +888,7 @@ mod coverage_tests {
         scene
             .chain
             .answers
-            .set("DvfApi_get_validator_set", (), active);
+            .set("CommitApi_get_validator_set", (), active);
         let votes = vec![unweighted.vote(1, 4, 5, 10, scene.target)];
         assert_eq!(
             scene
@@ -913,13 +913,13 @@ mod coverage_tests {
     #[test]
     fn verification_names_each_missing_runtime_answer() {
         let cases = [
-            ("DvfApi_get_validator_set", "Failed to get validator set: "),
+            ("CommitApi_get_validator_set", "Failed to get validator set: "),
             (
-                "DvfApi_get_validator_weights",
+                "CommitApi_get_validator_weights",
                 "Failed to get validator weights: ",
             ),
             (
-                "DvfApi_get_finality_threshold_perbill",
+                "CommitApi_get_finality_threshold_perbill",
                 "Failed to get finality threshold: ",
             ),
         ];

@@ -27,8 +27,6 @@ use super::{
 };
 
 use crate::{
-    ChallengeReward,
-    ChallengeWindow,
     DetailedLoggingInterval,
     // Percentage constants
     FullPercentage,
@@ -41,22 +39,18 @@ use crate::{
     HighPerformanceScore,
     ImbalanceCheckInterval,
     ImbalanceWarningThreshold,
-    InferenceReward,
     // Block processing intervals
     LeaveRequestCheckInterval,
     // Misbehavior reporting
     MaxEvidenceLength,
-    MaxInferenceAge,
     MaxMissedBlocks,
     MaxMissedBlocksHigh,
     MaxPoiContribution,
     // Contribution balance thresholds
     MaxPosContribution,
-    MaxSlashingCount,
     MaxValidatorScore,
     MetricsUpdateInterval,
     MinActiveValidators,
-    MinInferenceConfidence,
     MinParticipationRate,
     // Performance thresholds
     MinPerformanceScore,
@@ -438,89 +432,28 @@ impl pallet_transaction_payment::Config for Runtime {
     type WeightInfo = pallet_transaction_payment::weights::SubstrateWeight<Runtime>;
 }
 
-// === Cerulea POI Pallet Settings ===
-pub struct PosInterfaceImpl;
-impl pallet_cerulea_poi::PosInterface<AccountId> for PosInterfaceImpl {
-    fn boost_score(validator: &AccountId, weight: u32) -> frame_support::dispatch::DispatchResult {
-        pallet_cerulea_pos::Pallet::<Runtime>::boost_score(
-            frame_system::RawOrigin::Root.into(),
-            validator.clone(),
-            weight,
-        )
-    }
-    fn slash_score(validator: &AccountId, weight: u32) -> frame_support::dispatch::DispatchResult {
-        pallet_cerulea_pos::Pallet::<Runtime>::slash_score(
-            frame_system::RawOrigin::Root.into(),
-            validator.clone(),
-            weight,
-        )
-    }
-    fn get_active_validators() -> sp_runtime::Vec<AccountId> {
-        pallet_cerulea_pos::Pallet::<Runtime>::get_active_validators()
-    }
-}
-
-impl pallet_cerulea_poi::Config for Runtime {
-    type RuntimeEvent = RuntimeEvent;
-    type WeightInfo = pallet_cerulea_poi::weights::SubstrateWeight<Runtime>;
-    type MinInferenceConfidence = MinInferenceConfidence;
-    type MaxInferenceAge = MaxInferenceAge;
-    type ChallengeWindow = ChallengeWindow;
-    type InferenceReward = InferenceReward;
-    type ChallengeReward = ChallengeReward;
-    type PosInterface = PosInterfaceImpl;
-    type DcfInterface = pallet_cerulea_dcf::Pallet<Runtime>;
-
-    // PoI scoring parameters
-    type InferenceBoostLow = ConstU64<2>;
-    type InferenceBoostMedium = ConstU64<5>;
-    type InferenceBoostHigh = ConstU64<10>;
-    type InferencePenaltyLow = ConstU64<1>;
-    type InferencePenaltyMedium = ConstU64<3>;
-    type InferencePenaltyHigh = ConstU64<7>;
-    type InferenceConfidenceThresholdLow = ConstU32<70>;
-    type InferenceConfidenceThresholdHigh = ConstU32<90>;
-
-    type MaxValidatorScore = MaxValidatorScore;
-    type PercentagePrecision = ConstU32<10000>;
-    type OffchainWorkerInterval = ConstU32<5>;
-
-    // Rate limiting settingss for apply_offchain_poi_scores
-    type MaxValidatorIterationWeight = ConstU64<1_000_000_000>;
-    type MaxLoopIterations = ConstU32<1000>;
-}
-
-impl pallet_cerulea_pos::Config for Runtime {
-    type RuntimeEvent = RuntimeEvent;
-    type WeightInfo = pallet_cerulea_pos::weights::SubstrateWeight<Runtime>;
-    type MinValidatorScore = MinValidatorScore;
-    type MinActiveValidators = MinActiveValidators;
-    type MaxValidators = MaxValidators;
-    type ValidatorScoreDecay = ValidatorScoreDecay;
-    type MaxSlashingCount = MaxSlashingCount;
-    type MinStake = ConstU128<1000>; // Minimum stake of 1000 units
-    type Balance = Balance;
-    type Currency = NoopCurrency;
-    type LeaveCooldown = ConstU32<1000>;
-    type ValidatorReward = ConstU128<10000>;
-    type SlashPercent = ConstU32<10>;
-    type MaxSlashPerEpoch = ConstU128<50000>;
-    type MaxSlashPerValidator = ConstU128<20000>;
-    type MaxRewardPerEpoch = ConstU128<30000>;
-    type MaxRewardPerValidator = ConstU128<10000>;
-    type SlashPenaltyDivisor = ConstU64<1000>;
-    type MaxSlashPenalty = ConstU64<50>;
-    type RewardBoostDivisor = ConstU64<1000>;
-    type MaxRewardBoost = ConstU64<20>;
-    type HighPerformanceScore = HighPerformanceScore;
-    type TopPerformerPercentage = TopPerformerPercentage;
-    type ValidatorHandler = pallet_cerulea_dvf::Pallet<Runtime>;
-}
+// Legacy POI and POS pallet configs removed in favor of DCF Standing & Admission Engines.
 
 // === Cerulea the framework pallet Pallet Settings ===
 impl pallet_cerulea_dcf::Config for Runtime {
     type RuntimeEvent = RuntimeEvent;
     type Balance = Balance;
+    type MaxValidators = MaxValidators;
+    type MinActiveValidators = MinActiveValidators;
+    type MinStake = ConstU128<0>;
+    type ValidatorReward = ConstU128<0>;
+    type LeaveCooldown = ConstU32<1000>;
+    type SlashPercent = ConstU32<0>;
+    type ValidatorScoreDecay = ValidatorScoreDecay;
+    type MinValidatorScore = MinValidatorScore;
+    type HighPerformanceScore = HighPerformanceScore;
+    type TopPerformerPercentage = TopPerformerPercentage;
+    type PercentagePrecision = ConstU32<10000>;
+    type MaxValidatorScore = MaxValidatorScore;
+    type InferenceBoostLow = ConstU64<2>;
+    type InferenceBoostMedium = ConstU64<5>;
+    type InferenceBoostHigh = ConstU64<10>;
+    type RewardBoostDivisor = ConstU64<1000>;
 
     // Epoch history and scoring weights
     type MaxEpochHistory = ConstU32<24>;
@@ -627,10 +560,10 @@ impl pallet_cerulea_dcf::Config for Runtime {
     type TrustScoreStabilityFactor = ConstU32<8000>; // 80% stability factor
 
     // the validator registry WeightFreezer Integration
-    type WeightFreezer = pallet_cerulea_dvf::Pallet<Runtime>;
+    type WeightFreezer = pallet_cerulea_registry::Pallet<Runtime>;
 
     // Validator Registry
-    type ValidatorRegistry = pallet_cerulea_dvf::Pallet<Runtime>;
+    type ValidatorRegistry = pallet_cerulea_registry::Pallet<Runtime>;
 }
 
 // === The Cerulea schema module ===
@@ -661,7 +594,7 @@ pub struct CustodyCandidates;
 
 impl pallet_cerulea_custody::CustodyValidators<AccountId> for CustodyCandidates {
     fn custody_candidates() -> sp_runtime::Vec<AccountId> {
-        pallet_cerulea_pos::Pallet::<Runtime>::get_active_validators()
+        pallet_cerulea_registry::Pallet::<Runtime>::active_validators().to_vec()
     }
 }
 

@@ -22,8 +22,6 @@ frame_support::construct_runtime!(
         Balances: pallet_balances,
         Timestamp: pallet_timestamp,
         DcfPallet: crate,
-        PalletCeruleaPos: pallet_cerulea_pos,
-        PalletCeruleaPoi: pallet_cerulea_poi,
     }
 );
 
@@ -102,83 +100,7 @@ parameter_types! {
     pub const DefaultPoiWeight: u64 = 4000;
 }
 
-impl pallet_cerulea_pos::Config for Test {
-    type RuntimeEvent = RuntimeEvent;
-    type WeightInfo = ();
-    type MinValidatorScore = MinValidatorScore;
-    type MinActiveValidators = MinActiveValidators;
-    type MaxValidators = MaxValidators;
-    type ValidatorScoreDecay = ValidatorScoreDecay;
-    type MaxSlashingCount = MaxSlashingCount;
-    type MinStake = MinStake;
-    type Balance = u128;
-    type Currency = Balances;
-    type LeaveCooldown = ConstU32<1000>;
-    type ValidatorReward = ConstU128<10000>;
-    type SlashPercent = ConstU32<10>;
-    type MaxSlashPerEpoch = ConstU128<50000>;
-    type MaxSlashPerValidator = ConstU128<20000>;
-    type MaxRewardPerEpoch = ConstU128<30000>;
-    type MaxRewardPerValidator = ConstU128<10000>;
-    type SlashPenaltyDivisor = ConstU64<1000>;
-    type MaxSlashPenalty = ConstU64<50>;
-    type RewardBoostDivisor = ConstU64<1000>;
-    type MaxRewardBoost = ConstU64<20>;
-    type HighPerformanceScore = ConstU64<80>;
-    type TopPerformerPercentage = ConstU32<20>;
-    type ValidatorHandler = TestValidatorRegistry;
-}
-
-/// The stake interface the inference pallet calls in these tests.
-/// Every call reaches the real stake pallet inside the mock runtime.
-pub struct MockPosInterface;
-
-impl pallet_cerulea_poi::PosInterface<u64> for MockPosInterface {
-    fn boost_score(validator: &u64, weight: u32) -> DispatchResult {
-        pallet_cerulea_pos::Pallet::<Test>::boost_score(
-            frame_system::RawOrigin::Root.into(),
-            *validator,
-            weight,
-        )
-    }
-
-    fn slash_score(validator: &u64, weight: u32) -> DispatchResult {
-        pallet_cerulea_pos::Pallet::<Test>::slash_score(
-            frame_system::RawOrigin::Root.into(),
-            *validator,
-            weight,
-        )
-    }
-
-    fn get_active_validators() -> alloc::vec::Vec<u64> {
-        pallet_cerulea_pos::Pallet::<Test>::get_active_validators()
-    }
-}
-
-impl pallet_cerulea_poi::Config for Test {
-    type RuntimeEvent = RuntimeEvent;
-    type WeightInfo = ();
-    type MinInferenceConfidence = MinInferenceConfidence;
-    type MaxInferenceAge = MaxInferenceAge;
-    type ChallengeWindow = ChallengeWindow;
-    type InferenceReward = InferenceReward;
-    type ChallengeReward = ChallengeReward;
-    type PosInterface = MockPosInterface;
-    type DcfInterface = crate::Pallet<Test>;
-    type InferenceBoostLow = ConstU64<2>;
-    type InferenceBoostMedium = ConstU64<5>;
-    type InferenceBoostHigh = ConstU64<10>;
-    type InferencePenaltyLow = ConstU64<1>;
-    type InferencePenaltyMedium = ConstU64<3>;
-    type InferencePenaltyHigh = ConstU64<7>;
-    type InferenceConfidenceThresholdLow = ConstU32<70>;
-    type InferenceConfidenceThresholdHigh = ConstU32<90>;
-    type MaxValidatorScore = ConstU64<100>;
-    type PercentagePrecision = ConstU32<10000>;
-    type OffchainWorkerInterval = ConstU32<5>;
-    type MaxValidatorIterationWeight = ConstU64<1_000_000_000>;
-    type MaxLoopIterations = ConstU32<1000>;
-}
+// Legacy pos/poi mock configs removed; parameters now live directly on crate::Config.
 
 // Mock weight info
 pub struct MockWeightInfo;
@@ -670,6 +592,22 @@ impl Config for Test {
     type ValidatorRegistry = TestValidatorRegistry;
     type Balance = u128;
     type WeightInfo = MockWeightInfo;
+    type MaxValidators = MaxValidators;
+    type MinActiveValidators = MinActiveValidators;
+    type MinStake = MinStake;
+    type ValidatorReward = ConstU128<10000>;
+    type LeaveCooldown = ConstU32<1000>;
+    type SlashPercent = ConstU32<10>;
+    type ValidatorScoreDecay = ValidatorScoreDecay;
+    type MinValidatorScore = MinValidatorScore;
+    type HighPerformanceScore = ConstU64<80>;
+    type TopPerformerPercentage = ConstU32<20>;
+    type PercentagePrecision = ConstU32<10000>;
+    type MaxValidatorScore = ConstU64<100>;
+    type InferenceBoostLow = ConstU64<2>;
+    type InferenceBoostMedium = ConstU64<5>;
+    type InferenceBoostHigh = ConstU64<10>;
+    type RewardBoostDivisor = ConstU64<1000>;
 
     // Epoch history and scoring weights
     type MaxEpochHistory = MaxEpochHistory;

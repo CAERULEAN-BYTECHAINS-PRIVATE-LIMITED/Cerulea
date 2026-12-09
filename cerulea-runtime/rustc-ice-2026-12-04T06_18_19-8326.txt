@@ -1,0 +1,473 @@
+thread 'rustc' panicked at compiler/rustc_trait_selection/src/traits/normalize.rs:69:17:
+Box<dyn Any>
+stack backtrace:
+   0:     0x70e55413df25 - std::backtrace::Backtrace::create::hdcb0005bcc8f6d7c
+   1:     0x70e5526ca405 - std::backtrace::Backtrace::force_capture::he763acc6c5e49501
+   2:     0x70e5518523ae - std[26cf95b4f122e720]::panicking::update_hook::<alloc[653926f6abfe8a8a]::boxed::Box<rustc_driver_impl[bcf7efa42268b866]::install_ice_hook::{closure#1}>>::{closure#0}
+   3:     0x70e5526e2813 - std::panicking::rust_panic_with_hook::h66e909d048c263a9
+   4:     0x70e55188aa31 - std[26cf95b4f122e720]::panicking::begin_panic::<rustc_errors[fca0053fbd04712a]::ExplicitBug>::{closure#0}
+   5:     0x70e55187fc16 - std[26cf95b4f122e720]::sys::backtrace::__rust_end_short_backtrace::<std[26cf95b4f122e720]::panicking::begin_panic<rustc_errors[fca0053fbd04712a]::ExplicitBug>::{closure#0}, !>
+   6:     0x70e55187f9cf - std[26cf95b4f122e720]::panicking::begin_panic::<rustc_errors[fca0053fbd04712a]::ExplicitBug>
+   7:     0x70e551894971 - <rustc_errors[fca0053fbd04712a]::diagnostic::BugAbort as rustc_errors[fca0053fbd04712a]::diagnostic::EmissionGuarantee>::emit_producing_guarantee
+   8:     0x70e551de793c - <rustc_errors[fca0053fbd04712a]::DiagCtxtHandle>::span_bug::<rustc_span[59b99cb1407325ff]::span_encoding::Span, alloc[653926f6abfe8a8a]::string::String>
+   9:     0x70e551e6e677 - rustc_middle[9ee9ea6fc8845c53]::util::bug::opt_span_bug_fmt::<rustc_span[59b99cb1407325ff]::span_encoding::Span>::{closure#0}
+  10:     0x70e551e536fa - rustc_middle[9ee9ea6fc8845c53]::ty::context::tls::with_opt::<rustc_middle[9ee9ea6fc8845c53]::util::bug::opt_span_bug_fmt<rustc_span[59b99cb1407325ff]::span_encoding::Span>::{closure#0}, !>::{closure#0}
+  11:     0x70e551e5358b - rustc_middle[9ee9ea6fc8845c53]::ty::context::tls::with_context_opt::<rustc_middle[9ee9ea6fc8845c53]::ty::context::tls::with_opt<rustc_middle[9ee9ea6fc8845c53]::util::bug::opt_span_bug_fmt<rustc_span[59b99cb1407325ff]::span_encoding::Span>::{closure#0}, !>::{closure#0}, !>
+  12:     0x70e550565247 - rustc_middle[9ee9ea6fc8845c53]::util::bug::span_bug_fmt::<rustc_span[59b99cb1407325ff]::span_encoding::Span>
+  13:     0x70e553152064 - <rustc_trait_selection[79c57696131021aa]::traits::engine::ObligationCtxt<rustc_trait_selection[79c57696131021aa]::traits::FulfillmentError>>::assumed_wf_types_and_report_errors
+  14:     0x70e553569e99 - rustc_hir_analysis[2b9e33d6773a99db]::check::wfcheck::check_associated_item
+  15:     0x70e5505a0885 - rustc_hir_analysis[2b9e33d6773a99db]::check::wfcheck::check_well_formed
+  16:     0x70e5537ef407 - rustc_query_impl[291ba1fcadd92b61]::plumbing::__rust_begin_short_backtrace::<rustc_query_impl[291ba1fcadd92b61]::query_impl::check_well_formed::dynamic_query::{closure#2}::{closure#0}, rustc_middle[9ee9ea6fc8845c53]::query::erase::Erased<[u8; 1usize]>>
+  17:     0x70e5537eeea7 - rustc_query_system[397df17712590249]::query::plumbing::try_execute_query::<rustc_query_impl[291ba1fcadd92b61]::DynamicConfig<rustc_data_structures[f86a4f0d0152e187]::vec_cache::VecCache<rustc_span[59b99cb1407325ff]::def_id::LocalDefId, rustc_middle[9ee9ea6fc8845c53]::query::erase::Erased<[u8; 1usize]>, rustc_query_system[397df17712590249]::dep_graph::graph::DepNodeIndex>, false, false, false>, rustc_query_impl[291ba1fcadd92b61]::plumbing::QueryCtxt, false>
+  18:     0x70e5537ee90b - rustc_query_impl[291ba1fcadd92b61]::query_impl::check_well_formed::get_query_non_incr::__rust_end_short_backtrace
+  19:     0x70e5537ef772 - rustc_hir_analysis[2b9e33d6773a99db]::check::wfcheck::check_mod_type_wf
+  20:     0x70e5537ef495 - rustc_query_impl[291ba1fcadd92b61]::plumbing::__rust_begin_short_backtrace::<rustc_query_impl[291ba1fcadd92b61]::query_impl::check_mod_type_wf::dynamic_query::{closure#2}::{closure#0}, rustc_middle[9ee9ea6fc8845c53]::query::erase::Erased<[u8; 1usize]>>
+  21:     0x70e553d66404 - rustc_query_system[397df17712590249]::query::plumbing::try_execute_query::<rustc_query_impl[291ba1fcadd92b61]::DynamicConfig<rustc_query_system[397df17712590249]::query::caches::DefaultCache<rustc_span[59b99cb1407325ff]::def_id::LocalModDefId, rustc_middle[9ee9ea6fc8845c53]::query::erase::Erased<[u8; 1usize]>>, false, false, false>, rustc_query_impl[291ba1fcadd92b61]::plumbing::QueryCtxt, false>
+  22:     0x70e553d661a0 - rustc_query_impl[291ba1fcadd92b61]::query_impl::check_mod_type_wf::get_query_non_incr::__rust_end_short_backtrace
+  23:     0x70e553108374 - rustc_hir_analysis[2b9e33d6773a99db]::check_crate
+  24:     0x70e5531f8ce8 - rustc_interface[ad5173bb1fff4f1]::passes::run_required_analyses
+  25:     0x70e553d1c59e - rustc_interface[ad5173bb1fff4f1]::passes::analysis
+  26:     0x70e553d1c56f - rustc_query_impl[291ba1fcadd92b61]::plumbing::__rust_begin_short_backtrace::<rustc_query_impl[291ba1fcadd92b61]::query_impl::analysis::dynamic_query::{closure#2}::{closure#0}, rustc_middle[9ee9ea6fc8845c53]::query::erase::Erased<[u8; 0usize]>>
+  27:     0x70e553dc0415 - rustc_query_system[397df17712590249]::query::plumbing::try_execute_query::<rustc_query_impl[291ba1fcadd92b61]::DynamicConfig<rustc_query_system[397df17712590249]::query::caches::SingleCache<rustc_middle[9ee9ea6fc8845c53]::query::erase::Erased<[u8; 0usize]>>, false, false, false>, rustc_query_impl[291ba1fcadd92b61]::plumbing::QueryCtxt, false>
+  28:     0x70e553dc014e - rustc_query_impl[291ba1fcadd92b61]::query_impl::analysis::get_query_non_incr::__rust_end_short_backtrace
+  29:     0x70e553d5ad9e - rustc_interface[ad5173bb1fff4f1]::passes::create_and_enter_global_ctxt::<core[1d264cc251a564c0]::option::Option<rustc_interface[ad5173bb1fff4f1]::queries::Linker>, rustc_driver_impl[bcf7efa42268b866]::run_compiler::{closure#0}::{closure#2}>::{closure#2}::{closure#0}
+  30:     0x70e553d99516 - rustc_interface[ad5173bb1fff4f1]::interface::run_compiler::<(), rustc_driver_impl[bcf7efa42268b866]::run_compiler::{closure#0}>::{closure#1}
+  31:     0x70e553c83511 - std[26cf95b4f122e720]::sys::backtrace::__rust_begin_short_backtrace::<rustc_interface[ad5173bb1fff4f1]::util::run_in_thread_with_globals<rustc_interface[ad5173bb1fff4f1]::util::run_in_thread_pool_with_globals<rustc_interface[ad5173bb1fff4f1]::interface::run_compiler<(), rustc_driver_impl[bcf7efa42268b866]::run_compiler::{closure#0}>::{closure#1}, ()>::{closure#0}, ()>::{closure#0}::{closure#0}, ()>
+  32:     0x70e553c839c8 - <<std[26cf95b4f122e720]::thread::Builder>::spawn_unchecked_<rustc_interface[ad5173bb1fff4f1]::util::run_in_thread_with_globals<rustc_interface[ad5173bb1fff4f1]::util::run_in_thread_pool_with_globals<rustc_interface[ad5173bb1fff4f1]::interface::run_compiler<(), rustc_driver_impl[bcf7efa42268b866]::run_compiler::{closure#0}>::{closure#1}, ()>::{closure#0}, ()>::{closure#0}::{closure#0}, ()>::{closure#1} as core[1d264cc251a564c0]::ops::function::FnOnce<()>>::call_once::{shim:vtable#0}
+  33:     0x70e553c84f81 - std::sys::pal::unix::thread::Thread::new::thread_start::hc1bbaaa2227026bb
+  34:     0x70e54dea3dba - <unknown>
+  35:     0x70e54df3758c - <unknown>
+  36:                0x0 - <unknown>
+
+
+rustc version: 1.85.1 (4eb161250 2025-03-15)
+platform: x86_64-unknown-linux-gnu
+
+query stack during panic:
+#0 [check_well_formed] checking that `apis::<impl at /mnt/c/Users/bharat/Downloads/Cerulea/cerulea-runtime/src/apis.rs:459:5: 459:104>::get_dvf_finalized_block` is well-formed
+#1 [check_mod_type_wf] checking that types are well-formed in module `apis`
+#2 [analysis] running analysis passes on this crate
+end of query stack
+thread 'rustc' panicked at compiler/rustc_trait_selection/src/traits/normalize.rs:69:17:
+Box<dyn Any>
+stack backtrace:
+   0:     0x70e55413df25 - std::backtrace::Backtrace::create::hdcb0005bcc8f6d7c
+   1:     0x70e5526ca405 - std::backtrace::Backtrace::force_capture::he763acc6c5e49501
+   2:     0x70e5518523ae - std[26cf95b4f122e720]::panicking::update_hook::<alloc[653926f6abfe8a8a]::boxed::Box<rustc_driver_impl[bcf7efa42268b866]::install_ice_hook::{closure#1}>>::{closure#0}
+   3:     0x70e5526e2813 - std::panicking::rust_panic_with_hook::h66e909d048c263a9
+   4:     0x70e55188aa31 - std[26cf95b4f122e720]::panicking::begin_panic::<rustc_errors[fca0053fbd04712a]::ExplicitBug>::{closure#0}
+   5:     0x70e55187fc16 - std[26cf95b4f122e720]::sys::backtrace::__rust_end_short_backtrace::<std[26cf95b4f122e720]::panicking::begin_panic<rustc_errors[fca0053fbd04712a]::ExplicitBug>::{closure#0}, !>
+   6:     0x70e55187f9cf - std[26cf95b4f122e720]::panicking::begin_panic::<rustc_errors[fca0053fbd04712a]::ExplicitBug>
+   7:     0x70e551894971 - <rustc_errors[fca0053fbd04712a]::diagnostic::BugAbort as rustc_errors[fca0053fbd04712a]::diagnostic::EmissionGuarantee>::emit_producing_guarantee
+   8:     0x70e551de793c - <rustc_errors[fca0053fbd04712a]::DiagCtxtHandle>::span_bug::<rustc_span[59b99cb1407325ff]::span_encoding::Span, alloc[653926f6abfe8a8a]::string::String>
+   9:     0x70e551e6e677 - rustc_middle[9ee9ea6fc8845c53]::util::bug::opt_span_bug_fmt::<rustc_span[59b99cb1407325ff]::span_encoding::Span>::{closure#0}
+  10:     0x70e551e536fa - rustc_middle[9ee9ea6fc8845c53]::ty::context::tls::with_opt::<rustc_middle[9ee9ea6fc8845c53]::util::bug::opt_span_bug_fmt<rustc_span[59b99cb1407325ff]::span_encoding::Span>::{closure#0}, !>::{closure#0}
+  11:     0x70e551e5358b - rustc_middle[9ee9ea6fc8845c53]::ty::context::tls::with_context_opt::<rustc_middle[9ee9ea6fc8845c53]::ty::context::tls::with_opt<rustc_middle[9ee9ea6fc8845c53]::util::bug::opt_span_bug_fmt<rustc_span[59b99cb1407325ff]::span_encoding::Span>::{closure#0}, !>::{closure#0}, !>
+  12:     0x70e550565247 - rustc_middle[9ee9ea6fc8845c53]::util::bug::span_bug_fmt::<rustc_span[59b99cb1407325ff]::span_encoding::Span>
+  13:     0x70e553152064 - <rustc_trait_selection[79c57696131021aa]::traits::engine::ObligationCtxt<rustc_trait_selection[79c57696131021aa]::traits::FulfillmentError>>::assumed_wf_types_and_report_errors
+  14:     0x70e553569e99 - rustc_hir_analysis[2b9e33d6773a99db]::check::wfcheck::check_associated_item
+  15:     0x70e5505a0885 - rustc_hir_analysis[2b9e33d6773a99db]::check::wfcheck::check_well_formed
+  16:     0x70e5537ef407 - rustc_query_impl[291ba1fcadd92b61]::plumbing::__rust_begin_short_backtrace::<rustc_query_impl[291ba1fcadd92b61]::query_impl::check_well_formed::dynamic_query::{closure#2}::{closure#0}, rustc_middle[9ee9ea6fc8845c53]::query::erase::Erased<[u8; 1usize]>>
+  17:     0x70e5537eeea7 - rustc_query_system[397df17712590249]::query::plumbing::try_execute_query::<rustc_query_impl[291ba1fcadd92b61]::DynamicConfig<rustc_data_structures[f86a4f0d0152e187]::vec_cache::VecCache<rustc_span[59b99cb1407325ff]::def_id::LocalDefId, rustc_middle[9ee9ea6fc8845c53]::query::erase::Erased<[u8; 1usize]>, rustc_query_system[397df17712590249]::dep_graph::graph::DepNodeIndex>, false, false, false>, rustc_query_impl[291ba1fcadd92b61]::plumbing::QueryCtxt, false>
+  18:     0x70e5537ee90b - rustc_query_impl[291ba1fcadd92b61]::query_impl::check_well_formed::get_query_non_incr::__rust_end_short_backtrace
+  19:     0x70e5537ef772 - rustc_hir_analysis[2b9e33d6773a99db]::check::wfcheck::check_mod_type_wf
+  20:     0x70e5537ef495 - rustc_query_impl[291ba1fcadd92b61]::plumbing::__rust_begin_short_backtrace::<rustc_query_impl[291ba1fcadd92b61]::query_impl::check_mod_type_wf::dynamic_query::{closure#2}::{closure#0}, rustc_middle[9ee9ea6fc8845c53]::query::erase::Erased<[u8; 1usize]>>
+  21:     0x70e553d66404 - rustc_query_system[397df17712590249]::query::plumbing::try_execute_query::<rustc_query_impl[291ba1fcadd92b61]::DynamicConfig<rustc_query_system[397df17712590249]::query::caches::DefaultCache<rustc_span[59b99cb1407325ff]::def_id::LocalModDefId, rustc_middle[9ee9ea6fc8845c53]::query::erase::Erased<[u8; 1usize]>>, false, false, false>, rustc_query_impl[291ba1fcadd92b61]::plumbing::QueryCtxt, false>
+  22:     0x70e553d661a0 - rustc_query_impl[291ba1fcadd92b61]::query_impl::check_mod_type_wf::get_query_non_incr::__rust_end_short_backtrace
+  23:     0x70e553108374 - rustc_hir_analysis[2b9e33d6773a99db]::check_crate
+  24:     0x70e5531f8ce8 - rustc_interface[ad5173bb1fff4f1]::passes::run_required_analyses
+  25:     0x70e553d1c59e - rustc_interface[ad5173bb1fff4f1]::passes::analysis
+  26:     0x70e553d1c56f - rustc_query_impl[291ba1fcadd92b61]::plumbing::__rust_begin_short_backtrace::<rustc_query_impl[291ba1fcadd92b61]::query_impl::analysis::dynamic_query::{closure#2}::{closure#0}, rustc_middle[9ee9ea6fc8845c53]::query::erase::Erased<[u8; 0usize]>>
+  27:     0x70e553dc0415 - rustc_query_system[397df17712590249]::query::plumbing::try_execute_query::<rustc_query_impl[291ba1fcadd92b61]::DynamicConfig<rustc_query_system[397df17712590249]::query::caches::SingleCache<rustc_middle[9ee9ea6fc8845c53]::query::erase::Erased<[u8; 0usize]>>, false, false, false>, rustc_query_impl[291ba1fcadd92b61]::plumbing::QueryCtxt, false>
+  28:     0x70e553dc014e - rustc_query_impl[291ba1fcadd92b61]::query_impl::analysis::get_query_non_incr::__rust_end_short_backtrace
+  29:     0x70e553d5ad9e - rustc_interface[ad5173bb1fff4f1]::passes::create_and_enter_global_ctxt::<core[1d264cc251a564c0]::option::Option<rustc_interface[ad5173bb1fff4f1]::queries::Linker>, rustc_driver_impl[bcf7efa42268b866]::run_compiler::{closure#0}::{closure#2}>::{closure#2}::{closure#0}
+  30:     0x70e553d99516 - rustc_interface[ad5173bb1fff4f1]::interface::run_compiler::<(), rustc_driver_impl[bcf7efa42268b866]::run_compiler::{closure#0}>::{closure#1}
+  31:     0x70e553c83511 - std[26cf95b4f122e720]::sys::backtrace::__rust_begin_short_backtrace::<rustc_interface[ad5173bb1fff4f1]::util::run_in_thread_with_globals<rustc_interface[ad5173bb1fff4f1]::util::run_in_thread_pool_with_globals<rustc_interface[ad5173bb1fff4f1]::interface::run_compiler<(), rustc_driver_impl[bcf7efa42268b866]::run_compiler::{closure#0}>::{closure#1}, ()>::{closure#0}, ()>::{closure#0}::{closure#0}, ()>
+  32:     0x70e553c839c8 - <<std[26cf95b4f122e720]::thread::Builder>::spawn_unchecked_<rustc_interface[ad5173bb1fff4f1]::util::run_in_thread_with_globals<rustc_interface[ad5173bb1fff4f1]::util::run_in_thread_pool_with_globals<rustc_interface[ad5173bb1fff4f1]::interface::run_compiler<(), rustc_driver_impl[bcf7efa42268b866]::run_compiler::{closure#0}>::{closure#1}, ()>::{closure#0}, ()>::{closure#0}::{closure#0}, ()>::{closure#1} as core[1d264cc251a564c0]::ops::function::FnOnce<()>>::call_once::{shim:vtable#0}
+  33:     0x70e553c84f81 - std::sys::pal::unix::thread::Thread::new::thread_start::hc1bbaaa2227026bb
+  34:     0x70e54dea3dba - <unknown>
+  35:     0x70e54df3758c - <unknown>
+  36:                0x0 - <unknown>
+
+
+query stack during panic:
+#0 [check_well_formed] checking that `apis::<impl at /mnt/c/Users/bharat/Downloads/Cerulea/cerulea-runtime/src/apis.rs:459:5: 459:104>::get_current_epoch` is well-formed
+#1 [check_mod_type_wf] checking that types are well-formed in module `apis`
+#2 [analysis] running analysis passes on this crate
+end of query stack
+thread 'rustc' panicked at compiler/rustc_trait_selection/src/traits/normalize.rs:69:17:
+Box<dyn Any>
+stack backtrace:
+   0:     0x70e55413df25 - std::backtrace::Backtrace::create::hdcb0005bcc8f6d7c
+   1:     0x70e5526ca405 - std::backtrace::Backtrace::force_capture::he763acc6c5e49501
+   2:     0x70e5518523ae - std[26cf95b4f122e720]::panicking::update_hook::<alloc[653926f6abfe8a8a]::boxed::Box<rustc_driver_impl[bcf7efa42268b866]::install_ice_hook::{closure#1}>>::{closure#0}
+   3:     0x70e5526e2813 - std::panicking::rust_panic_with_hook::h66e909d048c263a9
+   4:     0x70e55188aa31 - std[26cf95b4f122e720]::panicking::begin_panic::<rustc_errors[fca0053fbd04712a]::ExplicitBug>::{closure#0}
+   5:     0x70e55187fc16 - std[26cf95b4f122e720]::sys::backtrace::__rust_end_short_backtrace::<std[26cf95b4f122e720]::panicking::begin_panic<rustc_errors[fca0053fbd04712a]::ExplicitBug>::{closure#0}, !>
+   6:     0x70e55187f9cf - std[26cf95b4f122e720]::panicking::begin_panic::<rustc_errors[fca0053fbd04712a]::ExplicitBug>
+   7:     0x70e551894971 - <rustc_errors[fca0053fbd04712a]::diagnostic::BugAbort as rustc_errors[fca0053fbd04712a]::diagnostic::EmissionGuarantee>::emit_producing_guarantee
+   8:     0x70e551de793c - <rustc_errors[fca0053fbd04712a]::DiagCtxtHandle>::span_bug::<rustc_span[59b99cb1407325ff]::span_encoding::Span, alloc[653926f6abfe8a8a]::string::String>
+   9:     0x70e551e6e677 - rustc_middle[9ee9ea6fc8845c53]::util::bug::opt_span_bug_fmt::<rustc_span[59b99cb1407325ff]::span_encoding::Span>::{closure#0}
+  10:     0x70e551e536fa - rustc_middle[9ee9ea6fc8845c53]::ty::context::tls::with_opt::<rustc_middle[9ee9ea6fc8845c53]::util::bug::opt_span_bug_fmt<rustc_span[59b99cb1407325ff]::span_encoding::Span>::{closure#0}, !>::{closure#0}
+  11:     0x70e551e5358b - rustc_middle[9ee9ea6fc8845c53]::ty::context::tls::with_context_opt::<rustc_middle[9ee9ea6fc8845c53]::ty::context::tls::with_opt<rustc_middle[9ee9ea6fc8845c53]::util::bug::opt_span_bug_fmt<rustc_span[59b99cb1407325ff]::span_encoding::Span>::{closure#0}, !>::{closure#0}, !>
+  12:     0x70e550565247 - rustc_middle[9ee9ea6fc8845c53]::util::bug::span_bug_fmt::<rustc_span[59b99cb1407325ff]::span_encoding::Span>
+  13:     0x70e553152064 - <rustc_trait_selection[79c57696131021aa]::traits::engine::ObligationCtxt<rustc_trait_selection[79c57696131021aa]::traits::FulfillmentError>>::assumed_wf_types_and_report_errors
+  14:     0x70e553569e99 - rustc_hir_analysis[2b9e33d6773a99db]::check::wfcheck::check_associated_item
+  15:     0x70e5505a0885 - rustc_hir_analysis[2b9e33d6773a99db]::check::wfcheck::check_well_formed
+  16:     0x70e5537ef407 - rustc_query_impl[291ba1fcadd92b61]::plumbing::__rust_begin_short_backtrace::<rustc_query_impl[291ba1fcadd92b61]::query_impl::check_well_formed::dynamic_query::{closure#2}::{closure#0}, rustc_middle[9ee9ea6fc8845c53]::query::erase::Erased<[u8; 1usize]>>
+  17:     0x70e5537eeea7 - rustc_query_system[397df17712590249]::query::plumbing::try_execute_query::<rustc_query_impl[291ba1fcadd92b61]::DynamicConfig<rustc_data_structures[f86a4f0d0152e187]::vec_cache::VecCache<rustc_span[59b99cb1407325ff]::def_id::LocalDefId, rustc_middle[9ee9ea6fc8845c53]::query::erase::Erased<[u8; 1usize]>, rustc_query_system[397df17712590249]::dep_graph::graph::DepNodeIndex>, false, false, false>, rustc_query_impl[291ba1fcadd92b61]::plumbing::QueryCtxt, false>
+  18:     0x70e5537ee90b - rustc_query_impl[291ba1fcadd92b61]::query_impl::check_well_formed::get_query_non_incr::__rust_end_short_backtrace
+  19:     0x70e5537ef772 - rustc_hir_analysis[2b9e33d6773a99db]::check::wfcheck::check_mod_type_wf
+  20:     0x70e5537ef495 - rustc_query_impl[291ba1fcadd92b61]::plumbing::__rust_begin_short_backtrace::<rustc_query_impl[291ba1fcadd92b61]::query_impl::check_mod_type_wf::dynamic_query::{closure#2}::{closure#0}, rustc_middle[9ee9ea6fc8845c53]::query::erase::Erased<[u8; 1usize]>>
+  21:     0x70e553d66404 - rustc_query_system[397df17712590249]::query::plumbing::try_execute_query::<rustc_query_impl[291ba1fcadd92b61]::DynamicConfig<rustc_query_system[397df17712590249]::query::caches::DefaultCache<rustc_span[59b99cb1407325ff]::def_id::LocalModDefId, rustc_middle[9ee9ea6fc8845c53]::query::erase::Erased<[u8; 1usize]>>, false, false, false>, rustc_query_impl[291ba1fcadd92b61]::plumbing::QueryCtxt, false>
+  22:     0x70e553d661a0 - rustc_query_impl[291ba1fcadd92b61]::query_impl::check_mod_type_wf::get_query_non_incr::__rust_end_short_backtrace
+  23:     0x70e553108374 - rustc_hir_analysis[2b9e33d6773a99db]::check_crate
+  24:     0x70e5531f8ce8 - rustc_interface[ad5173bb1fff4f1]::passes::run_required_analyses
+  25:     0x70e553d1c59e - rustc_interface[ad5173bb1fff4f1]::passes::analysis
+  26:     0x70e553d1c56f - rustc_query_impl[291ba1fcadd92b61]::plumbing::__rust_begin_short_backtrace::<rustc_query_impl[291ba1fcadd92b61]::query_impl::analysis::dynamic_query::{closure#2}::{closure#0}, rustc_middle[9ee9ea6fc8845c53]::query::erase::Erased<[u8; 0usize]>>
+  27:     0x70e553dc0415 - rustc_query_system[397df17712590249]::query::plumbing::try_execute_query::<rustc_query_impl[291ba1fcadd92b61]::DynamicConfig<rustc_query_system[397df17712590249]::query::caches::SingleCache<rustc_middle[9ee9ea6fc8845c53]::query::erase::Erased<[u8; 0usize]>>, false, false, false>, rustc_query_impl[291ba1fcadd92b61]::plumbing::QueryCtxt, false>
+  28:     0x70e553dc014e - rustc_query_impl[291ba1fcadd92b61]::query_impl::analysis::get_query_non_incr::__rust_end_short_backtrace
+  29:     0x70e553d5ad9e - rustc_interface[ad5173bb1fff4f1]::passes::create_and_enter_global_ctxt::<core[1d264cc251a564c0]::option::Option<rustc_interface[ad5173bb1fff4f1]::queries::Linker>, rustc_driver_impl[bcf7efa42268b866]::run_compiler::{closure#0}::{closure#2}>::{closure#2}::{closure#0}
+  30:     0x70e553d99516 - rustc_interface[ad5173bb1fff4f1]::interface::run_compiler::<(), rustc_driver_impl[bcf7efa42268b866]::run_compiler::{closure#0}>::{closure#1}
+  31:     0x70e553c83511 - std[26cf95b4f122e720]::sys::backtrace::__rust_begin_short_backtrace::<rustc_interface[ad5173bb1fff4f1]::util::run_in_thread_with_globals<rustc_interface[ad5173bb1fff4f1]::util::run_in_thread_pool_with_globals<rustc_interface[ad5173bb1fff4f1]::interface::run_compiler<(), rustc_driver_impl[bcf7efa42268b866]::run_compiler::{closure#0}>::{closure#1}, ()>::{closure#0}, ()>::{closure#0}::{closure#0}, ()>
+  32:     0x70e553c839c8 - <<std[26cf95b4f122e720]::thread::Builder>::spawn_unchecked_<rustc_interface[ad5173bb1fff4f1]::util::run_in_thread_with_globals<rustc_interface[ad5173bb1fff4f1]::util::run_in_thread_pool_with_globals<rustc_interface[ad5173bb1fff4f1]::interface::run_compiler<(), rustc_driver_impl[bcf7efa42268b866]::run_compiler::{closure#0}>::{closure#1}, ()>::{closure#0}, ()>::{closure#0}::{closure#0}, ()>::{closure#1} as core[1d264cc251a564c0]::ops::function::FnOnce<()>>::call_once::{shim:vtable#0}
+  33:     0x70e553c84f81 - std::sys::pal::unix::thread::Thread::new::thread_start::hc1bbaaa2227026bb
+  34:     0x70e54dea3dba - <unknown>
+  35:     0x70e54df3758c - <unknown>
+  36:                0x0 - <unknown>
+
+
+query stack during panic:
+#0 [check_well_formed] checking that `apis::<impl at /mnt/c/Users/bharat/Downloads/Cerulea/cerulea-runtime/src/apis.rs:459:5: 459:104>::get_validator_set` is well-formed
+#1 [check_mod_type_wf] checking that types are well-formed in module `apis`
+#2 [analysis] running analysis passes on this crate
+end of query stack
+thread 'rustc' panicked at compiler/rustc_trait_selection/src/traits/normalize.rs:69:17:
+Box<dyn Any>
+stack backtrace:
+   0:     0x70e55413df25 - std::backtrace::Backtrace::create::hdcb0005bcc8f6d7c
+   1:     0x70e5526ca405 - std::backtrace::Backtrace::force_capture::he763acc6c5e49501
+   2:     0x70e5518523ae - std[26cf95b4f122e720]::panicking::update_hook::<alloc[653926f6abfe8a8a]::boxed::Box<rustc_driver_impl[bcf7efa42268b866]::install_ice_hook::{closure#1}>>::{closure#0}
+   3:     0x70e5526e2813 - std::panicking::rust_panic_with_hook::h66e909d048c263a9
+   4:     0x70e55188aa31 - std[26cf95b4f122e720]::panicking::begin_panic::<rustc_errors[fca0053fbd04712a]::ExplicitBug>::{closure#0}
+   5:     0x70e55187fc16 - std[26cf95b4f122e720]::sys::backtrace::__rust_end_short_backtrace::<std[26cf95b4f122e720]::panicking::begin_panic<rustc_errors[fca0053fbd04712a]::ExplicitBug>::{closure#0}, !>
+   6:     0x70e55187f9cf - std[26cf95b4f122e720]::panicking::begin_panic::<rustc_errors[fca0053fbd04712a]::ExplicitBug>
+   7:     0x70e551894971 - <rustc_errors[fca0053fbd04712a]::diagnostic::BugAbort as rustc_errors[fca0053fbd04712a]::diagnostic::EmissionGuarantee>::emit_producing_guarantee
+   8:     0x70e551de793c - <rustc_errors[fca0053fbd04712a]::DiagCtxtHandle>::span_bug::<rustc_span[59b99cb1407325ff]::span_encoding::Span, alloc[653926f6abfe8a8a]::string::String>
+   9:     0x70e551e6e677 - rustc_middle[9ee9ea6fc8845c53]::util::bug::opt_span_bug_fmt::<rustc_span[59b99cb1407325ff]::span_encoding::Span>::{closure#0}
+  10:     0x70e551e536fa - rustc_middle[9ee9ea6fc8845c53]::ty::context::tls::with_opt::<rustc_middle[9ee9ea6fc8845c53]::util::bug::opt_span_bug_fmt<rustc_span[59b99cb1407325ff]::span_encoding::Span>::{closure#0}, !>::{closure#0}
+  11:     0x70e551e5358b - rustc_middle[9ee9ea6fc8845c53]::ty::context::tls::with_context_opt::<rustc_middle[9ee9ea6fc8845c53]::ty::context::tls::with_opt<rustc_middle[9ee9ea6fc8845c53]::util::bug::opt_span_bug_fmt<rustc_span[59b99cb1407325ff]::span_encoding::Span>::{closure#0}, !>::{closure#0}, !>
+  12:     0x70e550565247 - rustc_middle[9ee9ea6fc8845c53]::util::bug::span_bug_fmt::<rustc_span[59b99cb1407325ff]::span_encoding::Span>
+  13:     0x70e553152064 - <rustc_trait_selection[79c57696131021aa]::traits::engine::ObligationCtxt<rustc_trait_selection[79c57696131021aa]::traits::FulfillmentError>>::assumed_wf_types_and_report_errors
+  14:     0x70e553569e99 - rustc_hir_analysis[2b9e33d6773a99db]::check::wfcheck::check_associated_item
+  15:     0x70e5505a0885 - rustc_hir_analysis[2b9e33d6773a99db]::check::wfcheck::check_well_formed
+  16:     0x70e5537ef407 - rustc_query_impl[291ba1fcadd92b61]::plumbing::__rust_begin_short_backtrace::<rustc_query_impl[291ba1fcadd92b61]::query_impl::check_well_formed::dynamic_query::{closure#2}::{closure#0}, rustc_middle[9ee9ea6fc8845c53]::query::erase::Erased<[u8; 1usize]>>
+  17:     0x70e5537eeea7 - rustc_query_system[397df17712590249]::query::plumbing::try_execute_query::<rustc_query_impl[291ba1fcadd92b61]::DynamicConfig<rustc_data_structures[f86a4f0d0152e187]::vec_cache::VecCache<rustc_span[59b99cb1407325ff]::def_id::LocalDefId, rustc_middle[9ee9ea6fc8845c53]::query::erase::Erased<[u8; 1usize]>, rustc_query_system[397df17712590249]::dep_graph::graph::DepNodeIndex>, false, false, false>, rustc_query_impl[291ba1fcadd92b61]::plumbing::QueryCtxt, false>
+  18:     0x70e5537ee90b - rustc_query_impl[291ba1fcadd92b61]::query_impl::check_well_formed::get_query_non_incr::__rust_end_short_backtrace
+  19:     0x70e5537ef772 - rustc_hir_analysis[2b9e33d6773a99db]::check::wfcheck::check_mod_type_wf
+  20:     0x70e5537ef495 - rustc_query_impl[291ba1fcadd92b61]::plumbing::__rust_begin_short_backtrace::<rustc_query_impl[291ba1fcadd92b61]::query_impl::check_mod_type_wf::dynamic_query::{closure#2}::{closure#0}, rustc_middle[9ee9ea6fc8845c53]::query::erase::Erased<[u8; 1usize]>>
+  21:     0x70e553d66404 - rustc_query_system[397df17712590249]::query::plumbing::try_execute_query::<rustc_query_impl[291ba1fcadd92b61]::DynamicConfig<rustc_query_system[397df17712590249]::query::caches::DefaultCache<rustc_span[59b99cb1407325ff]::def_id::LocalModDefId, rustc_middle[9ee9ea6fc8845c53]::query::erase::Erased<[u8; 1usize]>>, false, false, false>, rustc_query_impl[291ba1fcadd92b61]::plumbing::QueryCtxt, false>
+  22:     0x70e553d661a0 - rustc_query_impl[291ba1fcadd92b61]::query_impl::check_mod_type_wf::get_query_non_incr::__rust_end_short_backtrace
+  23:     0x70e553108374 - rustc_hir_analysis[2b9e33d6773a99db]::check_crate
+  24:     0x70e5531f8ce8 - rustc_interface[ad5173bb1fff4f1]::passes::run_required_analyses
+  25:     0x70e553d1c59e - rustc_interface[ad5173bb1fff4f1]::passes::analysis
+  26:     0x70e553d1c56f - rustc_query_impl[291ba1fcadd92b61]::plumbing::__rust_begin_short_backtrace::<rustc_query_impl[291ba1fcadd92b61]::query_impl::analysis::dynamic_query::{closure#2}::{closure#0}, rustc_middle[9ee9ea6fc8845c53]::query::erase::Erased<[u8; 0usize]>>
+  27:     0x70e553dc0415 - rustc_query_system[397df17712590249]::query::plumbing::try_execute_query::<rustc_query_impl[291ba1fcadd92b61]::DynamicConfig<rustc_query_system[397df17712590249]::query::caches::SingleCache<rustc_middle[9ee9ea6fc8845c53]::query::erase::Erased<[u8; 0usize]>>, false, false, false>, rustc_query_impl[291ba1fcadd92b61]::plumbing::QueryCtxt, false>
+  28:     0x70e553dc014e - rustc_query_impl[291ba1fcadd92b61]::query_impl::analysis::get_query_non_incr::__rust_end_short_backtrace
+  29:     0x70e553d5ad9e - rustc_interface[ad5173bb1fff4f1]::passes::create_and_enter_global_ctxt::<core[1d264cc251a564c0]::option::Option<rustc_interface[ad5173bb1fff4f1]::queries::Linker>, rustc_driver_impl[bcf7efa42268b866]::run_compiler::{closure#0}::{closure#2}>::{closure#2}::{closure#0}
+  30:     0x70e553d99516 - rustc_interface[ad5173bb1fff4f1]::interface::run_compiler::<(), rustc_driver_impl[bcf7efa42268b866]::run_compiler::{closure#0}>::{closure#1}
+  31:     0x70e553c83511 - std[26cf95b4f122e720]::sys::backtrace::__rust_begin_short_backtrace::<rustc_interface[ad5173bb1fff4f1]::util::run_in_thread_with_globals<rustc_interface[ad5173bb1fff4f1]::util::run_in_thread_pool_with_globals<rustc_interface[ad5173bb1fff4f1]::interface::run_compiler<(), rustc_driver_impl[bcf7efa42268b866]::run_compiler::{closure#0}>::{closure#1}, ()>::{closure#0}, ()>::{closure#0}::{closure#0}, ()>
+  32:     0x70e553c839c8 - <<std[26cf95b4f122e720]::thread::Builder>::spawn_unchecked_<rustc_interface[ad5173bb1fff4f1]::util::run_in_thread_with_globals<rustc_interface[ad5173bb1fff4f1]::util::run_in_thread_pool_with_globals<rustc_interface[ad5173bb1fff4f1]::interface::run_compiler<(), rustc_driver_impl[bcf7efa42268b866]::run_compiler::{closure#0}>::{closure#1}, ()>::{closure#0}, ()>::{closure#0}::{closure#0}, ()>::{closure#1} as core[1d264cc251a564c0]::ops::function::FnOnce<()>>::call_once::{shim:vtable#0}
+  33:     0x70e553c84f81 - std::sys::pal::unix::thread::Thread::new::thread_start::hc1bbaaa2227026bb
+  34:     0x70e54dea3dba - <unknown>
+  35:     0x70e54df3758c - <unknown>
+  36:                0x0 - <unknown>
+
+
+query stack during panic:
+#0 [check_well_formed] checking that `apis::<impl at /mnt/c/Users/bharat/Downloads/Cerulea/cerulea-runtime/src/apis.rs:459:5: 459:104>::get_validator_weights` is well-formed
+#1 [check_mod_type_wf] checking that types are well-formed in module `apis`
+#2 [analysis] running analysis passes on this crate
+end of query stack
+thread 'rustc' panicked at compiler/rustc_trait_selection/src/traits/normalize.rs:69:17:
+Box<dyn Any>
+stack backtrace:
+   0:     0x70e55413df25 - std::backtrace::Backtrace::create::hdcb0005bcc8f6d7c
+   1:     0x70e5526ca405 - std::backtrace::Backtrace::force_capture::he763acc6c5e49501
+   2:     0x70e5518523ae - std[26cf95b4f122e720]::panicking::update_hook::<alloc[653926f6abfe8a8a]::boxed::Box<rustc_driver_impl[bcf7efa42268b866]::install_ice_hook::{closure#1}>>::{closure#0}
+   3:     0x70e5526e2813 - std::panicking::rust_panic_with_hook::h66e909d048c263a9
+   4:     0x70e55188aa31 - std[26cf95b4f122e720]::panicking::begin_panic::<rustc_errors[fca0053fbd04712a]::ExplicitBug>::{closure#0}
+   5:     0x70e55187fc16 - std[26cf95b4f122e720]::sys::backtrace::__rust_end_short_backtrace::<std[26cf95b4f122e720]::panicking::begin_panic<rustc_errors[fca0053fbd04712a]::ExplicitBug>::{closure#0}, !>
+   6:     0x70e55187f9cf - std[26cf95b4f122e720]::panicking::begin_panic::<rustc_errors[fca0053fbd04712a]::ExplicitBug>
+   7:     0x70e551894971 - <rustc_errors[fca0053fbd04712a]::diagnostic::BugAbort as rustc_errors[fca0053fbd04712a]::diagnostic::EmissionGuarantee>::emit_producing_guarantee
+   8:     0x70e551de793c - <rustc_errors[fca0053fbd04712a]::DiagCtxtHandle>::span_bug::<rustc_span[59b99cb1407325ff]::span_encoding::Span, alloc[653926f6abfe8a8a]::string::String>
+   9:     0x70e551e6e677 - rustc_middle[9ee9ea6fc8845c53]::util::bug::opt_span_bug_fmt::<rustc_span[59b99cb1407325ff]::span_encoding::Span>::{closure#0}
+  10:     0x70e551e536fa - rustc_middle[9ee9ea6fc8845c53]::ty::context::tls::with_opt::<rustc_middle[9ee9ea6fc8845c53]::util::bug::opt_span_bug_fmt<rustc_span[59b99cb1407325ff]::span_encoding::Span>::{closure#0}, !>::{closure#0}
+  11:     0x70e551e5358b - rustc_middle[9ee9ea6fc8845c53]::ty::context::tls::with_context_opt::<rustc_middle[9ee9ea6fc8845c53]::ty::context::tls::with_opt<rustc_middle[9ee9ea6fc8845c53]::util::bug::opt_span_bug_fmt<rustc_span[59b99cb1407325ff]::span_encoding::Span>::{closure#0}, !>::{closure#0}, !>
+  12:     0x70e550565247 - rustc_middle[9ee9ea6fc8845c53]::util::bug::span_bug_fmt::<rustc_span[59b99cb1407325ff]::span_encoding::Span>
+  13:     0x70e553152064 - <rustc_trait_selection[79c57696131021aa]::traits::engine::ObligationCtxt<rustc_trait_selection[79c57696131021aa]::traits::FulfillmentError>>::assumed_wf_types_and_report_errors
+  14:     0x70e553569e99 - rustc_hir_analysis[2b9e33d6773a99db]::check::wfcheck::check_associated_item
+  15:     0x70e5505a0885 - rustc_hir_analysis[2b9e33d6773a99db]::check::wfcheck::check_well_formed
+  16:     0x70e5537ef407 - rustc_query_impl[291ba1fcadd92b61]::plumbing::__rust_begin_short_backtrace::<rustc_query_impl[291ba1fcadd92b61]::query_impl::check_well_formed::dynamic_query::{closure#2}::{closure#0}, rustc_middle[9ee9ea6fc8845c53]::query::erase::Erased<[u8; 1usize]>>
+  17:     0x70e5537eeea7 - rustc_query_system[397df17712590249]::query::plumbing::try_execute_query::<rustc_query_impl[291ba1fcadd92b61]::DynamicConfig<rustc_data_structures[f86a4f0d0152e187]::vec_cache::VecCache<rustc_span[59b99cb1407325ff]::def_id::LocalDefId, rustc_middle[9ee9ea6fc8845c53]::query::erase::Erased<[u8; 1usize]>, rustc_query_system[397df17712590249]::dep_graph::graph::DepNodeIndex>, false, false, false>, rustc_query_impl[291ba1fcadd92b61]::plumbing::QueryCtxt, false>
+  18:     0x70e5537ee90b - rustc_query_impl[291ba1fcadd92b61]::query_impl::check_well_formed::get_query_non_incr::__rust_end_short_backtrace
+  19:     0x70e5537ef772 - rustc_hir_analysis[2b9e33d6773a99db]::check::wfcheck::check_mod_type_wf
+  20:     0x70e5537ef495 - rustc_query_impl[291ba1fcadd92b61]::plumbing::__rust_begin_short_backtrace::<rustc_query_impl[291ba1fcadd92b61]::query_impl::check_mod_type_wf::dynamic_query::{closure#2}::{closure#0}, rustc_middle[9ee9ea6fc8845c53]::query::erase::Erased<[u8; 1usize]>>
+  21:     0x70e553d66404 - rustc_query_system[397df17712590249]::query::plumbing::try_execute_query::<rustc_query_impl[291ba1fcadd92b61]::DynamicConfig<rustc_query_system[397df17712590249]::query::caches::DefaultCache<rustc_span[59b99cb1407325ff]::def_id::LocalModDefId, rustc_middle[9ee9ea6fc8845c53]::query::erase::Erased<[u8; 1usize]>>, false, false, false>, rustc_query_impl[291ba1fcadd92b61]::plumbing::QueryCtxt, false>
+  22:     0x70e553d661a0 - rustc_query_impl[291ba1fcadd92b61]::query_impl::check_mod_type_wf::get_query_non_incr::__rust_end_short_backtrace
+  23:     0x70e553108374 - rustc_hir_analysis[2b9e33d6773a99db]::check_crate
+  24:     0x70e5531f8ce8 - rustc_interface[ad5173bb1fff4f1]::passes::run_required_analyses
+  25:     0x70e553d1c59e - rustc_interface[ad5173bb1fff4f1]::passes::analysis
+  26:     0x70e553d1c56f - rustc_query_impl[291ba1fcadd92b61]::plumbing::__rust_begin_short_backtrace::<rustc_query_impl[291ba1fcadd92b61]::query_impl::analysis::dynamic_query::{closure#2}::{closure#0}, rustc_middle[9ee9ea6fc8845c53]::query::erase::Erased<[u8; 0usize]>>
+  27:     0x70e553dc0415 - rustc_query_system[397df17712590249]::query::plumbing::try_execute_query::<rustc_query_impl[291ba1fcadd92b61]::DynamicConfig<rustc_query_system[397df17712590249]::query::caches::SingleCache<rustc_middle[9ee9ea6fc8845c53]::query::erase::Erased<[u8; 0usize]>>, false, false, false>, rustc_query_impl[291ba1fcadd92b61]::plumbing::QueryCtxt, false>
+  28:     0x70e553dc014e - rustc_query_impl[291ba1fcadd92b61]::query_impl::analysis::get_query_non_incr::__rust_end_short_backtrace
+  29:     0x70e553d5ad9e - rustc_interface[ad5173bb1fff4f1]::passes::create_and_enter_global_ctxt::<core[1d264cc251a564c0]::option::Option<rustc_interface[ad5173bb1fff4f1]::queries::Linker>, rustc_driver_impl[bcf7efa42268b866]::run_compiler::{closure#0}::{closure#2}>::{closure#2}::{closure#0}
+  30:     0x70e553d99516 - rustc_interface[ad5173bb1fff4f1]::interface::run_compiler::<(), rustc_driver_impl[bcf7efa42268b866]::run_compiler::{closure#0}>::{closure#1}
+  31:     0x70e553c83511 - std[26cf95b4f122e720]::sys::backtrace::__rust_begin_short_backtrace::<rustc_interface[ad5173bb1fff4f1]::util::run_in_thread_with_globals<rustc_interface[ad5173bb1fff4f1]::util::run_in_thread_pool_with_globals<rustc_interface[ad5173bb1fff4f1]::interface::run_compiler<(), rustc_driver_impl[bcf7efa42268b866]::run_compiler::{closure#0}>::{closure#1}, ()>::{closure#0}, ()>::{closure#0}::{closure#0}, ()>
+  32:     0x70e553c839c8 - <<std[26cf95b4f122e720]::thread::Builder>::spawn_unchecked_<rustc_interface[ad5173bb1fff4f1]::util::run_in_thread_with_globals<rustc_interface[ad5173bb1fff4f1]::util::run_in_thread_pool_with_globals<rustc_interface[ad5173bb1fff4f1]::interface::run_compiler<(), rustc_driver_impl[bcf7efa42268b866]::run_compiler::{closure#0}>::{closure#1}, ()>::{closure#0}, ()>::{closure#0}::{closure#0}, ()>::{closure#1} as core[1d264cc251a564c0]::ops::function::FnOnce<()>>::call_once::{shim:vtable#0}
+  33:     0x70e553c84f81 - std::sys::pal::unix::thread::Thread::new::thread_start::hc1bbaaa2227026bb
+  34:     0x70e54dea3dba - <unknown>
+  35:     0x70e54df3758c - <unknown>
+  36:                0x0 - <unknown>
+
+
+query stack during panic:
+#0 [check_well_formed] checking that `apis::<impl at /mnt/c/Users/bharat/Downloads/Cerulea/cerulea-runtime/src/apis.rs:459:5: 459:104>::get_finality_threshold_perbill` is well-formed
+#1 [check_mod_type_wf] checking that types are well-formed in module `apis`
+#2 [analysis] running analysis passes on this crate
+end of query stack
+thread 'rustc' panicked at compiler/rustc_trait_selection/src/traits/normalize.rs:69:17:
+Box<dyn Any>
+stack backtrace:
+   0:     0x70e55413df25 - std::backtrace::Backtrace::create::hdcb0005bcc8f6d7c
+   1:     0x70e5526ca405 - std::backtrace::Backtrace::force_capture::he763acc6c5e49501
+   2:     0x70e5518523ae - std[26cf95b4f122e720]::panicking::update_hook::<alloc[653926f6abfe8a8a]::boxed::Box<rustc_driver_impl[bcf7efa42268b866]::install_ice_hook::{closure#1}>>::{closure#0}
+   3:     0x70e5526e2813 - std::panicking::rust_panic_with_hook::h66e909d048c263a9
+   4:     0x70e55188aa31 - std[26cf95b4f122e720]::panicking::begin_panic::<rustc_errors[fca0053fbd04712a]::ExplicitBug>::{closure#0}
+   5:     0x70e55187fc16 - std[26cf95b4f122e720]::sys::backtrace::__rust_end_short_backtrace::<std[26cf95b4f122e720]::panicking::begin_panic<rustc_errors[fca0053fbd04712a]::ExplicitBug>::{closure#0}, !>
+   6:     0x70e55187f9cf - std[26cf95b4f122e720]::panicking::begin_panic::<rustc_errors[fca0053fbd04712a]::ExplicitBug>
+   7:     0x70e551894971 - <rustc_errors[fca0053fbd04712a]::diagnostic::BugAbort as rustc_errors[fca0053fbd04712a]::diagnostic::EmissionGuarantee>::emit_producing_guarantee
+   8:     0x70e551de793c - <rustc_errors[fca0053fbd04712a]::DiagCtxtHandle>::span_bug::<rustc_span[59b99cb1407325ff]::span_encoding::Span, alloc[653926f6abfe8a8a]::string::String>
+   9:     0x70e551e6e677 - rustc_middle[9ee9ea6fc8845c53]::util::bug::opt_span_bug_fmt::<rustc_span[59b99cb1407325ff]::span_encoding::Span>::{closure#0}
+  10:     0x70e551e536fa - rustc_middle[9ee9ea6fc8845c53]::ty::context::tls::with_opt::<rustc_middle[9ee9ea6fc8845c53]::util::bug::opt_span_bug_fmt<rustc_span[59b99cb1407325ff]::span_encoding::Span>::{closure#0}, !>::{closure#0}
+  11:     0x70e551e5358b - rustc_middle[9ee9ea6fc8845c53]::ty::context::tls::with_context_opt::<rustc_middle[9ee9ea6fc8845c53]::ty::context::tls::with_opt<rustc_middle[9ee9ea6fc8845c53]::util::bug::opt_span_bug_fmt<rustc_span[59b99cb1407325ff]::span_encoding::Span>::{closure#0}, !>::{closure#0}, !>
+  12:     0x70e550565247 - rustc_middle[9ee9ea6fc8845c53]::util::bug::span_bug_fmt::<rustc_span[59b99cb1407325ff]::span_encoding::Span>
+  13:     0x70e553152064 - <rustc_trait_selection[79c57696131021aa]::traits::engine::ObligationCtxt<rustc_trait_selection[79c57696131021aa]::traits::FulfillmentError>>::assumed_wf_types_and_report_errors
+  14:     0x70e553569e99 - rustc_hir_analysis[2b9e33d6773a99db]::check::wfcheck::check_associated_item
+  15:     0x70e5505a0885 - rustc_hir_analysis[2b9e33d6773a99db]::check::wfcheck::check_well_formed
+  16:     0x70e5537ef407 - rustc_query_impl[291ba1fcadd92b61]::plumbing::__rust_begin_short_backtrace::<rustc_query_impl[291ba1fcadd92b61]::query_impl::check_well_formed::dynamic_query::{closure#2}::{closure#0}, rustc_middle[9ee9ea6fc8845c53]::query::erase::Erased<[u8; 1usize]>>
+  17:     0x70e5537eeea7 - rustc_query_system[397df17712590249]::query::plumbing::try_execute_query::<rustc_query_impl[291ba1fcadd92b61]::DynamicConfig<rustc_data_structures[f86a4f0d0152e187]::vec_cache::VecCache<rustc_span[59b99cb1407325ff]::def_id::LocalDefId, rustc_middle[9ee9ea6fc8845c53]::query::erase::Erased<[u8; 1usize]>, rustc_query_system[397df17712590249]::dep_graph::graph::DepNodeIndex>, false, false, false>, rustc_query_impl[291ba1fcadd92b61]::plumbing::QueryCtxt, false>
+  18:     0x70e5537ee90b - rustc_query_impl[291ba1fcadd92b61]::query_impl::check_well_formed::get_query_non_incr::__rust_end_short_backtrace
+  19:     0x70e5537ef772 - rustc_hir_analysis[2b9e33d6773a99db]::check::wfcheck::check_mod_type_wf
+  20:     0x70e5537ef495 - rustc_query_impl[291ba1fcadd92b61]::plumbing::__rust_begin_short_backtrace::<rustc_query_impl[291ba1fcadd92b61]::query_impl::check_mod_type_wf::dynamic_query::{closure#2}::{closure#0}, rustc_middle[9ee9ea6fc8845c53]::query::erase::Erased<[u8; 1usize]>>
+  21:     0x70e553d66404 - rustc_query_system[397df17712590249]::query::plumbing::try_execute_query::<rustc_query_impl[291ba1fcadd92b61]::DynamicConfig<rustc_query_system[397df17712590249]::query::caches::DefaultCache<rustc_span[59b99cb1407325ff]::def_id::LocalModDefId, rustc_middle[9ee9ea6fc8845c53]::query::erase::Erased<[u8; 1usize]>>, false, false, false>, rustc_query_impl[291ba1fcadd92b61]::plumbing::QueryCtxt, false>
+  22:     0x70e553d661a0 - rustc_query_impl[291ba1fcadd92b61]::query_impl::check_mod_type_wf::get_query_non_incr::__rust_end_short_backtrace
+  23:     0x70e553108374 - rustc_hir_analysis[2b9e33d6773a99db]::check_crate
+  24:     0x70e5531f8ce8 - rustc_interface[ad5173bb1fff4f1]::passes::run_required_analyses
+  25:     0x70e553d1c59e - rustc_interface[ad5173bb1fff4f1]::passes::analysis
+  26:     0x70e553d1c56f - rustc_query_impl[291ba1fcadd92b61]::plumbing::__rust_begin_short_backtrace::<rustc_query_impl[291ba1fcadd92b61]::query_impl::analysis::dynamic_query::{closure#2}::{closure#0}, rustc_middle[9ee9ea6fc8845c53]::query::erase::Erased<[u8; 0usize]>>
+  27:     0x70e553dc0415 - rustc_query_system[397df17712590249]::query::plumbing::try_execute_query::<rustc_query_impl[291ba1fcadd92b61]::DynamicConfig<rustc_query_system[397df17712590249]::query::caches::SingleCache<rustc_middle[9ee9ea6fc8845c53]::query::erase::Erased<[u8; 0usize]>>, false, false, false>, rustc_query_impl[291ba1fcadd92b61]::plumbing::QueryCtxt, false>
+  28:     0x70e553dc014e - rustc_query_impl[291ba1fcadd92b61]::query_impl::analysis::get_query_non_incr::__rust_end_short_backtrace
+  29:     0x70e553d5ad9e - rustc_interface[ad5173bb1fff4f1]::passes::create_and_enter_global_ctxt::<core[1d264cc251a564c0]::option::Option<rustc_interface[ad5173bb1fff4f1]::queries::Linker>, rustc_driver_impl[bcf7efa42268b866]::run_compiler::{closure#0}::{closure#2}>::{closure#2}::{closure#0}
+  30:     0x70e553d99516 - rustc_interface[ad5173bb1fff4f1]::interface::run_compiler::<(), rustc_driver_impl[bcf7efa42268b866]::run_compiler::{closure#0}>::{closure#1}
+  31:     0x70e553c83511 - std[26cf95b4f122e720]::sys::backtrace::__rust_begin_short_backtrace::<rustc_interface[ad5173bb1fff4f1]::util::run_in_thread_with_globals<rustc_interface[ad5173bb1fff4f1]::util::run_in_thread_pool_with_globals<rustc_interface[ad5173bb1fff4f1]::interface::run_compiler<(), rustc_driver_impl[bcf7efa42268b866]::run_compiler::{closure#0}>::{closure#1}, ()>::{closure#0}, ()>::{closure#0}::{closure#0}, ()>
+  32:     0x70e553c839c8 - <<std[26cf95b4f122e720]::thread::Builder>::spawn_unchecked_<rustc_interface[ad5173bb1fff4f1]::util::run_in_thread_with_globals<rustc_interface[ad5173bb1fff4f1]::util::run_in_thread_pool_with_globals<rustc_interface[ad5173bb1fff4f1]::interface::run_compiler<(), rustc_driver_impl[bcf7efa42268b866]::run_compiler::{closure#0}>::{closure#1}, ()>::{closure#0}, ()>::{closure#0}::{closure#0}, ()>::{closure#1} as core[1d264cc251a564c0]::ops::function::FnOnce<()>>::call_once::{shim:vtable#0}
+  33:     0x70e553c84f81 - std::sys::pal::unix::thread::Thread::new::thread_start::hc1bbaaa2227026bb
+  34:     0x70e54dea3dba - <unknown>
+  35:     0x70e54df3758c - <unknown>
+  36:                0x0 - <unknown>
+
+
+query stack during panic:
+#0 [check_well_formed] checking that `apis::<impl at /mnt/c/Users/bharat/Downloads/Cerulea/cerulea-runtime/src/apis.rs:459:5: 459:104>::get_finality_checkpoint_interval` is well-formed
+#1 [check_mod_type_wf] checking that types are well-formed in module `apis`
+#2 [analysis] running analysis passes on this crate
+end of query stack
+thread 'rustc' panicked at compiler/rustc_trait_selection/src/traits/normalize.rs:69:17:
+Box<dyn Any>
+stack backtrace:
+   0:     0x70e55413df25 - std::backtrace::Backtrace::create::hdcb0005bcc8f6d7c
+   1:     0x70e5526ca405 - std::backtrace::Backtrace::force_capture::he763acc6c5e49501
+   2:     0x70e5518523ae - std[26cf95b4f122e720]::panicking::update_hook::<alloc[653926f6abfe8a8a]::boxed::Box<rustc_driver_impl[bcf7efa42268b866]::install_ice_hook::{closure#1}>>::{closure#0}
+   3:     0x70e5526e2813 - std::panicking::rust_panic_with_hook::h66e909d048c263a9
+   4:     0x70e55188aa31 - std[26cf95b4f122e720]::panicking::begin_panic::<rustc_errors[fca0053fbd04712a]::ExplicitBug>::{closure#0}
+   5:     0x70e55187fc16 - std[26cf95b4f122e720]::sys::backtrace::__rust_end_short_backtrace::<std[26cf95b4f122e720]::panicking::begin_panic<rustc_errors[fca0053fbd04712a]::ExplicitBug>::{closure#0}, !>
+   6:     0x70e55187f9cf - std[26cf95b4f122e720]::panicking::begin_panic::<rustc_errors[fca0053fbd04712a]::ExplicitBug>
+   7:     0x70e551894971 - <rustc_errors[fca0053fbd04712a]::diagnostic::BugAbort as rustc_errors[fca0053fbd04712a]::diagnostic::EmissionGuarantee>::emit_producing_guarantee
+   8:     0x70e551de793c - <rustc_errors[fca0053fbd04712a]::DiagCtxtHandle>::span_bug::<rustc_span[59b99cb1407325ff]::span_encoding::Span, alloc[653926f6abfe8a8a]::string::String>
+   9:     0x70e551e6e677 - rustc_middle[9ee9ea6fc8845c53]::util::bug::opt_span_bug_fmt::<rustc_span[59b99cb1407325ff]::span_encoding::Span>::{closure#0}
+  10:     0x70e551e536fa - rustc_middle[9ee9ea6fc8845c53]::ty::context::tls::with_opt::<rustc_middle[9ee9ea6fc8845c53]::util::bug::opt_span_bug_fmt<rustc_span[59b99cb1407325ff]::span_encoding::Span>::{closure#0}, !>::{closure#0}
+  11:     0x70e551e5358b - rustc_middle[9ee9ea6fc8845c53]::ty::context::tls::with_context_opt::<rustc_middle[9ee9ea6fc8845c53]::ty::context::tls::with_opt<rustc_middle[9ee9ea6fc8845c53]::util::bug::opt_span_bug_fmt<rustc_span[59b99cb1407325ff]::span_encoding::Span>::{closure#0}, !>::{closure#0}, !>
+  12:     0x70e550565247 - rustc_middle[9ee9ea6fc8845c53]::util::bug::span_bug_fmt::<rustc_span[59b99cb1407325ff]::span_encoding::Span>
+  13:     0x70e553152064 - <rustc_trait_selection[79c57696131021aa]::traits::engine::ObligationCtxt<rustc_trait_selection[79c57696131021aa]::traits::FulfillmentError>>::assumed_wf_types_and_report_errors
+  14:     0x70e553569e99 - rustc_hir_analysis[2b9e33d6773a99db]::check::wfcheck::check_associated_item
+  15:     0x70e5505a0885 - rustc_hir_analysis[2b9e33d6773a99db]::check::wfcheck::check_well_formed
+  16:     0x70e5537ef407 - rustc_query_impl[291ba1fcadd92b61]::plumbing::__rust_begin_short_backtrace::<rustc_query_impl[291ba1fcadd92b61]::query_impl::check_well_formed::dynamic_query::{closure#2}::{closure#0}, rustc_middle[9ee9ea6fc8845c53]::query::erase::Erased<[u8; 1usize]>>
+  17:     0x70e5537eeea7 - rustc_query_system[397df17712590249]::query::plumbing::try_execute_query::<rustc_query_impl[291ba1fcadd92b61]::DynamicConfig<rustc_data_structures[f86a4f0d0152e187]::vec_cache::VecCache<rustc_span[59b99cb1407325ff]::def_id::LocalDefId, rustc_middle[9ee9ea6fc8845c53]::query::erase::Erased<[u8; 1usize]>, rustc_query_system[397df17712590249]::dep_graph::graph::DepNodeIndex>, false, false, false>, rustc_query_impl[291ba1fcadd92b61]::plumbing::QueryCtxt, false>
+  18:     0x70e5537ee90b - rustc_query_impl[291ba1fcadd92b61]::query_impl::check_well_formed::get_query_non_incr::__rust_end_short_backtrace
+  19:     0x70e5537ef772 - rustc_hir_analysis[2b9e33d6773a99db]::check::wfcheck::check_mod_type_wf
+  20:     0x70e5537ef495 - rustc_query_impl[291ba1fcadd92b61]::plumbing::__rust_begin_short_backtrace::<rustc_query_impl[291ba1fcadd92b61]::query_impl::check_mod_type_wf::dynamic_query::{closure#2}::{closure#0}, rustc_middle[9ee9ea6fc8845c53]::query::erase::Erased<[u8; 1usize]>>
+  21:     0x70e553d66404 - rustc_query_system[397df17712590249]::query::plumbing::try_execute_query::<rustc_query_impl[291ba1fcadd92b61]::DynamicConfig<rustc_query_system[397df17712590249]::query::caches::DefaultCache<rustc_span[59b99cb1407325ff]::def_id::LocalModDefId, rustc_middle[9ee9ea6fc8845c53]::query::erase::Erased<[u8; 1usize]>>, false, false, false>, rustc_query_impl[291ba1fcadd92b61]::plumbing::QueryCtxt, false>
+  22:     0x70e553d661a0 - rustc_query_impl[291ba1fcadd92b61]::query_impl::check_mod_type_wf::get_query_non_incr::__rust_end_short_backtrace
+  23:     0x70e553108374 - rustc_hir_analysis[2b9e33d6773a99db]::check_crate
+  24:     0x70e5531f8ce8 - rustc_interface[ad5173bb1fff4f1]::passes::run_required_analyses
+  25:     0x70e553d1c59e - rustc_interface[ad5173bb1fff4f1]::passes::analysis
+  26:     0x70e553d1c56f - rustc_query_impl[291ba1fcadd92b61]::plumbing::__rust_begin_short_backtrace::<rustc_query_impl[291ba1fcadd92b61]::query_impl::analysis::dynamic_query::{closure#2}::{closure#0}, rustc_middle[9ee9ea6fc8845c53]::query::erase::Erased<[u8; 0usize]>>
+  27:     0x70e553dc0415 - rustc_query_system[397df17712590249]::query::plumbing::try_execute_query::<rustc_query_impl[291ba1fcadd92b61]::DynamicConfig<rustc_query_system[397df17712590249]::query::caches::SingleCache<rustc_middle[9ee9ea6fc8845c53]::query::erase::Erased<[u8; 0usize]>>, false, false, false>, rustc_query_impl[291ba1fcadd92b61]::plumbing::QueryCtxt, false>
+  28:     0x70e553dc014e - rustc_query_impl[291ba1fcadd92b61]::query_impl::analysis::get_query_non_incr::__rust_end_short_backtrace
+  29:     0x70e553d5ad9e - rustc_interface[ad5173bb1fff4f1]::passes::create_and_enter_global_ctxt::<core[1d264cc251a564c0]::option::Option<rustc_interface[ad5173bb1fff4f1]::queries::Linker>, rustc_driver_impl[bcf7efa42268b866]::run_compiler::{closure#0}::{closure#2}>::{closure#2}::{closure#0}
+  30:     0x70e553d99516 - rustc_interface[ad5173bb1fff4f1]::interface::run_compiler::<(), rustc_driver_impl[bcf7efa42268b866]::run_compiler::{closure#0}>::{closure#1}
+  31:     0x70e553c83511 - std[26cf95b4f122e720]::sys::backtrace::__rust_begin_short_backtrace::<rustc_interface[ad5173bb1fff4f1]::util::run_in_thread_with_globals<rustc_interface[ad5173bb1fff4f1]::util::run_in_thread_pool_with_globals<rustc_interface[ad5173bb1fff4f1]::interface::run_compiler<(), rustc_driver_impl[bcf7efa42268b866]::run_compiler::{closure#0}>::{closure#1}, ()>::{closure#0}, ()>::{closure#0}::{closure#0}, ()>
+  32:     0x70e553c839c8 - <<std[26cf95b4f122e720]::thread::Builder>::spawn_unchecked_<rustc_interface[ad5173bb1fff4f1]::util::run_in_thread_with_globals<rustc_interface[ad5173bb1fff4f1]::util::run_in_thread_pool_with_globals<rustc_interface[ad5173bb1fff4f1]::interface::run_compiler<(), rustc_driver_impl[bcf7efa42268b866]::run_compiler::{closure#0}>::{closure#1}, ()>::{closure#0}, ()>::{closure#0}::{closure#0}, ()>::{closure#1} as core[1d264cc251a564c0]::ops::function::FnOnce<()>>::call_once::{shim:vtable#0}
+  33:     0x70e553c84f81 - std::sys::pal::unix::thread::Thread::new::thread_start::hc1bbaaa2227026bb
+  34:     0x70e54dea3dba - <unknown>
+  35:     0x70e54df3758c - <unknown>
+  36:                0x0 - <unknown>
+
+
+query stack during panic:
+#0 [check_well_formed] checking that `apis::<impl at /mnt/c/Users/bharat/Downloads/Cerulea/cerulea-runtime/src/apis.rs:459:5: 459:104>::get_validator_set_id` is well-formed
+#1 [check_mod_type_wf] checking that types are well-formed in module `apis`
+#2 [analysis] running analysis passes on this crate
+end of query stack
+thread 'rustc' panicked at compiler/rustc_trait_selection/src/traits/normalize.rs:69:17:
+Box<dyn Any>
+stack backtrace:
+   0:     0x70e55413df25 - std::backtrace::Backtrace::create::hdcb0005bcc8f6d7c
+   1:     0x70e5526ca405 - std::backtrace::Backtrace::force_capture::he763acc6c5e49501
+   2:     0x70e5518523ae - std[26cf95b4f122e720]::panicking::update_hook::<alloc[653926f6abfe8a8a]::boxed::Box<rustc_driver_impl[bcf7efa42268b866]::install_ice_hook::{closure#1}>>::{closure#0}
+   3:     0x70e5526e2813 - std::panicking::rust_panic_with_hook::h66e909d048c263a9
+   4:     0x70e55188aa31 - std[26cf95b4f122e720]::panicking::begin_panic::<rustc_errors[fca0053fbd04712a]::ExplicitBug>::{closure#0}
+   5:     0x70e55187fc16 - std[26cf95b4f122e720]::sys::backtrace::__rust_end_short_backtrace::<std[26cf95b4f122e720]::panicking::begin_panic<rustc_errors[fca0053fbd04712a]::ExplicitBug>::{closure#0}, !>
+   6:     0x70e55187f9cf - std[26cf95b4f122e720]::panicking::begin_panic::<rustc_errors[fca0053fbd04712a]::ExplicitBug>
+   7:     0x70e551894971 - <rustc_errors[fca0053fbd04712a]::diagnostic::BugAbort as rustc_errors[fca0053fbd04712a]::diagnostic::EmissionGuarantee>::emit_producing_guarantee
+   8:     0x70e551de793c - <rustc_errors[fca0053fbd04712a]::DiagCtxtHandle>::span_bug::<rustc_span[59b99cb1407325ff]::span_encoding::Span, alloc[653926f6abfe8a8a]::string::String>
+   9:     0x70e551e6e677 - rustc_middle[9ee9ea6fc8845c53]::util::bug::opt_span_bug_fmt::<rustc_span[59b99cb1407325ff]::span_encoding::Span>::{closure#0}
+  10:     0x70e551e536fa - rustc_middle[9ee9ea6fc8845c53]::ty::context::tls::with_opt::<rustc_middle[9ee9ea6fc8845c53]::util::bug::opt_span_bug_fmt<rustc_span[59b99cb1407325ff]::span_encoding::Span>::{closure#0}, !>::{closure#0}
+  11:     0x70e551e5358b - rustc_middle[9ee9ea6fc8845c53]::ty::context::tls::with_context_opt::<rustc_middle[9ee9ea6fc8845c53]::ty::context::tls::with_opt<rustc_middle[9ee9ea6fc8845c53]::util::bug::opt_span_bug_fmt<rustc_span[59b99cb1407325ff]::span_encoding::Span>::{closure#0}, !>::{closure#0}, !>
+  12:     0x70e550565247 - rustc_middle[9ee9ea6fc8845c53]::util::bug::span_bug_fmt::<rustc_span[59b99cb1407325ff]::span_encoding::Span>
+  13:     0x70e553152064 - <rustc_trait_selection[79c57696131021aa]::traits::engine::ObligationCtxt<rustc_trait_selection[79c57696131021aa]::traits::FulfillmentError>>::assumed_wf_types_and_report_errors
+  14:     0x70e553569e99 - rustc_hir_analysis[2b9e33d6773a99db]::check::wfcheck::check_associated_item
+  15:     0x70e5505a0885 - rustc_hir_analysis[2b9e33d6773a99db]::check::wfcheck::check_well_formed
+  16:     0x70e5537ef407 - rustc_query_impl[291ba1fcadd92b61]::plumbing::__rust_begin_short_backtrace::<rustc_query_impl[291ba1fcadd92b61]::query_impl::check_well_formed::dynamic_query::{closure#2}::{closure#0}, rustc_middle[9ee9ea6fc8845c53]::query::erase::Erased<[u8; 1usize]>>
+  17:     0x70e5537eeea7 - rustc_query_system[397df17712590249]::query::plumbing::try_execute_query::<rustc_query_impl[291ba1fcadd92b61]::DynamicConfig<rustc_data_structures[f86a4f0d0152e187]::vec_cache::VecCache<rustc_span[59b99cb1407325ff]::def_id::LocalDefId, rustc_middle[9ee9ea6fc8845c53]::query::erase::Erased<[u8; 1usize]>, rustc_query_system[397df17712590249]::dep_graph::graph::DepNodeIndex>, false, false, false>, rustc_query_impl[291ba1fcadd92b61]::plumbing::QueryCtxt, false>
+  18:     0x70e5537ee90b - rustc_query_impl[291ba1fcadd92b61]::query_impl::check_well_formed::get_query_non_incr::__rust_end_short_backtrace
+  19:     0x70e5537ef772 - rustc_hir_analysis[2b9e33d6773a99db]::check::wfcheck::check_mod_type_wf
+  20:     0x70e5537ef495 - rustc_query_impl[291ba1fcadd92b61]::plumbing::__rust_begin_short_backtrace::<rustc_query_impl[291ba1fcadd92b61]::query_impl::check_mod_type_wf::dynamic_query::{closure#2}::{closure#0}, rustc_middle[9ee9ea6fc8845c53]::query::erase::Erased<[u8; 1usize]>>
+  21:     0x70e553d66404 - rustc_query_system[397df17712590249]::query::plumbing::try_execute_query::<rustc_query_impl[291ba1fcadd92b61]::DynamicConfig<rustc_query_system[397df17712590249]::query::caches::DefaultCache<rustc_span[59b99cb1407325ff]::def_id::LocalModDefId, rustc_middle[9ee9ea6fc8845c53]::query::erase::Erased<[u8; 1usize]>>, false, false, false>, rustc_query_impl[291ba1fcadd92b61]::plumbing::QueryCtxt, false>
+  22:     0x70e553d661a0 - rustc_query_impl[291ba1fcadd92b61]::query_impl::check_mod_type_wf::get_query_non_incr::__rust_end_short_backtrace
+  23:     0x70e553108374 - rustc_hir_analysis[2b9e33d6773a99db]::check_crate
+  24:     0x70e5531f8ce8 - rustc_interface[ad5173bb1fff4f1]::passes::run_required_analyses
+  25:     0x70e553d1c59e - rustc_interface[ad5173bb1fff4f1]::passes::analysis
+  26:     0x70e553d1c56f - rustc_query_impl[291ba1fcadd92b61]::plumbing::__rust_begin_short_backtrace::<rustc_query_impl[291ba1fcadd92b61]::query_impl::analysis::dynamic_query::{closure#2}::{closure#0}, rustc_middle[9ee9ea6fc8845c53]::query::erase::Erased<[u8; 0usize]>>
+  27:     0x70e553dc0415 - rustc_query_system[397df17712590249]::query::plumbing::try_execute_query::<rustc_query_impl[291ba1fcadd92b61]::DynamicConfig<rustc_query_system[397df17712590249]::query::caches::SingleCache<rustc_middle[9ee9ea6fc8845c53]::query::erase::Erased<[u8; 0usize]>>, false, false, false>, rustc_query_impl[291ba1fcadd92b61]::plumbing::QueryCtxt, false>
+  28:     0x70e553dc014e - rustc_query_impl[291ba1fcadd92b61]::query_impl::analysis::get_query_non_incr::__rust_end_short_backtrace
+  29:     0x70e553d5ad9e - rustc_interface[ad5173bb1fff4f1]::passes::create_and_enter_global_ctxt::<core[1d264cc251a564c0]::option::Option<rustc_interface[ad5173bb1fff4f1]::queries::Linker>, rustc_driver_impl[bcf7efa42268b866]::run_compiler::{closure#0}::{closure#2}>::{closure#2}::{closure#0}
+  30:     0x70e553d99516 - rustc_interface[ad5173bb1fff4f1]::interface::run_compiler::<(), rustc_driver_impl[bcf7efa42268b866]::run_compiler::{closure#0}>::{closure#1}
+  31:     0x70e553c83511 - std[26cf95b4f122e720]::sys::backtrace::__rust_begin_short_backtrace::<rustc_interface[ad5173bb1fff4f1]::util::run_in_thread_with_globals<rustc_interface[ad5173bb1fff4f1]::util::run_in_thread_pool_with_globals<rustc_interface[ad5173bb1fff4f1]::interface::run_compiler<(), rustc_driver_impl[bcf7efa42268b866]::run_compiler::{closure#0}>::{closure#1}, ()>::{closure#0}, ()>::{closure#0}::{closure#0}, ()>
+  32:     0x70e553c839c8 - <<std[26cf95b4f122e720]::thread::Builder>::spawn_unchecked_<rustc_interface[ad5173bb1fff4f1]::util::run_in_thread_with_globals<rustc_interface[ad5173bb1fff4f1]::util::run_in_thread_pool_with_globals<rustc_interface[ad5173bb1fff4f1]::interface::run_compiler<(), rustc_driver_impl[bcf7efa42268b866]::run_compiler::{closure#0}>::{closure#1}, ()>::{closure#0}, ()>::{closure#0}::{closure#0}, ()>::{closure#1} as core[1d264cc251a564c0]::ops::function::FnOnce<()>>::call_once::{shim:vtable#0}
+  33:     0x70e553c84f81 - std::sys::pal::unix::thread::Thread::new::thread_start::hc1bbaaa2227026bb
+  34:     0x70e54dea3dba - <unknown>
+  35:     0x70e54df3758c - <unknown>
+  36:                0x0 - <unknown>
+
+
+query stack during panic:
+#0 [check_well_formed] checking that `apis::<impl at /mnt/c/Users/bharat/Downloads/Cerulea/cerulea-runtime/src/apis.rs:459:5: 459:104>::get_current_round` is well-formed
+#1 [check_mod_type_wf] checking that types are well-formed in module `apis`
+#2 [analysis] running analysis passes on this crate
+end of query stack
+thread 'rustc' panicked at compiler/rustc_trait_selection/src/traits/normalize.rs:69:17:
+Box<dyn Any>
+stack backtrace:
+   0:     0x70e55413df25 - std::backtrace::Backtrace::create::hdcb0005bcc8f6d7c
+   1:     0x70e5526ca405 - std::backtrace::Backtrace::force_capture::he763acc6c5e49501
+   2:     0x70e5518523ae - std[26cf95b4f122e720]::panicking::update_hook::<alloc[653926f6abfe8a8a]::boxed::Box<rustc_driver_impl[bcf7efa42268b866]::install_ice_hook::{closure#1}>>::{closure#0}
+   3:     0x70e5526e2813 - std::panicking::rust_panic_with_hook::h66e909d048c263a9
+   4:     0x70e55188aa31 - std[26cf95b4f122e720]::panicking::begin_panic::<rustc_errors[fca0053fbd04712a]::ExplicitBug>::{closure#0}
+   5:     0x70e55187fc16 - std[26cf95b4f122e720]::sys::backtrace::__rust_end_short_backtrace::<std[26cf95b4f122e720]::panicking::begin_panic<rustc_errors[fca0053fbd04712a]::ExplicitBug>::{closure#0}, !>
+   6:     0x70e55187f9cf - std[26cf95b4f122e720]::panicking::begin_panic::<rustc_errors[fca0053fbd04712a]::ExplicitBug>
+   7:     0x70e551894971 - <rustc_errors[fca0053fbd04712a]::diagnostic::BugAbort as rustc_errors[fca0053fbd04712a]::diagnostic::EmissionGuarantee>::emit_producing_guarantee
+   8:     0x70e551de793c - <rustc_errors[fca0053fbd04712a]::DiagCtxtHandle>::span_bug::<rustc_span[59b99cb1407325ff]::span_encoding::Span, alloc[653926f6abfe8a8a]::string::String>
+   9:     0x70e551e6e677 - rustc_middle[9ee9ea6fc8845c53]::util::bug::opt_span_bug_fmt::<rustc_span[59b99cb1407325ff]::span_encoding::Span>::{closure#0}
+  10:     0x70e551e536fa - rustc_middle[9ee9ea6fc8845c53]::ty::context::tls::with_opt::<rustc_middle[9ee9ea6fc8845c53]::util::bug::opt_span_bug_fmt<rustc_span[59b99cb1407325ff]::span_encoding::Span>::{closure#0}, !>::{closure#0}
+  11:     0x70e551e5358b - rustc_middle[9ee9ea6fc8845c53]::ty::context::tls::with_context_opt::<rustc_middle[9ee9ea6fc8845c53]::ty::context::tls::with_opt<rustc_middle[9ee9ea6fc8845c53]::util::bug::opt_span_bug_fmt<rustc_span[59b99cb1407325ff]::span_encoding::Span>::{closure#0}, !>::{closure#0}, !>
+  12:     0x70e550565247 - rustc_middle[9ee9ea6fc8845c53]::util::bug::span_bug_fmt::<rustc_span[59b99cb1407325ff]::span_encoding::Span>
+  13:     0x70e553152064 - <rustc_trait_selection[79c57696131021aa]::traits::engine::ObligationCtxt<rustc_trait_selection[79c57696131021aa]::traits::FulfillmentError>>::assumed_wf_types_and_report_errors
+  14:     0x70e553569e99 - rustc_hir_analysis[2b9e33d6773a99db]::check::wfcheck::check_associated_item
+  15:     0x70e5505a0885 - rustc_hir_analysis[2b9e33d6773a99db]::check::wfcheck::check_well_formed
+  16:     0x70e5537ef407 - rustc_query_impl[291ba1fcadd92b61]::plumbing::__rust_begin_short_backtrace::<rustc_query_impl[291ba1fcadd92b61]::query_impl::check_well_formed::dynamic_query::{closure#2}::{closure#0}, rustc_middle[9ee9ea6fc8845c53]::query::erase::Erased<[u8; 1usize]>>
+  17:     0x70e5537eeea7 - rustc_query_system[397df17712590249]::query::plumbing::try_execute_query::<rustc_query_impl[291ba1fcadd92b61]::DynamicConfig<rustc_data_structures[f86a4f0d0152e187]::vec_cache::VecCache<rustc_span[59b99cb1407325ff]::def_id::LocalDefId, rustc_middle[9ee9ea6fc8845c53]::query::erase::Erased<[u8; 1usize]>, rustc_query_system[397df17712590249]::dep_graph::graph::DepNodeIndex>, false, false, false>, rustc_query_impl[291ba1fcadd92b61]::plumbing::QueryCtxt, false>
+  18:     0x70e5537ee90b - rustc_query_impl[291ba1fcadd92b61]::query_impl::check_well_formed::get_query_non_incr::__rust_end_short_backtrace
+  19:     0x70e5537ef772 - rustc_hir_analysis[2b9e33d6773a99db]::check::wfcheck::check_mod_type_wf
+  20:     0x70e5537ef495 - rustc_query_impl[291ba1fcadd92b61]::plumbing::__rust_begin_short_backtrace::<rustc_query_impl[291ba1fcadd92b61]::query_impl::check_mod_type_wf::dynamic_query::{closure#2}::{closure#0}, rustc_middle[9ee9ea6fc8845c53]::query::erase::Erased<[u8; 1usize]>>
+  21:     0x70e553d66404 - rustc_query_system[397df17712590249]::query::plumbing::try_execute_query::<rustc_query_impl[291ba1fcadd92b61]::DynamicConfig<rustc_query_system[397df17712590249]::query::caches::DefaultCache<rustc_span[59b99cb1407325ff]::def_id::LocalModDefId, rustc_middle[9ee9ea6fc8845c53]::query::erase::Erased<[u8; 1usize]>>, false, false, false>, rustc_query_impl[291ba1fcadd92b61]::plumbing::QueryCtxt, false>
+  22:     0x70e553d661a0 - rustc_query_impl[291ba1fcadd92b61]::query_impl::check_mod_type_wf::get_query_non_incr::__rust_end_short_backtrace
+  23:     0x70e553108374 - rustc_hir_analysis[2b9e33d6773a99db]::check_crate
+  24:     0x70e5531f8ce8 - rustc_interface[ad5173bb1fff4f1]::passes::run_required_analyses
+  25:     0x70e553d1c59e - rustc_interface[ad5173bb1fff4f1]::passes::analysis
+  26:     0x70e553d1c56f - rustc_query_impl[291ba1fcadd92b61]::plumbing::__rust_begin_short_backtrace::<rustc_query_impl[291ba1fcadd92b61]::query_impl::analysis::dynamic_query::{closure#2}::{closure#0}, rustc_middle[9ee9ea6fc8845c53]::query::erase::Erased<[u8; 0usize]>>
+  27:     0x70e553dc0415 - rustc_query_system[397df17712590249]::query::plumbing::try_execute_query::<rustc_query_impl[291ba1fcadd92b61]::DynamicConfig<rustc_query_system[397df17712590249]::query::caches::SingleCache<rustc_middle[9ee9ea6fc8845c53]::query::erase::Erased<[u8; 0usize]>>, false, false, false>, rustc_query_impl[291ba1fcadd92b61]::plumbing::QueryCtxt, false>
+  28:     0x70e553dc014e - rustc_query_impl[291ba1fcadd92b61]::query_impl::analysis::get_query_non_incr::__rust_end_short_backtrace
+  29:     0x70e553d5ad9e - rustc_interface[ad5173bb1fff4f1]::passes::create_and_enter_global_ctxt::<core[1d264cc251a564c0]::option::Option<rustc_interface[ad5173bb1fff4f1]::queries::Linker>, rustc_driver_impl[bcf7efa42268b866]::run_compiler::{closure#0}::{closure#2}>::{closure#2}::{closure#0}
+  30:     0x70e553d99516 - rustc_interface[ad5173bb1fff4f1]::interface::run_compiler::<(), rustc_driver_impl[bcf7efa42268b866]::run_compiler::{closure#0}>::{closure#1}
+  31:     0x70e553c83511 - std[26cf95b4f122e720]::sys::backtrace::__rust_begin_short_backtrace::<rustc_interface[ad5173bb1fff4f1]::util::run_in_thread_with_globals<rustc_interface[ad5173bb1fff4f1]::util::run_in_thread_pool_with_globals<rustc_interface[ad5173bb1fff4f1]::interface::run_compiler<(), rustc_driver_impl[bcf7efa42268b866]::run_compiler::{closure#0}>::{closure#1}, ()>::{closure#0}, ()>::{closure#0}::{closure#0}, ()>
+  32:     0x70e553c839c8 - <<std[26cf95b4f122e720]::thread::Builder>::spawn_unchecked_<rustc_interface[ad5173bb1fff4f1]::util::run_in_thread_with_globals<rustc_interface[ad5173bb1fff4f1]::util::run_in_thread_pool_with_globals<rustc_interface[ad5173bb1fff4f1]::interface::run_compiler<(), rustc_driver_impl[bcf7efa42268b866]::run_compiler::{closure#0}>::{closure#1}, ()>::{closure#0}, ()>::{closure#0}::{closure#0}, ()>::{closure#1} as core[1d264cc251a564c0]::ops::function::FnOnce<()>>::call_once::{shim:vtable#0}
+  33:     0x70e553c84f81 - std::sys::pal::unix::thread::Thread::new::thread_start::hc1bbaaa2227026bb
+  34:     0x70e54dea3dba - <unknown>
+  35:     0x70e54df3758c - <unknown>
+  36:                0x0 - <unknown>
+
+
+query stack during panic:
+#0 [check_well_formed] checking that `apis::<impl at /mnt/c/Users/bharat/Downloads/Cerulea/cerulea-runtime/src/apis.rs:459:5: 459:104>::get_validator_set_id_changed_at` is well-formed
+#1 [check_mod_type_wf] checking that types are well-formed in module `apis`
+#2 [analysis] running analysis passes on this crate
+end of query stack
+thread 'rustc' panicked at compiler/rustc_trait_selection/src/traits/normalize.rs:69:17:
+Box<dyn Any>
+stack backtrace:
+   0:     0x70e55413df25 - std::backtrace::Backtrace::create::hdcb0005bcc8f6d7c
+   1:     0x70e5526ca405 - std::backtrace::Backtrace::force_capture::he763acc6c5e49501
+   2:     0x70e5518523ae - std[26cf95b4f122e720]::panicking::update_hook::<alloc[653926f6abfe8a8a]::boxed::Box<rustc_driver_impl[bcf7efa42268b866]::install_ice_hook::{closure#1}>>::{closure#0}
+   3:     0x70e5526e2813 - std::panicking::rust_panic_with_hook::h66e909d048c263a9
+   4:     0x70e55188aa31 - std[26cf95b4f122e720]::panicking::begin_panic::<rustc_errors[fca0053fbd04712a]::ExplicitBug>::{closure#0}
+   5:     0x70e55187fc16 - std[26cf95b4f122e720]::sys::backtrace::__rust_end_short_backtrace::<std[26cf95b4f122e720]::panicking::begin_panic<rustc_errors[fca0053fbd04712a]::ExplicitBug>::{closure#0}, !>
+   6:     0x70e55187f9cf - std[26cf95b4f122e720]::panicking::begin_panic::<rustc_errors[fca0053fbd04712a]::ExplicitBug>
+   7:     0x70e551894971 - <rustc_errors[fca0053fbd04712a]::diagnostic::BugAbort as rustc_errors[fca0053fbd04712a]::diagnostic::EmissionGuarantee>::emit_producing_guarantee
+   8:     0x70e551de793c - <rustc_errors[fca0053fbd04712a]::DiagCtxtHandle>::span_bug::<rustc_span[59b99cb1407325ff]::span_encoding::Span, alloc[653926f6abfe8a8a]::string::String>
+   9:     0x70e551e6e677 - rustc_middle[9ee9ea6fc8845c53]::util::bug::opt_span_bug_fmt::<rustc_span[59b99cb1407325ff]::span_encoding::Span>::{closure#0}
+  10:     0x70e551e536fa - rustc_middle[9ee9ea6fc8845c53]::ty::context::tls::with_opt::<rustc_middle[9ee9ea6fc8845c53]::util::bug::opt_span_bug_fmt<rustc_span[59b99cb1407325ff]::span_encoding::Span>::{closure#0}, !>::{closure#0}
+  11:     0x70e551e5358b - rustc_middle[9ee9ea6fc8845c53]::ty::context::tls::with_context_opt::<rustc_middle[9ee9ea6fc8845c53]::ty::context::tls::with_opt<rustc_middle[9ee9ea6fc8845c53]::util::bug::opt_span_bug_fmt<rustc_span[59b99cb1407325ff]::span_encoding::Span>::{closure#0}, !>::{closure#0}, !>
+  12:     0x70e550565247 - rustc_middle[9ee9ea6fc8845c53]::util::bug::span_bug_fmt::<rustc_span[59b99cb1407325ff]::span_encoding::Span>
+  13:     0x70e553152064 - <rustc_trait_selection[79c57696131021aa]::traits::engine::ObligationCtxt<rustc_trait_selection[79c57696131021aa]::traits::FulfillmentError>>::assumed_wf_types_and_report_errors
+  14:     0x70e553569e99 - rustc_hir_analysis[2b9e33d6773a99db]::check::wfcheck::check_associated_item
+  15:     0x70e5505a0885 - rustc_hir_analysis[2b9e33d6773a99db]::check::wfcheck::check_well_formed
+  16:     0x70e5537ef407 - rustc_query_impl[291ba1fcadd92b61]::plumbing::__rust_begin_short_backtrace::<rustc_query_impl[291ba1fcadd92b61]::query_impl::check_well_formed::dynamic_query::{closure#2}::{closure#0}, rustc_middle[9ee9ea6fc8845c53]::query::erase::Erased<[u8; 1usize]>>
+  17:     0x70e5537eeea7 - rustc_query_system[397df17712590249]::query::plumbing::try_execute_query::<rustc_query_impl[291ba1fcadd92b61]::DynamicConfig<rustc_data_structures[f86a4f0d0152e187]::vec_cache::VecCache<rustc_span[59b99cb1407325ff]::def_id::LocalDefId, rustc_middle[9ee9ea6fc8845c53]::query::erase::Erased<[u8; 1usize]>, rustc_query_system[397df17712590249]::dep_graph::graph::DepNodeIndex>, false, false, false>, rustc_query_impl[291ba1fcadd92b61]::plumbing::QueryCtxt, false>
+  18:     0x70e5537ee90b - rustc_query_impl[291ba1fcadd92b61]::query_impl::check_well_formed::get_query_non_incr::__rust_end_short_backtrace
+  19:     0x70e5537ef772 - rustc_hir_analysis[2b9e33d6773a99db]::check::wfcheck::check_mod_type_wf
+  20:     0x70e5537ef495 - rustc_query_impl[291ba1fcadd92b61]::plumbing::__rust_begin_short_backtrace::<rustc_query_impl[291ba1fcadd92b61]::query_impl::check_mod_type_wf::dynamic_query::{closure#2}::{closure#0}, rustc_middle[9ee9ea6fc8845c53]::query::erase::Erased<[u8; 1usize]>>
+  21:     0x70e553d66404 - rustc_query_system[397df17712590249]::query::plumbing::try_execute_query::<rustc_query_impl[291ba1fcadd92b61]::DynamicConfig<rustc_query_system[397df17712590249]::query::caches::DefaultCache<rustc_span[59b99cb1407325ff]::def_id::LocalModDefId, rustc_middle[9ee9ea6fc8845c53]::query::erase::Erased<[u8; 1usize]>>, false, false, false>, rustc_query_impl[291ba1fcadd92b61]::plumbing::QueryCtxt, false>
+  22:     0x70e553d661a0 - rustc_query_impl[291ba1fcadd92b61]::query_impl::check_mod_type_wf::get_query_non_incr::__rust_end_short_backtrace
+  23:     0x70e553108374 - rustc_hir_analysis[2b9e33d6773a99db]::check_crate
+  24:     0x70e5531f8ce8 - rustc_interface[ad5173bb1fff4f1]::passes::run_required_analyses
+  25:     0x70e553d1c59e - rustc_interface[ad5173bb1fff4f1]::passes::analysis
+  26:     0x70e553d1c56f - rustc_query_impl[291ba1fcadd92b61]::plumbing::__rust_begin_short_backtrace::<rustc_query_impl[291ba1fcadd92b61]::query_impl::analysis::dynamic_query::{closure#2}::{closure#0}, rustc_middle[9ee9ea6fc8845c53]::query::erase::Erased<[u8; 0usize]>>
+  27:     0x70e553dc0415 - rustc_query_system[397df17712590249]::query::plumbing::try_execute_query::<rustc_query_impl[291ba1fcadd92b61]::DynamicConfig<rustc_query_system[397df17712590249]::query::caches::SingleCache<rustc_middle[9ee9ea6fc8845c53]::query::erase::Erased<[u8; 0usize]>>, false, false, false>, rustc_query_impl[291ba1fcadd92b61]::plumbing::QueryCtxt, false>
+  28:     0x70e553dc014e - rustc_query_impl[291ba1fcadd92b61]::query_impl::analysis::get_query_non_incr::__rust_end_short_backtrace
+  29:     0x70e553d5ad9e - rustc_interface[ad5173bb1fff4f1]::passes::create_and_enter_global_ctxt::<core[1d264cc251a564c0]::option::Option<rustc_interface[ad5173bb1fff4f1]::queries::Linker>, rustc_driver_impl[bcf7efa42268b866]::run_compiler::{closure#0}::{closure#2}>::{closure#2}::{closure#0}
+  30:     0x70e553d99516 - rustc_interface[ad5173bb1fff4f1]::interface::run_compiler::<(), rustc_driver_impl[bcf7efa42268b866]::run_compiler::{closure#0}>::{closure#1}
+  31:     0x70e553c83511 - std[26cf95b4f122e720]::sys::backtrace::__rust_begin_short_backtrace::<rustc_interface[ad5173bb1fff4f1]::util::run_in_thread_with_globals<rustc_interface[ad5173bb1fff4f1]::util::run_in_thread_pool_with_globals<rustc_interface[ad5173bb1fff4f1]::interface::run_compiler<(), rustc_driver_impl[bcf7efa42268b866]::run_compiler::{closure#0}>::{closure#1}, ()>::{closure#0}, ()>::{closure#0}::{closure#0}, ()>
+  32:     0x70e553c839c8 - <<std[26cf95b4f122e720]::thread::Builder>::spawn_unchecked_<rustc_interface[ad5173bb1fff4f1]::util::run_in_thread_with_globals<rustc_interface[ad5173bb1fff4f1]::util::run_in_thread_pool_with_globals<rustc_interface[ad5173bb1fff4f1]::interface::run_compiler<(), rustc_driver_impl[bcf7efa42268b866]::run_compiler::{closure#0}>::{closure#1}, ()>::{closure#0}, ()>::{closure#0}::{closure#0}, ()>::{closure#1} as core[1d264cc251a564c0]::ops::function::FnOnce<()>>::call_once::{shim:vtable#0}
+  33:     0x70e553c84f81 - std::sys::pal::unix::thread::Thread::new::thread_start::hc1bbaaa2227026bb
+  34:     0x70e54dea3dba - <unknown>
+  35:     0x70e54df3758c - <unknown>
+  36:                0x0 - <unknown>
+
+
+query stack during panic:
+#0 [check_well_formed] checking that `apis::<impl at /mnt/c/Users/bharat/Downloads/Cerulea/cerulea-runtime/src/apis.rs:459:5: 459:104>::get_vote_retention_rounds` is well-formed
+#1 [check_mod_type_wf] checking that types are well-formed in module `apis`
+#2 [analysis] running analysis passes on this crate
+end of query stack

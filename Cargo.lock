@@ -1472,9 +1472,7 @@ dependencies = [
  "once_cell",
  "pallet-balances",
  "pallet-cerulea-dcf",
- "pallet-cerulea-dvf",
- "pallet-cerulea-poi",
- "pallet-cerulea-pos",
+ "pallet-cerulea-registry",
  "pallet-timestamp",
  "parity-scale-codec",
  "parking_lot 0.12.4",
@@ -1544,13 +1542,12 @@ dependencies = [
  "pallet-cerulea-collections",
  "pallet-cerulea-custody",
  "pallet-cerulea-dcf",
- "pallet-cerulea-dvf",
  "pallet-cerulea-governance",
  "pallet-cerulea-identity",
  "pallet-cerulea-logic",
  "pallet-cerulea-operator",
  "pallet-cerulea-permission",
- "pallet-cerulea-pos",
+ "pallet-cerulea-registry",
  "pallet-cerulea-relayer",
  "pallet-cerulea-rules",
  "pallet-cerulea-schema",
@@ -1646,7 +1643,6 @@ dependencies = [
  "pallet-cerulea-collections",
  "pallet-cerulea-custody",
  "pallet-cerulea-dcf",
- "pallet-cerulea-dvf",
  "pallet-cerulea-evolution",
  "pallet-cerulea-governance",
  "pallet-cerulea-identity",
@@ -1654,8 +1650,7 @@ dependencies = [
  "pallet-cerulea-operator",
  "pallet-cerulea-oracle",
  "pallet-cerulea-permission",
- "pallet-cerulea-poi",
- "pallet-cerulea-pos",
+ "pallet-cerulea-registry",
  "pallet-cerulea-relayer",
  "pallet-cerulea-rules",
  "pallet-cerulea-schema",
@@ -6915,30 +6910,7 @@ dependencies = [
  "log",
  "pallet-balances",
  "pallet-cerulea-custody",
- "pallet-cerulea-poi",
- "pallet-cerulea-pos",
  "pallet-timestamp",
- "parity-scale-codec",
- "scale-info",
- "serde",
- "sp-api",
- "sp-core",
- "sp-io",
- "sp-runtime",
- "sp-std",
-]
-
-[[package]]
-name = "pallet-cerulea-dvf"
-version = "0.1.0"
-dependencies = [
- "cerulea-primitives",
- "frame-support",
- "frame-system",
- "log",
- "pallet-balances",
- "pallet-cerulea-dcf",
- "pallet-cerulea-pos",
  "parity-scale-codec",
  "scale-info",
  "serde",
@@ -7086,33 +7058,18 @@ dependencies = [
 ]
 
 [[package]]
-name = "pallet-cerulea-poi"
+name = "pallet-cerulea-registry"
 version = "0.1.0"
 dependencies = [
- "frame-benchmarking",
- "frame-support",
- "frame-system",
- "log",
- "parity-scale-codec",
- "scale-info",
- "sp-api",
- "sp-core",
- "sp-io",
- "sp-runtime",
- "sp-std",
-]
-
-[[package]]
-name = "pallet-cerulea-pos"
-version = "0.1.0"
-dependencies = [
- "frame-benchmarking",
+ "cerulea-primitives",
  "frame-support",
  "frame-system",
  "log",
  "pallet-balances",
+ "pallet-cerulea-dcf",
  "parity-scale-codec",
  "scale-info",
+ "serde",
  "sp-api",
  "sp-core",
  "sp-io",

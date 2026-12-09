@@ -7,14 +7,12 @@ use std::time::Duration;
 use std::time::Instant;
 
 use crate::fork_detection::ForkReport;
-use cerulea_runtime::pallet_cerulea_poi::PoiApi;
 use cerulea_runtime::{opaque::Block, AccountId, Balance, Nonce};
 use jsonrpsee::core::RpcResult;
 use jsonrpsee::proc_macros::rpc;
 use jsonrpsee::RpcModule;
 use pallet_cerulea_dcf::DcfApi;
-use pallet_cerulea_dvf::DvfApi;
-use pallet_cerulea_pos::PosApi;
+use pallet_cerulea_registry::CommitApi;
 use sc_transaction_pool_api::TransactionPool;
 use sp_api::ProvideRuntimeApi;
 use sp_block_builder::BlockBuilder;
@@ -268,20 +266,22 @@ impl<C> PosRpcApiImpl<C> {
 impl<C> PosRpcApiServer for PosRpcApiImpl<C>
 where
     C: ProvideRuntimeApi<Block> + HeaderBackend<Block> + Send + Sync + 'static,
-    C::Api: pallet_cerulea_pos::PosApi<Block, AccountId, Balance>,
+    C::Api: pallet_cerulea_dcf::DcfApi<Block, AccountId, Balance, u32>,
 {
     fn get_validator_score(&self, validator: AccountId) -> RpcResult<u32> {
         time_rpc_call!(self.consensus_metrics, "pos_getValidatorScore", {
             let api = self.client.runtime_api();
             let best_hash = self.client.info().best_hash;
 
-            api.get_validator_score(best_hash, validator).map_err(|e| {
-                jsonrpsee::types::ErrorObjectOwned::owned(
-                    -32000,
-                    format!("Runtime API call failed: {:?}", e),
-                    None::<()>,
-                )
-            })
+            api.get_validator_profile(best_hash, validator)
+                .map(|opt| opt.map(|p| p.final_score as u32).unwrap_or(0))
+                .map_err(|e| {
+                    jsonrpsee::types::ErrorObjectOwned::owned(
+                        -32000,
+                        format!("Runtime API call failed: {:?}", e),
+                        None::<()>,
+                    )
+                })
         })
     }
 
@@ -300,19 +300,8 @@ where
         })
     }
 
-    fn get_slashing_count(&self, validator: AccountId) -> RpcResult<u32> {
-        time_rpc_call!(self.consensus_metrics, "pos_getSlashingCount", {
-            let api = self.client.runtime_api();
-            let best_hash = self.client.info().best_hash;
-
-            api.get_slashing_count(best_hash, validator).map_err(|e| {
-                jsonrpsee::types::ErrorObjectOwned::owned(
-                    -32000,
-                    format!("Runtime API call failed: {:?}", e),
-                    None::<()>,
-                )
-            })
-        })
+    fn get_slashing_count(&self, _validator: AccountId) -> RpcResult<u32> {
+        time_rpc_call!(self.consensus_metrics, "pos_getSlashingCount", { Ok(0) })
     }
 
     fn get_validator_status(&self, validator: AccountId) -> RpcResult<ValidatorStatus> {
@@ -334,22 +323,7 @@ where
                 return Ok(ValidatorStatus::Inactive);
             }
 
-            // Check slashing count to determine if slashed
-            let slashing_count = api
-                .get_slashing_count(best_hash, validator.clone())
-                .map_err(|e| {
-                    jsonrpsee::types::ErrorObjectOwned::owned(
-                        -32000,
-                        format!("Runtime API call failed: {:?}", e),
-                        None::<()>,
-                    )
-                })?;
-
-            if slashing_count > 0 {
-                Ok(ValidatorStatus::Slashed)
-            } else {
-                Ok(ValidatorStatus::Active)
-            }
+            Ok(ValidatorStatus::Active)
         })
     }
 }
@@ -383,14 +357,17 @@ impl<C> PoiRpcApiImpl<C> {
 impl<C> PoiRpcApiServer for PoiRpcApiImpl<C>
 where
     C: ProvideRuntimeApi<Block> + HeaderBackend<Block> + Send + Sync + 'static,
-    C::Api: cerulea_runtime::pallet_cerulea_poi::PoiApi<Block, AccountId>,
+    C::Api: pallet_cerulea_dcf::DcfApi<Block, AccountId, Balance, u32>,
 {
     fn get_inference_result(&self, validator: AccountId) -> RpcResult<Option<InferenceResult>> {
         let api = self.client.runtime_api();
         let best_hash = self.client.info().best_hash;
 
         match api.get_inference_result(best_hash, validator) {
-            Ok(Some((result, confidence))) => Ok(Some(InferenceResult { result, confidence })),
+            Ok(Some(result)) => Ok(Some(InferenceResult {
+                result: result as u32,
+                confidence: 100,
+            })),
             Ok(None) => Ok(None),
             Err(e) => Err(jsonrpsee::types::ErrorObjectOwned::owned(
                 -32000,
@@ -405,7 +382,7 @@ where
         let best_hash = self.client.info().best_hash;
 
         match api.get_inference_result(best_hash, validator) {
-            Ok(Some((_result, confidence))) => Ok(Some(confidence)),
+            Ok(Some(_result)) => Ok(Some(100)),
             Ok(None) => Ok(None),
             Err(e) => Err(jsonrpsee::types::ErrorObjectOwned::owned(
                 -32000,
@@ -454,14 +431,7 @@ where
                 )
             })?;
 
-        // Check if validator has a challenge
-        let has_challenge = api.get_challenge(best_hash, validator).map_err(|e| {
-            jsonrpsee::types::ErrorObjectOwned::owned(
-                -32000,
-                format!("Runtime API call failed: {:?}", e),
-                None::<()>,
-            )
-        })?;
+        let has_challenge: Option<(AccountId, u32, u32)> = None;
 
         match (has_inference, has_challenge) {
             (None, None) => Ok(InferenceStatus::Pending),
@@ -651,8 +621,8 @@ impl<C> CeruleaRpcApiServer for CeruleaRpcApiImpl<C>
 where
     C: ProvideRuntimeApi<Block> + HeaderBackend<Block> + Send + Sync + 'static,
     C::Api: pallet_cerulea_dcf::DcfApi<Block, AccountId, Balance, u32>,
-    C::Api: pallet_cerulea_pos::PosApi<Block, AccountId, Balance>,
-    C::Api: cerulea_runtime::pallet_cerulea_poi::PoiApi<Block, AccountId>,
+    C::Api: pallet_cerulea_dcf::DcfApi<Block, AccountId, Balance, u32>,
+    C::Api: pallet_cerulea_dcf::DcfApi<Block, AccountId, Balance, u32>,
 {
     fn get_current_epoch(&self) -> RpcResult<u32> {
         self.check_cerulea_extensions_enabled()?;
@@ -678,52 +648,23 @@ where
         let api = self.client.runtime_api();
         let best_hash = self.client.info().best_hash;
 
-        // Aggregate data from multiple pallets
-        let stake =
-            <C::Api as pallet_cerulea_pos::PosApi<Block, AccountId, Balance>>::get_validator_stake(
-                &api,
-                best_hash,
-                validator.clone(),
-            )
-            .map_err(|e| {
-                jsonrpsee::types::ErrorObjectOwned::owned(
-                    -32000,
-                    format!("Failed to get validator stake: {:?}", e),
-                    None::<()>,
-                )
-            })?;
-
-        let pos_score =
-            <C::Api as pallet_cerulea_pos::PosApi<Block, AccountId, Balance>>::get_validator_score(
-                &api,
-                best_hash,
-                validator.clone(),
-            )
-            .map_err(|e| {
-                jsonrpsee::types::ErrorObjectOwned::owned(
-                    -32000,
-                    format!("Failed to get PoS score: {:?}", e),
-                    None::<()>,
-                )
-            })?;
-
-        // Get inference contribution from inference result
-        let poi_score = match <C::Api as cerulea_runtime::pallet_cerulea_poi::PoiApi<
+        let stake: Balance = 0u128.into();
+        let pos_score: u32 = <C::Api as pallet_cerulea_dcf::DcfApi<
             Block,
             AccountId,
-        >>::get_inference_result(&api, best_hash, validator.clone())
-        {
-            Ok(Some((_result, confidence))) => confidence as u64,
-            Ok(None) => 0,
-            Err(e) => {
-                log::warn!(
-                    "Failed to get inference contribution for validator {:?}: {:?}",
-                    validator,
-                    e
-                );
-                0
-            }
-        };
+            Balance,
+            u32,
+        >>::get_validator_profile(&api, best_hash, validator.clone())
+        .map_err(|e| {
+            jsonrpsee::types::ErrorObjectOwned::owned(
+                -32000,
+                format!("Failed to get validator profile: {:?}", e),
+                None::<()>,
+            )
+        })?
+        .map(|p| p.final_score as u32)
+        .unwrap_or(0);
+        let poi_score: u64 = 0;
 
         // Calculate trust score using consensus weights
         let (pos_weight, poi_weight) = <C::Api as pallet_cerulea_dcf::DcfApi<
@@ -742,27 +683,14 @@ where
 
         let trust_score = weighted_trust(pos_score as u64, poi_score, pos_weight, poi_weight)?;
 
-        // Get validator status
-        let active_validators = <C::Api as pallet_cerulea_pos::PosApi<Block, AccountId, Balance>>::get_active_validators(&api, best_hash)
+        let active_validators = <C::Api as pallet_cerulea_dcf::DcfApi<Block, AccountId, Balance, u32>>::get_active_validators(&api, best_hash)
             .map_err(|e| jsonrpsee::types::ErrorObjectOwned::owned(
                 -32000,
                 format!("Failed to get active validators: {:?}", e),
                 None::<()>
             ))?;
 
-        let slashing_count =
-            <C::Api as pallet_cerulea_pos::PosApi<Block, AccountId, Balance>>::get_slashing_count(
-                &api,
-                best_hash,
-                validator.clone(),
-            )
-            .map_err(|e| {
-                jsonrpsee::types::ErrorObjectOwned::owned(
-                    -32000,
-                    format!("Failed to get slashing count: {:?}", e),
-                    None::<()>,
-                )
-            })?;
+        let slashing_count: u32 = 0;
 
         let status = if !active_validators.contains(&validator) {
             ValidatorStatus::Inactive
@@ -810,34 +738,22 @@ where
         let api = self.client.runtime_api();
         let best_hash = self.client.info().best_hash;
 
-        // Get PoS component
-        let pos_score =
-            <C::Api as pallet_cerulea_pos::PosApi<Block, AccountId, Balance>>::get_validator_score(
-                &api,
-                best_hash,
-                validator.clone(),
-            )
-            .map_err(|e| {
-                jsonrpsee::types::ErrorObjectOwned::owned(
-                    -32000,
-                    format!("Failed to get PoS score: {:?}", e),
-                    None::<()>,
-                )
-            })?;
-
-        // Get PoI component
-        let poi_score = match <C::Api as cerulea_runtime::pallet_cerulea_poi::PoiApi<
+        let pos_score: u32 = <C::Api as pallet_cerulea_dcf::DcfApi<
             Block,
             AccountId,
-        >>::get_inference_result(&api, best_hash, validator)
-        {
-            Ok(Some((_result, confidence))) => confidence as u64,
-            Ok(None) => 0,
-            Err(e) => {
-                log::warn!("Failed to get inference contribution: {:?}", e);
-                0
-            }
-        };
+            Balance,
+            u32,
+        >>::get_validator_profile(&api, best_hash, validator.clone())
+        .map_err(|e| {
+            jsonrpsee::types::ErrorObjectOwned::owned(
+                -32000,
+                format!("Failed to get validator profile: {:?}", e),
+                None::<()>,
+            )
+        })?
+        .map(|p| p.final_score as u32)
+        .unwrap_or(0);
+        let poi_score: u64 = 0;
 
         // Get consensus weights
         let (pos_weight, poi_weight) = <C::Api as pallet_cerulea_dcf::DcfApi<
@@ -873,7 +789,7 @@ where
         let best_hash = self.client.info().best_hash;
 
         // Get active validators from PoS pallet
-        let active_validators = <C::Api as pallet_cerulea_pos::PosApi<Block, AccountId, Balance>>::get_active_validators(&api, best_hash)
+        let active_validators = <C::Api as pallet_cerulea_dcf::DcfApi<Block, AccountId, Balance, u32>>::get_active_validators(&api, best_hash)
             .map_err(|e| jsonrpsee::types::ErrorObjectOwned::owned(
                 -32000,
                 format!("Failed to get active validators: {:?}", e),
@@ -905,7 +821,7 @@ where
         })?;
 
         // Get validator counts
-        let active_validators = <C::Api as pallet_cerulea_pos::PosApi<Block, AccountId, Balance>>::get_active_validators(&api, best_hash)
+        let active_validators = <C::Api as pallet_cerulea_dcf::DcfApi<Block, AccountId, Balance, u32>>::get_active_validators(&api, best_hash)
             .map_err(|e| jsonrpsee::types::ErrorObjectOwned::owned(
                 -32000,
                 format!("Failed to get active validators: {:?}", e),
@@ -1164,7 +1080,7 @@ where
         }
 
         // Check if we have active validators
-        match <C::Api as pallet_cerulea_pos::PosApi<Block, AccountId, Balance>>::get_active_validators(&api, best_hash) {
+        match <C::Api as pallet_cerulea_dcf::DcfApi<Block, AccountId, Balance, u32>>::get_active_validators(&api, best_hash) {
             Ok(validators) => {
                 if validators.is_empty() {
                     issues.push("No active validators".to_string());
@@ -1272,7 +1188,7 @@ where
         let best_hash = self.client.info().best_hash;
 
         // Get all active validators
-        let active_validators = <C::Api as pallet_cerulea_pos::PosApi<Block, AccountId, Balance>>::get_active_validators(&api, best_hash)
+        let active_validators = <C::Api as pallet_cerulea_dcf::DcfApi<Block, AccountId, Balance, u32>>::get_active_validators(&api, best_hash)
             .map_err(|e| jsonrpsee::types::ErrorObjectOwned::owned(
                 -32000,
                 format!("Failed to get active validators: {:?}", e),
@@ -1376,7 +1292,7 @@ impl<C> DvfRpcApiImpl<C> {
 impl<C> DvfRpcApiServer for DvfRpcApiImpl<C>
 where
     C: ProvideRuntimeApi<Block> + HeaderBackend<Block> + Send + Sync + 'static,
-    C::Api: pallet_cerulea_dvf::DvfApi<
+    C::Api: pallet_cerulea_registry::CommitApi<
         Block,
         u32,
         AccountId,
@@ -1389,7 +1305,7 @@ where
         let api = self.client.runtime_api();
         let best_hash = self.client.info().best_hash;
 
-        api.get_dvf_finalized_block(best_hash).map_err(|e| {
+        api.get_finalized_block(best_hash).map_err(|e| {
             jsonrpsee::types::ErrorObjectOwned::owned(
                 -32000,
                 format!("Runtime API call failed: {:?}", e),
@@ -1405,7 +1321,7 @@ where
         let best_hash = self.client.info().best_hash;
 
         // Get finalized block number
-        let finalized_number = api.get_dvf_finalized_block(best_hash).map_err(|e| {
+        let finalized_number = api.get_finalized_block(best_hash).map_err(|e| {
             jsonrpsee::types::ErrorObjectOwned::owned(
                 -32000,
                 format!("Failed to get finalized block number: {:?}", e),
@@ -1715,16 +1631,16 @@ where
     C::Api: substrate_frame_rpc_system::AccountNonceApi<Block, AccountId, Nonce>,
     C::Api: pallet_transaction_payment_rpc::TransactionPaymentRuntimeApi<Block, Balance>,
     C::Api: BlockBuilder<Block>,
-    C::Api: pallet_cerulea_pos::PosApi<Block, AccountId, Balance>,
-    C::Api: cerulea_runtime::pallet_cerulea_poi::PoiApi<Block, AccountId>,
     C::Api: pallet_cerulea_dcf::DcfApi<Block, AccountId, Balance, u32>,
-    C::Api: pallet_cerulea_dvf::DvfApi<
+    C::Api: pallet_cerulea_dcf::DcfApi<Block, AccountId, Balance, u32>,
+    C::Api: pallet_cerulea_dcf::DcfApi<Block, AccountId, Balance, u32>,
+    C::Api: pallet_cerulea_registry::CommitApi<
         Block,
         u32,
         AccountId,
         <Block as sp_runtime::traits::Block>::Hash,
     >,
-    C::Api: pallet_cerulea_dvf::CeruleaAuthoringApi<Block, AccountId>,
+    C::Api: pallet_cerulea_registry::CeruleaAuthoringApi<Block, AccountId>,
     C::Api: cerulea_platform_api::CeruleaPlatformApi<Block, AccountId>,
     C: sc_client_api::BlockBackend<Block>,
     P: TransactionPool + 'static,

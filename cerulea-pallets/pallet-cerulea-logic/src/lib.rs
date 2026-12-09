@@ -26,7 +26,9 @@ extern crate alloc;
 
 pub mod evm_substrate;
 pub mod execute;
+pub mod manifest_guard;
 pub mod view;
+pub mod wasm_substrate;
 pub mod weights;
 
 #[cfg(feature = "runtime-benchmarks")]

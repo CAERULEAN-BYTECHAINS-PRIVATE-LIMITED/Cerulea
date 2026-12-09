@@ -25,7 +25,7 @@ use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 
 use crate::dvf_gossip::{
-    hash_bytes, CommitMessage, DvfVoteMessage, DvfVotePool, RoundTimeoutMessage, VoteOffer,
+    hash_bytes, CommitMessage, CommitVoteMessage, CommitVotePool, RoundTimeoutMessage, VoteOffer,
 };
 use crate::engines::commit::lock::{
     blocking_locks, certificate_release, certificate_undecided, choose_vote, CastVote, LedgerStore,
@@ -33,8 +33,8 @@ use crate::engines::commit::lock::{
 };
 use crate::metrics::DvfMetrics;
 use pallet_cerulea_dcf::DcfApi as RuntimeDcfApi;
-use pallet_cerulea_dvf::CeruleaAuthoringApi;
-use pallet_cerulea_dvf::DvfApi as RuntimeDvfApi;
+use pallet_cerulea_registry::CeruleaAuthoringApi;
+use pallet_cerulea_registry::CommitApi as RuntimeCommitApi;
 
 /// Pick the seal key the registry names for this node.
 ///
@@ -45,7 +45,7 @@ use pallet_cerulea_dvf::DvfApi as RuntimeDvfApi;
 /// account that owns it.
 pub fn registry_seal_key<A: Clone>(
     local_keys: &[ed25519::Public],
-    registry: &[(A, pallet_cerulea_dvf::keys::ValidatorKeySet)],
+    registry: &[(A, pallet_cerulea_registry::keys::ValidatorKeySet)],
 ) -> Option<(A, ed25519::Public)> {
     registry.iter().find_map(|(account, set)| {
         let seal = ed25519::Public::from_raw(set.seal);
@@ -82,7 +82,7 @@ where
     client: Arc<Client>,
     keystore: KeystorePtr,
     gossip_engine: Arc<Mutex<sc_network_gossip::GossipEngine<Block>>>,
-    vote_pool: Arc<DvfVotePool<Block::Hash, AccountId>>,
+    vote_pool: Arc<CommitVotePool<Block::Hash, AccountId>>,
     /// The vote ledger on disk.
     ledger: LedgerStore,
     /// The round timeout statements this node already broadcast.
@@ -106,7 +106,7 @@ where
         + Sync
         + 'static,
     Client::Api: RuntimeDcfApi<Block, AccountId, u128, NumberFor<Block>>
-        + RuntimeDvfApi<Block, NumberFor<Block>, AccountId, Block::Hash>
+        + RuntimeCommitApi<Block, NumberFor<Block>, AccountId, Block::Hash>
         + CeruleaAuthoringApi<Block, AccountId>,
     AccountId: Clone
         + Encode
@@ -127,7 +127,7 @@ where
         client: Arc<Client>,
         keystore: KeystorePtr,
         gossip_engine: Arc<Mutex<sc_network_gossip::GossipEngine<Block>>>,
-        vote_pool: Arc<DvfVotePool<Block::Hash, AccountId>>,
+        vote_pool: Arc<CommitVotePool<Block::Hash, AccountId>>,
         validator_account: AccountId,
         ledger: LedgerStore,
     ) -> Self {
@@ -190,7 +190,7 @@ where
             .get_finality_checkpoint_interval(best_hash)
             .map_err(|e| format!("Failed to get FinalityCheckpointInterval: {:?}", e))?
             .saturated_into::<u32>();
-        let epoch_id = <Client::Api as RuntimeDvfApi<
+        let epoch_id = <Client::Api as RuntimeCommitApi<
             Block,
             NumberFor<Block>,
             AccountId,
@@ -368,7 +368,7 @@ where
 
         let block_hash = Block::Hash::decode(&mut &cast.hash[..])
             .map_err(|e| format!("Failed to read the block hash: {:?}", e))?;
-        let mut vote = DvfVoteMessage {
+        let mut vote = CommitVoteMessage {
             epoch_id: view.epoch_id,
             validator_set_id: view.validator_set_id,
             round_number: cast.round,
@@ -570,7 +570,7 @@ pub fn commit_target(finalized: u32, interval: u32) -> u32 {
 
 /// The bytes one vote signature covers.
 pub fn vote_payload<Hash: Encode, AccountId: Encode>(
-    vote: &DvfVoteMessage<Hash, AccountId>,
+    vote: &CommitVoteMessage<Hash, AccountId>,
 ) -> Vec<u8> {
     let mut payload = Vec::new();
     vote.epoch_id.encode_to(&mut payload);
@@ -585,7 +585,7 @@ pub fn vote_payload<Hash: Encode, AccountId: Encode>(
 #[cfg(test)]
 mod seal_key_tests {
     use super::registry_seal_key;
-    use pallet_cerulea_dvf::keys::ValidatorKeySet;
+    use pallet_cerulea_registry::keys::ValidatorKeySet;
     use sp_core::{ed25519, sr25519, Pair};
     use sp_keystore::Keystore;
 
@@ -665,13 +665,13 @@ mod service_tests {
     use crate::test_support::{
         capture_logs, gossip_holds, peerless_gossip, AccountId, Block, TestChain, Voter,
     };
-    use pallet_cerulea_dvf::keys::ValidatorKeySet;
+    use pallet_cerulea_registry::keys::ValidatorKeySet;
     use sc_network_gossip::GossipEngine;
     use sp_core::{Pair as _, H256};
     use sp_keystore::testing::MemoryKeystore;
     use std::time::Duration;
 
-    type Pool = DvfVotePool<H256, AccountId>;
+    type Pool = CommitVotePool<H256, AccountId>;
     type Service = VoteCreatorService<Block, TestChain, AccountId>;
 
     /// A block off the canonical chain, at the first checkpoint.
@@ -708,12 +708,12 @@ mod service_tests {
                     ),
                 ],
             );
-            answers.set("DvfApi_get_current_round", (), 0u32);
-            answers.set("DvfApi_get_finality_checkpoint_interval", (), 10u32);
-            answers.set("DvfApi_get_current_epoch", (), 1u32);
-            answers.set("DvfApi_get_validator_set_id", (), 1u32);
+            answers.set("CommitApi_get_current_round", (), 0u32);
+            answers.set("CommitApi_get_finality_checkpoint_interval", (), 10u32);
+            answers.set("CommitApi_get_current_epoch", (), 1u32);
+            answers.set("CommitApi_get_validator_set_id", (), 1u32);
             answers.set(
-                "DvfApi_get_validator_weights",
+                "CommitApi_get_validator_weights",
                 (),
                 vec![(me.clone(), 100u128)],
             );
@@ -751,13 +751,13 @@ mod service_tests {
         fn round(&self, round: u32) {
             self.chain
                 .answers
-                .set("DvfApi_get_current_round", (), round);
+                .set("CommitApi_get_current_round", (), round);
         }
 
         /// The peer validator joins with three times the weight of this node.
         fn add_heavy_peer(&self) {
             self.chain.answers.set(
-                "DvfApi_get_validator_weights",
+                "CommitApi_get_validator_weights",
                 (),
                 vec![
                     (self.me.clone(), 100u128),
@@ -868,7 +868,7 @@ mod service_tests {
         scene
             .chain
             .answers
-            .set("DvfApi_get_finality_checkpoint_interval", (), 0u32);
+            .set("CommitApi_get_finality_checkpoint_interval", (), 0u32);
 
         scene.service().process_block(10).await.unwrap();
 
@@ -1034,7 +1034,7 @@ mod service_tests {
     #[tokio::test]
     async fn a_pool_holding_another_vote_of_this_node_stops_the_broadcast() {
         let scene = Scene::on(TestChain::with_blocks(12));
-        let mut earlier = DvfVoteMessage {
+        let mut earlier = CommitVoteMessage {
             epoch_id: 1,
             validator_set_id: 1,
             round_number: 0,
@@ -1095,18 +1095,18 @@ mod service_tests {
                 "CeruleaAuthoringApi_active_validator_keys",
                 "Failed to read the validator key records: ",
             ),
-            ("DvfApi_get_current_round", "Failed to get current round: "),
+            ("CommitApi_get_current_round", "Failed to get current round: "),
             (
-                "DvfApi_get_finality_checkpoint_interval",
+                "CommitApi_get_finality_checkpoint_interval",
                 "Failed to get FinalityCheckpointInterval: ",
             ),
-            ("DvfApi_get_current_epoch", "Failed to get current epoch: "),
+            ("CommitApi_get_current_epoch", "Failed to get current epoch: "),
             (
-                "DvfApi_get_validator_set_id",
+                "CommitApi_get_validator_set_id",
                 "Failed to get validator set ID: ",
             ),
             (
-                "DvfApi_get_validator_weights",
+                "CommitApi_get_validator_weights",
                 "Failed to get validator weights: ",
             ),
         ];
@@ -1166,7 +1166,7 @@ mod service_tests {
     #[tokio::test]
     async fn the_running_service_reports_a_failed_pass() {
         let scene = Scene::on(TestChain::with_blocks(12));
-        scene.chain.answers.forget("DvfApi_get_current_round");
+        scene.chain.answers.forget("CommitApi_get_current_round");
         let service = scene.service();
         let logs = capture_logs();
         let chain = scene.chain.clone();

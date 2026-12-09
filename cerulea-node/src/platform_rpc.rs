@@ -39,7 +39,7 @@ use jsonrpsee::core::RpcResult;
 use jsonrpsee::proc_macros::rpc;
 use jsonrpsee::types::ErrorObjectOwned;
 use pallet_cerulea_dcf::DcfApi;
-use pallet_cerulea_dvf::{CeruleaAuthoringApi, DvfApi};
+use pallet_cerulea_registry::{CeruleaAuthoringApi, CommitApi};
 use sc_client_api::BlockBackend;
 use sp_api::ProvideRuntimeApi;
 use sp_blockchain::HeaderBackend;
@@ -484,8 +484,8 @@ where
         + 'static,
     C::Api: CeruleaPlatformApi<Block, AccountId>,
     C::Api: pallet_cerulea_dcf::DcfApi<Block, AccountId, u128, u32>,
-    C::Api: pallet_cerulea_dvf::DvfApi<Block, u32, AccountId, <Block as BlockT>::Hash>,
-    C::Api: pallet_cerulea_dvf::CeruleaAuthoringApi<Block, AccountId>,
+    C::Api: pallet_cerulea_registry::CommitApi<Block, u32, AccountId, <Block as BlockT>::Hash>,
+    C::Api: pallet_cerulea_registry::CeruleaAuthoringApi<Block, AccountId>,
 {
     /// The hash of the best block.
     fn best(&self) -> <Block as BlockT>::Hash {
@@ -799,8 +799,8 @@ where
         + 'static,
     C::Api: CeruleaPlatformApi<Block, AccountId>,
     C::Api: pallet_cerulea_dcf::DcfApi<Block, AccountId, u128, u32>,
-    C::Api: pallet_cerulea_dvf::DvfApi<Block, u32, AccountId, <Block as BlockT>::Hash>,
-    C::Api: pallet_cerulea_dvf::CeruleaAuthoringApi<Block, AccountId>,
+    C::Api: pallet_cerulea_registry::CommitApi<Block, u32, AccountId, <Block as BlockT>::Hash>,
+    C::Api: pallet_cerulea_registry::CeruleaAuthoringApi<Block, AccountId>,
 {
     fn get_deployments(&self) -> RpcResult<Vec<String>> {
         self.extensions_open()?;

@@ -1,4 +1,4 @@
-use crate as pallet_cerulea_dvf;
+use crate as pallet_cerulea_registry;
 use frame_support::{parameter_types, traits::ConstU32};
 use sp_core::{sr25519, Pair, H256};
 use sp_runtime::{
@@ -17,8 +17,7 @@ frame_support::construct_runtime!(
     {
         System: frame_system,
         Balances: pallet_balances,
-        PalletCeruleaPos: pallet_cerulea_pos,
-        Registry: pallet_cerulea_dvf,
+        Registry: pallet_cerulea_registry,
     }
 );
 
@@ -78,51 +77,7 @@ impl pallet_balances::Config for Test {
 
 parameter_types! {
     pub const MinValidatorScore: u32 = 50;
-    pub const MinActiveValidators: u32 = 3;
-    pub const MaxValidatorsPos: u32 = 10;
-    pub const ValidatorScoreDecay: u32 = 5;
-    pub const MaxSlashingCount: u32 = 3;
-    pub const MinStake: u128 = 1000;
     pub const LeaveCooldown: u32 = 1000;
-    pub const ValidatorReward: u128 = 10000;
-    pub const SlashPercent: u32 = 10;
-    pub const MaxSlashPerEpoch: u128 = 50000;
-    pub const MaxSlashPerValidator: u128 = 20000;
-    pub const MaxRewardPerEpoch: u128 = 30000;
-    pub const MaxRewardPerValidator: u128 = 10000;
-    pub const SlashPenaltyDivisor: u64 = 1000;
-    pub const MaxSlashPenalty: u64 = 50;
-    pub const RewardBoostDivisor: u64 = 1000;
-    pub const MaxRewardBoost: u64 = 20;
-    pub const HighPerformanceScore: u64 = 80;
-    pub const TopPerformerPercentage: u32 = 20;
-}
-
-impl pallet_cerulea_pos::Config for Test {
-    type RuntimeEvent = RuntimeEvent;
-    type WeightInfo = ();
-    type MinValidatorScore = MinValidatorScore;
-    type MinActiveValidators = MinActiveValidators;
-    type MaxValidators = MaxValidatorsPos;
-    type ValidatorScoreDecay = ValidatorScoreDecay;
-    type MaxSlashingCount = MaxSlashingCount;
-    type MinStake = MinStake;
-    type Balance = u128;
-    type Currency = Balances;
-    type LeaveCooldown = LeaveCooldown;
-    type ValidatorReward = ValidatorReward;
-    type SlashPercent = SlashPercent;
-    type MaxSlashPerEpoch = MaxSlashPerEpoch;
-    type MaxSlashPerValidator = MaxSlashPerValidator;
-    type MaxRewardPerEpoch = MaxRewardPerEpoch;
-    type MaxRewardPerValidator = MaxRewardPerValidator;
-    type SlashPenaltyDivisor = SlashPenaltyDivisor;
-    type MaxSlashPenalty = MaxSlashPenalty;
-    type RewardBoostDivisor = RewardBoostDivisor;
-    type MaxRewardBoost = MaxRewardBoost;
-    type HighPerformanceScore = HighPerformanceScore;
-    type TopPerformerPercentage = TopPerformerPercentage;
-    type ValidatorHandler = ();
 }
 
 parameter_types! {
@@ -134,8 +89,11 @@ parameter_types! {
     pub const VoteRetentionRounds: u32 = 20;
 }
 
-impl pallet_cerulea_dvf::Config for Test {
+impl pallet_cerulea_registry::Config for Test {
     type RuntimeEvent = RuntimeEvent;
+    type Balance = u128;
+    type LeaveCooldown = LeaveCooldown;
+    type MinValidatorScore = MinValidatorScore;
     type Signer = AccountPublic;
     type Signature = Signature;
     type StakeWeightFactor = StakeWeightFactor;

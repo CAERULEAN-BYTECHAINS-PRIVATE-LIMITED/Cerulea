@@ -19,7 +19,7 @@ use crate::metrics::DvfMetrics;
 use codec::{Decode, Encode};
 use log::{debug, info, warn};
 use pallet_cerulea_dcf::DcfApi as RuntimeDcfApi;
-use pallet_cerulea_dvf::DvfApi as RuntimeDvfApi;
+use pallet_cerulea_registry::CommitApi as RuntimeCommitApi;
 use parking_lot::RwLock;
 use sc_network::PeerId;
 use sc_network_gossip::{MessageIntent, ValidationResult, ValidatorContext};
@@ -35,7 +35,7 @@ pub const DVF_PROTOCOL_NAME: &str = "/cerulea/commit/2";
 
 /// The structure of a Commit Engine Vote gossiped over the P2P network.
 #[derive(Debug, Clone, Encode, Decode, PartialEq, Eq)]
-pub struct DvfVoteMessage<Hash, AccountId> {
+pub struct CommitVoteMessage<Hash, AccountId> {
     /// Epoch ID
     pub epoch_id: u32,
     /// Validator set ID
@@ -112,7 +112,7 @@ pub fn hash_bytes<Hash: Encode>(hash: &Hash) -> [u8; 32] {
 #[derive(Debug, Clone, Encode, Decode, PartialEq, Eq)]
 pub enum CommitMessage<Hash, AccountId> {
     /// One vote.
-    Vote(DvfVoteMessage<Hash, AccountId>),
+    Vote(CommitVoteMessage<Hash, AccountId>),
     /// One round timeout statement.
     RoundTimeout(RoundTimeoutMessage<Hash, AccountId>),
     /// One commitment: the votes that committed a block.
@@ -131,7 +131,7 @@ pub struct CommitmentMessage<Hash, AccountId> {
     /// The height of the committed block.
     pub block_number: u32,
     /// The votes that committed the block.
-    pub justification: DvfJustification<Hash, AccountId>,
+    pub justification: CommitJustification<Hash, AccountId>,
 }
 
 /// The first byte of an encoded commitment message.
@@ -151,7 +151,7 @@ pub fn commitment_bytes<Hash: Encode + Decode, AccountId: Encode + Decode>(
         return None;
     }
     let encoded = justification?;
-    let justification = DvfJustification::<Hash, AccountId>::decode(&mut &encoded[..]).ok()?;
+    let justification = CommitJustification::<Hash, AccountId>::decode(&mut &encoded[..]).ok()?;
     Some(
         CommitMessage::Commitment(CommitmentMessage {
             block_number: number,
@@ -257,13 +257,13 @@ pub fn message_repeated<Hash, AccountId>(
 
 /// The structure of a Commit Engine Justification containing a threshold of votes
 #[derive(Debug, Clone, Encode, Decode, PartialEq, Eq)]
-pub struct DvfJustification<Hash, AccountId> {
+pub struct CommitJustification<Hash, AccountId> {
     /// Round number for this justification
     pub round_number: u32,
     /// Block hash being justified
     pub block_hash: Hash,
     /// Collection of votes that justify this block
-    pub votes: Vec<DvfVoteMessage<Hash, AccountId>>,
+    pub votes: Vec<CommitVoteMessage<Hash, AccountId>>,
 }
 
 /// What the pool did with one offered vote.
@@ -298,22 +298,22 @@ pub fn vote_verdict<H>(offer: Option<VoteOffer>, topic: H) -> ValidationResult<H
 
 /// Two votes one validator signed in one round, naming different blocks.
 pub type VoteEvidence<Hash, AccountId> = (
-    DvfVoteMessage<Hash, AccountId>,
-    DvfVoteMessage<Hash, AccountId>,
+    CommitVoteMessage<Hash, AccountId>,
+    CommitVoteMessage<Hash, AccountId>,
 );
 
 /// A thread-safe, in-memory pool storing Commit Engine votes.
-pub struct DvfVotePool<Hash, AccountId> {
+pub struct CommitVotePool<Hash, AccountId> {
     votes: RwLock<VoteIndex<Hash, AccountId>>,
     participation: RwLock<HashMap<u32, HashSet<AccountId>>>,
-    by_voter: RwLock<HashMap<(u32, AccountId), DvfVoteMessage<Hash, AccountId>>>,
+    by_voter: RwLock<HashMap<(u32, AccountId), CommitVoteMessage<Hash, AccountId>>>,
     equivocators: RwLock<HashSet<(u32, AccountId)>>,
     evidence: RwLock<Vec<VoteEvidence<Hash, AccountId>>>,
     timeouts: RwLock<TimeoutIndex<Hash, AccountId>>,
 }
 
 /// Votes held for one round and one candidate block.
-type VoteIndex<Hash, AccountId> = HashMap<(u32, Hash), Vec<DvfVoteMessage<Hash, AccountId>>>;
+type VoteIndex<Hash, AccountId> = HashMap<(u32, Hash), Vec<CommitVoteMessage<Hash, AccountId>>>;
 
 /// Round timeout statements held for one round and one height, by signer.
 type TimeoutIndex<Hash, AccountId> =
@@ -322,7 +322,7 @@ type TimeoutIndex<Hash, AccountId> =
 impl<
         Hash: std::cmp::Eq + std::hash::Hash + Clone,
         AccountId: std::cmp::Eq + std::hash::Hash + Clone,
-    > DvfVotePool<Hash, AccountId>
+    > CommitVotePool<Hash, AccountId>
 {
     /// Creates a new Commit Engine Vote Pool.
     pub fn new() -> Arc<Self> {
@@ -342,7 +342,7 @@ impl<
     /// refused. A different vote in the same round is equivocation. The pool
     /// keeps both votes as evidence and stops counting that validator in that
     /// round.
-    pub fn offer_vote(&self, vote: DvfVoteMessage<Hash, AccountId>) -> VoteOffer {
+    pub fn offer_vote(&self, vote: CommitVoteMessage<Hash, AccountId>) -> VoteOffer {
         let key = (vote.round_number, vote.validator_account_id.clone());
         let mut by_voter = self.by_voter.write();
         if let Some(held) = by_voter.get(&key) {
@@ -377,7 +377,7 @@ impl<
     /// Inserts a vote into the pool.
     ///
     /// The answer reads true where the pool took the vote.
-    pub fn insert_vote(&self, vote: DvfVoteMessage<Hash, AccountId>) -> bool {
+    pub fn insert_vote(&self, vote: CommitVoteMessage<Hash, AccountId>) -> bool {
         matches!(self.offer_vote(vote), VoteOffer::Inserted)
     }
 
@@ -386,7 +386,7 @@ impl<
         &self,
         round: u32,
         validator: &AccountId,
-    ) -> Option<DvfVoteMessage<Hash, AccountId>> {
+    ) -> Option<CommitVoteMessage<Hash, AccountId>> {
         self.by_voter
             .read()
             .get(&(round, validator.clone()))
@@ -455,7 +455,7 @@ impl<
     ///
     /// A validator the pool holds equivocation evidence against in that round
     /// counts for nothing.
-    pub fn get_votes(&self, round: u32, block_hash: &Hash) -> Vec<DvfVoteMessage<Hash, AccountId>> {
+    pub fn get_votes(&self, round: u32, block_hash: &Hash) -> Vec<CommitVoteMessage<Hash, AccountId>> {
         let equivocators = self.equivocators.read();
         let votes = self.votes.read();
         let mut seen: HashSet<AccountId> = HashSet::new();
@@ -699,7 +699,7 @@ pub fn newer_commitment<Hash>(
 /// Validator for Commit Engine gossip messages.
 /// Filters, validates, and manages routing of commit protocol messages across peers.
 pub struct DvfGossipValidator<B: BlockT, C, AccountId> {
-    pool: Arc<DvfVotePool<B::Hash, AccountId>>,
+    pool: Arc<CommitVotePool<B::Hash, AccountId>>,
     /// The messages this node has already seen.
     ///
     /// The set carries a capacity limit with least recently used eviction,
@@ -723,10 +723,10 @@ where
     AccountId: std::cmp::Eq + std::hash::Hash + Clone + Encode + Decode + std::fmt::Debug,
     C: ProvideRuntimeApi<B> + HeaderBackend<B> + Send + Sync + 'static,
     C::Api: RuntimeDcfApi<B, AccountId, u128, NumberFor<B>>
-        + RuntimeDvfApi<B, NumberFor<B>, AccountId, B::Hash>,
+        + RuntimeCommitApi<B, NumberFor<B>, AccountId, B::Hash>,
 {
     /// Creates a new Commit Engine Gossip Validator.
-    pub fn new(pool: Arc<DvfVotePool<B::Hash, AccountId>>, client: Arc<C>) -> Self {
+    pub fn new(pool: Arc<CommitVotePool<B::Hash, AccountId>>, client: Arc<C>) -> Self {
         Self {
             pool,
             known_messages: RwLock::new(MessageSet::new()),
@@ -776,7 +776,7 @@ where
     /// the range falls back to the epoch at the best block, the narrower rule.
     fn epoch_window(&self, best_hash: B::Hash) -> Result<(u32, u32), String> {
         let current =
-            <C::Api as RuntimeDvfApi<B, NumberFor<B>, AccountId, B::Hash>>::get_current_epoch(
+            <C::Api as RuntimeCommitApi<B, NumberFor<B>, AccountId, B::Hash>>::get_current_epoch(
                 &self.client.runtime_api(),
                 best_hash,
             )
@@ -786,7 +786,7 @@ where
             return Ok((current, current));
         }
         let committed =
-            match <C::Api as RuntimeDvfApi<B, NumberFor<B>, AccountId, B::Hash>>::get_current_epoch(
+            match <C::Api as RuntimeCommitApi<B, NumberFor<B>, AccountId, B::Hash>>::get_current_epoch(
                 &self.client.runtime_api(),
                 finalized_hash,
             ) {
@@ -1049,7 +1049,7 @@ where
         + 'static,
     C: ProvideRuntimeApi<B> + HeaderBackend<B> + Send + Sync + 'static,
     C::Api: RuntimeDcfApi<B, AccountId, u128, NumberFor<B>>
-        + RuntimeDvfApi<B, NumberFor<B>, AccountId, B::Hash>,
+        + RuntimeCommitApi<B, NumberFor<B>, AccountId, B::Hash>,
 {
     fn validate(
         &self,
@@ -1114,7 +1114,7 @@ where
         + 'static,
     C: ProvideRuntimeApi<B> + HeaderBackend<B> + Send + Sync + 'static,
     C::Api: RuntimeDcfApi<B, AccountId, u128, NumberFor<B>>
-        + RuntimeDvfApi<B, NumberFor<B>, AccountId, B::Hash>,
+        + RuntimeCommitApi<B, NumberFor<B>, AccountId, B::Hash>,
 {
     /// Try every held message again.
     ///
@@ -1251,10 +1251,10 @@ mod tests {
     use super::*;
     use sp_core::{Pair, H256};
 
-    type Pool = DvfVotePool<H256, [u8; 32]>;
+    type Pool = CommitVotePool<H256, [u8; 32]>;
 
-    fn vote(signer: u8, round: u32, height: u32, block: u8) -> DvfVoteMessage<H256, [u8; 32]> {
-        DvfVoteMessage {
+    fn vote(signer: u8, round: u32, height: u32, block: u8) -> CommitVoteMessage<H256, [u8; 32]> {
+        CommitVoteMessage {
             epoch_id: 1,
             validator_set_id: 0,
             round_number: round,
@@ -1353,7 +1353,7 @@ mod tests {
     fn commitment(height: u32, round: u32) -> CommitMessage<H256, [u8; 32]> {
         CommitMessage::Commitment(CommitmentMessage {
             block_number: height,
-            justification: DvfJustification {
+            justification: CommitJustification {
                 round_number: round,
                 block_hash: H256::repeat_byte(7),
                 votes: (1..=5)
@@ -1802,7 +1802,7 @@ mod validator_tests {
     use sc_network_gossip::Validator as _;
     use sp_core::{Pair as _, H256};
 
-    type Pool = DvfVotePool<H256, AccountId>;
+    type Pool = CommitVotePool<H256, AccountId>;
     type GossipCheck = DvfGossipValidator<Block, TestChain, AccountId>;
 
     struct Scene {
@@ -1822,11 +1822,11 @@ mod validator_tests {
             (),
             vec![active[0].account.clone(), active[1].account.clone()],
         );
-        chain.answers.set("DvfApi_get_current_epoch", (), 5u32);
-        chain.answers.set("DvfApi_get_validator_set_id", (), 3u32);
+        chain.answers.set("CommitApi_get_current_epoch", (), 5u32);
+        chain.answers.set("CommitApi_get_validator_set_id", (), 3u32);
         chain
             .answers
-            .set("DvfApi_get_validator_set_id_changed_at", (), Some(12u32));
+            .set("CommitApi_get_validator_set_id_changed_at", (), Some(12u32));
         let registry = prometheus::Registry::new();
         let metrics = Arc::new(DvfMetrics::new(&registry).expect("the metrics register"));
         let pool = Pool::new();
@@ -1857,7 +1857,7 @@ mod validator_tests {
         verdict
     }
 
-    fn encoded_vote(vote: DvfVoteMessage<H256, AccountId>) -> Vec<u8> {
+    fn encoded_vote(vote: CommitVoteMessage<H256, AccountId>) -> Vec<u8> {
         CommitMessage::Vote(vote).encode()
     }
 
@@ -1990,7 +1990,7 @@ mod validator_tests {
         scene
             .chain
             .answers
-            .set_at("DvfApi_get_current_epoch", committed, (), 3u32);
+            .set_at("CommitApi_get_current_epoch", committed, (), 3u32);
         let block = scene.chain.hash_at(10);
 
         let older = encoded_vote(scene.active[0].vote(3, 3, 7, 10, block));
@@ -2003,11 +2003,11 @@ mod validator_tests {
     fn a_committed_head_without_an_epoch_answer_leaves_the_best_block_to_decide() {
         let scene = scene();
         let best = scene.chain.info().best_hash;
-        scene.chain.answers.forget("DvfApi_get_current_epoch");
+        scene.chain.answers.forget("CommitApi_get_current_epoch");
         scene
             .chain
             .answers
-            .set_at("DvfApi_get_current_epoch", best, (), 5u32);
+            .set_at("CommitApi_get_current_epoch", best, (), 5u32);
         let logs = capture_logs();
 
         let data = encoded_vote(scene.active[0].vote(5, 3, 7, 10, scene.chain.hash_at(10)));
@@ -2019,11 +2019,11 @@ mod validator_tests {
     fn at_genesis_one_epoch_answer_serves_both_ends_of_the_window() {
         let scene = scene_on(TestChain::build(0, 0));
         let genesis = scene.chain.hash_at(0);
-        scene.chain.answers.forget("DvfApi_get_current_epoch");
+        scene.chain.answers.forget("CommitApi_get_current_epoch");
         scene
             .chain
             .answers
-            .set_at("DvfApi_get_current_epoch", genesis, (), 5u32);
+            .set_at("CommitApi_get_current_epoch", genesis, (), 5u32);
         let data = encoded_vote(scene.active[0].vote(5, 3, 0, 0, genesis));
         assert!(kept(&offer(&scene, &data), &data));
     }
@@ -2039,14 +2039,14 @@ mod validator_tests {
         scene
             .chain
             .answers
-            .set("DvfApi_get_validator_set_id_changed_at", (), Some(5u32));
+            .set("CommitApi_get_validator_set_id_changed_at", (), Some(5u32));
         let late = encoded_vote(scene.active[0].vote(5, 2, 21, 10, block));
         assert!(discarded(&offer(&scene, &late)));
 
         scene
             .chain
             .answers
-            .set("DvfApi_get_validator_set_id_changed_at", (), None::<u32>);
+            .set("CommitApi_get_validator_set_id_changed_at", (), None::<u32>);
         let unrecorded = encoded_vote(scene.active[0].vote(5, 2, 22, 10, block));
         assert!(discarded(&offer(&scene, &unrecorded)));
 
@@ -2103,8 +2103,8 @@ mod validator_tests {
     fn a_silent_runtime_holds_the_message_for_the_next_import() {
         for call in [
             "DcfApi_get_active_validators",
-            "DvfApi_get_current_epoch",
-            "DvfApi_get_validator_set_id",
+            "CommitApi_get_current_epoch",
+            "CommitApi_get_validator_set_id",
         ] {
             let scene = scene();
             let data = encoded_vote(scene.active[0].vote(5, 3, 7, 10, scene.chain.hash_at(10)));

@@ -48,7 +48,6 @@ use alloc::vec::Vec;
 use frame_support::traits::Get;
 use frame_support::{ensure, BoundedVec};
 use frame_system::pallet_prelude::BlockNumberFor;
-use pallet_cerulea_dcf::EpochStats;
 use sp_runtime::SaturatedConversion;
 
 extern crate alloc;
@@ -68,17 +67,17 @@ pub mod pallet {
     use codec::MaxEncodedLen;
     use codec::{Decode, Encode};
     use frame_support::pallet_prelude::*;
-    use frame_support::traits::{Currency, Get, ReservableCurrency};
+    use frame_support::traits::Get;
     use frame_support::BoundedVec;
     use frame_system::pallet_prelude::*;
     use scale_info::TypeInfo;
-    use sp_runtime::traits::{IdentifyAccount, SaturatedConversion, Saturating, Verify};
+    use sp_runtime::traits::{AtLeast32BitUnsigned, IdentifyAccount, SaturatedConversion, Saturating, Verify};
     use sp_runtime::transaction_validity::{
         InvalidTransaction, TransactionSource, TransactionValidity, ValidTransaction,
     };
     use sp_std::prelude::*;
 
-    type BalanceOf<T> = <T as pallet_cerulea_pos::Config>::Balance;
+    type BalanceOf<T> = <T as Config>::Balance;
 
     use pallet_cerulea_dcf::{EjectionReason, EpochStats, ValidatorStatus};
 
@@ -121,7 +120,7 @@ pub mod pallet {
         MaxEncodedLen,
         frame_support::__private::codec::DecodeWithMemTracking,
     )]
-    pub struct DvfVote<Hash, AccountId, Signature> {
+    pub struct CommitVote<Hash, AccountId, Signature> {
         pub epoch_id: u32,
         pub validator_set_id: u32,
         pub round_id: u32,
@@ -201,24 +200,24 @@ pub mod pallet {
         TypeInfo,
         frame_support::__private::codec::DecodeWithMemTracking,
     )]
-    pub struct DvfJustification<Hash, AccountId, Signature> {
+    pub struct CommitJustification<Hash, AccountId, Signature> {
         /// Round number for this justification
         pub round_number: u32,
         /// Block hash being justified
         pub block_hash: Hash,
         /// Collection of votes that justify this block
-        pub votes: Vec<DvfVote<Hash, AccountId, Signature>>,
+        pub votes: Vec<CommitVote<Hash, AccountId, Signature>>,
     }
 
     sp_api::decl_runtime_apis! {
         /// Registry Runtime API for querying the Registry gadget network state.
-        pub trait DvfApi<BlockNumber, AccountId, Hash>
+        pub trait CommitApi<BlockNumber, AccountId, Hash>
         where
             BlockNumber: codec::Codec + Clone + Eq + sp_std::fmt::Debug,
             AccountId: codec::Codec + Clone + Eq + sp_std::fmt::Debug,
             Hash: codec::Codec + Clone + Eq + sp_std::fmt::Debug,
         {
-            fn get_dvf_finalized_block() -> BlockNumber;
+            fn get_finalized_block() -> BlockNumber;
             fn get_current_epoch() -> u32;
             fn get_validator_set() -> sp_std::vec::Vec<AccountId>;
             /// The frozen commit weight of each validator in this epoch.
@@ -234,7 +233,7 @@ pub mod pallet {
             fn get_validator_set_id_changed_at() -> Option<BlockNumber>;
             fn get_vote_retention_rounds() -> u32;
             fn get_vote_tally(block_hash: Hash) -> u128;
-            fn submit_dvf_justification(justification: DvfJustification<Hash, AccountId, sp_runtime::MultiSignature>) -> Result<(), sp_runtime::DispatchError>;
+            fn submit_commit_justification(justification: CommitJustification<Hash, AccountId, sp_runtime::MultiSignature>) -> Result<(), sp_runtime::DispatchError>;
         }
 
         /// The Authoring Engine interface the node reads.
@@ -276,9 +275,26 @@ pub mod pallet {
 
     /// Set the pallet by specifying the parameters and types on which it depends.
     #[pallet::config]
-    pub trait Config: frame_system::Config + pallet_cerulea_pos::Config {
+    pub trait Config: frame_system::Config {
         /// Because this pallet emits events, it depends on the runtime's definition of an event.
         type RuntimeEvent: From<Event<Self>> + IsType<<Self as frame_system::Config>::RuntimeEvent>;
+
+        /// Accounting balance unit type for registry profile compatibility.
+        type Balance: Parameter
+            + Member
+            + AtLeast32BitUnsigned
+            + codec::Codec
+            + Default
+            + Copy
+            + MaxEncodedLen;
+
+        /// Cooldown period in blocks before a leaving validator can rejoin.
+        #[pallet::constant]
+        type LeaveCooldown: Get<u32>;
+
+        /// Minimum Trust Score required to remain in the active validator set.
+        #[pallet::constant]
+        type MinValidatorScore: Get<u32>;
 
         /// The signers of votes.
         type Signer: Parameter + Member + IdentifyAccount<AccountId = Self::AccountId>;
@@ -329,6 +345,11 @@ pub mod pallet {
         type VotePenalty: crate::VoteEquivocationPenalty<Self::AccountId>;
     }
 
+    /// Current epoch tracked by the Registry.
+    #[pallet::storage]
+    #[pallet::getter(fn current_epoch)]
+    pub type CurrentEpoch<T: Config> = StorageValue<_, u32, ValueQuery>;
+
     /// Frozen weights for active validators during the current epoch.
     #[pallet::storage]
     #[pallet::getter(fn epoch_voting_weight)]
@@ -363,7 +384,7 @@ pub mod pallet {
         u32, // Round
         Blake2_128Concat,
         T::AccountId, // AccountId
-        DvfVote<T::Hash, T::AccountId, T::Signature>,
+        CommitVote<T::Hash, T::AccountId, T::Signature>,
         OptionQuery,
     >;
 
@@ -854,6 +875,16 @@ pub mod pallet {
         ValidatorNotFound,
         /// Account is not a validator.
         NotValidator,
+        /// Validator already exists in the registry set.
+        ValidatorAlreadyExists,
+        /// Maximum validator count reached.
+        TooManyValidators,
+        /// Validator is not in the registry set.
+        ValidatorNotInSet,
+        /// Validator leave cooldown is still active.
+        LeaveCooldownActive,
+        /// Validator rejoin cooldown is still active.
+        CooldownActive,
         /// The draw key failed to prove possession. Sign the validator account
         /// with the draw key and submit that signature.
         DrawKeyPossessionRejected,
@@ -926,7 +957,7 @@ pub mod pallet {
         #[pallet::weight(Weight::from_parts(10_000, 0) + T::DbWeight::get().reads_writes(1,1))]
         pub fn submit_dvf_vote(
             origin: OriginFor<T>,
-            vote: DvfVote<T::Hash, T::AccountId, T::Signature>,
+            vote: CommitVote<T::Hash, T::AccountId, T::Signature>,
         ) -> DispatchResult {
             ensure_signed(origin)?;
 
@@ -1058,8 +1089,8 @@ pub mod pallet {
         #[pallet::weight(Weight::from_parts(60_000, 0) + T::DbWeight::get().reads_writes(4, 4))]
         pub fn report_vote_equivocation(
             origin: OriginFor<T>,
-            first: DvfVote<T::Hash, T::AccountId, T::Signature>,
-            second: DvfVote<T::Hash, T::AccountId, T::Signature>,
+            first: CommitVote<T::Hash, T::AccountId, T::Signature>,
+            second: CommitVote<T::Hash, T::AccountId, T::Signature>,
         ) -> DispatchResult {
             ensure_none(origin)?;
             ensure!(
@@ -1115,7 +1146,7 @@ pub mod pallet {
         #[pallet::weight(Weight::from_parts(100_000, 0) + T::DbWeight::get().reads_writes(10, 10))]
         pub fn submit_justification(
             origin: OriginFor<T>,
-            justification: DvfJustification<T::Hash, T::AccountId, T::Signature>,
+            justification: CommitJustification<T::Hash, T::AccountId, T::Signature>,
         ) -> DispatchResult {
             ensure_none(origin)?;
             Self::verify_and_finalize_justification(justification)?;
@@ -1140,9 +1171,7 @@ pub mod pallet {
                 Error::<T>::NotAllowedInGovernanceMode
             );
 
-            // Check minimum stake and score now, but actual addition is at epoch
-            let stake = pallet_cerulea_pos::Pallet::<T>::stake(&who);
-            ensure!(stake >= T::MinStake::get(), Error::<T>::NotEnoughValidators);
+            // Check minimum score now; admission is governed by licence and Trust Score (no stake).
             let state = ValidatorStates::<T>::get(&who).ok_or(Error::<T>::ValidatorNotFound)?;
             ensure!(
                 state.current.final_score >= T::MinValidatorScore::get() as u64,
@@ -1152,7 +1181,7 @@ pub mod pallet {
             PendingValidatorActions::<T>::insert(&who, pallet_cerulea_dcf::ValidatorAction::Join);
             Self::deposit_event(Event::ValidatorJoined {
                 validator: who,
-                stake_amount: T::MinStake::get(),
+                stake_amount: BalanceOf::<T>::default(),
             });
             Ok(())
         }
@@ -1188,25 +1217,14 @@ pub mod pallet {
             let who = ensure_signed(origin)?;
             Self::ensure_licensed(&who)?;
 
-            let min_stake = T::MinStake::get();
-            let free_balance = <T::Currency as Currency<T::AccountId>>::free_balance(&who);
-            ensure!(
-                free_balance >= min_stake,
-                pallet_cerulea_pos::Error::<T>::InsufficientStake
-            );
-
             Self::validate_rejoin_eligibility(&who)?;
 
             let mut validator_set = ValidatorSet::<T>::get();
             ensure!(
                 !validator_set.contains(&who),
-                pallet_cerulea_pos::Error::<T>::ValidatorAlreadyExists
+                Error::<T>::ValidatorAlreadyExists
             );
 
-            <T::Currency as ReservableCurrency<T::AccountId>>::reserve(&who, min_stake)
-                .map_err(|_| pallet_cerulea_pos::Error::<T>::InsufficientStake)?;
-
-            pallet_cerulea_pos::Stake::<T>::insert(&who, min_stake);
             ValidatorJoinTime::<T>::insert(
                 &who,
                 frame_system::Pallet::<T>::block_number().saturated_into::<u32>(),
@@ -1214,22 +1232,20 @@ pub mod pallet {
 
             ensure!(
                 validator_set.len() < <T as Config>::MaxValidators::get() as usize,
-                pallet_cerulea_pos::Error::<T>::TooManyValidators
+                Error::<T>::TooManyValidators
             );
 
             validator_set
                 .try_push(who.clone())
-                .map_err(|_| pallet_cerulea_pos::Error::<T>::TooManyValidators)?;
+                .map_err(|_| Error::<T>::TooManyValidators)?;
             ValidatorSet::<T>::put(validator_set);
-
-            pallet_cerulea_pos::Validators::<T>::insert(&who, true);
 
             // Initialize ValidatorStates
             if !ValidatorStates::<T>::contains_key(&who) {
-                let current_epoch = pallet_cerulea_pos::Pallet::<T>::current_epoch();
+                let current_epoch = CurrentEpoch::<T>::get();
                 let initial_stats = EpochStats {
                     epoch: current_epoch,
-                    stake_score: min_stake.saturated_into::<u64>(),
+                    stake_score: 0,
                     inference_score: 0,
                     final_score: 50,
                     authored_blocks: 0,
@@ -1254,7 +1270,7 @@ pub mod pallet {
 
             Self::deposit_event(Event::ValidatorJoined {
                 validator: who.clone(),
-                stake_amount: min_stake,
+                stake_amount: BalanceOf::<T>::default(),
             });
 
             Ok(())
@@ -1268,7 +1284,7 @@ pub mod pallet {
             let validator_set = ValidatorSet::<T>::get();
             ensure!(
                 validator_set.contains(&who),
-                pallet_cerulea_pos::Error::<T>::ValidatorNotInSet
+                Error::<T>::ValidatorNotInSet
             );
 
             Self::validate_leave_request_eligibility(&who)?;
@@ -1282,8 +1298,6 @@ pub mod pallet {
                 active_validators.remove(pos);
                 ActiveValidators::<T>::put(active_validators);
             }
-
-            pallet_cerulea_pos::Validators::<T>::insert(&who, false);
 
             Self::deposit_event(Event::ValidatorLeaveRequested {
                 validator: who.clone(),
@@ -1299,14 +1313,14 @@ pub mod pallet {
             let who = ensure_signed(origin)?;
 
             let leave_request_block = ValidatorLeaveRequests::<T>::get(&who)
-                .ok_or(pallet_cerulea_pos::Error::<T>::ValidatorNotInSet)?;
+                .ok_or(Error::<T>::ValidatorNotInSet)?;
 
             let current_block = frame_system::Pallet::<T>::block_number().saturated_into::<u32>();
             let cooldown_period = T::LeaveCooldown::get();
             let blocks_since_request = current_block.saturating_sub(leave_request_block);
 
             if blocks_since_request >= cooldown_period {
-                return Err(pallet_cerulea_pos::Error::<T>::LeaveCooldownActive.into());
+                return Err(Error::<T>::LeaveCooldownActive.into());
             }
 
             ValidatorLeaveRequests::<T>::remove(&who);
@@ -1320,7 +1334,6 @@ pub mod pallet {
                     let _ = active_validators.try_push(who.clone());
                     ActiveValidators::<T>::put(active_validators);
                 }
-                pallet_cerulea_pos::Validators::<T>::insert(&who, true);
             }
 
             Self::deposit_event(Event::ValidatorLeaveCancelled {
@@ -1397,7 +1410,7 @@ pub mod pallet {
             proof: crate::keys::DrawProofBytes,
         ) -> DispatchResult {
             let who = ensure_signed(origin)?;
-            let current_epoch = pallet_cerulea_pos::Pallet::<T>::current_epoch();
+            let current_epoch = CurrentEpoch::<T>::get();
             ensure!(epoch >= current_epoch, Error::<T>::EpochDrawTooLate);
             ensure!(
                 !EpochDraws::<T>::contains_key(epoch, &who),
@@ -1439,7 +1452,7 @@ pub mod pallet {
             validator: &T::AccountId,
             epoch: u32,
         ) -> Option<crate::keys::ValidatorKeySet> {
-            let current_epoch = pallet_cerulea_pos::Pallet::<T>::current_epoch();
+            let current_epoch = CurrentEpoch::<T>::get();
             if epoch > current_epoch {
                 if let Some(pending) = PendingKeyRecords::<T>::get(validator) {
                     return Some(pending);
@@ -1454,7 +1467,7 @@ pub mod pallet {
         /// The block initialisation hook calls this. A rotation therefore lands
         /// between two epochs and never splits one slot.
         pub fn rotate_validator_keys_at_epoch_boundary() -> u32 {
-            let current_epoch = pallet_cerulea_pos::Pallet::<T>::current_epoch();
+            let current_epoch = CurrentEpoch::<T>::get();
             if KeyRotationEpoch::<T>::get() == current_epoch
                 && ValidatorKeyRecords::<T>::iter().next().is_some()
             {
@@ -1489,7 +1502,7 @@ pub mod pallet {
         /// that the seal key named in a block belongs to the validator that
         /// drew the slot.
         pub fn active_validator_keys() -> Vec<(T::AccountId, crate::keys::ValidatorKeySet)> {
-            let epoch = pallet_cerulea_pos::Pallet::<T>::current_epoch();
+            let epoch = CurrentEpoch::<T>::get();
             ActiveValidators::<T>::get()
                 .into_iter()
                 .filter_map(|validator| {
@@ -1510,7 +1523,7 @@ pub mod pallet {
             parent_hash: [u8; 32],
             standing_of: impl Fn(&T::AccountId) -> u32,
         ) -> Vec<crate::keys::SlotCommitteeSeat<T::AccountId>> {
-            let epoch = pallet_cerulea_pos::Pallet::<T>::current_epoch();
+            let epoch = CurrentEpoch::<T>::get();
             let seed = cerulea_primitives::derive_slot_seed(&parent_hash, slot);
             let mut candidates: Vec<cerulea_primitives::SeatInput> = Vec::new();
             let mut records: Vec<crate::keys::SeatRecord<T::AccountId>> = Vec::new();
@@ -1676,7 +1689,7 @@ pub mod pallet {
 
         /// Verify and finalize a justification
         pub fn verify_and_finalize_justification(
-            justification: DvfJustification<T::Hash, T::AccountId, T::Signature>,
+            justification: CommitJustification<T::Hash, T::AccountId, T::Signature>,
         ) -> DispatchResult {
             log::info!(
                 "Registry Pallet: verify_and_finalize_justification called for block {:?}, round {}",
@@ -1941,8 +1954,8 @@ pub mod pallet {
         /// Both votes name one validator and one round and two different
         /// blocks, and both signatures verify against that validator.
         pub fn proves_vote_equivocation(
-            first: &DvfVote<T::Hash, T::AccountId, T::Signature>,
-            second: &DvfVote<T::Hash, T::AccountId, T::Signature>,
+            first: &CommitVote<T::Hash, T::AccountId, T::Signature>,
+            second: &CommitVote<T::Hash, T::AccountId, T::Signature>,
         ) -> bool {
             if first.validator_account != second.validator_account
                 || first.round_id != second.round_id
@@ -2028,14 +2041,14 @@ pub mod pallet {
                 let blocks_since_left = current_block.saturating_sub(left_at_block);
 
                 if blocks_since_left < cooldown_period {
-                    return Err(pallet_cerulea_pos::Error::<T>::CooldownActive.into());
+                    return Err(Error::<T>::CooldownActive.into());
                 }
 
                 RecentlyRemovedValidators::<T>::remove(who);
             }
 
             if ValidatorLeaveRequests::<T>::contains_key(who) {
-                return Err(pallet_cerulea_pos::Error::<T>::LeaveCooldownActive.into());
+                return Err(Error::<T>::LeaveCooldownActive.into());
             }
 
             Ok(())
@@ -2044,7 +2057,7 @@ pub mod pallet {
         fn validate_leave_request_eligibility(who: &T::AccountId) -> DispatchResult {
             ensure!(
                 !ValidatorLeaveRequests::<T>::contains_key(who),
-                pallet_cerulea_pos::Error::<T>::LeaveCooldownActive
+                Error::<T>::LeaveCooldownActive
             );
             Ok(())
         }
@@ -2078,14 +2091,6 @@ pub mod pallet {
             }
 
             for validator in expired_requests {
-                let stake_amount = pallet_cerulea_pos::Stake::<T>::get(&validator);
-                if stake_amount > BalanceOf::<T>::default() {
-                    let _ = <T::Currency as ReservableCurrency<T::AccountId>>::unreserve(
-                        &validator,
-                        stake_amount,
-                    );
-                }
-
                 let mut validator_set = ValidatorSet::<T>::get();
                 if let Some(pos) = validator_set.iter().position(|v| v == &validator) {
                     validator_set.remove(pos);
@@ -2098,9 +2103,7 @@ pub mod pallet {
                     ActiveValidators::<T>::put(active_validators);
                 }
 
-                pallet_cerulea_pos::Validators::<T>::remove(&validator);
                 ValidatorJoinTime::<T>::remove(&validator);
-                pallet_cerulea_pos::Stake::<T>::remove(&validator);
                 ValidatorLeaveRequests::<T>::remove(&validator);
 
                 RecentlyRemovedValidators::<T>::insert(&validator, current_block);
@@ -2215,7 +2218,7 @@ pub mod pallet {
 
         fn check_and_handle_underperforming_validators() {
             let min_score = T::MinValidatorScore::get() as u64;
-            let current_epoch = pallet_cerulea_pos::Pallet::<T>::current_epoch();
+            let current_epoch = CurrentEpoch::<T>::get();
 
             let validators_to_check: Vec<T::AccountId> = ActiveValidators::<T>::get().into_inner();
 
@@ -2334,172 +2337,9 @@ pub mod pallet {
 }
 
 impl<T: Config>
-    pallet_cerulea_pos::ValidatorHandler<T::AccountId, <T as pallet_cerulea_pos::Config>::Balance>
-    for Pallet<T>
-{
-    fn on_joined(
-        validator: &T::AccountId,
-        stake: <T as pallet_cerulea_pos::Config>::Balance,
-    ) -> sp_runtime::DispatchResult {
-        let mut validator_set = ValidatorSet::<T>::get();
-        if !validator_set.contains(validator) {
-            ensure!(
-                validator_set.len() < <T as Config>::MaxValidators::get() as usize,
-                pallet_cerulea_pos::Error::<T>::TooManyValidators
-            );
-            validator_set
-                .try_push(validator.clone())
-                .map_err(|_| pallet_cerulea_pos::Error::<T>::TooManyValidators)?;
-            ValidatorSet::<T>::put(validator_set);
-        }
-
-        if !ValidatorStates::<T>::contains_key(validator) {
-            let current_epoch = pallet_cerulea_pos::Pallet::<T>::current_epoch();
-            let stake_score = stake.saturated_into::<u64>();
-            let inference_score = 0;
-            let final_score = 50;
-
-            let initial_stats = EpochStats {
-                epoch: current_epoch,
-                stake_score,
-                inference_score,
-                final_score,
-                authored_blocks: 0,
-                missed_blocks: 0,
-            };
-
-            let current_block = frame_system::Pallet::<T>::block_number().saturated_into::<u32>();
-            let state = ValidatorState {
-                last_active_epoch: current_epoch,
-                current: initial_stats,
-                history: BoundedVec::new(),
-                uptime: 0,
-                inference_success_count: 0,
-                participation_rate: 0,
-                inference_count: 0,
-                last_active_block: current_block,
-                name: None,
-                trust_score: 5000,
-            };
-            ValidatorStates::<T>::insert(validator, state);
-        }
-
-        Ok(())
-    }
-
-    fn on_leave_requested(validator: &T::AccountId) -> sp_runtime::DispatchResult {
-        let current_block = frame_system::Pallet::<T>::block_number().saturated_into::<u32>();
-        ValidatorLeaveRequests::<T>::insert(validator, current_block);
-
-        let mut active_validators = ActiveValidators::<T>::get();
-        if let Some(pos) = active_validators.iter().position(|v| v == validator) {
-            active_validators.remove(pos);
-            ActiveValidators::<T>::put(active_validators);
-        }
-        Ok(())
-    }
-
-    fn on_left(validator: &T::AccountId) -> sp_runtime::DispatchResult {
-        let mut validator_set = ValidatorSet::<T>::get();
-        if let Some(pos) = validator_set.iter().position(|v| v == validator) {
-            validator_set.remove(pos);
-            ValidatorSet::<T>::put(validator_set);
-        }
-
-        let mut active_validators = ActiveValidators::<T>::get();
-        if let Some(pos) = active_validators.iter().position(|v| v == validator) {
-            active_validators.remove(pos);
-            ActiveValidators::<T>::put(active_validators);
-        }
-
-        ValidatorJoinTime::<T>::remove(validator);
-        ValidatorLeaveRequests::<T>::remove(validator);
-
-        let current_block = frame_system::Pallet::<T>::block_number().saturated_into::<u32>();
-        RecentlyRemovedValidators::<T>::insert(validator, current_block);
-
-        Ok(())
-    }
-
-    fn on_stake_increased(
-        validator: &T::AccountId,
-        amount: <T as pallet_cerulea_pos::Config>::Balance,
-    ) -> sp_runtime::DispatchResult {
-        ValidatorStates::<T>::mutate(validator, |state| {
-            if let Some(state) = state {
-                state.current.stake_score = state
-                    .current
-                    .stake_score
-                    .saturating_add(amount.saturated_into::<u64>());
-            }
-        });
-        Ok(())
-    }
-
-    fn on_stake_decreased(
-        validator: &T::AccountId,
-        amount: <T as pallet_cerulea_pos::Config>::Balance,
-    ) -> sp_runtime::DispatchResult {
-        ValidatorStates::<T>::mutate(validator, |state| {
-            if let Some(state) = state {
-                state.current.stake_score = state
-                    .current
-                    .stake_score
-                    .saturating_sub(amount.saturated_into::<u64>());
-            }
-        });
-        Ok(())
-    }
-
-    fn on_slashed(
-        validator: &T::AccountId,
-        amount: <T as pallet_cerulea_pos::Config>::Balance,
-        penalty: u64,
-    ) -> sp_runtime::DispatchResult {
-        ValidatorStates::<T>::mutate(validator, |state| {
-            if let Some(state) = state {
-                state.current.stake_score = state
-                    .current
-                    .stake_score
-                    .saturating_sub(amount.saturated_into::<u64>());
-                state.trust_score = state.trust_score.saturating_sub(penalty);
-            }
-        });
-        Ok(())
-    }
-
-    fn on_rewarded(
-        validator: &T::AccountId,
-        amount: <T as pallet_cerulea_pos::Config>::Balance,
-        boost: u64,
-    ) -> sp_runtime::DispatchResult {
-        ValidatorStates::<T>::mutate(validator, |state| {
-            if let Some(state) = state {
-                state.current.stake_score = state
-                    .current
-                    .stake_score
-                    .saturating_add(amount.saturated_into::<u64>());
-                state.trust_score = state.trust_score.saturating_add(boost);
-            }
-        });
-        Ok(())
-    }
-
-    fn get_validator_score(validator: &T::AccountId) -> u64 {
-        ValidatorStates::<T>::get(validator)
-            .map(|s| s.current.final_score)
-            .unwrap_or(0)
-    }
-
-    fn get_active_validators() -> Vec<T::AccountId> {
-        ActiveValidators::<T>::get().to_vec()
-    }
-}
-
-impl<T: Config>
     pallet_cerulea_dcf::traits::ValidatorRegistryProvider<
         T::AccountId,
-        <T as pallet_cerulea_pos::Config>::Balance,
+        <T as Config>::Balance,
         BlockNumberFor<T>,
     > for Pallet<T>
 {
@@ -2520,12 +2360,12 @@ impl<T: Config>
     ) -> Option<
         pallet_cerulea_dcf::ValidatorProfile<
             T::AccountId,
-            <T as pallet_cerulea_pos::Config>::Balance,
+            <T as Config>::Balance,
             BlockNumberFor<T>,
         >,
     > {
         let state = ValidatorStates::<T>::get(validator)?;
-        let stake = pallet_cerulea_pos::Stake::<T>::get(validator);
+        let stake = <T as Config>::Balance::default();
         let poi_score = state.current.inference_score;
         let status = if ActiveValidators::<T>::get().contains(validator) {
             pallet_cerulea_dcf::ValidatorStatus::Active

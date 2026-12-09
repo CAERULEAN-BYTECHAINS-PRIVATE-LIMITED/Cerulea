@@ -23,14 +23,4 @@ frame_benchmarking::define_benchmarks!(
     // It includes performance tests for validator management, consensus operations, governance,
     // epoch transitions, and all core DCF functionality.
     [pallet_cerulea_dcf, DcfPallet]
-
-    // Benchmarks for the `pallet_cerulea_poi`, which handles the retired inference path functionality.
-    // It includes performance tests for inference submission, challenge mechanisms,
-    // and inference validation operations.
-    [pallet_cerulea_poi, PalletCeruleaPoi]
-
-    // Benchmarks for the `pallet_cerulea_pos`, which handles Proof-of-Stake functionality.
-    // It includes performance tests for validator registration, score submission,
-    // slashing operations, and stake management.
-    [pallet_cerulea_pos, PalletCeruleaPos]
 );

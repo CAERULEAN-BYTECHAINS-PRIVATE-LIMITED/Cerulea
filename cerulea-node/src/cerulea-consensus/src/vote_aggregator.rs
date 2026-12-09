@@ -16,7 +16,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::{
-    dvf_gossip::DvfVotePool,
+    dvf_gossip::CommitVotePool,
     engines::commit::commit::ThresholdTable,
     engines::{commit::DomainCommitter, CommitEngine, Slot, TransactionClass, TrustScore},
     finality::FinalityNotifier,
@@ -25,10 +25,10 @@ use crate::{
     CERULEA_COMMIT_ENGINE_ID,
 };
 use pallet_cerulea_dcf::DcfApi as RuntimeDcfApi;
-use pallet_cerulea_dvf::DvfApi;
+use pallet_cerulea_registry::CommitApi;
 
 /// One vote in the form the runtime call takes.
-type ChainVote = pallet_cerulea_dvf::DvfVote<
+type ChainVote = pallet_cerulea_registry::CommitVote<
     sp_core::H256,
     cerulea_runtime::AccountId,
     sp_runtime::MultiSignature,
@@ -45,7 +45,7 @@ where
     TP: sc_transaction_pool_api::TransactionPool<Block = Block> + 'static,
 {
     client: Arc<Client>,
-    vote_pool: Arc<DvfVotePool<Block::Hash, AccountId>>,
+    vote_pool: Arc<CommitVotePool<Block::Hash, AccountId>>,
     justification_builder: Arc<JustificationBuilder<Block, Client, AccountId>>,
     check_interval: Duration,
     last_finalized_round: std::sync::RwLock<u32>,
@@ -71,7 +71,7 @@ where
         + Sync
         + 'static,
     Client::Api: RuntimeDcfApi<Block, AccountId, u128, NumberFor<Block>>
-        + DvfApi<Block, NumberFor<Block>, AccountId, Block::Hash>,
+        + CommitApi<Block, NumberFor<Block>, AccountId, Block::Hash>,
     AccountId: Clone
         + Encode
         + codec::Codec
@@ -93,7 +93,7 @@ where
     /// * `check_interval` - How often to check vote accumulation (default: 1 second)
     pub fn new(
         client: Arc<Client>,
-        vote_pool: Arc<DvfVotePool<Block::Hash, AccountId>>,
+        vote_pool: Arc<CommitVotePool<Block::Hash, AccountId>>,
         justification_builder: Arc<JustificationBuilder<Block, Client, AccountId>>,
         transaction_pool: Arc<TP>,
         check_interval: Duration,
@@ -214,7 +214,7 @@ where
 
         // Also query the actual pallet finalized head to avoid re-justifying what others already finalized
         let dvf_finalized = api
-            .get_dvf_finalized_block(best_hash)
+            .get_finalized_block(best_hash)
             .map_err(|e| format!("Failed to get Commit Engine finalized block: {:?}", e))?
             .saturated_into::<u32>();
 
@@ -356,7 +356,7 @@ where
             let dvf_finalized: NumberFor<Block> = {
                 let api = self.client.runtime_api();
                 let bh = self.client.info().best_hash;
-                api.get_dvf_finalized_block(bh)
+                api.get_finalized_block(bh)
                     .unwrap_or_else(|_| 0u32.into())
             };
 
@@ -516,18 +516,18 @@ where
                     block_number, block_hash
                 );
 
-                // Update Commit Engine pallet's FinalizedBlockNumber so get_dvf_finalized_block()
+                // Update Commit Engine pallet's FinalizedBlockNumber so get_finalized_block()
                 // returns the correct value and DCF progressive finality is properly capped.
-                // Convert local DvfJustification<Hash, AccountId> to the pallet's
-                // DvfJustification<Hash, AccountId, MultiSignature>.
+                // Convert local CommitJustification<Hash, AccountId> to the pallet's
+                // CommitJustification<Hash, AccountId, MultiSignature>.
                 let _ = self.client.runtime_api();
                 let best_hash = self.client.info().best_hash;
                 let pallet_votes: Vec<
-                    pallet_cerulea_dvf::DvfVote<Block::Hash, AccountId, sp_runtime::MultiSignature>,
+                    pallet_cerulea_registry::CommitVote<Block::Hash, AccountId, sp_runtime::MultiSignature>,
                 > = justification
                     .votes
                     .iter()
-                    .map(|v| pallet_cerulea_dvf::DvfVote {
+                    .map(|v| pallet_cerulea_registry::CommitVote {
                         epoch_id: v.epoch_id,
                         validator_set_id: v.validator_set_id,
                         round_id: v.round_number,
@@ -537,14 +537,14 @@ where
                         signature: sp_runtime::MultiSignature::Ed25519(v.signature),
                     })
                     .collect();
-                let pallet_justification = pallet_cerulea_dvf::DvfJustification {
+                let pallet_justification = pallet_cerulea_registry::CommitJustification {
                     round_number: justification.round_number,
                     block_hash: justification.block_hash,
                     votes: pallet_votes,
                 };
                 // Convert generic justification to concrete runtime justification via SCALE codec
                 let enc_justification = pallet_justification.encode();
-                let concrete_justification: pallet_cerulea_dvf::DvfJustification<
+                let concrete_justification: pallet_cerulea_registry::CommitJustification<
                     sp_core::H256,
                     cerulea_runtime::AccountId,
                     sp_runtime::MultiSignature,
@@ -554,7 +554,7 @@ where
                 // Construct the unsigned extrinsic call
                 // The runtime carries one call variant per pallet. The conversion
                 // reaches that variant without naming it here.
-                let encoded_call = cerulea_runtime::RuntimeCall::from(pallet_cerulea_dvf::Call::<
+                let encoded_call = cerulea_runtime::RuntimeCall::from(pallet_cerulea_registry::Call::<
                     cerulea_runtime::Runtime,
                 >::submit_justification {
                     justification: concrete_justification,
@@ -628,8 +628,8 @@ where
     /// since the chain checks both signatures itself.
     async fn report_evidence(&self, best_hash: Block::Hash) {
         for (first, second) in self.vote_pool.take_evidence() {
-            let to_chain = |vote: &crate::dvf_gossip::DvfVoteMessage<Block::Hash, AccountId>| {
-                pallet_cerulea_dvf::DvfVote {
+            let to_chain = |vote: &crate::dvf_gossip::CommitVoteMessage<Block::Hash, AccountId>| {
+                pallet_cerulea_registry::CommitVote {
                     epoch_id: vote.epoch_id,
                     validator_set_id: vote.validator_set_id,
                     round_id: vote.round_number,
@@ -650,7 +650,7 @@ where
                 "Commit Engine Vote Aggregator: validator {:?} signed two votes in round {}. Reporting the pair to the chain.",
                 first.validator_account_id, first.round_number
             );
-            let call = cerulea_runtime::RuntimeCall::from(pallet_cerulea_dvf::Call::<
+            let call = cerulea_runtime::RuntimeCall::from(pallet_cerulea_registry::Call::<
                 cerulea_runtime::Runtime,
             >::report_vote_equivocation {
                 first: first_vote,
@@ -754,7 +754,7 @@ where
     Block: BlockT,
 {
     client: Arc<Client>,
-    vote_pool: Arc<DvfVotePool<Block::Hash, AccountId>>,
+    vote_pool: Arc<CommitVotePool<Block::Hash, AccountId>>,
     finality_notifier: Arc<FinalityNotifier<Block>>,
 }
 
@@ -763,7 +763,7 @@ where
     Block: BlockT,
     Client: ProvideRuntimeApi<Block> + HeaderBackend<Block> + Send + Sync + 'static,
     Client::Api: RuntimeDcfApi<Block, AccountId, u128, NumberFor<Block>>
-        + DvfApi<Block, NumberFor<Block>, AccountId, Block::Hash>,
+        + CommitApi<Block, NumberFor<Block>, AccountId, Block::Hash>,
     AccountId: Clone
         + Encode
         + codec::Codec
@@ -783,7 +783,7 @@ where
     /// * `finality_notifier` - The finality notifier to subscribe to
     pub fn new(
         client: Arc<Client>,
-        vote_pool: Arc<DvfVotePool<Block::Hash, AccountId>>,
+        vote_pool: Arc<CommitVotePool<Block::Hash, AccountId>>,
         finality_notifier: Arc<FinalityNotifier<Block>>,
     ) -> Self {
         info!("Commit Engine Vote Pool Pruning Service: Initializing");
@@ -939,7 +939,7 @@ mod coverage_tests {
     //! did.
 
     use super::*;
-    use crate::dvf_gossip::{DvfJustification, DvfVoteMessage};
+    use crate::dvf_gossip::{CommitJustification, CommitVoteMessage};
     use crate::finality::FinalityNotification;
     use crate::test_support::{
         capture_logs, AccountId, Block, InMemBackend, PoolError, SubmissionLog, TestChain, Voter,
@@ -947,7 +947,7 @@ mod coverage_tests {
     use sp_core::H256;
     use sp_runtime::{MultiSignature, Perbill};
 
-    type Pool = DvfVotePool<H256, AccountId>;
+    type Pool = CommitVotePool<H256, AccountId>;
     type Builder = JustificationBuilder<Block, TestChain, AccountId>;
     type Aggregator =
         VoteAggregatorService<Block, InMemBackend, TestChain, AccountId, SubmissionLog>;
@@ -971,16 +971,16 @@ mod coverage_tests {
             Voter::from_seed(3),
         ];
         let answers = &chain.answers;
-        answers.set("DvfApi_get_validator_set_id", (), 1u32);
-        answers.set("DvfApi_get_current_round", (), 5u32);
-        answers.set("DvfApi_get_dvf_finalized_block", (), 0u32);
+        answers.set("CommitApi_get_validator_set_id", (), 1u32);
+        answers.set("CommitApi_get_current_round", (), 5u32);
+        answers.set("CommitApi_get_finalized_block", (), 0u32);
         answers.set(
-            "DvfApi_get_finality_threshold_perbill",
+            "CommitApi_get_finality_threshold_perbill",
             (),
             Perbill::from_percent(67),
         );
         answers.set(
-            "DvfApi_get_validator_weights",
+            "CommitApi_get_validator_weights",
             (),
             vec![
                 (voters[0].account.clone(), 500u128),
@@ -989,7 +989,7 @@ mod coverage_tests {
             ],
         );
         answers.set(
-            "DvfApi_get_validator_set",
+            "CommitApi_get_validator_set",
             (),
             voters
                 .iter()
@@ -1019,8 +1019,8 @@ mod coverage_tests {
         .with_metrics(scene.metrics.clone())
     }
 
-    fn chain_vote(vote: &DvfVoteMessage<H256, AccountId>) -> ChainVote {
-        pallet_cerulea_dvf::DvfVote {
+    fn chain_vote(vote: &CommitVoteMessage<H256, AccountId>) -> ChainVote {
+        pallet_cerulea_registry::CommitVote {
             epoch_id: vote.epoch_id,
             validator_set_id: vote.validator_set_id,
             round_id: vote.round_number,
@@ -1032,13 +1032,13 @@ mod coverage_tests {
     }
 
     /// The bytes of the unsigned extrinsic that submits one justification.
-    fn submission_bytes(justification: &DvfJustification<H256, AccountId>) -> Vec<u8> {
-        let chain_justification = pallet_cerulea_dvf::DvfJustification {
+    fn submission_bytes(justification: &CommitJustification<H256, AccountId>) -> Vec<u8> {
+        let chain_justification = pallet_cerulea_registry::CommitJustification {
             round_number: justification.round_number,
             block_hash: justification.block_hash,
             votes: justification.votes.iter().map(chain_vote).collect(),
         };
-        let call = cerulea_runtime::RuntimeCall::from(pallet_cerulea_dvf::Call::<
+        let call = cerulea_runtime::RuntimeCall::from(pallet_cerulea_registry::Call::<
             cerulea_runtime::Runtime,
         >::submit_justification {
             justification: chain_justification,
@@ -1073,7 +1073,7 @@ mod coverage_tests {
             .chain
             .commit_justification(target)
             .expect("the block carries the Commit Engine justification");
-        let justification = DvfJustification::<H256, AccountId>::decode(&mut &stored[..])
+        let justification = CommitJustification::<H256, AccountId>::decode(&mut &stored[..])
             .expect("the stored justification decodes");
         assert_eq!(justification.round_number, 5);
         assert_eq!(justification.block_hash, target);
@@ -1150,7 +1150,7 @@ mod coverage_tests {
     async fn the_heaviest_candidate_past_the_threshold_wins() {
         let scene = scene();
         scene.chain.answers.set(
-            "DvfApi_get_finality_threshold_perbill",
+            "CommitApi_get_finality_threshold_perbill",
             (),
             Perbill::from_percent(20),
         );
@@ -1181,7 +1181,7 @@ mod coverage_tests {
         scene
             .chain
             .answers
-            .forget("DvfApi_get_finality_threshold_perbill");
+            .forget("CommitApi_get_finality_threshold_perbill");
         let service = aggregator(&scene);
 
         assert_eq!(service.check_vote_accumulation().await, Ok(()));
@@ -1194,7 +1194,7 @@ mod coverage_tests {
         scene
             .chain
             .answers
-            .set("DvfApi_get_dvf_finalized_block", (), 10u32);
+            .set("CommitApi_get_finalized_block", (), 10u32);
         let target = scene.chain.hash_at(10);
         scene
             .pool
@@ -1213,17 +1213,17 @@ mod coverage_tests {
     #[tokio::test]
     async fn every_missing_runtime_answer_names_its_query() {
         let cases = [
-            ("DvfApi_get_current_round", "Failed to get current round: "),
+            ("CommitApi_get_current_round", "Failed to get current round: "),
             (
-                "DvfApi_get_dvf_finalized_block",
+                "CommitApi_get_finalized_block",
                 "Failed to get Commit Engine finalized block: ",
             ),
             (
-                "DvfApi_get_finality_threshold_perbill",
+                "CommitApi_get_finality_threshold_perbill",
                 "Failed to get finality threshold: ",
             ),
             (
-                "DvfApi_get_validator_weights",
+                "CommitApi_get_validator_weights",
                 "Failed to get validator weights: ",
             ),
         ];
@@ -1254,7 +1254,7 @@ mod coverage_tests {
             .pool
             .insert_vote(scene.voters[1].vote(1, 1, 5, 10, target));
         // The size check reads the validator set, which the runtime withholds.
-        scene.chain.answers.forget("DvfApi_get_validator_set");
+        scene.chain.answers.forget("CommitApi_get_validator_set");
         let service = aggregator(&scene);
         let logs = capture_logs();
 
@@ -1334,7 +1334,7 @@ mod coverage_tests {
 
         service.check_vote_accumulation().await.unwrap();
 
-        let call = cerulea_runtime::RuntimeCall::from(pallet_cerulea_dvf::Call::<
+        let call = cerulea_runtime::RuntimeCall::from(pallet_cerulea_registry::Call::<
             cerulea_runtime::Runtime,
         >::report_vote_equivocation {
             first: chain_vote(&first),
@@ -1390,7 +1390,7 @@ mod coverage_tests {
         scene
             .chain
             .answers
-            .set("DvfApi_get_validator_set_id", (), 2u32);
+            .set("CommitApi_get_validator_set_id", (), 2u32);
         service.check_validator_set_changes().unwrap();
         assert_eq!(*service.last_validator_set_id.read().unwrap(), 2);
         assert!(
@@ -1398,7 +1398,7 @@ mod coverage_tests {
         );
         assert_eq!(scene.pool.total_votes(), 1);
 
-        scene.chain.answers.forget("DvfApi_get_validator_set_id");
+        scene.chain.answers.forget("CommitApi_get_validator_set_id");
         let reason = service
             .check_validator_set_changes()
             .expect_err("the set identifier is unavailable");
@@ -1431,7 +1431,7 @@ mod coverage_tests {
             .pool
             .insert_vote(scene.voters[1].vote(1, 1, 5, 10, target));
         // Each tick also checks the set identifier, which the runtime withholds.
-        scene.chain.answers.forget("DvfApi_get_validator_set_id");
+        scene.chain.answers.forget("CommitApi_get_validator_set_id");
         let service = aggregator(&scene);
         let logs = capture_logs();
 
@@ -1446,7 +1446,7 @@ mod coverage_tests {
     #[tokio::test]
     async fn the_running_service_reports_a_failed_pass_and_keeps_going() {
         let scene = scene();
-        scene.chain.answers.forget("DvfApi_get_current_round");
+        scene.chain.answers.forget("CommitApi_get_current_round");
         let service = aggregator(&scene);
         let logs = capture_logs();
 
@@ -1461,11 +1461,11 @@ mod coverage_tests {
         scene
             .chain
             .answers
-            .set("DvfApi_get_finality_checkpoint_interval", (), 10u32);
+            .set("CommitApi_get_finality_checkpoint_interval", (), 10u32);
         scene
             .chain
             .answers
-            .set("DvfApi_get_vote_retention_rounds", (), 2u32);
+            .set("CommitApi_get_vote_retention_rounds", (), 2u32);
         let notifier = Arc::new(FinalityNotifier::new());
         let pruner = Pruner::new(scene.chain.clone(), scene.pool.clone(), notifier.clone());
         (scene, pruner, notifier)
@@ -1527,11 +1527,11 @@ mod coverage_tests {
         scene
             .chain
             .answers
-            .forget("DvfApi_get_finality_checkpoint_interval");
+            .forget("CommitApi_get_finality_checkpoint_interval");
         scene
             .chain
             .answers
-            .forget("DvfApi_get_vote_retention_rounds");
+            .forget("CommitApi_get_vote_retention_rounds");
         fill_for_pruning(&scene);
         let logs = capture_logs();
 
@@ -1554,7 +1554,7 @@ mod coverage_tests {
         scene
             .chain
             .answers
-            .set("DvfApi_get_finality_checkpoint_interval", (), 0u32);
+            .set("CommitApi_get_finality_checkpoint_interval", (), 0u32);
         fill_for_pruning(&scene);
 
         pruner.prune_after_finalization(20, 10);
@@ -1568,11 +1568,11 @@ mod coverage_tests {
         scene
             .chain
             .answers
-            .set("DvfApi_get_vote_retention_rounds", (), 100_000u32);
+            .set("CommitApi_get_vote_retention_rounds", (), 100_000u32);
         for index in 0..10_005u32 {
             let mut block = [0u8; 32];
             block[..4].copy_from_slice(&index.to_le_bytes());
-            scene.pool.insert_vote(DvfVoteMessage {
+            scene.pool.insert_vote(CommitVoteMessage {
                 epoch_id: 1,
                 validator_set_id: 1,
                 round_number: index,

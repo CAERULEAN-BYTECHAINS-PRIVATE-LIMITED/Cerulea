@@ -256,7 +256,38 @@ export function compileBlueprint(rawBlueprint: unknown): CompileResult {
     });
   }
 
-  // Stage 2 & 3: Derive Access Manifests & Resolve Transaction Classes
+const SPAN_RANK: Record<'exact' | 'prefix' | 'full', number> = {
+  exact: 1,
+  prefix: 2,
+  full: 3,
+};
+
+function mergeAccessEntries(
+  entries: Array<{ collection: string; span: 'exact' | 'prefix' | 'full' }>,
+): Array<{ collection: string; span: 'exact' | 'prefix' | 'full' }> {
+  const byCol = new Map<string, 'exact' | 'prefix' | 'full'>();
+  for (const e of entries) {
+    if (!e.collection) continue;
+    const prev = byCol.get(e.collection);
+    if (!prev || SPAN_RANK[e.span] > SPAN_RANK[prev]) {
+      byCol.set(e.collection, e.span);
+    }
+  }
+  return Array.from(byCol.entries()).map(([collection, span]) => ({ collection, span }));
+}
+
+function inferSpanFromExpr(raw: Record<string, unknown>): 'exact' | 'prefix' | 'full' {
+  if (raw.span === 'exact' || raw.span === 'prefix' || raw.span === 'full') return raw.span;
+  const kind = String(raw.kind ?? raw.op ?? '').toLowerCase();
+  if (kind === 'scan' || kind === 'fold' || kind === 'clear' || raw.full === true) return 'full';
+  if (kind === 'prefix_scan' || kind === 'prefix' || raw.prefix !== undefined) return 'prefix';
+  const expr = String(raw.keyExpr ?? raw.key ?? '');
+  if (expr === '*' || expr.includes('all(')) return 'full';
+  if (expr.endsWith(':*') || expr.startsWith('prefix(') || expr.startsWith('startsWith(')) return 'prefix';
+  return 'exact';
+}
+
+  // Stage 2 & 3: Derive Access Manifests & Resolve Transaction Classes (AMF-001..003)
   const accessManifests: AccessManifestEntry[] = actions.map((rawAct, idx) => {
     const act = (rawAct && typeof rawAct === 'object' ? rawAct : {}) as Record<string, unknown>;
     const name = String(act.name ?? `action_${idx}`);
@@ -274,26 +305,116 @@ export function compileBlueprint(rawBlueprint: unknown): CompileResult {
     const transactionClass: TransactionClass =
       rawClass in CLASS_THRESHOLDS ? (rawClass as TransactionClass) : 'routine';
 
-    const reads = Array.isArray(act.reads)
-      ? act.reads.map((r) =>
-          typeof r === 'string'
-            ? { collection: r, span: 'exact' as const }
-            : {
-                collection: String((r as Record<string, unknown>).collection ?? ''),
-                span: ((r as Record<string, unknown>).span as 'exact' | 'prefix' | 'full') ?? 'exact',
-              }
-        )
-      : [];
-    const writes = Array.isArray(act.writes)
-      ? act.writes.map((w) =>
-          typeof w === 'string'
-            ? { collection: w, span: 'exact' as const }
-            : {
-                collection: String((w as Record<string, unknown>).collection ?? ''),
-                span: ((w as Record<string, unknown>).span as 'exact' | 'prefix' | 'full') ?? 'exact',
-              }
-        )
-      : [];
+    const declaredParams = new Set(
+      (Array.isArray(act.params) ? act.params : [])
+        .map((p) => (typeof p === 'string' ? p : String((p as Record<string, unknown>)?.name ?? '')))
+        .filter(Boolean),
+    );
+
+    const rawReads: Array<{ collection: string; span: 'exact' | 'prefix' | 'full' }> = [];
+    const rawWrites: Array<{ collection: string; span: 'exact' | 'prefix' | 'full' }> = [];
+
+    const validateKeyExpr = (expr: unknown, exprPath: string) => {
+      if (typeof expr !== 'string') return;
+      const m = expr.match(/^param:([a-zA-Z0-9_]+)$/);
+      if (m && declaredParams.size > 0 && !declaredParams.has(m[1])) {
+        diagnostics.push({
+          stage: 2,
+          path: exprPath,
+          severity: 'error',
+          code: 'AMF_DERIVATION_FAULT',
+          message: `Action "${name}" references undeclared parameter "${m[1]}" in key expression.`,
+          fix: `Add "${m[1]}" to actions[${idx}].params or reference an existing parameter.`,
+        });
+      }
+    };
+
+    if (Array.isArray(act.reads)) {
+      act.reads.forEach((r, rIdx) => {
+        if (typeof r === 'string') {
+          rawReads.push({ collection: r, span: 'exact' });
+        } else if (r && typeof r === 'object') {
+          const obj = r as Record<string, unknown>;
+          const col = String(obj.collection ?? '');
+          if (!col) {
+            diagnostics.push({
+              stage: 2,
+              path: `actions[${idx}].reads[${rIdx}]`,
+              severity: 'error',
+              code: 'AMF_DERIVATION_FAULT',
+              message: `Action "${name}" has a read entry without a collection name.`,
+              fix: 'Specify the target collection on the read entry.',
+            });
+          }
+          validateKeyExpr(obj.keyExpr ?? obj.key, `actions[${idx}].reads[${rIdx}].keyExpr`);
+          rawReads.push({ collection: col, span: inferSpanFromExpr(obj) });
+        }
+      });
+    }
+
+    if (Array.isArray(act.writes)) {
+      act.writes.forEach((w, wIdx) => {
+        if (typeof w === 'string') {
+          rawWrites.push({ collection: w, span: 'exact' });
+        } else if (w && typeof w === 'object') {
+          const obj = w as Record<string, unknown>;
+          const col = String(obj.collection ?? '');
+          if (!col) {
+            diagnostics.push({
+              stage: 2,
+              path: `actions[${idx}].writes[${wIdx}]`,
+              severity: 'error',
+              code: 'AMF_DERIVATION_FAULT',
+              message: `Action "${name}" has a write entry without a collection name.`,
+              fix: 'Specify the target collection on the write entry.',
+            });
+          }
+          validateKeyExpr(obj.keyExpr ?? obj.key, `actions[${idx}].writes[${wIdx}].keyExpr`);
+          rawWrites.push({ collection: col, span: inferSpanFromExpr(obj) });
+        }
+      });
+    }
+
+    // AST / effect-level span inference (AMF-002, AMF-003)
+    if (Array.isArray(act.effects)) {
+      act.effects.forEach((eff, eIdx) => {
+        if (!eff || typeof eff !== 'object') return;
+        const obj = eff as Record<string, unknown>;
+        const col = String(obj.collection ?? '');
+        const kind = String(obj.kind ?? obj.op ?? '').toLowerCase();
+        if (!col) {
+          diagnostics.push({
+            stage: 2,
+            path: `actions[${idx}].effects[${eIdx}]`,
+            severity: 'error',
+            code: 'AMF_DERIVATION_FAULT',
+            message: `Effect in action "${name}" does not target a collection.`,
+            fix: 'Set collection on every state effect.',
+          });
+          return;
+        }
+        if (collectionNames.size > 0 && !collectionNames.has(col)) {
+          diagnostics.push({
+            stage: 2,
+            path: `actions[${idx}].effects[${eIdx}].collection`,
+            severity: 'error',
+            code: 'AMF_DERIVATION_FAULT',
+            message: `Effect in action "${name}" references unknown collection "${col}".`,
+            fix: 'Add the collection to the Collections section or fix the collection name.',
+          });
+        }
+        validateKeyExpr(obj.keyExpr ?? obj.key, `actions[${idx}].effects[${eIdx}].keyExpr`);
+        const span = inferSpanFromExpr(obj);
+        if (kind === 'read' || kind === 'get' || kind === 'scan' || kind === 'prefix_scan' || kind === 'fold') {
+          rawReads.push({ collection: col, span });
+        } else {
+          rawWrites.push({ collection: col, span });
+        }
+      });
+    }
+
+    const reads = mergeAccessEntries(rawReads);
+    const writes = mergeAccessEntries(rawWrites);
 
     if (act.unboundedLoop) {
       diagnostics.push({

@@ -242,18 +242,12 @@ mod runtime {
     #[runtime::pallet_index(3)]
     pub type TransactionPayment = pallet_transaction_payment;
 
-    #[runtime::pallet_index(6)]
-    pub type Poi = pallet_cerulea_poi;
-
-    #[runtime::pallet_index(7)]
-    pub type Pos = pallet_cerulea_pos;
-
     #[runtime::pallet_index(8)]
     pub type Dcf = pallet_cerulea_dcf::Pallet<Runtime>;
 
     // The validator registry pallet. The Admission Engine lives here.
     #[runtime::pallet_index(10)]
-    pub type Registry = pallet_cerulea_dvf::Pallet<Runtime>;
+    pub type Registry = pallet_cerulea_registry::Pallet<Runtime>;
 
     #[runtime::pallet_index(11)]
     pub type Schema = pallet_cerulea_schema::Pallet<Runtime>;
@@ -399,8 +393,7 @@ parameter_types! {
     pub const MisbehaviorSlashThreshold: u32 = 3;
 }
 
-pub use pallet_cerulea_poi;
-pub use pallet_cerulea_pos;
+// Legacy pos/poi re-exports removed.
 
 parameter_types! {
     pub const StakeWeightFactor: u128 = 1;
@@ -417,14 +410,17 @@ parameter_types! {
 /// the reset and removes the seat.
 pub struct StandingEnginePenalty;
 
-impl pallet_cerulea_dvf::VoteEquivocationPenalty<AccountId> for StandingEnginePenalty {
+impl pallet_cerulea_registry::VoteEquivocationPenalty<AccountId> for StandingEnginePenalty {
     fn penalise(validator: &AccountId) -> u32 {
         pallet_cerulea_dcf::Pallet::<Runtime>::penalise_vote_equivocation(validator)
     }
 }
 
-impl pallet_cerulea_dvf::Config for Runtime {
+impl pallet_cerulea_registry::Config for Runtime {
     type RuntimeEvent = RuntimeEvent;
+    type Balance = Balance;
+    type LeaveCooldown = ConstU32<1000>;
+    type MinValidatorScore = MinValidatorScore;
     type VotePenalty = StandingEnginePenalty;
     type Signature = Signature;
     type Signer = <Signature as Verify>::Signer;

@@ -49,7 +49,7 @@ use crate::types::ValidatorMetrics;
 use cerulea_runtime::AccountId;
 use log::{debug, error, info, warn};
 use pallet_cerulea_dcf::DcfApi as RuntimeDcfApi;
-use pallet_cerulea_dvf::CeruleaAuthoringApi;
+use pallet_cerulea_registry::CeruleaAuthoringApi;
 use parking_lot::RwLock;
 use sc_client_api::Backend;
 use sc_consensus::{BlockCheckParams, BlockImport, BlockImportParams, ImportResult, Verifier};
@@ -67,7 +67,7 @@ use std::sync::Arc;
 /// validator holds. Every node reads the same seats from the same chain state.
 pub fn committee_from_seats(
     slot: Slot,
-    seats: &[pallet_cerulea_dvf::keys::SlotCommitteeSeat<AccountId>],
+    seats: &[pallet_cerulea_registry::keys::SlotCommitteeSeat<AccountId>],
 ) -> SlotCommittee {
     SlotCommittee {
         slot,
@@ -89,7 +89,7 @@ pub fn committee_from_seats(
 /// parts per million. A validator the chain names no weight for records a
 /// score of zero, so the tally never invents weight the chain did not give.
 pub fn registry_from_keys(
-    keys: &[(AccountId, pallet_cerulea_dvf::keys::ValidatorKeySet)],
+    keys: &[(AccountId, pallet_cerulea_registry::keys::ValidatorKeySet)],
     commit_weights: &[(AccountId, u32)],
 ) -> KeyRegistry {
     let held: BTreeMap<&AccountId, u32> = commit_weights

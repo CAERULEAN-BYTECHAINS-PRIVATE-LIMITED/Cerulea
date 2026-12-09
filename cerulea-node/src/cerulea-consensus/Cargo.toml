@@ -38,9 +38,7 @@ thiserror = "1.0"
 async-trait = "0.1"
 futures = "0.3"
 pallet-cerulea-dcf = { workspace = true }
-pallet-cerulea-dvf = { workspace = true }
-pallet-cerulea-pos = { workspace = true }
-pallet-cerulea-poi = { workspace = true }
+pallet-cerulea-registry = { workspace = true }
 pallet-balances = { workspace = true }
 pallet-timestamp = { workspace = true }
 prometheus = { version = "0.13", default-features = false }
@@ -84,9 +82,7 @@ std = [
 	"sp-block-builder/std",
 	"sp-keystore/std",
 	"pallet-cerulea-dcf/std",
-	"pallet-cerulea-dvf/std",
-	"pallet-cerulea-pos/std",
-	"pallet-cerulea-poi/std",
+	"pallet-cerulea-registry/std",
 	"pallet-balances/std",
 	"pallet-timestamp/std"
 ]

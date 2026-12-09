@@ -21,7 +21,7 @@ use cerulea_runtime::AccountId;
 use codec::Encode;
 use log::{debug, error, info, warn};
 use pallet_cerulea_dcf::DcfApi as RuntimeDcfApi;
-use pallet_cerulea_dvf::CeruleaAuthoringApi;
+use pallet_cerulea_registry::CeruleaAuthoringApi;
 use sc_consensus::{BlockImport, BlockImportParams, ImportResult};
 use sc_transaction_pool_api::TransactionPool;
 use sp_api::ProvideRuntimeApi;

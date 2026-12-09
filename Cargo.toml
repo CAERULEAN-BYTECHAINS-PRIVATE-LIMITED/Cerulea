@@ -9,11 +9,10 @@ edition = "2021"
 members = [
     "cerulea-node",
     "cerulea-runtime",
-    "cerulea-pallets/pallet-cerulea-poi",
-    "cerulea-pallets/pallet-cerulea-pos",
     "cerulea-pallets/pallet-cerulea-dcf",
     "tools",
-    "cerulea-node/src/cerulea-consensus",  "cerulea-pallets/pallet-cerulea-dvf",
+    "cerulea-node/src/cerulea-consensus",
+    "cerulea-pallets/pallet-cerulea-registry",
     "cerulea-pallets/pallet-cerulea-custody",
     "cerulea-blueprint",
     "cerulea-primitives",
@@ -60,10 +59,8 @@ pallet-cerulea-evolution = { path = "./cerulea-pallets/pallet-cerulea-evolution"
 pallet-cerulea-governance = { path = "./cerulea-pallets/pallet-cerulea-governance", default-features = false }
 pallet-cerulea-rules = { path = "./cerulea-pallets/pallet-cerulea-rules", default-features = false }
 pallet-cerulea-bridge = { path = "./cerulea-pallets/pallet-cerulea-bridge", default-features = false }
-pallet-cerulea-poi = { path="./cerulea-pallets/pallet-cerulea-poi", default-features = false }
-pallet-cerulea-pos = { path="./cerulea-pallets/pallet-cerulea-pos", default-features = false}
 pallet-cerulea-dcf = {path="./cerulea-pallets/pallet-cerulea-dcf", default-features = false}
-pallet-cerulea-dvf = {path="./cerulea-pallets/pallet-cerulea-dvf", default-features = false}
+pallet-cerulea-registry = {path="./cerulea-pallets/pallet-cerulea-registry", default-features = false}
 pallet-cerulea-custody = { path = "./cerulea-pallets/pallet-cerulea-custody", default-features = false }
 clap = { version = "4.5.13" }
 frame-benchmarking-cli = { version = "47.0.0", default-features = false }

@@ -32,8 +32,7 @@ targets = ["x86_64-unknown-linux-gnu"] # Target platforms for which documentatio
 [dependencies]
 
 pallet-cerulea-dcf = { path = "../cerulea-pallets/pallet-cerulea-dcf" }
-pallet-cerulea-pos = { path = "../cerulea-pallets/pallet-cerulea-pos" }
-pallet-cerulea-dvf = { path = "../cerulea-pallets/pallet-cerulea-dvf" }
+pallet-cerulea-registry = { path = "../cerulea-pallets/pallet-cerulea-registry" }
 pallet-cerulea-logic = { workspace = true, default-features = true }
 frame-support = { workspace = true, default-features = true }
 codec = { workspace = true, default-features = true }

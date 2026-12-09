@@ -123,7 +123,7 @@ fn test_checkpoint_validation_in_vote_submission() {
         Registry::freeze_epoch_weights(1, &validators);
 
         // Create a vote for a non-checkpoint block (block 15)
-        let mut vote = crate::DvfVote {
+        let mut vote = crate::CommitVote {
             epoch_id: 1,
             validator_set_id: 0,
             round_id: 0,
@@ -192,7 +192,7 @@ fn test_checkpoint_validation_rejects_non_checkpoint_votes() {
         Registry::freeze_epoch_weights(1, &validators);
 
         // Create a vote for a non-checkpoint block
-        let mut vote = crate::DvfVote {
+        let mut vote = crate::CommitVote {
             epoch_id: 1,
             validator_set_id: 0,
             round_id: 0,
@@ -258,7 +258,7 @@ fn test_submit_justification_success() {
             (bob.clone(), &bob_pair),
             (charlie.clone(), &charlie_pair),
         ] {
-            let mut vote = crate::DvfVote {
+            let mut vote = crate::CommitVote {
                 epoch_id: 1,
                 validator_set_id: 0,
                 round_id: round,
@@ -287,7 +287,7 @@ fn test_submit_justification_success() {
         }
 
         // Create justification
-        let justification = crate::DvfJustification {
+        let justification = crate::CommitJustification {
             round_number: round,
             block_hash,
             votes,
@@ -329,7 +329,7 @@ fn test_submit_justification_success() {
 fn a_signed_commitment_record_is_refused() {
     new_test_ext().execute_with(|| {
         let alice = account_key("Alice");
-        let justification = crate::DvfJustification {
+        let justification = crate::CommitJustification {
             round_number: 0,
             block_hash: sp_core::H256::from_low_u64_be(10),
             votes: Vec::new(),
@@ -346,7 +346,7 @@ fn a_signed_commitment_record_is_refused() {
 fn test_submit_justification_empty_votes() {
     new_test_ext().execute_with(|| {
         // Create empty justification
-        let justification = crate::DvfJustification {
+        let justification = crate::CommitJustification {
             round_number: 0,
             block_hash: sp_core::H256::from_low_u64_be(10),
             votes: Vec::new(),
@@ -370,7 +370,7 @@ fn test_submit_justification_non_checkpoint_block() {
         Registry::freeze_epoch_weights(1, &validators);
 
         // Create vote for non-checkpoint block 15
-        let mut vote = crate::DvfVote {
+        let mut vote = crate::CommitVote {
             epoch_id: 1,
             validator_set_id: 0,
             round_id: 0,
@@ -395,7 +395,7 @@ fn test_submit_justification_non_checkpoint_block() {
         let signature = alice_pair.sign(&encoded_payload);
         vote.signature = sp_runtime::MultiSignature::Sr25519(signature);
 
-        let justification = crate::DvfJustification {
+        let justification = crate::CommitJustification {
             round_number: 0,
             block_hash: sp_core::H256::from_low_u64_be(15),
             votes: vec![vote],
@@ -422,7 +422,7 @@ fn test_submit_justification_already_finalized() {
         crate::FinalizedBlockNumber::<Test>::put(10);
 
         // Create vote for already finalized block 10
-        let mut vote = crate::DvfVote {
+        let mut vote = crate::CommitVote {
             epoch_id: 1,
             validator_set_id: 0,
             round_id: 0,
@@ -447,7 +447,7 @@ fn test_submit_justification_already_finalized() {
         let signature = alice_pair.sign(&encoded_payload);
         vote.signature = sp_runtime::MultiSignature::Sr25519(signature);
 
-        let justification = crate::DvfJustification {
+        let justification = crate::CommitJustification {
             round_number: 0,
             block_hash: sp_core::H256::from_low_u64_be(10),
             votes: vec![vote],
@@ -471,7 +471,7 @@ fn test_submit_justification_duplicate_validators() {
         Registry::freeze_epoch_weights(1, &validators);
 
         // Create two votes from the same validator
-        let mut vote1 = crate::DvfVote {
+        let mut vote1 = crate::CommitVote {
             epoch_id: 1,
             validator_set_id: 0,
             round_id: 0,
@@ -499,7 +499,7 @@ fn test_submit_justification_duplicate_validators() {
         let mut vote2 = vote1.clone();
         vote2.signature = sp_runtime::MultiSignature::Sr25519(signature);
 
-        let justification = crate::DvfJustification {
+        let justification = crate::CommitJustification {
             round_number: 0,
             block_hash: sp_core::H256::from_low_u64_be(10),
             votes: vec![vote1, vote2],
@@ -531,7 +531,7 @@ fn test_submit_justification_threshold_not_reached() {
         Registry::freeze_epoch_weights(1, &validators);
 
         // Create vote from only one validator (not enough for 2/3 threshold)
-        let mut vote = crate::DvfVote {
+        let mut vote = crate::CommitVote {
             epoch_id: 1,
             validator_set_id: 0,
             round_id: 0,
@@ -556,7 +556,7 @@ fn test_submit_justification_threshold_not_reached() {
         let signature = alice_pair.sign(&encoded_payload);
         vote.signature = sp_runtime::MultiSignature::Sr25519(signature);
 
-        let justification = crate::DvfJustification {
+        let justification = crate::CommitJustification {
             round_number: 0,
             block_hash: sp_core::H256::from_low_u64_be(10),
             votes: vec![vote],
@@ -593,7 +593,7 @@ fn test_vote_record_pruning() {
 
         // Submit votes for round 0
         for (validator, pair) in &[(alice.clone(), &alice_pair), (bob.clone(), &bob_pair)] {
-            let mut vote = crate::DvfVote {
+            let mut vote = crate::CommitVote {
                 epoch_id: 1,
                 validator_set_id: 0,
                 round_id: 0,
@@ -634,7 +634,7 @@ fn test_vote_record_pruning() {
             (bob.clone(), &bob_pair),
             (charlie.clone(), &charlie_pair),
         ] {
-            let mut vote = crate::DvfVote {
+            let mut vote = crate::CommitVote {
                 epoch_id: 1,
                 validator_set_id: 0,
                 round_id: 0,
@@ -661,7 +661,7 @@ fn test_vote_record_pruning() {
             votes.push(vote);
         }
 
-        let justification = crate::DvfJustification {
+        let justification = crate::CommitJustification {
             round_number: 0,
             block_hash: sp_core::H256::from_low_u64_be(10),
             votes,
@@ -791,7 +791,7 @@ fn test_genesis_weight_initialization_bug_condition() {
             (bob.clone(), &bob_pair),
             (charlie.clone(), &charlie_pair),
         ] {
-            let mut vote = crate::DvfVote {
+            let mut vote = crate::CommitVote {
                 epoch_id: 0,
                 validator_set_id: 0,
                 round_id: 0,
@@ -818,7 +818,7 @@ fn test_genesis_weight_initialization_bug_condition() {
         }
 
         // Create justification with all validator votes
-        let justification = crate::DvfJustification {
+        let justification = crate::CommitJustification {
             round_number: 0,
             block_hash,
             votes,
@@ -1101,7 +1101,7 @@ fn test_preservation_finalization_after_epoch_boundary() {
             (bob.clone(), &bob_pair),
             (charlie.clone(), &charlie_pair),
         ] {
-            let mut vote = crate::DvfVote {
+            let mut vote = crate::CommitVote {
                 epoch_id: 1,
                 validator_set_id: 0,
                 round_id: 0,
@@ -1129,7 +1129,7 @@ fn test_preservation_finalization_after_epoch_boundary() {
             votes.push(vote);
         }
 
-        let justification = crate::DvfJustification {
+        let justification = crate::CommitJustification {
             round_number: 0,
             block_hash,
             votes,
@@ -1792,10 +1792,10 @@ mod round_timeout {
         round: u32,
         height: u32,
         hash: H256,
-    ) -> crate::DvfVote<H256, AccountId, sp_runtime::MultiSignature> {
+    ) -> crate::CommitVote<H256, AccountId, sp_runtime::MultiSignature> {
         use codec::Encode;
         let signer = pair(NINE[index]);
-        let mut vote = crate::DvfVote {
+        let mut vote = crate::CommitVote {
             epoch_id: 1,
             validator_set_id: crate::ValidatorSetId::<Test>::get(),
             round_id: round,
@@ -2036,7 +2036,7 @@ mod round_timeout {
             let votes: Vec<_> = (0..9)
                 .map(|index| signed_vote(index, 3, 10, hash))
                 .collect();
-            let justification = crate::DvfJustification {
+            let justification = crate::CommitJustification {
                 round_number: 3,
                 block_hash: hash,
                 votes,
@@ -2099,7 +2099,7 @@ mod round_timeout {
                             if !votes.is_empty() {
                                 let _ = Registry::submit_justification(
                                     RuntimeOrigin::none(),
-                                    crate::DvfJustification {
+                                    crate::CommitJustification {
                                         round_number: round,
                                         block_hash: hash,
                                         votes,
@@ -2162,10 +2162,10 @@ mod vote_safety {
         round: u32,
         height: u32,
         hash: H256,
-    ) -> crate::DvfVote<H256, AccountId, sp_runtime::MultiSignature> {
+    ) -> crate::CommitVote<H256, AccountId, sp_runtime::MultiSignature> {
         use codec::Encode;
         let pair = sr25519::Pair::from_string(&format!("//{}", NINE[index]), None).unwrap();
-        let mut vote = crate::DvfVote {
+        let mut vote = crate::CommitVote {
             epoch_id: 1,
             validator_set_id: crate::ValidatorSetId::<Test>::get(),
             round_id: round,
@@ -2289,7 +2289,7 @@ mod vote_safety {
             assert_noop!(
                 Registry::submit_justification(
                     RuntimeOrigin::none(),
-                    crate::DvfJustification {
+                    crate::CommitJustification {
                         round_number: 0,
                         block_hash: second,
                         votes,
@@ -2301,7 +2301,7 @@ mod vote_safety {
             let votes: Vec<_> = (1..9).map(|index| signed(index, 0, 10, second)).collect();
             assert_ok!(Registry::submit_justification(
                 RuntimeOrigin::none(),
-                crate::DvfJustification {
+                crate::CommitJustification {
                     round_number: 0,
                     block_hash: second,
                     votes,
@@ -2322,7 +2322,7 @@ mod vote_safety {
             let votes: Vec<_> = (0..9).map(|index| signed(index, 0, 10, first)).collect();
             assert_ok!(Registry::submit_justification(
                 RuntimeOrigin::none(),
-                crate::DvfJustification {
+                crate::CommitJustification {
                     round_number: 0,
                     block_hash: first,
                     votes,
@@ -2335,7 +2335,7 @@ mod vote_safety {
             assert_noop!(
                 Registry::submit_justification(
                     RuntimeOrigin::none(),
-                    crate::DvfJustification {
+                    crate::CommitJustification {
                         round_number: 0,
                         block_hash: other,
                         votes,

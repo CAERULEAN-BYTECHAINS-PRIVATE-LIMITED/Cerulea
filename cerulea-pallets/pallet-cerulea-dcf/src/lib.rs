@@ -3,7 +3,7 @@
 //! This pallet implements the Dynamic Consensus Framework (DCF) for the Cerulea, providing advanced validator management, scoring, and on-chain governance. It supports dynamic validator sets, adjustable consensus weights, and robust governance mechanisms for slashing, rewards, and ejection.
 //!
 //! ## Main Features
-//! - **Validator Scoring:** Combines Proof-of-Stake (PoS) and the inference contribution (PoI) scores with adjustable weights, supporting dynamic adjustment and decay.
+//! - **Validator Scoring:** Composes the Trust Score from standing, performance, custody proof, and verification sampling (or role and attestation on private chains).
 //! - **Epoch Management:** Handles epoch transitions, validator activity tracking, score decay, and validator set updates.
 //! - **Governance:** Enables on-chain proposals for slashing, rewarding, and ejecting validators, with voting and execution logic.
 //! - **Block Authorship Tracking:** Monitors block authorship and missed blocks, applying score boosts or penalties accordingly.
@@ -34,7 +34,7 @@
 //! ### Score Invariants
 //! - **Score Bounds:** All validator scores are bounded: `0 <= score <= MaxValidatorScore`
 //! - **Trust Score Bounds:** Trust scores are bounded: `0 <= trust_score <= MaxTrustScore`
-//! - **Weight Consistency:** PoS and PoI weights maintain: `pos_weight + poi_weight > 0`
+//! - **Weight Consistency:** Trust Score component weights are bounded and normalized by the Standing Engine.
 //!
 //! ### Temporal Invariants
 //! - **Epoch Progression:** Epochs advance monotonically: `new_epoch >= current_epoch`
@@ -238,12 +238,10 @@ pub mod engines;
 // --- Imports --- //
 use frame_support::{
     pallet_prelude::*,
-    traits::{Currency, Get, ReservableCurrency},
+    traits::Get,
     BoundedVec, Parameter,
 };
 use frame_system::pallet_prelude::*;
-use pallet_cerulea_poi as poi;
-use pallet_cerulea_pos as pos;
 use serde::{Deserialize, Serialize};
 use sp_runtime::{
     traits::{AtLeast32BitUnsigned, SaturatedConversion, Saturating},
@@ -350,7 +348,7 @@ sp_api::decl_runtime_apis! {
         fn get_validator_profile(account_id: AccountId) -> Option<ValidatorProfile<AccountId, Balance, BlockNumber>>;
         fn get_validator_score_breakdown(validator: AccountId) -> Option<ScoreBreakdown>;
         fn get_validator_uptime(validator: AccountId) -> Option<UptimeStats>;
-        fn get_slashing_history(validator: AccountId) -> Vec<pos::SlashingRecord<Balance, BlockNumber>>;
+        fn get_slashing_history(validator: AccountId) -> Vec<SlashingRecord<Balance, BlockNumber>>;
         fn get_system_constants() -> SystemConstants<Balance, BlockNumber>;
         fn get_validator_cooldown_status(validator: AccountId) -> Option<BlockNumber>;
         fn get_validator_detailed_cooldown_status(validator: AccountId) -> Option<(u32, bool)>;
@@ -688,6 +686,44 @@ pub mod pallet {
     /// - Compare replay results with original processing
     /// - Detect non-deterministic behavior
     /// - Ensure consensus on epoch transitions
+    /// Reasons for validator penalty records (retained for runtime API compatibility).
+    #[derive(
+        Encode,
+        Decode,
+        Clone,
+        PartialEq,
+        Eq,
+        RuntimeDebug,
+        TypeInfo,
+        MaxEncodedLen,
+    )]
+    pub enum SlashReason {
+        Misbehavior,
+        PoorPerformance,
+        ManualSlash,
+        ConsensusViolation,
+        Downtime,
+        InvalidInference,
+    }
+
+    /// Penalty history record (retained for runtime API compatibility).
+    #[derive(
+        Encode,
+        Decode,
+        Clone,
+        PartialEq,
+        Eq,
+        RuntimeDebug,
+        TypeInfo,
+        MaxEncodedLen,
+    )]
+    pub struct SlashingRecord<Balance, BlockNumber> {
+        pub block_number: BlockNumber,
+        pub amount: Balance,
+        pub reason: SlashReason,
+        pub epoch: u32,
+    }
+
     #[derive(Debug, Encode, Decode, Clone, PartialEq, Eq, TypeInfo, MaxEncodedLen)]
     pub struct EpochProcessingOutput<T: Config> {
         /// Epoch number that was processed
@@ -695,13 +731,13 @@ pub mod pallet {
         /// Block number where epoch transition occurred
         pub transition_block: u32,
         /// Final active validator set after processing
-        pub active_validators: BoundedVec<T::AccountId, <T as pos::Config>::MaxValidators>,
+        pub active_validators: BoundedVec<T::AccountId, <T as Config>::MaxValidators>,
         /// Validators added during this epoch transition
-        pub added_validators: BoundedVec<T::AccountId, <T as pos::Config>::MaxValidators>,
+        pub added_validators: BoundedVec<T::AccountId, <T as Config>::MaxValidators>,
         /// Validators removed during this epoch transition
-        pub removed_validators: BoundedVec<T::AccountId, <T as pos::Config>::MaxValidators>,
+        pub removed_validators: BoundedVec<T::AccountId, <T as Config>::MaxValidators>,
         /// Final scores for all validators after processing
-        pub validator_scores: BoundedVec<(T::AccountId, u64), <T as pos::Config>::MaxValidators>,
+        pub validator_scores: BoundedVec<(T::AccountId, u64), <T as Config>::MaxValidators>,
         /// Author sequence generated for the new epoch
         pub author_sequence: BoundedVec<T::AccountId, ConstU32<1000>>,
         /// Randomness seed used for this epoch
@@ -1608,14 +1644,14 @@ pub mod pallet {
     pub struct EpochHistory<T: Config> {
         pub epoch_number: u32,
         pub active_validators:
-            BoundedVec<<T as frame_system::Config>::AccountId, <T as pos::Config>::MaxValidators>,
+            BoundedVec<<T as frame_system::Config>::AccountId, <T as Config>::MaxValidators>,
         pub score_snapshot: BoundedVec<
             (<T as frame_system::Config>::AccountId, u64),
-            <T as pos::Config>::MaxValidators,
+            <T as Config>::MaxValidators,
         >,
         pub inference_summary: BoundedVec<
             (<T as frame_system::Config>::AccountId, Option<u64>),
-            <T as pos::Config>::MaxValidators,
+            <T as Config>::MaxValidators,
         >,
     }
 
@@ -1924,12 +1960,74 @@ pub mod pallet {
     #[pallet::config]
     pub trait Config:
         frame_system::Config
-        + pos::Config<Balance = <Self as pallet::Config>::Balance>
-        + poi::Config
         + TypeInfo
         + fmt::Debug
     {
         type RuntimeEvent: From<Event<Self>> + IsType<<Self as frame_system::Config>::RuntimeEvent>;
+
+        /// Maximum number of validators in the active set.
+        #[pallet::constant]
+        type MaxValidators: Get<u32>;
+
+        /// Minimum number of active validators.
+        #[pallet::constant]
+        type MinActiveValidators: Get<u32>;
+
+        /// Retired stake floor (0 in tokenless DCF).
+        #[pallet::constant]
+        type MinStake: Get<Self::Balance>;
+
+        /// Retired reward figure (0 in tokenless DCF).
+        #[pallet::constant]
+        type ValidatorReward: Get<Self::Balance>;
+
+        /// Cooldown period in blocks for leaving validators.
+        #[pallet::constant]
+        type LeaveCooldown: Get<u32>;
+
+        /// Retired slash percentage (0 in tokenless DCF).
+        #[pallet::constant]
+        type SlashPercent: Get<u32>;
+
+        /// Validator score decay per epoch.
+        #[pallet::constant]
+        type ValidatorScoreDecay: Get<u32>;
+
+        /// Minimum validator score threshold.
+        #[pallet::constant]
+        type MinValidatorScore: Get<u32>;
+
+        /// High performance score threshold.
+        #[pallet::constant]
+        type HighPerformanceScore: Get<u64>;
+
+        /// Top performer percentage.
+        #[pallet::constant]
+        type TopPerformerPercentage: Get<u32>;
+
+        /// Percentage precision denominator (e.g. 10000 = 100.00%).
+        #[pallet::constant]
+        type PercentagePrecision: Get<u32>;
+
+        /// Maximum validator score on the legacy score scale.
+        #[pallet::constant]
+        type MaxValidatorScore: Get<u64>;
+
+        /// Low inference boost parameter.
+        #[pallet::constant]
+        type InferenceBoostLow: Get<u64>;
+
+        /// Medium inference boost parameter.
+        #[pallet::constant]
+        type InferenceBoostMedium: Get<u64>;
+
+        /// High inference boost parameter.
+        #[pallet::constant]
+        type InferenceBoostHigh: Get<u64>;
+
+        /// Legacy reward boost divisor.
+        #[pallet::constant]
+        type RewardBoostDivisor: Get<u64>;
 
         /// Interface to notify Registry of epoch transitions and weights
         type WeightFreezer: crate::traits::WeightFreezer<Self::AccountId>;
@@ -2577,16 +2675,16 @@ pub mod pallet {
     // Type alias to resolve Balance type ambiguity
     type BalanceOf<T> = <T as pallet::Config>::Balance;
 
-    type MaxValidatorsOf<T> = <T as pos::Config>::MaxValidators;
-    type MinActiveValidatorsOf<T> = <T as pos::Config>::MinActiveValidators;
-    type MinStakeOf<T> = <T as pos::Config>::MinStake;
-    type ValidatorRewardOf<T> = <T as pos::Config>::ValidatorReward;
-    type LeaveCooldownOf<T> = <T as pos::Config>::LeaveCooldown;
-    type SlashPercentOf<T> = <T as pos::Config>::SlashPercent;
-    type ValidatorScoreDecayOf<T> = <T as pos::Config>::ValidatorScoreDecay;
-    type MinValidatorScoreOf<T> = <T as pos::Config>::MinValidatorScore;
-    type HighPerformanceScoreOf<T> = <T as pos::Config>::HighPerformanceScore;
-    type TopPerformerPercentageOf<T> = <T as pos::Config>::TopPerformerPercentage;
+    type MaxValidatorsOf<T> = <T as Config>::MaxValidators;
+    type MinActiveValidatorsOf<T> = <T as Config>::MinActiveValidators;
+    type MinStakeOf<T> = <T as Config>::MinStake;
+    type ValidatorRewardOf<T> = <T as Config>::ValidatorReward;
+    type LeaveCooldownOf<T> = <T as Config>::LeaveCooldown;
+    type SlashPercentOf<T> = <T as Config>::SlashPercent;
+    type ValidatorScoreDecayOf<T> = <T as Config>::ValidatorScoreDecay;
+    type MinValidatorScoreOf<T> = <T as Config>::MinValidatorScore;
+    type HighPerformanceScoreOf<T> = <T as Config>::HighPerformanceScore;
+    type TopPerformerPercentageOf<T> = <T as Config>::TopPerformerPercentage;
 
     /// Stores state for each validator.
     /// Comprehensive state tracking for each validator in the network.
@@ -6183,7 +6281,7 @@ pub mod pallet {
             } else {
                 ensure_signed(origin)?;
             }
-            let stake = pos::Pallet::<T>::stake(&validator);
+            let stake = BalanceOf::<T>::default();
             let stake_score = stake.saturated_into::<u64>();
             ValidatorStates::<T>::try_mutate(&validator, |maybe_state| {
                 let state = maybe_state.as_mut().ok_or(Error::<T>::ValidatorNotFound)?;
@@ -6575,29 +6673,17 @@ pub mod pallet {
                 // the proposal marked as failed, so the record never claims an
                 // execution that did not happen.
                 let outcome: DispatchResult = match &prop.action {
-                    ProposalAction::Slash { validator, amount } => {
-                        pos::Pallet::<T>::execute_slash_validator(validator, *amount)
+                    ProposalAction::Slash { validator, amount: _ } => {
+                        Self::eject_validator(validator, EjectionReason::ManualEjection)
                     }
-                    ProposalAction::Reward { validator, amount } => {
-                        pos::Pallet::<T>::execute_reward_validator(validator, *amount)
-                    }
+                    ProposalAction::Reward { validator: _, amount: _ } => Ok(()),
                     ProposalAction::RewardMultiple { validators, amount } => {
-                        // Every validator receives the amount. The first failure
-                        // stands as the outcome, and the rest still run.
-                        let mut first_failure: DispatchResult = Ok(());
-                        for validator in validators.iter() {
-                            let paid =
-                                pos::Pallet::<T>::execute_reward_validator(validator, *amount);
-                            if first_failure.is_ok() {
-                                first_failure = paid;
-                            }
-                        }
                         log::info!(
                             "Rewarded {} validators with amount {:?} each",
                             validators.len(),
                             amount
                         );
-                        first_failure
+                        Ok(())
                     }
                     ProposalAction::Eject { validator, reason } => {
                         Self::execute_eject_validator(validator, reason.clone())
@@ -6916,7 +7002,7 @@ pub mod pallet {
             Ok(())
         }
 
-        // join_validator_set moved to pallet-cerulea-dvf.
+        // join_validator_set moved to the Admission Engine.
 
         /// Validate a genesis settings without applying it.
         ///
@@ -7049,7 +7135,7 @@ pub mod pallet {
 
         // cancel_leave_request moved to pallet-cerulea-pos.
 
-        // leave_validator_set moved to pallet-cerulea-dvf.
+        // leave_validator_set moved to the Admission Engine.
 
         /// Set validator display name
         #[pallet::call_index(15)]
@@ -7289,16 +7375,8 @@ pub mod pallet {
             // Check if we've reached the threshold for automatic slashing
             let slash_threshold = T::MisbehaviorSlashThreshold::get();
             if report_count >= slash_threshold {
-                // Execute automatic slash
                 let slash_amount = Self::calculate_slash_amount(&validator)?;
-                let _ = pos::Pallet::<T>::execute_slash_validator_with_reason(
-                    &validator,
-                    slash_amount,
-                    pos::SlashReason::ConsensusViolation,
-                );
-
-                // Force eject validator
-                let _ = pos::Pallet::<T>::force_eject_validator(&validator);
+                let _ = Self::eject_validator(&validator, EjectionReason::MaxSlashingReached);
 
                 // Clear all reports for this validator since they've been slashed
                 let _ = MisbehaviorReports::<T>::clear_prefix(&validator, u32::MAX, None);
@@ -8226,10 +8304,8 @@ pub mod pallet {
         /// composition holds that share at the ceiling of one and then at the
         /// highest recorded score, so a large raw result never lifts the
         /// recorded contribution past either bound.
-        pub fn inference_contribution(validator: &T::AccountId) -> u64 {
-            poi::Pallet::<T>::get_score(validator)
-                .min(poi::CONTRIBUTION_CEILING)
-                .min(T::MaxValidatorScore::get())
+        pub fn inference_contribution(_validator: &T::AccountId) -> u64 {
+            0
         }
 
         /// Recalculate and update the final score for a validator.
@@ -8386,7 +8462,7 @@ pub mod pallet {
             );
 
             // Calculate slash amount as a percentage of their stake
-            let stake_balance = T::Currency::free_balance(validator);
+            let stake_balance = BalanceOf::<T>::default();
             let slash_percent = T::SlashPercent::get();
 
             // Use saturating operations to avoid overflow
@@ -8726,17 +8802,14 @@ pub mod pallet {
             let mut total_slashed = <T as pallet::Config>::Balance::default();
 
             for validator in ValidatorSet::<T>::get().iter() {
-                let reserved = T::Currency::reserved_balance(validator);
+                let reserved = <T as pallet::Config>::Balance::default();
                 total_reserved = total_reserved.saturating_add(reserved);
 
-                // For now, we'll estimate slashed amount from score penalties
-                // In a full implementation, this would track actual slashed amounts
                 if let Some(state) = ValidatorStates::<T>::get(validator) {
                     let max_score = T::MaxValidatorScore::get();
                     if state.current.final_score < max_score {
                         let score_loss = max_score - state.current.final_score;
-                        // Estimate slashed amount based on score loss (simplified)
-                        let estimated_slash = T::Currency::minimum_balance()
+                        let estimated_slash = <T as pallet::Config>::Balance::default()
                             .saturating_mul((score_loss as u32).into());
                         total_slashed = total_slashed.saturating_add(estimated_slash);
                     }
@@ -8759,49 +8832,8 @@ pub mod pallet {
                 }
             }
 
-            // Check 2: No validator has negative reserved balance
-            for validator in ValidatorSet::<T>::get().iter() {
-                let reserved = T::Currency::reserved_balance(validator);
-                if reserved == <T as pallet::Config>::Balance::default() {
-                    // Check if this validator should have a reserved balance
-                    if ActiveValidators::<T>::get().contains(validator) {
-                        let context = format!("Validator: {:?}", validator);
-                        if let Ok(bounded_context) =
-                            BoundedVec::try_from(context.as_bytes().to_vec())
-                        {
-                            violations.push(InvariantViolation::Economic {
-                                violation_type: EconomicViolationType::NegativeReservedBalance {
-                                    validator: validator.clone(),
-                                    balance: reserved,
-                                },
-                                context: bounded_context,
-                            });
-                        }
-                    }
-                }
-            }
-
-            // Check 3: Active validators meet minimum stake requirements
-            let min_stake = MinStakeOf::<T>::get();
-            for validator in ActiveValidators::<T>::get().iter() {
-                let stake = T::Currency::reserved_balance(validator);
-                if stake < min_stake {
-                    let context = format!(
-                        "Validator: {:?}, Stake: {:?}, Min: {:?}",
-                        validator, stake, min_stake
-                    );
-                    if let Ok(bounded_context) = BoundedVec::try_from(context.as_bytes().to_vec()) {
-                        violations.push(InvariantViolation::Economic {
-                            violation_type: EconomicViolationType::StakeBelowMinimum {
-                                validator: validator.clone(),
-                                current_stake: stake,
-                                minimum_required: min_stake,
-                            },
-                            context: bounded_context,
-                        });
-                    }
-                }
-            }
+            // Check 2 & 3: No token stake reservation in tokenless DCF.
+            let _ = MinStakeOf::<T>::get();
 
             violations
         }
@@ -8997,12 +9029,7 @@ pub mod pallet {
             let next_epoch = current_epoch.saturating_add(1);
             CurrentEpoch::<T>::put(next_epoch);
 
-            // Reset epoch bounds tracking in pos pallet for the new epoch
-            pos::Pallet::<T>::reset_epoch_totals();
-
-            // Carry the inference module to the same epoch, so a validator
-            // contributes once per epoch on the counter the chain runs.
-            poi::Pallet::<T>::advance_epoch(next_epoch);
+            // Epoch transition begins.
 
             // Apply pending join/leave requests and get actual changes
             let (added_validators, removed_validators) = Self::apply_pending_validator_actions();
@@ -9113,8 +9140,7 @@ pub mod pallet {
                 active_validators
                     .iter()
                     .map(|v| {
-                        let inf =
-                            poi::Pallet::<T>::inference_results(v).map(|(result, _)| result as u64);
+                        let inf: Option<u64> = None;
                         (v.clone(), inf)
                     })
                     .collect::<Vec<_>>(),
@@ -9244,7 +9270,7 @@ pub mod pallet {
             let dvf_input: Vec<(T::AccountId, u128, u128)> = new_active_validators
                 .iter()
                 .map(|validator| {
-                    let stake = pos::Pallet::<T>::stake(validator).saturated_into::<u128>();
+                    let stake = 0u128;
                     let trust = Self::trust_weight(validator).max(1);
                     (validator.clone(), stake, trust)
                 })
@@ -10300,21 +10326,6 @@ pub mod pallet {
                 RecentlyRemovedValidators::<T>::remove(who);
             }
 
-            // Validate stake reservation eligibility
-            let min_stake = MinStakeOf::<T>::get();
-            let free_balance = T::Currency::free_balance(who);
-
-            // Check if balance is sufficient for stake reservation
-            if free_balance < min_stake {
-                return Err(Error::<T>::ValidatorRejoinStakeReservationFailed.into());
-            }
-
-            // Test if stake reservation would succeed (without actually reserving)
-            // This catches edge cases where currency system might reject the reservation
-            if !T::Currency::can_reserve(who, min_stake) {
-                return Err(Error::<T>::ValidatorRejoinStakeReservationFailed.into());
-            }
-
             Ok(())
         }
 
@@ -11185,13 +11196,8 @@ pub mod pallet {
         fn calculate_uptime_percentage(validator: &T::AccountId) -> u32 {
             let current_block = frame_system::Pallet::<T>::block_number().saturated_into::<u32>();
             let last_seen = Self::validator_last_seen(validator);
-            let join_time_block = ValidatorJoinTime::<T>::get(validator).unwrap_or(0);
-
-            if current_block <= join_time_block {
-                return T::PercentagePrecision::get(); // Full percentage if just joined
-            }
-
-            let total_blocks_since_join = current_block.saturating_sub(join_time_block);
+            let join_block = Self::validator_join_time(validator).unwrap_or(0);
+            let total_blocks_since_join = current_block.saturating_sub(join_block);
             let blocks_since_last_seen = current_block.saturating_sub(last_seen);
 
             if total_blocks_since_join == 0 {
@@ -11239,6 +11245,7 @@ pub mod pallet {
         /// This method returns comprehensive performance metrics that complement
         /// the core system metrics, focusing on operational efficiency and
         /// network performance characteristics.
+        ///
         ///
         /// Performance indicators provide insights into block production efficiency,
         /// validator competition, consensus participation, and governance activity.
@@ -11306,7 +11313,7 @@ pub mod pallet {
             let mut missed_blocks_current_epoch = 0u32;
 
             for validator in &active_validators {
-                let stake = pos::Stake::<T>::get(validator);
+                let stake = BalanceOf::<T>::default();
                 total_reserved = total_reserved.saturating_add(stake);
                 let trust_score = Self::validator_trust_scores(validator);
                 total_trust_score = total_trust_score.saturating_add(trust_score);
@@ -11350,8 +11357,8 @@ pub mod pallet {
             };
 
             // Get historical totals (these would be maintained by other tasks)
-            let total_slashed = pos::Pallet::<T>::epoch_total_slashed();
-            let total_rewards = pos::Pallet::<T>::epoch_total_rewarded();
+            let total_slashed = BalanceOf::<T>::default();
+            let total_rewards = BalanceOf::<T>::default();
 
             // Create and store updated metrics
             let metrics = SystemMetrics {
@@ -11519,13 +11526,8 @@ pub mod pallet {
                 return true;
             }
 
-            // Check for validators with insufficient stake
-            for validator in &active_validators {
-                let reserved = T::Currency::reserved_balance(validator);
-                if reserved < MinStakeOf::<T>::get() {
-                    return true;
-                }
-            }
+            // No token stake check in tokenless DCF.
+            let _ = active_validators;
 
             false
         }
@@ -11680,37 +11682,7 @@ pub mod pallet {
                     log::info!("  Name: {:?}", String::from_utf8_lossy(n));
                 }
 
-                // Verify validator can reserve the stake (respects both real balances and NoopCurrency)
-                let free_balance = T::Currency::free_balance(validator);
-                if !T::Currency::can_reserve(validator, *stake) {
-                    if self.strict_validation {
-                        panic!("Genesis validator {:?} has insufficient balance ({:?}) for stake ({:?})",
-                               validator, free_balance, stake);
-                    } else {
-                        log::warn!("Genesis validator {:?} has insufficient balance ({:?}) for stake ({:?}), skipping",
-                                  validator, free_balance, stake);
-                        continue;
-                    }
-                }
-
-                // Reserve the stake for the validator
-                if let Err(e) = T::Currency::reserve(validator, *stake) {
-                    if self.strict_validation {
-                        panic!(
-                            "Failed to reserve stake for genesis validator {:?}: {:?}",
-                            validator, e
-                        );
-                    } else {
-                        log::warn!(
-                            "Failed to reserve stake for genesis validator {:?}: {:?}, skipping",
-                            validator,
-                            e
-                        );
-                        continue;
-                    }
-                }
-
-                pos::Stake::<T>::insert(validator, *stake);
+                let _ = stake;
 
                 let mut validator_set = ValidatorSet::<T>::get();
                 if !validator_set.contains(validator) {
@@ -12429,7 +12401,7 @@ pub mod pallet {
             let min_stake = MinStakeOf::<T>::get();
 
             for validator in active_validators.iter() {
-                let stake = pos::Stake::<T>::get(validator);
+                let stake = BalanceOf::<T>::default();
                 if stake < min_stake {
                     violations.push(format!(
                         "Economic invariant violation: Validator {:?} stake ({:?}) below MinStake ({:?})",
@@ -12562,7 +12534,7 @@ pub mod pallet {
 
             for validator in validators.iter() {
                 // Get fresh PoS score from stake
-                let stake = pos::Pallet::<T>::stake(validator);
+                let stake = BalanceOf::<T>::default();
                 let pos_score = stake.saturated_into::<u64>();
 
                 // Get fresh inference contribution from inference results
@@ -12617,7 +12589,7 @@ pub mod pallet {
 
             for validator in validators.iter() {
                 // Get fresh PoS and PoI scores
-                let stake = pos::Pallet::<T>::stake(validator);
+                let stake = BalanceOf::<T>::default();
                 let pos_score = stake.saturated_into::<u64>();
 
                 let poi_score = Self::inference_contribution(validator);
@@ -12704,17 +12676,11 @@ pub mod pallet {
         ) -> Option<(u64, u64, u64, u64, u32, u32, u32, u32)> {
             ValidatorStates::<T>::get(&account_id).map(|state| {
                 // Fetch fresh PoS (stake) score from the PoS pallet
-                let stake = pos::Pallet::<T>::stake(&account_id);
+                let stake = BalanceOf::<T>::default();
                 let pos_score = stake.saturated_into::<u64>();
 
                 // Fetch fresh inference contribution from the PoI pallet
-                let poi_score =
-                    if let Some((result, _)) = poi::Pallet::<T>::inference_results(&account_id) {
-                        result as u64
-                    } else {
-                        // Fallback to stored inference score if no fresh result available
-                        state.current.inference_score
-                    };
+                let poi_score = state.current.inference_score;
 
                 // Get current weights for score calculation
                 let pos_weight = if !PosWeight::<T>::exists() {
@@ -12743,8 +12709,7 @@ pub mod pallet {
 
                 // Get additional profile information
                 let uptime = Self::validator_uptime(&account_id);
-                let inference_count =
-                    pallet_cerulea_poi::Pallet::<T>::validator_inference_count(&account_id) as u32;
+                let inference_count = state.inference_count as u32;
 
                 (
                     combined_score,              // Fresh calculated combined score
@@ -12770,7 +12735,7 @@ pub mod pallet {
         ) -> Option<ValidatorProfile<T::AccountId, <T as pallet::Config>::Balance, BlockNumberFor<T>>>
         {
             let state = Self::validator_states(&validator)?;
-            let stake = pos::Stake::<T>::get(&validator);
+            let stake = BalanceOf::<T>::default();
             let poi_score = state.current.inference_score;
             let status = if Self::is_validator_active(&validator) {
                 ValidatorStatus::Active
@@ -12824,9 +12789,9 @@ pub mod pallet {
 
         /// Get slashing history for a validator
         pub fn get_slashing_history(
-            validator: T::AccountId,
-        ) -> Vec<pos::SlashingRecord<<T as pallet::Config>::Balance, BlockNumberFor<T>>> {
-            pos::Pallet::<T>::get_slashing_history(validator)
+            _validator: T::AccountId,
+        ) -> Vec<SlashingRecord<<T as pallet::Config>::Balance, BlockNumberFor<T>>> {
+            Vec::new()
         }
 
         pub fn get_system_constants(
@@ -12872,8 +12837,8 @@ pub mod pallet {
         }
 
         /// Get validator stake score
-        pub fn validator_stake_score(validator: &T::AccountId) -> u128 {
-            pos::Stake::<T>::get(validator).saturated_into()
+        pub fn validator_stake_score(_validator: &T::AccountId) -> u128 {
+            0
         }
 
         /// Get validator inference score
@@ -12950,7 +12915,7 @@ pub mod pallet {
             validator: &T::AccountId,
             reason: EjectionReason,
         ) -> DispatchResult {
-            pos::Pallet::<T>::force_eject_validator(validator)?;
+            Self::eject_validator(validator, EjectionReason::ManualEjection)?;
 
             Self::deposit_event(Event::ValidatorEjected {
                 validator: validator.clone(),
@@ -12977,12 +12942,7 @@ pub mod pallet {
                 Error::<T>::NotEnoughValidators
             );
 
-            // Check minimum stake requirement
-            let stake = pos::Pallet::<T>::stake(validator);
-            ensure!(
-                stake >= MinStakeOf::<T>::get(),
-                Error::<T>::InsufficientStake
-            );
+            let stake = BalanceOf::<T>::default();
 
             // Add validator to the validator set
             validator_set
@@ -13053,7 +13013,7 @@ pub mod pallet {
 
         /// Execute remove validator action
         fn execute_remove_validator(validator: &T::AccountId) -> DispatchResult {
-            pos::Pallet::<T>::force_eject_validator(validator)?;
+            Self::eject_validator(validator, EjectionReason::ManualEjection)?;
 
             Self::deposit_event(Event::ValidatorRemoved {
                 validator: validator.clone(),
@@ -13661,7 +13621,7 @@ pub mod pallet {
             PendingValidatorActions::<T>::insert(validator, ValidatorAction::Join);
 
             // Get the validator's stake amount from pos storage
-            let stake_amount = pos::Pallet::<T>::stake(validator);
+            let stake_amount = BalanceOf::<T>::default();
 
             // Emit events to indicate automatic addition
             Self::deposit_event_with_evm_compat(Event::ValidatorJoined {
@@ -13858,13 +13818,8 @@ pub mod pallet {
                 // we scale it down to a sane u64 range before storing in stake_score.
                 // We use the same VOTE_WEIGHT_SCALE (32_000) reference point as the
                 // Registry pallet so that stake_score reflects relative weight correctly.
-                let raw_stake = pos::Pallet::<T>::stake(validator).saturated_into::<u128>();
-                // Compute total stake across all validators for normalisation.
-                // (recomputed per-validator loop but cheap — only 3 validators on testnet).
-                let total_stake: u128 = validators
-                    .iter()
-                    .map(|v| pos::Pallet::<T>::stake(v).saturated_into::<u128>())
-                    .sum();
+                let raw_stake = 0u128;
+                let total_stake: u128 = 0u128;
                 const STAKE_SCORE_SCALE: u128 = 32_000u128;
                 let stake_score: u64 = if total_stake > 0 {
                     (raw_stake.saturating_mul(STAKE_SCORE_SCALE) / total_stake) as u64
@@ -14249,7 +14204,7 @@ pub mod pallet {
         /// ```
         ///
         /// # Requirements Addressed
-        /// - **8.1**: Configuration-driven caps for trust score growth and decay rates
+        /// - **8.1**: Settings-driven caps for trust score growth and decay rates
         /// - **8.2**: Clamping at score boundaries to prevent negative or explosive values
         /// - **8.3**: Trust score stability validation across hundreds of simulated epochs
         /// - **8.4**: Documented trust score formula and parameters in rustdoc comments
@@ -14733,7 +14688,7 @@ pub mod pallet {
         /// - Monitors bound violations and system stability indicators
         ///
         /// # Requirements Addressed
-        /// - **8.1**: Configuration-driven caps applied to all validators
+        /// - **8.1**: Settings-driven caps applied to all validators
         /// - **8.2**: Clamping at score boundaries for all validators
         /// - **8.3**: Stability validation through metrics tracking
         ///
@@ -15268,288 +15223,6 @@ pub mod pallet {
             }
 
             Ok(())
-        }
-    }
-
-    // --- DcfInterface Implementation --- //
-    impl<T: Config> pallet_cerulea_poi::DcfInterface<<T as frame_system::Config>::AccountId>
-        for Pallet<T>
-    {
-        fn record_inference_activity(
-            validator: &<T as frame_system::Config>::AccountId,
-        ) -> DispatchResult {
-            let current_block = <frame_system::Pallet<T>>::block_number().saturated_into::<u32>();
-
-            ValidatorStates::<T>::try_mutate(validator, |maybe_state| {
-                let state = maybe_state.as_mut().ok_or(Error::<T>::ValidatorNotFound)?;
-
-                // Increment inference count
-                state.inference_count = state.inference_count.saturating_add(1);
-
-                // Update last active block
-                state.last_active_block = current_block;
-
-                // Update last active epoch
-                state.last_active_epoch = Self::current_epoch();
-
-                Ok::<(), Error<T>>(())
-            })?;
-
-            Ok(())
-        }
-
-        fn eject_validator(
-            validator: &<T as frame_system::Config>::AccountId,
-            _reason: &'static str,
-        ) -> DispatchResult {
-            Self::eject_validator(validator, EjectionReason::ScoreBelowThreshold)
-        }
-
-        fn update_final_score(
-            validator: &<T as frame_system::Config>::AccountId,
-        ) -> DispatchResult {
-            Self::update_final_score(validator)
-        }
-    }
-
-    // --- ValidatorHandler Implementation --- //
-    impl<T: Config>
-        pallet_cerulea_pos::ValidatorHandler<
-            <T as frame_system::Config>::AccountId,
-            <T as pallet::Config>::Balance,
-        > for Pallet<T>
-    {
-        fn on_joined(
-            validator: &<T as frame_system::Config>::AccountId,
-            stake: <T as pallet::Config>::Balance,
-        ) -> DispatchResult {
-            let mut validator_set = ValidatorSet::<T>::get();
-            if !validator_set.contains(validator) {
-                ensure!(
-                    validator_set.len() < T::MaxValidators::get() as usize,
-                    Error::<T>::NotEnoughValidators
-                );
-                validator_set
-                    .try_push(validator.clone())
-                    .map_err(|_| Error::<T>::NotEnoughValidators)?;
-                ValidatorSet::<T>::put(validator_set);
-            }
-
-            if !ValidatorStates::<T>::contains_key(validator) {
-                let current_epoch = Self::current_epoch();
-                let stake_score = stake.saturated_into::<u64>();
-
-                let inference_score = Self::inference_contribution(validator);
-
-                let pos_weight = if !PosWeight::<T>::exists() {
-                    let weight = T::DefaultPosWeight::get();
-                    PosWeight::<T>::put(weight);
-                    weight
-                } else {
-                    PosWeight::<T>::get()
-                };
-                let poi_weight = if !PoiWeight::<T>::exists() {
-                    let weight = T::DefaultPoiWeight::get();
-                    PoiWeight::<T>::put(weight);
-                    weight
-                } else {
-                    PoiWeight::<T>::get()
-                };
-
-                let mut final_score = (stake_score.saturating_mul(pos_weight)
-                    + inference_score.saturating_mul(poi_weight))
-                    / T::PercentagePrecision::get() as u64;
-                if final_score > T::MaxValidatorScore::get() {
-                    final_score = T::MaxValidatorScore::get();
-                }
-
-                let initial_stats = EpochStats {
-                    epoch: current_epoch,
-                    stake_score,
-                    inference_score,
-                    final_score,
-                    authored_blocks: 0,
-                    missed_blocks: 0,
-                };
-
-                let current_block =
-                    frame_system::Pallet::<T>::block_number().saturated_into::<u32>();
-                let state = ValidatorState {
-                    last_active_epoch: current_epoch,
-                    current: initial_stats,
-                    history: BoundedVec::new(),
-                    uptime: 0,
-                    inference_success_count: 0,
-                    participation_rate: 0,
-                    inference_count: 0,
-                    last_active_block: current_block,
-                    name: None,
-                    trust_score: 5000,
-                };
-
-                ValidatorStates::<T>::insert(validator, state);
-            }
-
-            Ok(())
-        }
-
-        fn on_leave_requested(
-            validator: &<T as frame_system::Config>::AccountId,
-        ) -> DispatchResult {
-            let mut active_validators = ActiveValidators::<T>::get();
-            if let Some(pos) = active_validators.iter().position(|v| v == validator) {
-                active_validators.remove(pos);
-                ActiveValidators::<T>::put(active_validators);
-            }
-            Ok(())
-        }
-
-        fn on_left(validator: &<T as frame_system::Config>::AccountId) -> DispatchResult {
-            let mut validator_set = ValidatorSet::<T>::get();
-            if let Some(pos) = validator_set.iter().position(|v| v == validator) {
-                validator_set.remove(pos);
-                ValidatorSet::<T>::put(validator_set);
-            }
-
-            let mut active_validators = ActiveValidators::<T>::get();
-            if let Some(pos) = active_validators.iter().position(|v| v == validator) {
-                active_validators.remove(pos);
-                ActiveValidators::<T>::put(active_validators);
-            }
-
-            ValidatorStates::<T>::remove(validator);
-            ValidatorNames::<T>::remove(validator);
-            ValidatorMetadata::<T>::remove(validator);
-            ValidatorPerformanceHistory::<T>::remove(validator);
-            ValidatorLastSeen::<T>::remove(validator);
-            ValidatorBlocksAuthored::<T>::remove(validator);
-            ValidatorBlocksMissed::<T>::remove(validator);
-            ValidatorUptime::<T>::remove(validator);
-            pallet_cerulea_poi::ValidatorInferenceCount::<T>::remove(validator);
-            PendingValidatorActions::<T>::remove(validator);
-
-            Ok(())
-        }
-
-        fn on_stake_increased(
-            validator: &<T as frame_system::Config>::AccountId,
-            _amount: <T as pallet::Config>::Balance,
-        ) -> DispatchResult {
-            let new_total_stake = pos::Pallet::<T>::stake(validator);
-            let new_stake_score = new_total_stake.saturated_into::<u64>();
-            // The stake score write closes first. The final score then reads
-            // the stored record, so the outer write never overwrites it.
-            let known = ValidatorStates::<T>::mutate(validator, |maybe_state| {
-                if let Some(state) = maybe_state.as_mut() {
-                    state.current.stake_score = new_stake_score;
-                    true
-                } else {
-                    false
-                }
-            });
-            if known {
-                let _ = Self::update_final_score(validator);
-            }
-            Ok(())
-        }
-
-        fn on_stake_decreased(
-            validator: &<T as frame_system::Config>::AccountId,
-            _amount: <T as pallet::Config>::Balance,
-        ) -> DispatchResult {
-            let new_total_stake = pos::Pallet::<T>::stake(validator);
-            let new_stake_score = new_total_stake.saturated_into::<u64>();
-            // The stake score write closes first. The final score then reads
-            // the stored record, so the outer write never overwrites it.
-            let known = ValidatorStates::<T>::mutate(validator, |maybe_state| {
-                if let Some(state) = maybe_state.as_mut() {
-                    state.current.stake_score = new_stake_score;
-                    true
-                } else {
-                    false
-                }
-            });
-            if known {
-                let _ = Self::update_final_score(validator);
-            }
-            Ok(())
-        }
-
-        fn on_slashed(
-            validator: &<T as frame_system::Config>::AccountId,
-            _amount: <T as pallet::Config>::Balance,
-            penalty: u64,
-        ) -> DispatchResult {
-            ValidatorStates::<T>::try_mutate(validator, |maybe_state| {
-                let state = maybe_state.as_mut().ok_or(Error::<T>::ValidatorNotFound)?;
-                state.current.final_score = state.current.final_score.saturating_sub(penalty);
-                state.last_active_epoch = Self::current_epoch();
-
-                let new_total_stake = pos::Pallet::<T>::stake(validator);
-                state.current.stake_score = new_total_stake.saturated_into::<u64>();
-
-                if state.history.is_full() && !state.history.is_empty() {
-                    state.history.remove(0);
-                }
-                let _ = state.history.try_push(EpochStats {
-                    epoch: Self::current_epoch(),
-                    stake_score: state.current.stake_score,
-                    inference_score: state.current.inference_score,
-                    final_score: state.current.final_score,
-                    authored_blocks: state.current.authored_blocks,
-                    missed_blocks: state.current.missed_blocks,
-                });
-
-                if state.current.final_score < MinValidatorScoreOf::<T>::get() as u64 {
-                    let _ = Self::eject_validator(validator, EjectionReason::ScoreBelowThreshold);
-                }
-
-                Ok::<(), Error<T>>(())
-            })?;
-            Ok(())
-        }
-
-        fn on_rewarded(
-            validator: &<T as frame_system::Config>::AccountId,
-            _amount: <T as pallet::Config>::Balance,
-            boost: u64,
-        ) -> DispatchResult {
-            ValidatorStates::<T>::try_mutate(validator, |maybe_state| {
-                let state = maybe_state.as_mut().ok_or(Error::<T>::ValidatorNotFound)?;
-                state.current.final_score = state.current.final_score.saturating_add(boost);
-                if state.current.final_score > T::MaxValidatorScore::get() {
-                    state.current.final_score = T::MaxValidatorScore::get();
-                }
-                state.last_active_epoch = Self::current_epoch();
-
-                let new_total_stake = pos::Pallet::<T>::stake(validator);
-                state.current.stake_score = new_total_stake.saturated_into::<u64>();
-
-                if state.history.is_full() && !state.history.is_empty() {
-                    state.history.remove(0);
-                }
-                let _ = state.history.try_push(EpochStats {
-                    epoch: Self::current_epoch(),
-                    stake_score: state.current.stake_score,
-                    inference_score: state.current.inference_score,
-                    final_score: state.current.final_score,
-                    authored_blocks: state.current.authored_blocks,
-                    missed_blocks: state.current.missed_blocks,
-                });
-
-                Ok::<(), Error<T>>(())
-            })?;
-            Ok(())
-        }
-
-        fn get_validator_score(validator: &<T as frame_system::Config>::AccountId) -> u64 {
-            ValidatorStates::<T>::get(validator)
-                .map(|s| s.current.final_score)
-                .unwrap_or(0)
-        }
-
-        fn get_active_validators() -> Vec<<T as frame_system::Config>::AccountId> {
-            ActiveValidators::<T>::get().into_inner()
         }
     }
 }

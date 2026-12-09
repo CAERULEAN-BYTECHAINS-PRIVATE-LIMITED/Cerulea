@@ -1,6 +1,6 @@
 #![allow(unused_variables, static_mut_refs)]
 use crate::block_tracker::{BlockTracker, BlockTrackerConfig};
-use cerulea_consensus::dvf_gossip::{DvfGossipValidator, DvfVotePool, DVF_PROTOCOL_NAME};
+use cerulea_consensus::dvf_gossip::{DvfGossipValidator, CommitVotePool, DVF_PROTOCOL_NAME};
 use cerulea_consensus::equivocation_gossip::{
     EquivocationGossipValidator, EQUIVOCATION_PROTOCOL_NAME, MAX_EQUIVOCATION_REPORT_BYTES,
 };
@@ -318,7 +318,7 @@ where
     // Validate Registry settings parameters
     // This ensures all parameters meet requirements for correct operation
     {
-        use pallet_cerulea_dvf::DvfApi as RuntimeDvfApi;
+        use pallet_cerulea_registry::CommitApi as RuntimeCommitApi;
         use sp_api::ProvideRuntimeApi;
 
         log::info!("Registry: Validating settings parameters...");
@@ -477,7 +477,7 @@ where
     crate::reserved_peers::spawn(&task_manager.spawn_handle(), network.clone());
 
     // Initialize Registry Gossip Components
-    let dvf_gossip_pool = DvfVotePool::<Hash, AccountId>::new();
+    let dvf_gossip_pool = CommitVotePool::<Hash, AccountId>::new();
     let dvf_validator = Arc::new(DvfGossipValidator::new(
         dvf_gossip_pool.clone(),
         client.clone(),
@@ -489,7 +489,7 @@ where
     // repeats, and tries the messages it held again.
     {
         use futures::StreamExt;
-        use pallet_cerulea_dvf::DvfApi as RuntimeDvfApi;
+        use pallet_cerulea_registry::CommitApi as RuntimeCommitApi;
         use sc_client_api::BlockchainEvents;
         use sp_runtime::traits::SaturatedConversion;
         let dvf_validator = dvf_validator.clone();
@@ -804,7 +804,7 @@ where
             // names. A node the registry names no key for starts under its
             // first seal key, and the vote creator reselects before every vote.
             let named = {
-                use pallet_cerulea_dvf::CeruleaAuthoringApi;
+                use pallet_cerulea_registry::CeruleaAuthoringApi;
                 let best = client.info().best_hash;
                 client
                     .runtime_api()
@@ -1190,7 +1190,7 @@ where
     // Start DCF finality sync service
     // This syncs DCF's internal finality state to Substrate's client finalized head
     {
-        use pallet_cerulea_dvf::DvfApi as RuntimeDvfApi;
+        use pallet_cerulea_registry::CommitApi as RuntimeCommitApi;
         use sp_runtime::traits::SaturatedConversion;
         let finality_client = client.clone();
         let finality_gossip_pool = dvf_gossip_pool.clone();
@@ -1205,7 +1205,7 @@ where
                 let api = finality_client.runtime_api();
                 let best_hash = finality_client.info().best_hash;
 
-                match api.get_dvf_finalized_block(best_hash) {
+                match api.get_finalized_block(best_hash) {
                     Ok(dvf_finalized) => {
                         let client_info = finality_client.info();
                         let client_finalized: u32 = client_info.finalized_number.saturated_into();
@@ -1283,7 +1283,7 @@ where
                     let api = finality_client.runtime_api();
                     let best_hash = finality_client.info().best_hash;
 
-                    match api.get_dvf_finalized_block(best_hash) {
+                    match api.get_finalized_block(best_hash) {
                         Ok(dvf_finalized) => {
                             // STEP 66: Registry finalized block retrieved
                             crate::lifecycle_tracer::LifecycleTracer::global().trace_step(

@@ -120,7 +120,7 @@ impl<T: Config> Pallet<T> {
         initial_allowlist: Vec<T::AccountId>,
         allow_updates: bool,
     ) -> Result<(), Error<T>> {
-        if initial_allowlist.len() > <T as pos::Config>::MaxValidators::get() as usize {
+        if initial_allowlist.len() > <T as Config>::MaxValidators::get() as usize {
             return Err(Error::<T>::TooManyValidators);
         }
 
@@ -133,7 +133,7 @@ impl<T: Config> Pallet<T> {
             enabled: true,
             validator_allowlist,
             allow_allowlist_updates: allow_updates,
-            max_allowlist_size: <T as pos::Config>::MaxValidators::get(),
+            max_allowlist_size: <T as Config>::MaxValidators::get(),
         };
 
         PrivateChainConfigStorage::<T>::put(config);
@@ -204,13 +204,10 @@ impl<T: Config> Pallet<T> {
         active.retain(|v| v != validator);
         ActiveValidators::<T>::put(active);
 
-        // Unreserve stake
-        let reserved = T::Currency::reserved_balance(validator);
-        T::Currency::unreserve(validator, reserved);
+        // No token stake reservation in tokenless DCF.
 
         // Clear validator data
         ValidatorTrustScores::<T>::remove(validator);
-        pallet_cerulea_poi::ValidatorInferenceCount::<T>::remove(validator);
         ValidatorLastSeen::<T>::remove(validator);
         ValidatorStates::<T>::remove(validator);
 

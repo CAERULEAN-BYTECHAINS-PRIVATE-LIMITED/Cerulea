@@ -275,10 +275,10 @@ pub fn configure_rust_log(cerulea_log_only: bool, quiet: bool) -> String {
         "warn,cerulea_node=info,cerulea_consensus=info,pallet_cerulea_dcf=info"
     } else if cerulea_log_only {
         // Only show Cerulea-related logs when --cerulea-log-only is set
-        "cerulea_node=info,cerulea_consensus=info,pallet_cerulea_dcf=info,pallet_cerulea_pos=info,pallet_cerulea_poi=info"
+        "cerulea_node=info,cerulea_consensus=info,pallet_cerulea_dcf=info,pallet_cerulea_registry=info"
     } else {
         // Show general info logs plus Cerulea logs (reduced from debug to info)
-        "info,cerulea_node=info,cerulea_consensus=info,pallet_cerulea_dcf=info,pallet_cerulea_pos=info,pallet_cerulea_poi=info"
+        "info,cerulea_node=info,cerulea_consensus=info,pallet_cerulea_dcf=info,pallet_cerulea_registry=info"
     };
 
     // Set the environment variable

@@ -204,16 +204,10 @@ fn testnet_genesis_with_stakes_and_names(
         vec![None; initial_validators.len()] // No names by default
     });
 
-    // Create initial inference results
-    let inference_results = initial_validators
-        .iter()
-        .map(|acc| (acc.clone(), 80)) // Consistent with validator_scores
-        .collect::<Vec<_>>();
-
     // The Authoring Engine reads a draw key and a seal key for each validator.
     // The seal key of a development validator is the key its account came from.
     // The draw key is the sr25519 key of the same well known name.
-    let validator_keys: Vec<(AccountId, pallet_cerulea_dvf::keys::ValidatorKeySet)> =
+    let validator_keys: Vec<(AccountId, pallet_cerulea_registry::keys::ValidatorKeySet)> =
         initial_validators
             .iter()
             .filter_map(|account| {
@@ -224,7 +218,7 @@ fn testnet_genesis_with_stakes_and_names(
                     .map(|(_, drawer)| {
                         (
                             account.clone(),
-                            pallet_cerulea_dvf::keys::ValidatorKeySet::new(drawer.public().0, seal),
+                            pallet_cerulea_registry::keys::ValidatorKeySet::new(drawer.public().0, seal),
                         )
                     })
             })
@@ -259,23 +253,10 @@ fn testnet_genesis_with_stakes_and_names(
             validator_names: names,  // Use provided names or defaults
             strict_validation: true, // Enable strict validation
         },
-        // Set initial validators
-        pos: pallet_cerulea_pos::GenesisConfig {
-            validators: initial_validators.clone(),
-            validator_scores,
-            current_epoch: 0,
-            slashing_count: vec![],
-        },
-        // Set initial inference results
-        poi: pallet_cerulea_poi::GenesisConfig {
-            inference_results,
-            challenges: vec![],
-            current_epoch: 0,
-        },
         // Set Registry initial validator weights
         // Synchronized with DCF validators to ensure consistency between
         // validator set membership and voting weights at genesis
-        registry: pallet_cerulea_dvf::GenesisConfig {
+        registry: pallet_cerulea_registry::GenesisConfig {
             initial_validator_weights: dvf_initial_weights,
             initial_validator_keys: validator_keys,
             // A production chain spec names its genesis validators, so
@@ -441,7 +422,7 @@ pub fn public_access_config_genesis(control_plane_key: [u8; 32]) -> Value {
     with_validator_licence(
         local_config_genesis(),
         control_plane_key,
-        pallet_cerulea_dvf::engines::admission::licence::LicenceClass::PublicAccess.index(),
+        pallet_cerulea_registry::engines::admission::licence::LicenceClass::PublicAccess.index(),
     )
 }
 
@@ -454,7 +435,7 @@ pub fn private_config_genesis(control_plane_key: [u8; 32]) -> Value {
     with_validator_licence(
         local_config_genesis(),
         control_plane_key,
-        pallet_cerulea_dvf::engines::admission::licence::LicenceClass::Private.index(),
+        pallet_cerulea_registry::engines::admission::licence::LicenceClass::Private.index(),
     )
 }
 
