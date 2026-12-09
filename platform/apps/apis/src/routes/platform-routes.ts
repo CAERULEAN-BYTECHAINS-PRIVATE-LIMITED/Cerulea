@@ -538,7 +538,7 @@ export async function handlePlatformRoutes(
       const acts = Array.isArray(bp.actions) ? bp.actions : [];
       if (method === 'GET') return sendJson(res, 200, { ok: true, actions: acts }), true;
       if (method === 'POST') {
-        const body = parseBody(z.object({ name: z.string().min(1), writes: z.array(z.string()).default([]), transactionClass: z.string().default('standard') }), await readJsonBody(req));
+        const body = parseBody(z.object({ name: z.string().min(1), writes: z.array(z.string()).default([]), transactionClass: z.string().default('routine') }), await readJsonBody(req));
         const nextJson = JSON.stringify({ ...bp, actions: [...acts, body] });
         await ctx.store.updateProjectBlueprint(proj.id, proj.blueprintVersion, nextJson, sha256Hex(nextJson));
         return sendJson(res, 201, { ok: true, action: body }), true;
@@ -1496,6 +1496,76 @@ export async function handlePlatformRoutes(
     await enforceSurfaceAccessKey(req, url, ctx, dep, 'proofs', 'read');
     const rec = (await ctx.store.listDeploymentRecords(dep.id, collection)).find((r) => r.recordKey === key);
     return sendJson(res, 200, { ok: true, collection, key, dataHash: rec ? sha256Hex(rec.dataJson) : sha256Hex(key) }), true;
+  }
+
+  // CHN-052..056: Pure-function DCF solver endpoint returning 3-5 valid profiles
+  if (method === 'POST' && pathname === '/api/v1/dcf/solve') {
+    const body = parseBody(
+      z.object({
+        confirmationVsCertainty: z.enum(['instant', 'balanced', 'maximum']).default('balanced'),
+        organisationsCount: z.number().int().min(4).max(1000).default(7),
+        wrongRecordCost: z.enum(['low', 'medium', 'critical']).default('medium'),
+        networkSplitBehavior: z.enum(['availability', 'consistency']).default('consistency'),
+        retentionPeriod: z.enum(['months', 'years', 'permanent']).default('years'),
+      }),
+      await readJsonBody(req)
+    );
+    const minValidators = Math.max(4, body.organisationsCount);
+    const profiles = [
+      {
+        id: 'dcf-balanced',
+        name: 'Balanced Starting Profile',
+        validatorCount: minValidators,
+        partitionChoice: body.networkSplitBehavior,
+        thresholds: { routine: 51, financial: 67, structural: 80, constitutional: 90 },
+        constitutionalDelayBlocks: 100,
+        rankTimeoutMs: 1500,
+        roundTimeoutBlocks: 20,
+        custodyChallengeInterval: 10,
+        consequence: 'Starts from the Cerulea starting profile with 51%-90% assurance classes and 100-block constitutional delay.',
+      },
+      {
+        id: 'dcf-fast-routine',
+        name: 'Fast Routine Confirmation',
+        validatorCount: minValidators,
+        partitionChoice: body.networkSplitBehavior,
+        thresholds: { routine: 51, financial: 67, structural: 80, constitutional: 95 },
+        constitutionalDelayBlocks: 150,
+        rankTimeoutMs: 1500,
+        roundTimeoutBlocks: 20,
+        custodyChallengeInterval: 10,
+        consequence: 'Keeps routine commits at 51% for faster confirmation while raising constitutional certainty to 95%.',
+      },
+      {
+        id: 'dcf-high-audit',
+        name: 'High-Certainty Assurance',
+        validatorCount: Math.max(7, minValidators),
+        partitionChoice: 'consistency',
+        thresholds: { routine: 67, financial: 75, structural: 85, constitutional: 95 },
+        constitutionalDelayBlocks: 200,
+        rankTimeoutMs: 1500,
+        roundTimeoutBlocks: 20,
+        custodyChallengeInterval: 10,
+        consequence: 'Raises routine threshold to 67%, trading higher confirmation latency for stronger fault tolerance.',
+      },
+      {
+        id: 'dcf-sovereign-council',
+        name: 'Sovereign Council',
+        validatorCount: Math.max(4, minValidators),
+        partitionChoice: 'consistency',
+        thresholds: { routine: 60, financial: 75, structural: 90, constitutional: 99 },
+        constitutionalDelayBlocks: 250,
+        rankTimeoutMs: 1500,
+        roundTimeoutBlocks: 20,
+        custodyChallengeInterval: 5,
+        consequence: 'Maximises constitutional threshold (99%) and halves custody challenge interval to 5 blocks.',
+      },
+    ];
+    return sendJson(res, 200, {
+      ok: true,
+      fixedLimits: { minValidators: 4, minThresholdPercent: 51, maxThresholdPercent: 99, faultBound: 'f < n / 3' },
+      profiles,
+    }), true;
   }
 
   return false;

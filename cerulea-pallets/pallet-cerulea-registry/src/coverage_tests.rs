@@ -1449,7 +1449,7 @@ fn faulty_votes_are_refused() {
     new_test_ext().execute_with(|| {
         let hash = H256::repeat_byte(1);
         let submit = |vote: Vote| {
-            Registry::submit_dvf_vote(RuntimeOrigin::signed(vote.validator_account.clone()), vote)
+            Registry::submit_commit_vote(RuntimeOrigin::signed(vote.validator_account.clone()), vote)
         };
 
         // A vote changed after signing fails its signature.
@@ -1472,7 +1472,7 @@ fn faulty_votes_are_refused() {
 
         // The vote call takes a signed origin.
         assert_noop!(
-            Registry::submit_dvf_vote(RuntimeOrigin::none(), signed_vote("Alice", 0, 0, 30, hash)),
+            Registry::submit_commit_vote(RuntimeOrigin::none(), signed_vote("Alice", 0, 0, 30, hash)),
             DispatchError::BadOrigin
         );
     });

@@ -40,7 +40,7 @@ use cerulea_runtime::{AccountId, RuntimeCall};
 use clap::Parser;
 use codec::Encode;
 use frame_support::BoundedVec;
-use pallet_cerulea_dvf::CeruleaAuthoringApi;
+use pallet_cerulea_commit::CeruleaAuthoringApi;
 use pallet_cerulea_permission::{CapabilityKey, GrantPayload};
 use pallet_cerulea_schema::primitives::{name_of, BoundedName, DeploymentId};
 use sc_consensus::{BlockImport, BlockImportParams, ForkChoiceStrategy, ImportResult};
@@ -343,10 +343,9 @@ fn working_calls(deployment: DeploymentId) -> Vec<RuntimeCall> {
 
 /// The calls Bob signs in block two.
 fn bob_calls() -> Vec<RuntimeCall> {
-    vec![RuntimeCall::Poi(
-        cerulea_runtime::pallet_cerulea_poi::Call::challenge_inference {
-            challenged: alice(),
-            result: 80,
+    vec![RuntimeCall::System(
+        cerulea_runtime::SystemCall::remark {
+            remark: b"cerulea bob test".to_vec(),
         },
     )]
 }

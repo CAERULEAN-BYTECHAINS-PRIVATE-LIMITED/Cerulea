@@ -20,21 +20,6 @@ use sp_blockchain::{Error as BlockChainError, HeaderBackend, HeaderMetadata};
 
 type FullBackend = sc_service::TFullBackend<Block>;
 
-/// Helper macro to time RPC method calls and record metrics
-macro_rules! time_rpc_call {
-    ($metrics:expr, $method:expr, $call:expr) => {{
-        let start = std::time::Instant::now();
-        let result = $call;
-        let duration = start.elapsed();
-
-        if let Some(ref metrics) = $metrics {
-            metrics.record_rpc_request_duration($method, duration.as_secs_f64());
-        }
-
-        result
-    }};
-}
-
 #[derive(Clone)]
 pub struct RateLimiter {
     window: Duration,
@@ -69,37 +54,13 @@ impl RateLimiter {
 pub enum ValidatorStatus {
     Active,
     Inactive,
-    Slashed,
-}
-
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct InferenceResult {
-    pub result: u32,
-    pub confidence: u32,
-}
-
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ChallengeWindow {
-    pub start_block: u32,
-    pub end_block: u32,
-}
-
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum InferenceStatus {
-    Pending,
-    Submitted,
-    Challenged,
-    Verified,
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ConsensusWeights {
-    pub pos_weight: u64,
-    pub poi_weight: u64,
+    pub standing_weight: u64,
+    pub service_weight: u64,
 }
 
 // Cerulea Unified RPC Types
@@ -107,9 +68,7 @@ pub struct ConsensusWeights {
 #[serde(rename_all = "camelCase")]
 pub struct ValidatorProfile {
     pub account: AccountId,
-    pub stake: Balance,
-    pub pos_score: u32,
-    pub poi_score: u64,
+    pub standing_score: u32,
     pub trust_score: u64,
     pub status: ValidatorStatus,
     pub authored_blocks: u32,
@@ -120,8 +79,8 @@ pub struct ValidatorProfile {
 #[serde(rename_all = "camelCase")]
 pub struct TrustScore {
     pub total: u64,
-    pub pos_component: u64,
-    pub poi_component: u64,
+    pub standing_component: u64,
+    pub service_component: u64,
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -220,225 +179,6 @@ where
             ));
         }
         Ok("Cerulea".to_string())
-    }
-}
-
-// PoS RPC API
-#[rpc(server)]
-pub trait PosRpcApi {
-    #[method(name = "pos_getValidatorScore")]
-    fn get_validator_score(&self, validator: AccountId) -> RpcResult<u32>;
-
-    #[method(name = "pos_getValidatorStake")]
-    fn get_validator_stake(&self, validator: AccountId) -> RpcResult<Balance>;
-
-    #[method(name = "pos_getSlashingCount")]
-    fn get_slashing_count(&self, validator: AccountId) -> RpcResult<u32>;
-
-    #[method(name = "pos_getValidatorStatus")]
-    fn get_validator_status(&self, validator: AccountId) -> RpcResult<ValidatorStatus>;
-}
-
-pub struct PosRpcApiImpl<C> {
-    client: Arc<C>,
-    consensus_metrics: Option<cerulea_consensus::metrics::ConsensusMetrics>,
-}
-
-impl<C> PosRpcApiImpl<C> {
-    pub fn new(client: Arc<C>) -> Self {
-        Self {
-            client,
-            consensus_metrics: None,
-        }
-    }
-
-    pub fn new_with_metrics(
-        client: Arc<C>,
-        consensus_metrics: cerulea_consensus::metrics::ConsensusMetrics,
-    ) -> Self {
-        Self {
-            client,
-            consensus_metrics: Some(consensus_metrics),
-        }
-    }
-}
-
-impl<C> PosRpcApiServer for PosRpcApiImpl<C>
-where
-    C: ProvideRuntimeApi<Block> + HeaderBackend<Block> + Send + Sync + 'static,
-    C::Api: pallet_cerulea_dcf::DcfApi<Block, AccountId, Balance, u32>,
-{
-    fn get_validator_score(&self, validator: AccountId) -> RpcResult<u32> {
-        time_rpc_call!(self.consensus_metrics, "pos_getValidatorScore", {
-            let api = self.client.runtime_api();
-            let best_hash = self.client.info().best_hash;
-
-            api.get_validator_profile(best_hash, validator)
-                .map(|opt| opt.map(|p| p.final_score as u32).unwrap_or(0))
-                .map_err(|e| {
-                    jsonrpsee::types::ErrorObjectOwned::owned(
-                        -32000,
-                        format!("Runtime API call failed: {:?}", e),
-                        None::<()>,
-                    )
-                })
-        })
-    }
-
-    fn get_validator_stake(&self, validator: AccountId) -> RpcResult<Balance> {
-        time_rpc_call!(self.consensus_metrics, "pos_getValidatorStake", {
-            let api = self.client.runtime_api();
-            let best_hash = self.client.info().best_hash;
-
-            api.get_validator_stake(best_hash, validator).map_err(|e| {
-                jsonrpsee::types::ErrorObjectOwned::owned(
-                    -32000,
-                    format!("Runtime API call failed: {:?}", e),
-                    None::<()>,
-                )
-            })
-        })
-    }
-
-    fn get_slashing_count(&self, _validator: AccountId) -> RpcResult<u32> {
-        time_rpc_call!(self.consensus_metrics, "pos_getSlashingCount", { Ok(0) })
-    }
-
-    fn get_validator_status(&self, validator: AccountId) -> RpcResult<ValidatorStatus> {
-        time_rpc_call!(self.consensus_metrics, "pos_getValidatorStatus", {
-            let api = self.client.runtime_api();
-            let best_hash = self.client.info().best_hash;
-
-            // Get active validators list
-            let active_validators = api.get_active_validators(best_hash).map_err(|e| {
-                jsonrpsee::types::ErrorObjectOwned::owned(
-                    -32000,
-                    format!("Runtime API call failed: {:?}", e),
-                    None::<()>,
-                )
-            })?;
-
-            // Check if validator is in active list
-            if !active_validators.contains(&validator) {
-                return Ok(ValidatorStatus::Inactive);
-            }
-
-            Ok(ValidatorStatus::Active)
-        })
-    }
-}
-
-// PoI RPC API
-#[rpc(server)]
-pub trait PoiRpcApi {
-    #[method(name = "poi_getInferenceResult")]
-    fn get_inference_result(&self, validator: AccountId) -> RpcResult<Option<InferenceResult>>;
-
-    #[method(name = "poi_getInferenceConfidence")]
-    fn get_inference_confidence(&self, validator: AccountId) -> RpcResult<Option<u32>>;
-
-    #[method(name = "poi_getChallengeWindow")]
-    fn get_challenge_window(&self) -> RpcResult<ChallengeWindow>;
-
-    #[method(name = "poi_getInferenceStatus")]
-    fn get_inference_status(&self, validator: AccountId) -> RpcResult<InferenceStatus>;
-}
-
-pub struct PoiRpcApiImpl<C> {
-    client: Arc<C>,
-}
-
-impl<C> PoiRpcApiImpl<C> {
-    pub fn new(client: Arc<C>) -> Self {
-        Self { client }
-    }
-}
-
-impl<C> PoiRpcApiServer for PoiRpcApiImpl<C>
-where
-    C: ProvideRuntimeApi<Block> + HeaderBackend<Block> + Send + Sync + 'static,
-    C::Api: pallet_cerulea_dcf::DcfApi<Block, AccountId, Balance, u32>,
-{
-    fn get_inference_result(&self, validator: AccountId) -> RpcResult<Option<InferenceResult>> {
-        let api = self.client.runtime_api();
-        let best_hash = self.client.info().best_hash;
-
-        match api.get_inference_result(best_hash, validator) {
-            Ok(Some(result)) => Ok(Some(InferenceResult {
-                result: result as u32,
-                confidence: 100,
-            })),
-            Ok(None) => Ok(None),
-            Err(e) => Err(jsonrpsee::types::ErrorObjectOwned::owned(
-                -32000,
-                format!("Runtime API call failed: {:?}", e),
-                None::<()>,
-            )),
-        }
-    }
-
-    fn get_inference_confidence(&self, validator: AccountId) -> RpcResult<Option<u32>> {
-        let api = self.client.runtime_api();
-        let best_hash = self.client.info().best_hash;
-
-        match api.get_inference_result(best_hash, validator) {
-            Ok(Some(_result)) => Ok(Some(100)),
-            Ok(None) => Ok(None),
-            Err(e) => Err(jsonrpsee::types::ErrorObjectOwned::owned(
-                -32000,
-                format!("Runtime API call failed: {:?}", e),
-                None::<()>,
-            )),
-        }
-    }
-
-    fn get_challenge_window(&self) -> RpcResult<ChallengeWindow> {
-        let api = self.client.runtime_api();
-        let best_hash = self.client.info().best_hash;
-
-        // Get current epoch from PoI API
-        let current_epoch = api.get_current_epoch(best_hash).map_err(|e| {
-            jsonrpsee::types::ErrorObjectOwned::owned(
-                -32000,
-                format!("Runtime API call failed: {:?}", e),
-                None::<()>,
-            )
-        })?;
-
-        // Calculate challenge window based on current epoch
-        // Assuming each epoch is 100 blocks and challenge window is 50 blocks
-        let start_block = current_epoch * 100;
-        let end_block = start_block + 50;
-
-        Ok(ChallengeWindow {
-            start_block,
-            end_block,
-        })
-    }
-
-    fn get_inference_status(&self, validator: AccountId) -> RpcResult<InferenceStatus> {
-        let api = self.client.runtime_api();
-        let best_hash = self.client.info().best_hash;
-
-        // Check if validator has an inference result
-        let has_inference = api
-            .get_inference_result(best_hash, validator.clone())
-            .map_err(|e| {
-                jsonrpsee::types::ErrorObjectOwned::owned(
-                    -32000,
-                    format!("Runtime API call failed: {:?}", e),
-                    None::<()>,
-                )
-            })?;
-
-        let has_challenge: Option<(AccountId, u32, u32)> = None;
-
-        match (has_inference, has_challenge) {
-            (None, None) => Ok(InferenceStatus::Pending),
-            (Some(_), None) => Ok(InferenceStatus::Submitted),
-            (Some(_), Some(_)) => Ok(InferenceStatus::Challenged),
-            (None, Some(_)) => Ok(InferenceStatus::Verified), // Challenge resolved
-        }
     }
 }
 
@@ -545,7 +285,7 @@ where
         let api = self.client.runtime_api();
         let best_hash = self.client.info().best_hash;
 
-        let (pos_weight, poi_weight) = api.get_consensus_weights(best_hash).map_err(|e| {
+        let (standing_weight, service_weight) = api.get_consensus_weights(best_hash).map_err(|e| {
             jsonrpsee::types::ErrorObjectOwned::owned(
                 -32000,
                 format!("Runtime API call failed: {:?}", e),
@@ -554,8 +294,8 @@ where
         })?;
 
         Ok(ConsensusWeights {
-            pos_weight,
-            poi_weight,
+            standing_weight,
+            service_weight,
         })
     }
 }
@@ -648,8 +388,7 @@ where
         let api = self.client.runtime_api();
         let best_hash = self.client.info().best_hash;
 
-        let stake: Balance = 0u128.into();
-        let pos_score: u32 = <C::Api as pallet_cerulea_dcf::DcfApi<
+        let standing_score: u32 = <C::Api as pallet_cerulea_dcf::DcfApi<
             Block,
             AccountId,
             Balance,
@@ -664,10 +403,10 @@ where
         })?
         .map(|p| p.final_score as u32)
         .unwrap_or(0);
-        let poi_score: u64 = 0;
+        let service_score: u64 = 0;
 
         // Calculate trust score using consensus weights
-        let (pos_weight, poi_weight) = <C::Api as pallet_cerulea_dcf::DcfApi<
+        let (standing_weight, service_weight) = <C::Api as pallet_cerulea_dcf::DcfApi<
             Block,
             AccountId,
             Balance,
@@ -681,7 +420,12 @@ where
             )
         })?;
 
-        let trust_score = weighted_trust(pos_score as u64, poi_score, pos_weight, poi_weight)?;
+        let trust_score = weighted_trust(
+            standing_score as u64,
+            service_score,
+            standing_weight,
+            service_weight,
+        )?;
 
         let active_validators = <C::Api as pallet_cerulea_dcf::DcfApi<Block, AccountId, Balance, u32>>::get_active_validators(&api, best_hash)
             .map_err(|e| jsonrpsee::types::ErrorObjectOwned::owned(
@@ -690,12 +434,8 @@ where
                 None::<()>
             ))?;
 
-        let slashing_count: u32 = 0;
-
         let status = if !active_validators.contains(&validator) {
             ValidatorStatus::Inactive
-        } else if slashing_count > 0 {
-            ValidatorStatus::Slashed
         } else {
             ValidatorStatus::Active
         };
@@ -722,9 +462,7 @@ where
 
         Ok(ValidatorProfile {
             account: validator,
-            stake,
-            pos_score,
-            poi_score,
+            standing_score,
             trust_score,
             status,
             authored_blocks,
@@ -738,7 +476,7 @@ where
         let api = self.client.runtime_api();
         let best_hash = self.client.info().best_hash;
 
-        let pos_score: u32 = <C::Api as pallet_cerulea_dcf::DcfApi<
+        let standing_score: u32 = <C::Api as pallet_cerulea_dcf::DcfApi<
             Block,
             AccountId,
             Balance,
@@ -753,10 +491,10 @@ where
         })?
         .map(|p| p.final_score as u32)
         .unwrap_or(0);
-        let poi_score: u64 = 0;
+        let service_score: u64 = 0;
 
         // Get consensus weights
-        let (pos_weight, poi_weight) = <C::Api as pallet_cerulea_dcf::DcfApi<
+        let (standing_weight, service_weight) = <C::Api as pallet_cerulea_dcf::DcfApi<
             Block,
             AccountId,
             Balance,
@@ -771,14 +509,19 @@ where
         })?;
 
         // Calculate weighted components
-        let pos_component = (pos_score as u64).saturating_mul(pos_weight);
-        let poi_component = poi_score.saturating_mul(poi_weight);
-        let total = weighted_trust(pos_score as u64, poi_score, pos_weight, poi_weight)?;
+        let standing_component = (standing_score as u64).saturating_mul(standing_weight);
+        let service_component = service_score.saturating_mul(service_weight);
+        let total = weighted_trust(
+            standing_score as u64,
+            service_score,
+            standing_weight,
+            service_weight,
+        )?;
 
         Ok(TrustScore {
             total,
-            pos_component,
-            poi_component,
+            standing_component,
+            service_component,
         })
     }
 
@@ -788,7 +531,7 @@ where
         let api = self.client.runtime_api();
         let best_hash = self.client.info().best_hash;
 
-        // Get active validators from PoS pallet
+        // Get active validators from DCF runtime API
         let active_validators = <C::Api as pallet_cerulea_dcf::DcfApi<Block, AccountId, Balance, u32>>::get_active_validators(&api, best_hash)
             .map_err(|e| jsonrpsee::types::ErrorObjectOwned::owned(
                 -32000,
@@ -887,7 +630,7 @@ where
             },
             RpcMethodDescription {
                 name: "cerulea_getTrustScore".to_string(),
-                description: "Get validator trust score with PoS and PoI components".to_string(),
+                description: "Get validator Trust Score breakdown".to_string(),
                 params: vec!["AccountId".to_string()],
                 returns: "TrustScore".to_string(),
             },
@@ -928,56 +671,6 @@ where
                 params: vec![],
                 returns: "Vec<(AccountId, BlockAuthoringStats)>".to_string(),
             },
-            // PoS methods
-            RpcMethodDescription {
-                name: "pos_getValidatorScore".to_string(),
-                description: "Get validator PoS performance score".to_string(),
-                params: vec!["AccountId".to_string()],
-                returns: "u32".to_string(),
-            },
-            RpcMethodDescription {
-                name: "pos_getValidatorStake".to_string(),
-                description: "Get validator staked amount".to_string(),
-                params: vec!["AccountId".to_string()],
-                returns: "Balance".to_string(),
-            },
-            RpcMethodDescription {
-                name: "pos_getSlashingCount".to_string(),
-                description: "Get number of times validator has been slashed".to_string(),
-                params: vec!["AccountId".to_string()],
-                returns: "u32".to_string(),
-            },
-            RpcMethodDescription {
-                name: "pos_getValidatorStatus".to_string(),
-                description: "Get validator status (Active/Inactive/Slashed)".to_string(),
-                params: vec!["AccountId".to_string()],
-                returns: "ValidatorStatus".to_string(),
-            },
-            // PoI methods
-            RpcMethodDescription {
-                name: "poi_getInferenceResult".to_string(),
-                description: "Get validator inference result and confidence".to_string(),
-                params: vec!["AccountId".to_string()],
-                returns: "Option<InferenceResult>".to_string(),
-            },
-            RpcMethodDescription {
-                name: "poi_getInferenceConfidence".to_string(),
-                description: "Get inference confidence score".to_string(),
-                params: vec!["AccountId".to_string()],
-                returns: "Option<u32>".to_string(),
-            },
-            RpcMethodDescription {
-                name: "poi_getChallengeWindow".to_string(),
-                description: "Get current challenge window parameters".to_string(),
-                params: vec![],
-                returns: "ChallengeWindow".to_string(),
-            },
-            RpcMethodDescription {
-                name: "poi_getInferenceStatus".to_string(),
-                description: "Get inference submission status".to_string(),
-                params: vec!["AccountId".to_string()],
-                returns: "InferenceStatus".to_string(),
-            },
             // DCF methods
             RpcMethodDescription {
                 name: "dcf_getCurrentAuthor".to_string(),
@@ -999,49 +692,49 @@ where
             },
             RpcMethodDescription {
                 name: "dcf_getConsensusWeights".to_string(),
-                description: "Get current PoS and inference share distribution".to_string(),
+                description: "Get current standing and service share distribution".to_string(),
                 params: vec![],
                 returns: "ConsensusWeights".to_string(),
             },
             // Registry methods
             RpcMethodDescription {
-                name: "dvf_getFinalizedHead".to_string(),
+                name: "commit_getFinalizedHead".to_string(),
                 description: "Get current finalized block number".to_string(),
                 params: vec![],
                 returns: "u32".to_string(),
             },
             RpcMethodDescription {
-                name: "dvf_getFinalizedHash".to_string(),
+                name: "commit_getFinalizedHash".to_string(),
                 description: "Get current finalized block hash".to_string(),
                 params: vec![],
                 returns: "String".to_string(),
             },
             RpcMethodDescription {
-                name: "dvf_isBlockFinalized".to_string(),
+                name: "commit_isBlockFinalized".to_string(),
                 description: "Check if a specific block number is finalized".to_string(),
                 params: vec!["u32".to_string()],
                 returns: "bool".to_string(),
             },
             RpcMethodDescription {
-                name: "dvf_getCurrentRound".to_string(),
+                name: "commit_getCurrentRound".to_string(),
                 description: "Get current Registry voting round".to_string(),
                 params: vec![],
                 returns: "u32".to_string(),
             },
             RpcMethodDescription {
-                name: "dvf_getAccumulatedWeight".to_string(),
+                name: "commit_getAccumulatedWeight".to_string(),
                 description: "Get accumulated voting weight for a block hash".to_string(),
                 params: vec!["String".to_string()],
                 returns: "u128".to_string(),
             },
             RpcMethodDescription {
-                name: "dvf_getValidatorSetId".to_string(),
+                name: "commit_getValidatorSetId".to_string(),
                 description: "Get current validator set ID".to_string(),
                 params: vec![],
                 returns: "u32".to_string(),
             },
             RpcMethodDescription {
-                name: "dvf_getValidatorWeights".to_string(),
+                name: "commit_getValidatorWeights".to_string(),
                 description: "Get voting weights for all validators".to_string(),
                 params: vec![],
                 returns: "Vec<(AccountId, u128)>".to_string(),
@@ -1226,7 +919,7 @@ where
 
 // Registry RPC API
 #[rpc(server)]
-pub trait DvfRpcApi {
+pub trait CommitRpcApi {
     #[method(name = "cerulea_getFinalizedHead")]
     fn get_finalized_head(&self) -> RpcResult<u32>;
 
@@ -1263,12 +956,12 @@ pub trait ForkDetectionRpcApi {
     async fn get_status(&self) -> RpcResult<std::collections::HashMap<String, serde_json::Value>>;
 }
 
-pub struct DvfRpcApiImpl<C> {
+pub struct CommitRpcApiImpl<C> {
     client: Arc<C>,
     security_config: RpcSecurityConfig,
 }
 
-impl<C> DvfRpcApiImpl<C> {
+impl<C> CommitRpcApiImpl<C> {
     pub fn new(client: Arc<C>, security_config: RpcSecurityConfig) -> Self {
         Self {
             client,
@@ -1289,7 +982,7 @@ impl<C> DvfRpcApiImpl<C> {
     }
 }
 
-impl<C> DvfRpcApiServer for DvfRpcApiImpl<C>
+impl<C> CommitRpcApiServer for CommitRpcApiImpl<C>
 where
     C: ProvideRuntimeApi<Block> + HeaderBackend<Block> + Send + Sync + 'static,
     C::Api: pallet_cerulea_registry::CommitApi<
@@ -1426,7 +1119,7 @@ where
             })?;
 
         log::debug!(
-            "dvf_getAccumulatedWeight for block {:?}: {}",
+            "commit_getAccumulatedWeight for block {:?}: {}",
             block_hash_typed,
             tally
         );
@@ -1654,7 +1347,7 @@ where
         client,
         pool,
         rpc_config,
-        consensus_metrics,
+        consensus_metrics: _,
         backend: _,
     } = deps;
 
@@ -1671,18 +1364,6 @@ where
         };
         module.merge(ChainApiServer::into_rpc(chain_api))?;
 
-        // Register PoS RPC handler
-        let pos_api = if let Some(ref metrics) = consensus_metrics {
-            PosRpcApiImpl::new_with_metrics(client.clone(), metrics.clone())
-        } else {
-            PosRpcApiImpl::new(client.clone())
-        };
-        module.merge(PosRpcApiServer::into_rpc(pos_api))?;
-
-        // Register PoI RPC handler
-        let poi_api = PoiRpcApiImpl::new(client.clone());
-        module.merge(PoiRpcApiServer::into_rpc(poi_api))?;
-
         // Register DCF RPC handler
         let dcf_api = DcfRpcApiImpl::new(client.clone(), rpc_config.clone());
         module.merge(DcfRpcApiServer::into_rpc(dcf_api))?;
@@ -1692,8 +1373,8 @@ where
         module.merge(CeruleaRpcApiServer::into_rpc(cerulea_api))?;
 
         // Register Registry RPC handler
-        let dvf_api = DvfRpcApiImpl::new(client.clone(), rpc_config.clone());
-        module.merge(DvfRpcApiServer::into_rpc(dvf_api))?;
+        let commit_api = CommitRpcApiImpl::new(client.clone(), rpc_config.clone());
+        module.merge(CommitRpcApiServer::into_rpc(commit_api))?;
 
         // Register the platform reading surface. Cerulea Explorer,
         // Cerulea Dashboard and the Cerulea APIs chain client read the
@@ -1720,12 +1401,12 @@ where
 /// zero weights defines no score, so the read answers with an error naming
 /// the fix. The arithmetic saturates, so a large score never wraps.
 pub fn weighted_trust(
-    pos_score: u64,
-    poi_score: u64,
-    pos_weight: u64,
-    poi_weight: u64,
+    standing_score: u64,
+    service_score: u64,
+    standing_weight: u64,
+    service_weight: u64,
 ) -> Result<u64, jsonrpsee::types::ErrorObjectOwned> {
-    let weights = pos_weight.saturating_add(poi_weight);
+    let weights = standing_weight.saturating_add(service_weight);
     if weights == 0 {
         return Err(jsonrpsee::types::ErrorObjectOwned::owned(
             -32000,
@@ -1733,9 +1414,9 @@ pub fn weighted_trust(
             None::<()>,
         ));
     }
-    let weighted = pos_score
-        .saturating_mul(pos_weight)
-        .saturating_add(poi_score.saturating_mul(poi_weight));
+    let weighted = standing_score
+        .saturating_mul(standing_weight)
+        .saturating_add(service_score.saturating_mul(service_weight));
     Ok(weighted / weights)
 }
 

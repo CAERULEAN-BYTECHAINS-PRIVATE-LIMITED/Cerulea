@@ -11,11 +11,11 @@ use sp_runtime::traits::{Block as BlockT, NumberFor};
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use crate::dvf_gossip::{CommitJustification, CommitVoteMessage, CommitVotePool};
+use crate::commit_gossip::{CommitJustification, CommitVoteMessage, CommitVotePool};
 use crate::engines::commit::submission::{
     SubmissionPolicy, MAX_SUBMISSION_BYTES, MAX_VOTES_PER_SUBMISSION,
 };
-use crate::metrics::DvfMetrics;
+use crate::metrics::CommitMetrics;
 use pallet_cerulea_dcf::DcfApi as RuntimeDcfApi;
 use pallet_cerulea_registry::CommitApi;
 
@@ -37,7 +37,7 @@ where
 {
     client: Arc<Client>,
     vote_pool: Arc<CommitVotePool<Block::Hash, AccountId>>,
-    metrics: Option<Arc<DvfMetrics>>,
+    metrics: Option<Arc<CommitMetrics>>,
 }
 
 impl<Block, Client, AccountId> JustificationBuilder<Block, Client, AccountId>
@@ -72,7 +72,7 @@ where
     }
 
     /// Sets the metrics for this builder
-    pub fn with_metrics(mut self, metrics: Arc<DvfMetrics>) -> Self {
+    pub fn with_metrics(mut self, metrics: Arc<CommitMetrics>) -> Self {
         self.metrics = Some(metrics);
         self
     }
@@ -751,7 +751,7 @@ mod coverage_tests {
     fn a_builder_with_metrics_keeps_them() {
         let scene = scene();
         let registry = prometheus::Registry::new();
-        let metrics = Arc::new(DvfMetrics::new(&registry).expect("the metrics register"));
+        let metrics = Arc::new(CommitMetrics::new(&registry).expect("the metrics register"));
         let builder = Builder::new(scene.chain.clone(), scene.pool.clone()).with_metrics(metrics);
         assert!(builder.metrics.is_some());
         assert!(scene.builder.metrics.is_none());

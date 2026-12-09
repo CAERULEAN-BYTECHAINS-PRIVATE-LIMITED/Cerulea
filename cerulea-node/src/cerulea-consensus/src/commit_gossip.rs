@@ -15,7 +15,7 @@
 
 use crate::engines::commit::gossip::MessageSet;
 use crate::engines::commit::lock::round_timeout_payload;
-use crate::metrics::DvfMetrics;
+use crate::metrics::CommitMetrics;
 use codec::{Decode, Encode};
 use log::{debug, info, warn};
 use pallet_cerulea_dcf::DcfApi as RuntimeDcfApi;
@@ -31,7 +31,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 /// The protocol ID for Commit Engine Vote Gossiping.
-pub const DVF_PROTOCOL_NAME: &str = "/cerulea/commit/2";
+pub const COMMIT_PROTOCOL_NAME: &str = "/cerulea/commit/2";
 
 /// The structure of a Commit Engine Vote gossiped over the P2P network.
 #[derive(Debug, Clone, Encode, Decode, PartialEq, Eq)]
@@ -698,7 +698,7 @@ pub fn newer_commitment<Hash>(
 
 /// Validator for Commit Engine gossip messages.
 /// Filters, validates, and manages routing of commit protocol messages across peers.
-pub struct DvfGossipValidator<B: BlockT, C, AccountId> {
+pub struct CommitGossipValidator<B: BlockT, C, AccountId> {
     pool: Arc<CommitVotePool<B::Hash, AccountId>>,
     /// The messages this node has already seen.
     ///
@@ -714,10 +714,10 @@ pub struct DvfGossipValidator<B: BlockT, C, AccountId> {
     /// node to commit the block it names.
     heard_commitment: RwLock<Option<HeardCommitment<B::Hash>>>,
     client: Arc<C>,
-    metrics: Option<Arc<DvfMetrics>>,
+    metrics: Option<Arc<CommitMetrics>>,
 }
 
-impl<B, C, AccountId> DvfGossipValidator<B, C, AccountId>
+impl<B, C, AccountId> CommitGossipValidator<B, C, AccountId>
 where
     B: BlockT,
     AccountId: std::cmp::Eq + std::hash::Hash + Clone + Encode + Decode + std::fmt::Debug,
@@ -803,7 +803,7 @@ where
     }
 
     /// Sets the metrics for this validator
-    pub fn with_metrics(mut self, metrics: Arc<DvfMetrics>) -> Self {
+    pub fn with_metrics(mut self, metrics: Arc<CommitMetrics>) -> Self {
         self.metrics = Some(metrics);
         self
     }
@@ -1035,7 +1035,7 @@ pub fn signer_matches<AccountId: Encode>(account: &AccountId, key: &ed25519::Pub
     account.encode() == key.0.to_vec()
 }
 
-impl<B, C, AccountId> sc_network_gossip::Validator<B> for DvfGossipValidator<B, C, AccountId>
+impl<B, C, AccountId> sc_network_gossip::Validator<B> for CommitGossipValidator<B, C, AccountId>
 where
     B: BlockT + sp_runtime::traits::Block,
     AccountId: std::cmp::Eq
@@ -1100,7 +1100,7 @@ fn message_hash<B: BlockT>(data: &[u8]) -> B::Hash {
     B::Hash::decode(&mut &hash[..]).unwrap_or_default()
 }
 
-impl<B, C, AccountId> DvfGossipValidator<B, C, AccountId>
+impl<B, C, AccountId> CommitGossipValidator<B, C, AccountId>
 where
     B: BlockT + sp_runtime::traits::Block,
     AccountId: std::cmp::Eq
@@ -1771,7 +1771,7 @@ mod tests {
         let mut expected = [0u8; 32];
         expected[..4].copy_from_slice(&7u32.to_le_bytes());
         assert_eq!(hash_bytes(&7u32), expected);
-        assert_eq!(DVF_PROTOCOL_NAME, "/cerulea/commit/2");
+        assert_eq!(COMMIT_PROTOCOL_NAME, "/cerulea/commit/2");
     }
 
     /// A timeout signature never passes for a vote signature.
@@ -1803,12 +1803,12 @@ mod validator_tests {
     use sp_core::{Pair as _, H256};
 
     type Pool = CommitVotePool<H256, AccountId>;
-    type GossipCheck = DvfGossipValidator<Block, TestChain, AccountId>;
+    type GossipCheck = CommitGossipValidator<Block, TestChain, AccountId>;
 
     struct Scene {
         chain: Arc<TestChain>,
         pool: Arc<Pool>,
-        metrics: Arc<DvfMetrics>,
+        metrics: Arc<CommitMetrics>,
         validator: GossipCheck,
         active: [Voter; 2],
         outsider: Voter,
@@ -1828,7 +1828,7 @@ mod validator_tests {
             .answers
             .set("CommitApi_get_validator_set_id_changed_at", (), Some(12u32));
         let registry = prometheus::Registry::new();
-        let metrics = Arc::new(DvfMetrics::new(&registry).expect("the metrics register"));
+        let metrics = Arc::new(CommitMetrics::new(&registry).expect("the metrics register"));
         let pool = Pool::new();
         let validator = GossipCheck::new(pool.clone(), chain.clone()).with_metrics(metrics.clone());
         Scene {
@@ -1864,7 +1864,7 @@ mod validator_tests {
     fn rejections(scene: &Scene, reason: &str) -> f64 {
         scene
             .metrics
-            .dvf_vote_rejections_total
+            .commit_vote_rejections_total
             .with_label_values(&[reason])
             .get()
     }
@@ -1888,7 +1888,7 @@ mod validator_tests {
         assert_eq!(
             scene
                 .metrics
-                .dvf_votes_received_total
+                .commit_votes_received_total
                 .with_label_values(&["7"])
                 .get(),
             1.0
@@ -1927,7 +1927,7 @@ mod validator_tests {
         assert!(discarded(&offer(&scene, &second)));
 
         assert_eq!(rejections(&scene, "double_vote"), 1.0);
-        assert_eq!(scene.metrics.dvf_double_votes_detected_total.get(), 1.0);
+        assert_eq!(scene.metrics.commit_double_votes_detected_total.get(), 1.0);
         assert!(scene.pool.equivocated(7, &scene.active[0].account));
         assert_eq!(scene.pool.take_evidence().len(), 1);
         assert!(logs.has("signed two votes in round 7"));

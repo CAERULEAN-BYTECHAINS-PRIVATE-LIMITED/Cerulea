@@ -314,6 +314,11 @@ impl<T: Config> Pallet<T> {
         if let Some(record) = previous.as_ref() {
             index::maintain::<T>(slot, definition, key, Some(record), None)?;
         }
+        <T::Custody as pallet_cerulea_custody::CustodyRecordHook>::note_committed(
+            &slot.encode(),
+            key.as_slice(),
+            None,
+        )?;
         Records::<T>::remove(slot, key);
         RetentionSettled::<T>::insert(slot, key, now);
         Self::deposit_event(Event::RetentionErased {
@@ -354,6 +359,11 @@ impl<T: Config> Pallet<T> {
         index::maintain::<T>(slot, definition, key, Some(&previous), Some(&produced))?;
         let digest = proof::record_digest(key.as_slice(), bounded.as_slice());
         Self::set_leaf(slot, key, Some(digest))?;
+        <T::Custody as pallet_cerulea_custody::CustodyRecordHook>::note_committed(
+            &slot.encode(),
+            key.as_slice(),
+            Some(bounded.as_slice()),
+        )?;
         Records::<T>::insert(slot, key, bounded);
         if let Some(mut meta) = Meta::<T>::get(slot, key) {
             meta.changed_at = frame_system::Pallet::<T>::block_number();
@@ -436,6 +446,11 @@ impl<T: Config> Pallet<T> {
             index::maintain::<T>(slot, definition, key, Some(found), None)?;
         }
         Self::set_leaf(slot, key, None)?;
+        <T::Custody as pallet_cerulea_custody::CustodyRecordHook>::note_committed(
+            &slot.encode(),
+            key.as_slice(),
+            None,
+        )?;
         Records::<T>::remove(slot, key);
         Meta::<T>::remove(slot, key);
         KeyOrder::<T>::remove(slot, key);

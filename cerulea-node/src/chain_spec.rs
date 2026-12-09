@@ -132,18 +132,3 @@ pub fn multi_validator_chain_spec() -> Result<ChainSpec, String> {
 
     Ok(chain_spec)
 }
-
-pub fn high_stake_chain_spec() -> Result<ChainSpec, String> {
-    let wasm_binary = WASM_BINARY.ok_or_else(|| "Development wasm not available".to_string())?;
-
-    let chain_spec = ChainSpec::builder(wasm_binary, None)
-        .with_name("Cerulea High-Stake Testnet")
-        .with_id("cerulea_high_stake")
-        .with_chain_type(ChainType::Local)
-        .with_protocol_id(PROTOCOL_ID)
-        .with_properties(chain_properties())
-        .with_genesis_config_preset_name("high_stake")
-        .build();
-
-    Ok(chain_spec)
-}

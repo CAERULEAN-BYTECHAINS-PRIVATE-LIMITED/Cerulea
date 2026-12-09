@@ -150,7 +150,7 @@ fn test_checkpoint_validation_in_vote_submission() {
 
         // Attempt to submit vote for non-checkpoint block should fail
         assert_noop!(
-            Registry::submit_dvf_vote(RuntimeOrigin::signed(validator.clone()), vote.clone()),
+            Registry::submit_commit_vote(RuntimeOrigin::signed(validator.clone()), vote.clone()),
             Error::<Test>::NonCheckpointBlock
         );
 
@@ -171,7 +171,7 @@ fn test_checkpoint_validation_in_vote_submission() {
         vote.signature = sp_runtime::MultiSignature::Sr25519(signature);
 
         // Submitting vote for checkpoint block should succeed
-        assert_ok!(Registry::submit_dvf_vote(
+        assert_ok!(Registry::submit_commit_vote(
             RuntimeOrigin::signed(validator),
             vote
         ));
@@ -219,7 +219,7 @@ fn test_checkpoint_validation_rejects_non_checkpoint_votes() {
 
         // Attempt to submit vote for non-checkpoint block should fail
         assert_noop!(
-            Registry::submit_dvf_vote(RuntimeOrigin::signed(validator.clone()), vote.clone()),
+            Registry::submit_commit_vote(RuntimeOrigin::signed(validator.clone()), vote.clone()),
             Error::<Test>::NonCheckpointBlock
         );
     });
@@ -617,7 +617,7 @@ fn test_vote_record_pruning() {
             let signature = pair.sign(&encoded_payload);
             vote.signature = sp_runtime::MultiSignature::Sr25519(signature);
 
-            assert_ok!(Registry::submit_dvf_vote(
+            assert_ok!(Registry::submit_commit_vote(
                 RuntimeOrigin::signed(validator.clone()),
                 vote
             ));
@@ -1818,7 +1818,7 @@ mod round_timeout {
     fn cast(index: usize, height: u32, hash: H256) -> sp_runtime::DispatchResult {
         let round = crate::CurrentRound::<Test>::get();
         let vote = signed_vote(index, round, height, hash);
-        Registry::submit_dvf_vote(RuntimeOrigin::signed(account_key(NINE[index])), vote)
+        Registry::submit_commit_vote(RuntimeOrigin::signed(account_key(NINE[index])), vote)
     }
 
     /// Move the chain forward one block and run the registry hook.
@@ -2280,7 +2280,7 @@ mod vote_safety {
             let first = H256::repeat_byte(0xe8);
             let second = H256::repeat_byte(0xa3);
             // Validator zero voted for the first block in round zero.
-            assert_ok!(Registry::submit_dvf_vote(
+            assert_ok!(Registry::submit_commit_vote(
                 RuntimeOrigin::signed(account_key(NINE[0])),
                 signed(0, 0, 10, first)
             ));

@@ -1538,6 +1538,15 @@ export function createRequestHandler(ctx: ApisContext) {
                 penalties: number;
               }>>('cerulea_getValidatorDetails', [], 2000);
               if (Array.isArray(details) && details.length > 0) {
+                const weightMap = new Map<string, string>();
+                try {
+                  const weights = await rpc.getValidatorWeights();
+                  if (Array.isArray(weights)) {
+                    for (const [acc, w] of weights) {
+                      weightMap.set(String(acc), String(w));
+                    }
+                  }
+                } catch { /* optional epoch weights */ }
                 for (let i = 0; i < details.length; i++) {
                   const v = details[i];
                   let history: unknown[] = [];
@@ -1551,6 +1560,7 @@ export function createRequestHandler(ctx: ApisContext) {
                     identity: v.account,
                     deploymentId: 'local-chain',
                     standing: v.trustScore,
+                    epochWeight: weightMap.get(v.account) ?? null,
                     breakdown: { service: v.standing, performance: v.performance, custody: v.custody },
                     uptimePct: v.uptimePercent,
                     authoredBlocks: v.authoredBlocks,

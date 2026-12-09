@@ -18,21 +18,17 @@ pub type BlockT = Block<Header<u32, BlakeTwo256>, UncheckedExtrinsic<Public, (),
 pub struct EpochConfig {
     /// Number of slots per epoch
     pub epoch_length: u32,
-    /// Minimum stake required to be a validator
+    /// Minimum validators required
     pub min_validators: u32,
     /// Maximum number of validators per epoch
     pub max_validators: u32,
-    /// Minimum stake required
-    pub min_stake: u128,
 }
 
-/// Validator information including stake and performance metrics
+/// Validator information including performance metrics
 #[derive(Debug, Clone, Encode, Decode, TypeInfo)]
 pub struct ValidatorInfo {
     /// Validator's public key
     pub account_id: Public,
-    /// Current stake amount
-    pub stake: u128,
     /// Contribution score
     pub performance_score: u32,
     /// Number of blocks produced
@@ -46,14 +42,8 @@ pub struct ValidatorInfo {
 pub enum AuthorSelectionMode {
     /// Round-robin selection
     RoundRobin,
-    /// Stake-weighted selection
-    StakeWeighted,
-    /// Performance-based selection
+    /// Trust Score / performance-based selection
     PerformanceBased,
-    /// Pure Proof of Stake
-    PoS,
-    /// Hybrid PoS + Proof of Importance
-    Hybrid,
 }
 
 /// Consensus parameters
@@ -140,8 +130,6 @@ impl ValidatorMetrics {
     pub fn update_validator_score(
         &mut self,
         _author: Public,
-        _stake_weight: u32,
-        _inference_weight: u32,
         final_score: u32,
     ) {
         self.blocks_produced = self.blocks_produced.saturating_add(1);

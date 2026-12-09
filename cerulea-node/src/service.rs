@@ -1,6 +1,6 @@
 #![allow(unused_variables, static_mut_refs)]
 use crate::block_tracker::{BlockTracker, BlockTrackerConfig};
-use cerulea_consensus::dvf_gossip::{DvfGossipValidator, CommitVotePool, DVF_PROTOCOL_NAME};
+use cerulea_consensus::commit_gossip::{CommitGossipValidator, CommitVotePool, COMMIT_PROTOCOL_NAME};
 use cerulea_consensus::equivocation_gossip::{
     EquivocationGossipValidator, EQUIVOCATION_PROTOCOL_NAME, MAX_EQUIVOCATION_REPORT_BYTES,
 };
@@ -342,21 +342,17 @@ where
             ServiceError::Other(format!("Failed to query VoteRetentionRounds: {:?}", e))
         })?;
 
-        // For weight factors, we need to use the compile-time constants since they're not in the runtime API
-        // These are the same values used by the runtime
-        let stake_weight_factor = 1u128; // From runtime parameter_types
-        let score_weight_factor = 1000u128; // From runtime parameter_types
+        let score_weight_factor = 1000u128;
 
-        let dvf_config = cerulea_consensus::DvfConfig {
+        let commit_config = cerulea_consensus::CommitPolicyConfig {
             finality_checkpoint_interval,
             finality_threshold,
-            stake_weight_factor,
             score_weight_factor,
             vote_retention_rounds,
         };
 
         // Validate settings
-        if let Err(e) = dvf_config.validate() {
+        if let Err(e) = commit_config.validate() {
             log::error!("Registry Settings Validation Failed: {}", e);
             log::error!("Node startup aborted due to invalid Registry settings.");
             return Err(ServiceError::Other(format!(
@@ -366,7 +362,7 @@ where
         }
 
         // Log all settings parameters
-        dvf_config.log_configuration();
+        commit_config.log_configuration();
 
         log::info!("Registry: Settings validation passed successfully");
     }
@@ -412,9 +408,9 @@ where
     let metrics = N::register_notification_metrics(config.prometheus_registry());
     let _peer_store_handle = net_config.peer_store_handle();
 
-    // Register Registry gossip protocol — backend-agnostic API (works for both libp2p & litep2p).
-    let (dvf_notification_config, dvf_notification_service) = N::notification_config(
-        cerulea_consensus::dvf_gossip::DVF_PROTOCOL_NAME.into(),
+    // Register Registry gossip protocol â€” backend-agnostic API (works for both libp2p & litep2p).
+    let (commit_notification_config, commit_notification_service) = N::notification_config(
+        cerulea_consensus::commit_gossip::COMMIT_PROTOCOL_NAME.into(),
         Vec::new(),
         cerulea_consensus::engines::bounds::MessagePath::GossipMessage.max_bytes() as u64,
         None,
@@ -427,7 +423,7 @@ where
         metrics.clone(),
         _peer_store_handle.clone(),
     );
-    net_config.add_notification_protocol(dvf_notification_config);
+    net_config.add_notification_protocol(commit_notification_config);
 
     // Register the equivocation report path. Equivocation means one validator
     // sealing two different headers for one slot at one rank. A node holding both
@@ -477,12 +473,12 @@ where
     crate::reserved_peers::spawn(&task_manager.spawn_handle(), network.clone());
 
     // Initialize Registry Gossip Components
-    let dvf_gossip_pool = CommitVotePool::<Hash, AccountId>::new();
-    let dvf_validator = Arc::new(DvfGossipValidator::new(
-        dvf_gossip_pool.clone(),
+    let commit_gossip_pool = CommitVotePool::<Hash, AccountId>::new();
+    let commit_validator = Arc::new(CommitGossipValidator::new(
+        commit_gossip_pool.clone(),
         client.clone(),
     ));
-    let dvf_gossip_validator: Arc<dyn sc_network_gossip::Validator<Block>> = dvf_validator.clone();
+    let commit_gossip_validator: Arc<dyn sc_network_gossip::Validator<Block>> = commit_validator.clone();
 
     // After every block import the validator learns the committed head and
     // the current round, which bound what the gossip store keeps and
@@ -492,33 +488,33 @@ where
         use pallet_cerulea_registry::CommitApi as RuntimeCommitApi;
         use sc_client_api::BlockchainEvents;
         use sp_runtime::traits::SaturatedConversion;
-        let dvf_validator = dvf_validator.clone();
+        let commit_validator = commit_validator.clone();
         let window_client = client.clone();
         let mut imports = client.import_notification_stream();
         task_manager
             .spawn_handle()
-            .spawn("dvf-gossip-held-votes", None, async move {
+            .spawn("commit-gossip-held-votes", None, async move {
                 while imports.next().await.is_some() {
                     let info = window_client.info();
                     let committed: u32 = info.finalized_number.saturated_into();
                     let round = window_client
                         .runtime_api()
                         .get_current_round(info.best_hash)
-                        .unwrap_or_else(|_| dvf_validator.window().1);
-                    dvf_validator.set_window(committed, round);
+                        .unwrap_or_else(|_| commit_validator.window().1);
+                    commit_validator.set_window(committed, round);
 
-                    let decided = dvf_validator.retry_held();
+                    let decided = commit_validator.retry_held();
                     if decided > 0 {
                         log::debug!(
                             "Commit Engine Gossip Validator: {} held messages decided after an import, {} still held",
                             decided,
-                            dvf_validator.held_count()
+                            commit_validator.held_count()
                         );
                     }
 
                     // A peer sent the commitment of a block this node has yet
                     // to commit: the node commits it with that justification.
-                    if let Some(heard) = dvf_validator.take_commitment() {
+                    if let Some(heard) = commit_validator.take_commitment() {
                         let justification = Some((
                             cerulea_consensus::CERULEA_COMMIT_ENGINE_ID,
                             heard.justification.clone(),
@@ -538,15 +534,15 @@ where
                 }
             });
     }
-    let dvf_gossip_engine = sc_network_gossip::GossipEngine::new(
+    let commit_gossip_engine = sc_network_gossip::GossipEngine::new(
         network.clone(),
         sync_service.clone(),
-        dvf_notification_service, // Box<dyn NotificationService>
-        DVF_PROTOCOL_NAME,
-        dvf_gossip_validator,
+        commit_notification_service, // Box<dyn NotificationService>
+        COMMIT_PROTOCOL_NAME,
+        commit_gossip_validator,
         None,
     );
-    let dvf_gossip_engine = Arc::new(Mutex::new(dvf_gossip_engine));
+    let commit_gossip_engine = Arc::new(Mutex::new(commit_gossip_engine));
 
     // Every block the node commits with a justification goes out as one
     // commitment message. The gossip store keeps the newest one, so a peer
@@ -557,8 +553,8 @@ where
         use sc_client_api::{BlockBackend, BlockchainEvents};
         use sp_runtime::traits::{Header as _, SaturatedConversion};
         let commitment_client = client.clone();
-        let commitment_engine = dvf_gossip_engine.clone();
-        let commitment_validator = dvf_validator.clone();
+        let commitment_engine = commit_gossip_engine.clone();
+        let commitment_validator = commit_validator.clone();
         let mut checkpoint_store = cerulea_consensus::engines::checkpoint::CheckpointStore::open(
             config.base_path.path(),
         )
@@ -569,7 +565,7 @@ where
         let mut finality = client.finality_notification_stream();
         task_manager
             .spawn_handle()
-            .spawn("dvf-commitment-relay", None, async move {
+            .spawn("commit-relay", None, async move {
                 let mut last_sent: u32 = 0;
                 while let Some(notification) = finality.next().await {
                     let number: u32 = (*notification.header.number()).saturated_into();
@@ -598,7 +594,7 @@ where
                     }
                     let window = commitment_validator.window();
                     commitment_validator.set_window(number.max(window.0), window.1);
-                    let Some(bytes) = cerulea_consensus::dvf_gossip::commitment_bytes::<
+                    let Some(bytes) = cerulea_consensus::commit_gossip::commitment_bytes::<
                         Hash,
                         AccountId,
                     >(
@@ -663,13 +659,13 @@ where
 
     // Spawn Registry Gossip Service Task
     {
-        let dvf_gossip_engine = dvf_gossip_engine.clone();
+        let commit_gossip_engine = commit_gossip_engine.clone();
         task_manager
             .spawn_handle()
-            .spawn("dvf-gossip-engine", None, async move {
+            .spawn("commit-gossip-engine", None, async move {
                 loop {
                     futures::future::poll_fn(|cx| {
-                        let mut engine = dvf_gossip_engine.lock().unwrap();
+                        let mut engine = commit_gossip_engine.lock().unwrap();
                         engine.poll_unpin(cx)
                     })
                     .await;
@@ -711,7 +707,7 @@ where
 
             let deterministic_seed: Option<&str> =
                 if config.chain_spec.chain_type() == sc_service::ChainType::Development {
-                    log::info!("Cerulea Registry: Dev mode — using //Alice deterministic key");
+                    log::info!("Cerulea Registry: Dev mode â€” using //Alice deterministic key");
                     Some("//Alice")
                 } else if node_name.contains("alice") {
                     log::info!("Cerulea Registry: Using deterministic key for Alice");
@@ -788,7 +784,7 @@ where
                         pair.public().to_ss58check()
                     );
                     log::warn!(
-						"Cerulea Registry: IMPORTANT — back up this seed phrase to recover your validator key: {}",
+						"Cerulea Registry: IMPORTANT â€” back up this seed phrase to recover your validator key: {}",
 						seed_phrase
 					);
                 }
@@ -829,15 +825,15 @@ where
             let vote_creator = cerulea_consensus::VoteCreatorService::new(
                 client.clone(),
                 keystore.clone(),
-                dvf_gossip_engine.clone(),
-                dvf_gossip_pool.clone(),
+                commit_gossip_engine.clone(),
+                commit_gossip_pool.clone(),
                 validator_account.clone(),
                 ledger,
             );
 
             task_manager
                 .spawn_essential_handle()
-                .spawn("dvf-vote-creator", None, async move {
+                .spawn("commit-vote-creator", None, async move {
                     vote_creator.run().await;
                 });
 
@@ -850,14 +846,14 @@ where
             let justification_builder = Arc::new(
                 cerulea_consensus::justification_builder::JustificationBuilder::new(
                     client.clone(),
-                    dvf_gossip_pool.clone(),
+                    commit_gossip_pool.clone(),
                 ),
             );
 
             // Start Registry Vote Aggregator Service
             let vote_aggregator = cerulea_consensus::VoteAggregatorService::new(
                 client.clone(),
-                dvf_gossip_pool.clone(),
+                commit_gossip_pool.clone(),
                 justification_builder,
                 transaction_pool.clone(),
                 std::time::Duration::from_secs(1), // Check every 1 second
@@ -865,7 +861,7 @@ where
 
             task_manager
                 .spawn_essential_handle()
-                .spawn("dvf-vote-aggregator", None, async move {
+                .spawn("commit-vote-aggregator", None, async move {
                     vote_aggregator.run().await;
                 });
 
@@ -874,12 +870,12 @@ where
             // Start Registry Vote Pool Pruning Service
             let pruning_service = cerulea_consensus::VotePoolPruningService::new(
                 client.clone(),
-                dvf_gossip_pool.clone(),
+                commit_gossip_pool.clone(),
                 finality_notifier.clone(),
             );
 
             task_manager.spawn_essential_handle().spawn(
-                "dvf-vote-pool-pruning",
+                "commit-vote-pool-pruning",
                 None,
                 async move {
                     pruning_service.run().await;
@@ -949,8 +945,7 @@ where
     }
 
     // --- Cerulea Custom Consensus Integration ---
-    // This integrates custom PoS/PoI consensus
-    // The DCF pallet provides validator selection based on PoS and PoI scores
+    // The Dynamic Consensus Framework selects authors and commits blocks by Trust Score.
 
     let consensus_params = ConsensusParams {
         author_selection_mode: AuthorSelectionMode::RoundRobin,
@@ -1013,7 +1008,7 @@ where
     // Use the client directly for block import - Substrate handles this internally
     let dcf_block_import_arc = client.clone();
 
-    // Set up  PoS+PoI block production with DCF consensus
+    // Set up Dynamic Consensus Framework block production
     if config.role.is_authority() {
         let peer_set = Arc::new(parking_lot::RwLock::new(
             cerulea_consensus::engines::peers::PeerSet::new(Default::default()),
@@ -1086,10 +1081,10 @@ where
         );
 
         task_manager.spawn_essential_handle().spawn(
-            "cerulea-pos-poi-consensus",
+            "cerulea-consensus",
             None,
             async move {
-                log::info!("Cerulea: Starting real PoS+PoI consensus engine for block production");
+                log::info!("Cerulea: Starting Dynamic Consensus Framework engine for block production");
                 // Run the consensus engine which will produce real blocks
                 dcf_consensus.run().await;
 
@@ -1101,9 +1096,9 @@ where
                     23,
                     "service.rs::new_full",
                     &err,
-                    "PoS+PoI consensus engine unexpectedly stopped",
+                    "Dynamic Consensus Framework engine unexpectedly stopped",
                 );
-                log::error!("Cerulea: PoS+PoI consensus engine unexpectedly stopped");
+                log::error!("Cerulea: Dynamic Consensus Framework engine unexpectedly stopped");
             },
         );
 
@@ -1114,7 +1109,7 @@ where
             "Consensus engine task started",
             Some(TraceMetadata::new().with_custom(
                 "task_name".to_string(),
-                "cerulea-pos-poi-consensus".to_string(),
+                "cerulea-consensus".to_string(),
             )),
         );
     }
@@ -1193,9 +1188,9 @@ where
         use pallet_cerulea_registry::CommitApi as RuntimeCommitApi;
         use sp_runtime::traits::SaturatedConversion;
         let finality_client = client.clone();
-        let finality_gossip_pool = dvf_gossip_pool.clone();
+        let finality_gossip_pool = commit_gossip_pool.clone();
         task_manager.spawn_essential_handle().spawn(
-            "dvf-finality-sync",
+            "commit-finality-sync",
             None,
             async move {
                 log::info!("Registry: Starting finality sync service");
@@ -1206,19 +1201,19 @@ where
                 let best_hash = finality_client.info().best_hash;
 
                 match api.get_finalized_block(best_hash) {
-                    Ok(dvf_finalized) => {
+                    Ok(commit_finalized) => {
                         let client_info = finality_client.info();
                         let client_finalized: u32 = client_info.finalized_number.saturated_into();
 
-                        if dvf_finalized > client_finalized {
+                        if commit_finalized > client_finalized {
                             log::info!(
                                 "Registry Startup Sync: Client at block #{}, Registry finalized up to #{}, restoring...",
                                 client_finalized,
-                                dvf_finalized
+                                commit_finalized
                             );
 
-                            // Finalize all blocks from client_finalized+1 to dvf_finalized
-                            for block_num in (client_finalized + 1)..=dvf_finalized {
+                            // Finalize all blocks from client_finalized+1 to commit_finalized
+                            for block_num in (client_finalized + 1)..=commit_finalized {
                                 match finality_client.hash(block_num) {
                                     Ok(Some(block_hash)) => {
                                         match finality_client.finalize_block(block_hash, None, true) {
@@ -1250,7 +1245,7 @@ where
                                 }
                             }
 
-                            log::info!("Registry Startup Sync: Finalized head restored to block #{}", dvf_finalized);
+                            log::info!("Registry Startup Sync: Finalized head restored to block #{}", commit_finalized);
                         } else {
                             log::info!("Registry Startup Sync: Client finalized head is up to date at block #{}", client_finalized);
                         }
@@ -1274,7 +1269,7 @@ where
                     // STEP 65: Finality check iteration started
                     crate::lifecycle_tracer::LifecycleTracer::global().trace_step(
                         65,
-                        "service.rs::dvf-finality-sync",
+                        "service.rs::commit-finality-sync",
                         "Finality check iteration started",
                         Some(crate::lifecycle_tracer::TraceMetadata::new()),
                     );
@@ -1284,13 +1279,13 @@ where
                     let best_hash = finality_client.info().best_hash;
 
                     match api.get_finalized_block(best_hash) {
-                        Ok(dvf_finalized) => {
+                        Ok(commit_finalized) => {
                             // STEP 66: Registry finalized block retrieved
                             crate::lifecycle_tracer::LifecycleTracer::global().trace_step(
                                 66,
-                                "service.rs::dvf-finality-sync",
-                                &format!("Registry finalized block retrieved (block {})", dvf_finalized),
-                                Some(crate::lifecycle_tracer::TraceMetadata::new().with_block_number(dvf_finalized)),
+                                "service.rs::commit-finality-sync",
+                                &format!("Registry finalized block retrieved (block {})", commit_finalized),
+                                Some(crate::lifecycle_tracer::TraceMetadata::new().with_block_number(commit_finalized)),
                             );
 
                             let client_info = finality_client.info();
@@ -1299,19 +1294,19 @@ where
                             // STEP 67: Client finalized block retrieved
                             crate::lifecycle_tracer::LifecycleTracer::global().trace_step(
                                 67,
-                                "service.rs::dvf-finality-sync",
+                                "service.rs::commit-finality-sync",
                                 &format!("Client finalized block retrieved (block {})", client_finalized),
                                 Some(crate::lifecycle_tracer::TraceMetadata::new().with_block_number(client_finalized)),
                             );
 
-                            match dvf_finalized.cmp(&client_finalized) {
+                            match commit_finalized.cmp(&client_finalized) {
                                 core::cmp::Ordering::Greater => {
-                                let gap = dvf_finalized - client_finalized;
+                                let gap = commit_finalized - client_finalized;
 
                                 // STEP 68: Finality gap detected
                                 crate::lifecycle_tracer::LifecycleTracer::global().trace_step(
                                     68,
-                                    "service.rs::dvf-finality-sync",
+                                    "service.rs::commit-finality-sync",
                                     &format!("Finality gap detected (gap size {})", gap),
                                     Some(crate::lifecycle_tracer::TraceMetadata::new().with_custom("gap".to_string(), gap.to_string())),
                                 );
@@ -1319,15 +1314,15 @@ where
                                 log::info!(
                                     "Registry Finality Sync: Client at block #{}, Registry finalized up to #{}, syncing...",
                                     client_finalized,
-                                    dvf_finalized
+                                    commit_finalized
                                 );
 
-                                // Finalize all blocks from client_finalized+1 to dvf_finalized
-                                for block_num in (client_finalized + 1)..=dvf_finalized {
+                                // Finalize all blocks from client_finalized+1 to commit_finalized
+                                for block_num in (client_finalized + 1)..=commit_finalized {
                                     // STEP 69: Finalizing block N
                                     crate::lifecycle_tracer::LifecycleTracer::global().trace_step(
                                         69,
-                                        "service.rs::dvf-finality-sync",
+                                        "service.rs::commit-finality-sync",
                                         &format!("Finalizing block {}", block_num),
                                         Some(crate::lifecycle_tracer::TraceMetadata::new().with_block_number(block_num)),
                                     );
@@ -1341,7 +1336,7 @@ where
                                                     // STEP 70: Block N finalized successfully
                                                     crate::lifecycle_tracer::LifecycleTracer::global().trace_step(
                                                         70,
-                                                        "service.rs::dvf-finality-sync",
+                                                        "service.rs::commit-finality-sync",
                                                         &format!("Block {} finalized successfully", block_num),
                                                         Some(crate::lifecycle_tracer::TraceMetadata::new().with_block_number(block_num)),
                                                     );
@@ -1376,21 +1371,21 @@ where
                                 // STEP 71: Finality synchronization completed
                                 crate::lifecycle_tracer::LifecycleTracer::global().trace_step(
                                     71,
-                                    "service.rs::dvf-finality-sync",
+                                    "service.rs::commit-finality-sync",
                                     "Finality synchronization completed",
                                     Some(crate::lifecycle_tracer::TraceMetadata::new()),
                                 );
                                 }
                                 core::cmp::Ordering::Equal => {
                                 // Already in sync, just log occasionally
-                                log::trace!("Registry and Client finality are in sync at #{}", dvf_finalized);
+                                log::trace!("Registry and Client finality are in sync at #{}", commit_finalized);
                                 }
                                 core::cmp::Ordering::Less => {
                                 // This is normal: DCF (Deterministic Finality) is faster than Registry (Vote-based Finality)
                                 log::info!(
                                     "Registry Sync Status: Client head (#{}) is ahead of Registry head (#{}). Normal behavior.",
                                     client_finalized,
-                                    dvf_finalized
+                                    commit_finalized
                                 );
                                 }
                             }

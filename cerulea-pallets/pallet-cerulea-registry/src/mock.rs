@@ -96,9 +96,6 @@ impl pallet_cerulea_registry::Config for Test {
     type MinValidatorScore = MinValidatorScore;
     type Signer = AccountPublic;
     type Signature = Signature;
-    type StakeWeightFactor = StakeWeightFactor;
-    type ScoreWeightFactor = ScoreWeightFactor;
-    type ScoreBoostCap = ScoreBoostCap;
     type FinalityThreshold = FinalityThreshold;
     type FinalityCheckpointInterval = FinalityCheckpointInterval;
     type VoteRetentionRounds = VoteRetentionRounds;
@@ -108,6 +105,9 @@ impl pallet_cerulea_registry::Config for Test {
     type MaxValidatorHistorySize = ConstU32<100>;
     type MaxValidatorNameSize = ConstU32<32>;
     type VotePenalty = RecordedPenalty;
+    type StandingProvider = ();
+    type EpochLength = frame_support::traits::ConstU64<100>;
+    type DomainAssurance = ();
 }
 
 std::thread_local! {
@@ -191,9 +191,6 @@ pub fn account_key(s: &str) -> AccountId {
 const _: fn() = || {
     fn settings_hold<T: crate::Config>() {}
     settings_hold::<Test>();
-
-    fn stake_settings_hold<T: pallet_cerulea_pos::Config>() {}
-    stake_settings_hold::<Test>();
 
     fn registry_holds<
         T: pallet_cerulea_dcf::traits::ValidatorRegistryProvider<

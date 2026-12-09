@@ -156,8 +156,6 @@ pub struct ValidatorDetail {
     pub performance: u64,
     /// The custody share of the Trust Score.
     pub custody: u32,
-    /// The stake the validator holds.
-    pub stake: u128,
     /// The blocks the validator authored.
     pub authored_blocks: u32,
     /// The slots the validator missed.
@@ -771,7 +769,6 @@ where
             standing: breakdown.as_ref().map(|held| held.trust_score).unwrap_or(0),
             performance: breakdown.as_ref().map(|held| held.pos_score).unwrap_or(0),
             custody: custody_share,
-            stake: api.get_validator_stake(best, account.clone()).unwrap_or(0),
             authored_blocks,
             missed_slots,
             uptime_percent: uptime

@@ -36,6 +36,47 @@ pub trait VoteEquivocationPenalty<AccountId> {
     fn penalise(validator: &AccountId) -> u32;
 }
 
+/// Provides the current Trust Score / Standing share from the Standing Engine
+/// so the Admission Engine evaluates live standing rather than legacy scores.
+pub trait StandingScoreProvider<AccountId> {
+    /// Returns `Some(share)` in `Perbill` if the validator has a standing record,
+    /// or `None` if no record exists yet.
+    fn standing_share(validator: &AccountId) -> Option<sp_runtime::Perbill>;
+}
+
+impl<AccountId> StandingScoreProvider<AccountId> for () {
+    fn standing_share(_validator: &AccountId) -> Option<sp_runtime::Perbill> {
+        None
+    }
+}
+
+/// Provides per-domain assurance thresholds and class ordering from DCF's Assurance Engine.
+pub trait DomainAssuranceProvider {
+    /// Returns the required weight (rounded up) for a domain carrying `classes`
+    /// (`0` = Routine, `1` = Financial, `2` = Structural, `3` = Constitutional).
+    fn domain_threshold(classes: &[u8], total_weight: u128) -> Option<u128>;
+    /// Returns `true` if `classes` includes Constitutional (`3`).
+    fn is_constitutional(classes: &[u8]) -> bool {
+        classes.contains(&3)
+    }
+}
+
+impl DomainAssuranceProvider for () {
+    fn domain_threshold(classes: &[u8], total_weight: u128) -> Option<u128> {
+        let pct = classes
+            .iter()
+            .map(|c| match c {
+                0 => 51u128,
+                1 => 67u128,
+                2 => 80u128,
+                _ => 90u128,
+            })
+            .max()
+            .unwrap_or(51u128);
+        Some((total_weight.saturating_mul(pct)).div_ceil(100))
+    }
+}
+
 /// The highest Trust Score one validator reaches.
 ///
 /// The Standing Engine composes the Trust Score as a share of one, counted in
@@ -80,6 +121,7 @@ pub mod pallet {
     type BalanceOf<T> = <T as Config>::Balance;
 
     use pallet_cerulea_dcf::{EjectionReason, EpochStats, ValidatorStatus};
+    use crate::{DomainAssuranceProvider, StandingScoreProvider};
 
     /// Local Registry ValidatorState structure to keep registry decoupled from DCF Config
     #[derive(Encode, Decode, Clone, PartialEq, Eq, RuntimeDebug, TypeInfo, MaxEncodedLen)]
@@ -209,6 +251,44 @@ pub mod pallet {
         pub votes: Vec<CommitVote<Hash, AccountId, Signature>>,
     }
 
+    /// A signed lock statement naming the block a validator is locked on.
+    #[derive(
+        Encode,
+        Decode,
+        Clone,
+        PartialEq,
+        Eq,
+        RuntimeDebug,
+        TypeInfo,
+        MaxEncodedLen,
+        frame_support::__private::codec::DecodeWithMemTracking,
+    )]
+    pub struct LockStatement<Hash, AccountId, Signature> {
+        pub round_number: u32,
+        pub locked_block_number: u32,
+        pub locked_block_hash: Hash,
+        pub validator_account: AccountId,
+        pub signature: Signature,
+    }
+
+    /// Round change certificate from validators holding more than one third of the
+    /// epoch weight, each naming a lock other than the block being moved off.
+    #[derive(
+        Encode,
+        Decode,
+        Clone,
+        PartialEq,
+        Eq,
+        RuntimeDebug,
+        TypeInfo,
+        frame_support::__private::codec::DecodeWithMemTracking,
+    )]
+    pub struct RoundChangeCertificate<Hash, AccountId, Signature> {
+        pub round_number: u32,
+        pub moving_off_block_hash: Hash,
+        pub locks: Vec<LockStatement<Hash, AccountId, Signature>>,
+    }
+
     sp_api::decl_runtime_apis! {
         /// Registry Runtime API for querying the Registry gadget network state.
         pub trait CommitApi<BlockNumber, AccountId, Hash>
@@ -301,18 +381,6 @@ pub mod pallet {
         /// The signature type.
         type Signature: Parameter + Member + Verify<Signer = Self::Signer> + MaxEncodedLen;
 
-        /// Base weight given to validators per stake unit.
-        #[pallet::constant]
-        type StakeWeightFactor: Get<u128>;
-
-        /// Base weight multiplier given to validator DCF scores.
-        #[pallet::constant]
-        type ScoreWeightFactor: Get<u128>;
-
-        /// Maximum allowed score influence on the total voting weight (clamping bound).
-        #[pallet::constant]
-        type ScoreBoostCap: Get<u128>;
-
         /// Threshold ratio expressed in Perbill (e.g. 2/3 = 66.666...%)
         #[pallet::constant]
         type FinalityThreshold: Get<sp_runtime::Perbill>;
@@ -343,6 +411,16 @@ pub mod pallet {
 
         /// The penalty for two votes one validator signed in one round.
         type VotePenalty: crate::VoteEquivocationPenalty<Self::AccountId>;
+
+        /// Live standing share provider from the Standing Engine.
+        type StandingProvider: crate::StandingScoreProvider<Self::AccountId>;
+
+        /// Number of blocks in one epoch for boundary-based admission/exit hooks.
+        #[pallet::constant]
+        type EpochLength: Get<BlockNumberFor<Self>>;
+
+        /// Per-domain assurance threshold provider (backed by DCF Assurance Engine).
+        type DomainAssurance: crate::DomainAssuranceProvider;
     }
 
     /// Current epoch tracked by the Registry.
@@ -370,6 +448,16 @@ pub mod pallet {
     #[pallet::storage]
     #[pallet::getter(fn finalized_block_number)]
     pub type FinalizedBlockNumber<T: Config> = StorageValue<_, BlockNumberFor<T>, ValueQuery>;
+
+    /// Epoch in which the current committed head was finalized.
+    #[pallet::storage]
+    #[pallet::getter(fn finalized_epoch)]
+    pub type FinalizedEpoch<T: Config> = StorageValue<_, u32, ValueQuery>;
+
+    /// Proven round change certificates keyed by `(round, moving_off_block_hash)`.
+    #[pallet::storage]
+    pub type RoundChangeCertificates<T: Config> =
+        StorageDoubleMap<_, Blake2_128Concat, u32, Blake2_128Concat, T::Hash, u128, OptionQuery>;
 
     /// Hash of the highest finalized block via Registry.
     #[pallet::storage]
@@ -627,6 +715,36 @@ pub mod pallet {
     pub type AdmissionPublicFloors<T: Config> =
         StorageValue<_, crate::engines::admission::PublicFloors, ValueQuery>;
 
+    /// Registrar-confirmed legal identity records for public-access validators.
+    #[pallet::storage]
+    pub type RegistrarIdentities<T: Config> = StorageMap<
+        _,
+        Blake2_128Concat,
+        T::AccountId,
+        crate::engines::admission::IdentityRecord,
+        OptionQuery,
+    >;
+
+    /// Governance-configured private chain admission requirements.
+    #[pallet::storage]
+    pub type PrivateAdmissionRequirements<T: Config> =
+        StorageValue<_, crate::engines::admission::PrivateRequirements, ValueQuery>;
+
+    /// Governance approvals granted to private-chain candidates.
+    #[pallet::storage]
+    pub type PrivateApprovals<T: Config> =
+        StorageMap<_, Blake2_128Concat, T::AccountId, u32, ValueQuery>;
+
+    /// Credentials held by private-chain candidates.
+    #[pallet::storage]
+    pub type ValidatorCredentials<T: Config> = StorageMap<
+        _,
+        Blake2_128Concat,
+        T::AccountId,
+        crate::engines::admission::CredentialList,
+        ValueQuery,
+    >;
+
     /// Validators with proven misconduct (`true` = breaks safety and triggers immediate removal).
     #[pallet::storage]
     pub type ValidatorMisconductProven<T: Config> =
@@ -670,12 +788,7 @@ pub mod pallet {
                 );
             }
 
-            for (validator, stake, trust) in &self.initial_validator_weights {
-                assert!(
-                    *stake > 0,
-                    "Registry genesis validator {:?} has invalid stake (must be > 0)",
-                    validator
-                );
+            for (validator, _stake, trust) in &self.initial_validator_weights {
                 assert!(
                     *trust <= crate::TRUST_SCORE_CEILING,
                     "Registry genesis validator {:?} has invalid score {} (must be 0 to {})",
@@ -828,6 +941,33 @@ pub mod pallet {
             validator: T::AccountId,
             epoch: u32,
         },
+        /// A round change certificate from >1/3 weight was accepted, allowing locked validators to move off.
+        RoundChangeCertificateAccepted {
+            round: u32,
+            next_round: u32,
+            moving_off_block_hash: T::Hash,
+            weight: u128,
+        },
+        /// A registrar confirmed a validator's legal identity.
+        ValidatorIdentityConfirmed {
+            validator: T::AccountId,
+            registrar: u32,
+        },
+        /// Private chain admission requirements were updated.
+        PrivateAdmissionRequirementsSet,
+        /// Governance approval and credentials were recorded for a private chain candidate.
+        PrivateAdmissionApprovalGranted {
+            candidate: T::AccountId,
+            approvals: u32,
+        },
+        /// A domain committed under its highest-class Assurance Engine threshold.
+        DomainCommitted {
+            domain_id: u32,
+            block_hash: T::Hash,
+            weight: u128,
+            threshold: u128,
+            constitutional: bool,
+        },
     }
 
     #[pallet::error]
@@ -929,6 +1069,16 @@ pub mod pallet {
         /// The licence class sits below the class this chain asks for.
         /// Request a licence of the higher class.
         LicenceClassTooLow,
+        /// The vote epoch lies outside [committed_head_epoch, committed_head_epoch + 1].
+        EpochOutOfWindow,
+        /// The round change certificate carries <= 1/3 of the epoch weight.
+        RoundChangeCertificateTooWeak,
+        /// A lock statement in the round change certificate named the block being moved off or an invalid signature.
+        RoundChangeCertificateInvalidLock,
+        /// Public-access admission requires a registrar-confirmed identity.
+        IdentityNotConfirmed,
+        /// Private-chain admission requirements (approvals or credentials) were not met.
+        PrivateAdmissionRejected,
     }
 
     #[pallet::hooks]
@@ -955,7 +1105,7 @@ pub mod pallet {
         /// Primary Extrinsic / Inherent entrypoint to submit a vote.
         #[pallet::call_index(0)]
         #[pallet::weight(Weight::from_parts(10_000, 0) + T::DbWeight::get().reads_writes(1,1))]
-        pub fn submit_dvf_vote(
+        pub fn submit_commit_vote(
             origin: OriginFor<T>,
             vote: CommitVote<T::Hash, T::AccountId, T::Signature>,
         ) -> DispatchResult {
@@ -989,6 +1139,22 @@ pub mod pallet {
                 vote.block_number.saturated_into::<u32>()
                     > current_finalized_number.saturated_into::<u32>(),
                 Error::<T>::BlockAlreadyFinalized
+            );
+
+            let interval = T::FinalityCheckpointInterval::get();
+            if interval > BlockNumberFor::<T>::from(0u32) {
+                ensure!(
+                    vote.block_number.saturated_into::<BlockNumberFor<T>>()
+                        == current_finalized_number.saturating_add(interval),
+                    Error::<T>::NonCheckpointBlock
+                );
+            }
+
+            let committed_epoch = FinalizedEpoch::<T>::get();
+            ensure!(
+                vote.epoch_id >= committed_epoch
+                    && vote.epoch_id <= committed_epoch.saturating_add(1),
+                Error::<T>::EpochOutOfWindow
             );
 
             let current_round = CurrentRound::<T>::get();
@@ -1078,6 +1244,194 @@ pub mod pallet {
             Ok(())
         }
 
+        /// Submit a round change certificate signed by validators holding >1/3
+        /// of the epoch weight, each naming a lock other than the block being moved off.
+        #[pallet::call_index(13)]
+        #[pallet::weight(Weight::from_parts(60_000, 0) + T::DbWeight::get().reads_writes(4, 3))]
+        pub fn submit_round_change_certificate(
+            origin: OriginFor<T>,
+            cert: RoundChangeCertificate<T::Hash, T::AccountId, T::Signature>,
+        ) -> DispatchResult {
+            ensure_signed(origin)?;
+            let current_round = CurrentRound::<T>::get();
+            ensure!(cert.round_number == current_round, Error::<T>::RoundMismatch);
+
+            let mut seen = sp_std::collections::btree_set::BTreeSet::new();
+            let mut accumulated_weight = 0u128;
+
+            for stmt in &cert.locks {
+                ensure!(
+                    stmt.round_number == cert.round_number
+                        && stmt.locked_block_hash != cert.moving_off_block_hash,
+                    Error::<T>::RoundChangeCertificateInvalidLock
+                );
+                ensure!(
+                    seen.insert(stmt.validator_account.clone()),
+                    Error::<T>::DuplicateValidator
+                );
+
+                let mut payload = Vec::new();
+                stmt.round_number.encode_to(&mut payload);
+                stmt.locked_block_number.encode_to(&mut payload);
+                stmt.locked_block_hash.encode_to(&mut payload);
+                stmt.validator_account.encode_to(&mut payload);
+                ensure!(
+                    stmt.signature.verify(&payload[..], &stmt.validator_account),
+                    Error::<T>::InvalidSignature
+                );
+
+                let weight = EpochVotingWeight::<T>::get(&stmt.validator_account)
+                    .ok_or(Error::<T>::InvalidValidator)?;
+                accumulated_weight = accumulated_weight.saturating_add(weight);
+            }
+
+            let total_weight = TotalVotingWeight::<T>::get();
+            ensure!(
+                total_weight > 0 && accumulated_weight.saturating_mul(3) > total_weight,
+                Error::<T>::RoundChangeCertificateTooWeak
+            );
+
+            RoundChangeCertificates::<T>::insert(
+                cert.round_number,
+                cert.moving_off_block_hash,
+                accumulated_weight,
+            );
+            let next_round = current_round.saturating_add(1);
+            Self::open_round(next_round);
+            Self::deposit_event(Event::RoundChangeCertificateAccepted {
+                round: cert.round_number,
+                next_round,
+                moving_off_block_hash: cert.moving_off_block_hash,
+                weight: accumulated_weight,
+            });
+            Ok(())
+        }
+
+        /// Record a registrar-confirmed legal identity for a public-access validator.
+        #[pallet::call_index(14)]
+        #[pallet::weight(Weight::from_parts(20_000, 0))]
+        pub fn confirm_validator_identity(
+            origin: OriginFor<T>,
+            validator: T::AccountId,
+            registrar: u32,
+            expires_at: u32,
+        ) -> DispatchResult {
+            ensure_root(origin)?;
+            let now = frame_system::Pallet::<T>::block_number().saturated_into::<u32>();
+            RegistrarIdentities::<T>::insert(
+                &validator,
+                crate::engines::admission::IdentityRecord {
+                    registrar,
+                    confirmed_at: now,
+                    expires_at,
+                },
+            );
+            Self::deposit_event(Event::ValidatorIdentityConfirmed {
+                validator,
+                registrar,
+            });
+            Ok(())
+        }
+
+        /// Set private-chain admission requirements under governance.
+        #[pallet::call_index(15)]
+        #[pallet::weight(Weight::from_parts(20_000, 0))]
+        pub fn set_private_admission_requirements(
+            origin: OriginFor<T>,
+            requirements: crate::engines::admission::PrivateRequirements,
+        ) -> DispatchResult {
+            ensure_root(origin)?;
+            PrivateAdmissionRequirements::<T>::put(requirements);
+            Self::deposit_event(Event::PrivateAdmissionRequirementsSet);
+            Ok(())
+        }
+
+        /// Grant a governance approval and record credentials for a private-chain candidate.
+        #[pallet::call_index(16)]
+        #[pallet::weight(Weight::from_parts(20_000, 0))]
+        pub fn grant_private_admission_approval(
+            origin: OriginFor<T>,
+            candidate: T::AccountId,
+            credentials: crate::engines::admission::CredentialList,
+        ) -> DispatchResult {
+            ensure_root(origin)?;
+            let approvals = PrivateApprovals::<T>::mutate(&candidate, |a| {
+                *a = a.saturating_add(1);
+                *a
+            });
+            ValidatorCredentials::<T>::insert(&candidate, credentials);
+            Self::deposit_event(Event::PrivateAdmissionApprovalGranted {
+                candidate,
+                approvals,
+            });
+            Ok(())
+        }
+
+        /// Commit one or more domains in a single block/deployment, ensuring routine
+        /// (non-constitutional) domains finalise before constitutional domains (CHN-014, CHN-030).
+        #[pallet::call_index(17)]
+        #[pallet::weight(Weight::from_parts(80_000, 0))]
+        pub fn submit_domain_commits(
+            origin: OriginFor<T>,
+            mut commits: Vec<(
+                u32,
+                Vec<u8>,
+                CommitJustification<T::Hash, T::AccountId, T::Signature>,
+            )>,
+        ) -> DispatchResult {
+            ensure_signed(origin)?;
+            // CHN-030: Routine / non-constitutional domains finalise before constitutional domains.
+            commits.sort_by_key(|(_, classes, _)| T::DomainAssurance::is_constitutional(classes));
+
+            let total_weight = TotalVotingWeight::<T>::get();
+            for (domain_id, classes, justification) in commits {
+                ensure!(
+                    !justification.votes.is_empty(),
+                    Error::<T>::EmptyJustification
+                );
+                let threshold = T::DomainAssurance::domain_threshold(&classes, total_weight)
+                    .ok_or(Error::<T>::ThresholdNotReached)?;
+                let mut seen = sp_std::collections::btree_set::BTreeSet::new();
+                let mut accumulated_weight = 0u128;
+                for vote in &justification.votes {
+                    ensure!(
+                        seen.insert(vote.validator_account.clone()),
+                        Error::<T>::DuplicateValidator
+                    );
+                    ensure!(
+                        vote.block_hash == justification.block_hash,
+                        Error::<T>::BlockHashMismatch
+                    );
+                    let mut payload = Vec::new();
+                    vote.epoch_id.encode_to(&mut payload);
+                    vote.validator_set_id.encode_to(&mut payload);
+                    vote.round_id.encode_to(&mut payload);
+                    vote.block_number.encode_to(&mut payload);
+                    vote.block_hash.encode_to(&mut payload);
+                    vote.validator_account.encode_to(&mut payload);
+                    ensure!(
+                        vote.signature.verify(&payload[..], &vote.validator_account),
+                        Error::<T>::InvalidSignature
+                    );
+                    let w = EpochVotingWeight::<T>::get(&vote.validator_account)
+                        .ok_or(Error::<T>::InvalidValidator)?;
+                    accumulated_weight = accumulated_weight.saturating_add(w);
+                }
+                ensure!(
+                    accumulated_weight >= threshold,
+                    Error::<T>::ThresholdNotReached
+                );
+                Self::deposit_event(Event::DomainCommitted {
+                    domain_id,
+                    block_hash: justification.block_hash,
+                    weight: accumulated_weight,
+                    threshold,
+                    constitutional: T::DomainAssurance::is_constitutional(&classes),
+                });
+            }
+            Ok(())
+        }
+
         /// Prove that one validator signed two votes in one round.
         ///
         /// The evidence carries both votes with the signature the validator
@@ -1159,6 +1513,7 @@ pub mod pallet {
         pub fn join_validator_set(origin: OriginFor<T>) -> DispatchResult {
             let who = ensure_signed(origin)?;
             Self::ensure_licensed(&who)?;
+            Self::ensure_admission_requirements(&who)?;
 
             // Already pending join or already active
             ensure!(
@@ -1216,6 +1571,7 @@ pub mod pallet {
         ) -> DispatchResult {
             let who = ensure_signed(origin)?;
             Self::ensure_licensed(&who)?;
+            Self::ensure_admission_requirements(&who)?;
 
             Self::validate_rejoin_eligibility(&who)?;
 
@@ -1724,6 +2080,15 @@ pub mod pallet {
                 Error::<T>::BlockAlreadyFinalized
             );
 
+            let interval = T::FinalityCheckpointInterval::get();
+            if interval > BlockNumberFor::<T>::from(0u32) {
+                ensure!(
+                    block_number == current_finalized_number.saturating_add(interval),
+                    Error::<T>::NonCheckpointBlock
+                );
+            }
+
+            let committed_epoch = FinalizedEpoch::<T>::get();
             let mut seen_validators = sp_std::collections::btree_set::BTreeSet::new();
             let mut accumulated_weight = 0u128;
             let mut expected_validator_set_id: Option<u32> = None;
@@ -1765,6 +2130,12 @@ pub mod pallet {
                 ensure!(
                     vote.block_hash == justification.block_hash,
                     Error::<T>::BlockHashMismatch
+                );
+
+                ensure!(
+                    vote.epoch_id >= committed_epoch
+                        && vote.epoch_id <= committed_epoch.saturating_add(1),
+                    Error::<T>::EpochOutOfWindow
                 );
 
                 let validator_weight = EpochVotingWeight::<T>::get(&vote.validator_account)
@@ -1843,6 +2214,7 @@ pub mod pallet {
         ) {
             FinalizedBlockNumber::<T>::put(block_number);
             FinalizedBlockHash::<T>::put(block_hash);
+            FinalizedEpoch::<T>::put(CurrentEpoch::<T>::get());
 
             // A justification may name a round the chain already closed at its
             // timeout. The round counter never moves backwards, so a validator
@@ -1998,6 +2370,9 @@ pub mod pallet {
                 if held.block_number != block_number || held.block_hash == *block_hash {
                     continue;
                 }
+                if RoundChangeCertificates::<T>::contains_key(earlier, &held.block_hash) {
+                    continue;
+                }
                 match RoundOutcomes::<T>::get(earlier) {
                     Some(RoundOutcome::TimedOut {
                         highest_weight,
@@ -2113,14 +2488,17 @@ pub mod pallet {
         }
 
         fn seat_state_for(validator: &T::AccountId) -> crate::engines::admission::SeatState {
+            let live_standing = T::StandingProvider::standing_share(validator);
             let (standing, uptime, participation) = match ValidatorStates::<T>::get(validator) {
                 Some(state) => (
-                    sp_runtime::Perbill::from_percent(state.current.final_score.min(100) as u32),
+                    live_standing.unwrap_or_else(|| {
+                        sp_runtime::Perbill::from_percent(state.current.final_score.min(100) as u32)
+                    }),
                     sp_runtime::Perbill::from_percent(if state.uptime > 0 { 100 } else { 0 }),
                     sp_runtime::Perbill::from_percent(state.participation_rate.min(100)),
                 ),
                 None => (
-                    sp_runtime::Perbill::from_percent(100),
+                    live_standing.unwrap_or_else(|| sp_runtime::Perbill::from_percent(100)),
                     sp_runtime::Perbill::from_percent(100),
                     sp_runtime::Perbill::from_percent(100),
                 ),
@@ -2160,7 +2538,7 @@ pub mod pallet {
             }
 
             // Other exit floor checks run at epoch boundaries.
-            let epoch_length = T::UnderperformanceCheckInterval::get()
+            let epoch_length = T::EpochLength::get()
                 .saturated_into::<u32>()
                 .max(1);
             if crate::engines::admission::is_epoch_boundary(block_number, epoch_length) {
@@ -2190,12 +2568,10 @@ pub mod pallet {
             let floors = AdmissionPublicFloors::<T>::get();
             let now = frame_system::Pallet::<T>::block_number().saturated_into::<u32>();
             let licence = ValidatorLicences::<T>::get(who);
+            let identity = RegistrarIdentities::<T>::get(who)
+                .ok_or(Error::<T>::IdentityNotConfirmed)?;
             let evidence = crate::engines::admission::PublicEvidence {
-                identity: crate::engines::admission::IdentityRecord {
-                    registrar: 1,
-                    confirmed_at: 1,
-                    expires_at: 0,
-                },
+                identity,
                 licence_holds: Self::ensure_licensed(who).is_ok(),
                 licence_class: licence
                     .map(|l| l.class)
@@ -2205,6 +2581,9 @@ pub mod pallet {
             };
             crate::engines::admission::admits_public(&evidence, &floors, now).map_err(|failure| {
                 match failure {
+                    crate::engines::admission::PublicAdmissionFailure::IdentityAbsent => {
+                        Error::<T>::IdentityNotConfirmed.into()
+                    }
                     crate::engines::admission::PublicAdmissionFailure::LicenceInactive => {
                         Error::<T>::LicenceRequired.into()
                     }
@@ -2214,6 +2593,56 @@ pub mod pallet {
                     _ => Error::<T>::NotValidator.into(),
                 }
             })
+        }
+
+        /// Check private-chain admission requirements under governance.
+        pub fn check_private_admission(who: &T::AccountId) -> DispatchResult {
+            let reqs = PrivateAdmissionRequirements::<T>::get();
+            let licence = ValidatorLicences::<T>::get(who);
+            let evidence = crate::engines::admission::PrivateEvidence {
+                approvals: PrivateApprovals::<T>::get(who),
+                credentials_held: ValidatorCredentials::<T>::get(who),
+                licence_holds: Self::ensure_licensed(who).is_ok(),
+                licence_class: licence
+                    .map(|l| l.class)
+                    .unwrap_or(crate::engines::admission::licence::LicenceClass::Private),
+            };
+            crate::engines::admission::admits_private(&reqs, &evidence).map_err(|failure| {
+                match failure {
+                    crate::engines::admission::PrivateAdmissionFailure::LicenceInactive => {
+                        Error::<T>::LicenceRequired.into()
+                    }
+                    crate::engines::admission::PrivateAdmissionFailure::LicenceClassTooLow => {
+                        Error::<T>::LicenceClassTooLow.into()
+                    }
+                    _ => Error::<T>::PrivateAdmissionRejected.into(),
+                }
+            })
+        }
+
+        /// Enforce public-access or private-chain admission conditions on join when configured.
+        fn ensure_admission_requirements(who: &T::AccountId) -> DispatchResult {
+            if ValidatorLicenceKey::<T>::get().is_some()
+                && RequiredLicenceClass::<T>::get()
+                    >= crate::engines::admission::PUBLIC_ACCESS_LICENCE_CLASS
+            {
+                // When a registrar identity is on record, check full public floors;
+                // otherwise require registrar confirmation first.
+                if RegistrarIdentities::<T>::contains_key(who) {
+                    Self::check_public_admission_floors(
+                        who,
+                        sp_runtime::Perbill::from_percent(100),
+                        sp_runtime::Perbill::from_percent(100),
+                    )?;
+                } else {
+                    return Err(Error::<T>::IdentityNotConfirmed.into());
+                }
+            }
+            let private_reqs = PrivateAdmissionRequirements::<T>::get();
+            if private_reqs.approvals_required > 0 && !private_reqs.credentials.is_empty() {
+                Self::check_private_admission(who)?;
+            }
+            Ok(())
         }
 
         fn check_and_handle_underperforming_validators() {
@@ -2259,6 +2688,18 @@ pub mod pallet {
                 false
             };
 
+            let mut validator_set = ValidatorSet::<T>::get();
+            if let Some(pos) = validator_set.iter().position(|v| v == validator) {
+                validator_set.remove(pos);
+                ValidatorSet::<T>::put(validator_set);
+            }
+
+            if let Some(removed_weight) = EpochVotingWeight::<T>::take(validator) {
+                TotalVotingWeight::<T>::mutate(|total| {
+                    *total = total.saturating_sub(removed_weight);
+                });
+            }
+
             let current_block = frame_system::Pallet::<T>::block_number().saturated_into::<u32>();
             let old_status = if pos_found {
                 ValidatorStatus::Active
@@ -2301,7 +2742,7 @@ pub mod pallet {
 
                 let priority = block_number.saturated_into::<u64>();
 
-                let mut tag = b"dvf_justification_".to_vec();
+                let mut tag = b"cerulea_commit_just_".to_vec();
                 justification.block_hash.encode_to(&mut tag);
 
                 ValidTransaction::with_tag_prefix("Registry")

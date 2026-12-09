@@ -501,7 +501,7 @@ async fn the_validator_surface_reads_the_standing_the_keys_and_the_committee() {
     assert!(detail.active);
     assert_eq!(detail.authored_blocks, 2);
     assert_eq!(detail.missed_slots, MISSED_BLOCKS);
-    assert!(detail.stake > 0);
+    assert!(detail.custody > 0);
     // A validator with no settled challenge carries the starting custody
     // share, parts per million, and no answered count.
     assert_eq!(
@@ -1000,7 +1000,7 @@ async fn every_failed_runtime_read_names_the_runtime_check() {
         .await
         .unwrap();
     assert_eq!(detail.trust_score, 0);
-    assert_eq!(detail.stake, 0);
+    assert_eq!(detail.custody, 0);
     assert!(!detail.active);
 
     // The block reads take the committee, the finality and the weight as

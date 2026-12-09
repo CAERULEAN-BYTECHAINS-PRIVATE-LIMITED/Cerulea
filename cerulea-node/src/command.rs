@@ -8,7 +8,7 @@ use crate::{
     },
 };
 
-use cerulea_runtime::{Block, EXISTENTIAL_DEPOSIT};
+use cerulea_runtime::{Block, ACCOUNTING_UNIT};
 use frame_benchmarking_cli::{BenchmarkCmd, ExtrinsicFactory, SUBSTRATE_REFERENCE_HARDWARE};
 use sc_cli::SubstrateCli;
 use serde_json::json;
@@ -47,7 +47,6 @@ impl SubstrateCli for NodeCommand {
             "dev" | "development" | "Cerulea" => Box::new(chain_spec::development_chain_spec()?),
             "" | "local" | "local_testnet" => Box::new(chain_spec::local_chain_spec()?),
             "multi_validator" => Box::new(chain_spec::multi_validator_chain_spec()?),
-            "high_stake" => Box::new(chain_spec::high_stake_chain_spec()?),
             "public_access" | "public-access" => Box::new(chain_spec::public_access_chain_spec()?),
             "private" => Box::new(chain_spec::private_chain_spec()?),
             path => Box::new(chain_spec::ChainSpec::from_json_file(
@@ -169,7 +168,7 @@ pub fn run_with(entry: NodeCommand) -> sc_cli::Result<()> {
                             Box::new(TransferKeepAliveBuilder::new(
                                 client.clone(),
                                 Ed25519Keyring::Alice.to_account_id(),
-                                EXISTENTIAL_DEPOSIT,
+                                ACCOUNTING_UNIT / 1_000,
                             )),
                         ]);
                         cmd.run(client, inherent_benchmark_data()?, Vec::new(), &ext_factory)

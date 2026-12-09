@@ -24,14 +24,14 @@ use sp_runtime::traits::{Block as BlockT, Header, NumberFor, SaturatedConversion
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 
-use crate::dvf_gossip::{
+use crate::commit_gossip::{
     hash_bytes, CommitMessage, CommitVoteMessage, CommitVotePool, RoundTimeoutMessage, VoteOffer,
 };
 use crate::engines::commit::lock::{
     blocking_locks, certificate_release, certificate_undecided, choose_vote, CastVote, LedgerStore,
     TimeoutStatement, VoteChoice, VoteLedger, STATEMENT_WINDOW_ROUNDS,
 };
-use crate::metrics::DvfMetrics;
+use crate::metrics::CommitMetrics;
 use pallet_cerulea_dcf::DcfApi as RuntimeDcfApi;
 use pallet_cerulea_registry::CeruleaAuthoringApi;
 use pallet_cerulea_registry::CommitApi as RuntimeCommitApi;
@@ -92,7 +92,7 @@ where
     committed_at: Mutex<Option<(u32, u32)>>,
     /// The round this node last saw open, and when.
     round_opened: Mutex<Option<(u32, std::time::Instant)>>,
-    metrics: Option<Arc<DvfMetrics>>,
+    metrics: Option<Arc<CommitMetrics>>,
 }
 
 impl<Block, Client, AccountId> VoteCreatorService<Block, Client, AccountId>
@@ -150,7 +150,7 @@ where
     }
 
     /// Sets the metrics for this service
-    pub fn with_metrics(mut self, metrics: Arc<DvfMetrics>) -> Self {
+    pub fn with_metrics(mut self, metrics: Arc<CommitMetrics>) -> Self {
         self.metrics = Some(metrics);
         self
     }
@@ -1145,7 +1145,7 @@ mod service_tests {
     async fn the_running_service_votes_on_each_import() {
         let scene = Scene::on(TestChain::with_blocks(12));
         let service = scene.service().with_metrics(Arc::new(
-            DvfMetrics::new(&prometheus::Registry::new()).expect("the metrics register"),
+            CommitMetrics::new(&prometheus::Registry::new()).expect("the metrics register"),
         ));
         assert!(service.metrics.is_some());
         let logs = capture_logs();

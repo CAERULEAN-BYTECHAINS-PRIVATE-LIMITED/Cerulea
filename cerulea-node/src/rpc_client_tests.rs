@@ -14,7 +14,6 @@ use jsonrpsee::rpc_params;
 use jsonrpsee::types::ErrorObjectOwned;
 use jsonrpsee::{MethodsError, RpcModule};
 use pallet_cerulea_dcf::DcfApi;
-use pallet_cerulea_pos::PosApi;
 use serde::de::DeserializeOwned;
 use sp_api::ProvideRuntimeApi;
 use sp_blockchain::HeaderBackend;
@@ -23,9 +22,8 @@ use crate::chain_fixture_tests::{alice, bob, fixture, serve_fixture, ViewAt, MIS
 use crate::fork_detection::ForkReport;
 use crate::rpc::{
     BlockAuthoringStats, CeruleaRpcApiImpl, CeruleaRpcApiServer, ChainApiImpl, ChainApiServer,
-    ChallengeWindow, ConsensusWeights, DcfRpcApiImpl, DcfRpcApiServer, DvfRpcApiImpl,
-    DvfRpcApiServer, ForkDetectionRpcApiImpl, ForkDetectionRpcApiServer, FullDeps, HealthStatus,
-    InferenceResult, PoiRpcApiImpl, PoiRpcApiServer, PosRpcApiImpl, PosRpcApiServer, RateLimiter,
+    CommitRpcApiImpl, CommitRpcApiServer, ConsensusWeights, DcfRpcApiImpl, DcfRpcApiServer,
+    ForkDetectionRpcApiImpl, ForkDetectionRpcApiServer, FullDeps, HealthStatus, RateLimiter,
     RpcMethodDescription, RpcSecurityConfig, SystemStatus, TrustScore, ValidatorProfile,
 };
 
@@ -65,22 +63,10 @@ fn served(extensions: bool, with_metrics: bool) -> RpcModule<()> {
 fn cerulea_methods<C>(client: Arc<C>, security: RpcSecurityConfig) -> RpcModule<()>
 where
     C: ProvideRuntimeApi<Block> + HeaderBackend<Block> + Send + Sync + 'static,
-    C::Api: pallet_cerulea_pos::PosApi<Block, AccountId, u128>
-        + cerulea_runtime::pallet_cerulea_poi::PoiApi<Block, AccountId>
-        + pallet_cerulea_dcf::DcfApi<Block, AccountId, u128, u32>
-        + pallet_cerulea_dvf::DvfApi<Block, u32, AccountId, sp_core::H256>,
+    C::Api: pallet_cerulea_dcf::DcfApi<Block, AccountId, u128, u32>
+        + pallet_cerulea_registry::CommitApi<Block, u32, AccountId, sp_core::H256>,
 {
     let mut module = RpcModule::new(());
-    module
-        .merge(PosRpcApiServer::into_rpc(PosRpcApiImpl::new(
-            client.clone(),
-        )))
-        .unwrap();
-    module
-        .merge(PoiRpcApiServer::into_rpc(PoiRpcApiImpl::new(
-            client.clone(),
-        )))
-        .unwrap();
     module
         .merge(DcfRpcApiServer::into_rpc(DcfRpcApiImpl::new(
             client.clone(),
@@ -94,7 +80,7 @@ where
         )))
         .unwrap();
     module
-        .merge(DvfRpcApiServer::into_rpc(DvfRpcApiImpl::new(
+        .merge(CommitRpcApiServer::into_rpc(CommitRpcApiImpl::new(
             client.clone(),
             security.clone(),
         )))
@@ -163,7 +149,7 @@ async fn a_node_with_closed_extensions_serves_the_standard_methods_alone() {
     assert!(names.contains(&"payment_queryInfo"));
     for cerulea in [
         "chain_getChainName",
-        "pos_getValidatorScore",
+        "dcf_getValidatorScores",
         "cerulea_health",
         "cerulea_getDeployments",
         "fork_getStatus",
@@ -234,105 +220,6 @@ async fn the_chain_name_method_answers_with_the_chain_name() {
 }
 
 #[tokio::test]
-async fn the_stake_methods_read_the_slashing_the_chain_recorded() {
-    let chain = fixture();
-    let best = chain.client.info().best_hash;
-    let api = chain.client.runtime_api();
-    for module in [served(true, false), served(true, true)] {
-        let score: u32 = call(&module, "pos_getValidatorScore", rpc_params![alice()])
-            .await
-            .unwrap();
-        assert_eq!(score, api.get_validator_score(best, alice()).unwrap());
-        let stake: u128 = call(&module, "pos_getValidatorStake", rpc_params![alice()])
-            .await
-            .unwrap();
-        assert_eq!(
-            stake,
-            PosApi::get_validator_stake(&*api, best, alice()).unwrap()
-        );
-        assert!(stake > 0);
-
-        // The root origin recorded one offence against Alice in block two.
-        let slashed: u32 = call(&module, "pos_getSlashingCount", rpc_params![alice()])
-            .await
-            .unwrap();
-        assert_eq!(slashed, 1);
-        let status: serde_json::Value =
-            call(&module, "pos_getValidatorStatus", rpc_params![alice()])
-                .await
-                .unwrap();
-        assert_eq!(status, serde_json::json!("slashed"));
-
-        // Bob holds no validator seat.
-        let status: serde_json::Value = call(&module, "pos_getValidatorStatus", rpc_params![bob()])
-            .await
-            .unwrap();
-        assert_eq!(status, serde_json::json!("inactive"));
-    }
-}
-
-#[tokio::test]
-async fn the_stake_status_reads_active_before_the_slashing() {
-    let module = cerulea_methods(ViewAt::block(1), open());
-    let status: serde_json::Value = call(&module, "pos_getValidatorStatus", rpc_params![alice()])
-        .await
-        .unwrap();
-    assert_eq!(status, serde_json::json!("active"));
-    let slashed: u32 = call(&module, "pos_getSlashingCount", rpc_params![alice()])
-        .await
-        .unwrap();
-    assert_eq!(slashed, 0);
-}
-
-#[tokio::test]
-async fn the_inference_methods_read_the_result_and_the_challenge() {
-    let module = served(true, false);
-    let result: Option<InferenceResult> =
-        call(&module, "poi_getInferenceResult", rpc_params![alice()])
-            .await
-            .unwrap();
-    let result = result.expect("the development validator carries an inference result");
-    assert_eq!(result.result, 80);
-    let confidence: Option<u32> = call(&module, "poi_getInferenceConfidence", rpc_params![alice()])
-        .await
-        .unwrap();
-    assert_eq!(confidence, Some(result.confidence));
-
-    let none: Option<InferenceResult> = call(&module, "poi_getInferenceResult", rpc_params![bob()])
-        .await
-        .unwrap();
-    assert!(none.is_none());
-    let none: Option<u32> = call(&module, "poi_getInferenceConfidence", rpc_params![bob()])
-        .await
-        .unwrap();
-    assert!(none.is_none());
-
-    let window: ChallengeWindow = call(&module, "poi_getChallengeWindow", rpc_params![])
-        .await
-        .unwrap();
-    assert_eq!(window.start_block, 0);
-    assert_eq!(window.end_block, 50);
-
-    // Alice carries a result and lodged no challenge.
-    let status: serde_json::Value = call(&module, "poi_getInferenceStatus", rpc_params![alice()])
-        .await
-        .unwrap();
-    assert_eq!(status, serde_json::json!("submitted"));
-    // Bob lodged a challenge and carries no result of his own.
-    let status: serde_json::Value = call(&module, "poi_getInferenceStatus", rpc_params![bob()])
-        .await
-        .unwrap();
-    assert_eq!(status, serde_json::json!("verified"));
-
-    // Before the challenge Bob stood with nothing on record.
-    let earlier = cerulea_methods(ViewAt::block(1), open());
-    let status: serde_json::Value = call(&earlier, "poi_getInferenceStatus", rpc_params![bob()])
-        .await
-        .unwrap();
-    assert_eq!(status, serde_json::json!("pending"));
-}
-
-#[tokio::test]
 async fn the_framework_methods_name_the_scheduled_author_and_the_weights() {
     let chain = fixture();
     let best = chain.client.info().best_hash;
@@ -368,8 +255,8 @@ async fn the_framework_methods_name_the_scheduled_author_and_the_weights() {
         .runtime_api()
         .get_consensus_weights(best)
         .unwrap();
-    assert_eq!(weights.pos_weight, stake_part);
-    assert_eq!(weights.poi_weight, inference_part);
+    assert_eq!(weights.standing_weight, stake_part);
+    assert_eq!(weights.service_weight, inference_part);
 }
 
 #[tokio::test]
@@ -395,16 +282,12 @@ async fn the_unified_methods_compose_the_validator_profile() {
             .unwrap();
     assert_eq!(profile.account, alice());
     assert_eq!(
-        profile.stake,
-        PosApi::get_validator_stake(&*api, best, alice()).unwrap()
-    );
-    assert_eq!(
-        profile.pos_score,
+        profile.standing_score,
         api.get_validator_score(best, alice()).unwrap()
     );
     assert!(matches!(
         profile.status,
-        crate::rpc::ValidatorStatus::Slashed
+        crate::rpc::ValidatorStatus::Active
     ));
     let (authored, missed) = api.get_validator_participation(best, alice()).unwrap();
     assert_eq!(profile.authored_blocks, authored);
@@ -416,10 +299,10 @@ async fn the_unified_methods_compose_the_validator_profile() {
     assert_eq!(trust.total, profile.trust_score);
     let (stake_part, inference_part) = api.get_consensus_weights(best).unwrap();
     assert_eq!(
-        trust.pos_component,
-        u64::from(profile.pos_score) * stake_part
+        trust.standing_component,
+        u64::from(profile.standing_score) * stake_part
     );
-    assert_eq!(trust.poi_component, profile.poi_score * inference_part);
+    assert_eq!(trust.service_component, 0);
 
     // Bob holds no seat, so the profile reads inactive and empty.
     let outsider: ValidatorProfile =
@@ -430,7 +313,7 @@ async fn the_unified_methods_compose_the_validator_profile() {
         outsider.status,
         crate::rpc::ValidatorStatus::Inactive
     ));
-    assert_eq!(outsider.poi_score, 0);
+    assert_eq!(outsider.standing_score, 0);
     assert_eq!(outsider.authored_blocks, 0);
 
     // Before the slashing Alice read active.
@@ -732,46 +615,6 @@ async fn every_method_reports_a_failed_runtime_read() {
     let hash = format!("{:?}", fixture().client.info().best_hash);
     for (method, params, prefix) in [
         (
-            "pos_getValidatorScore",
-            rpc_params![alice()],
-            "Runtime API call failed: ",
-        ),
-        (
-            "pos_getValidatorStake",
-            rpc_params![alice()],
-            "Runtime API call failed: ",
-        ),
-        (
-            "pos_getSlashingCount",
-            rpc_params![alice()],
-            "Runtime API call failed: ",
-        ),
-        (
-            "pos_getValidatorStatus",
-            rpc_params![alice()],
-            "Runtime API call failed: ",
-        ),
-        (
-            "poi_getInferenceResult",
-            rpc_params![alice()],
-            "Runtime API call failed: ",
-        ),
-        (
-            "poi_getInferenceConfidence",
-            rpc_params![alice()],
-            "Runtime API call failed: ",
-        ),
-        (
-            "poi_getChallengeWindow",
-            rpc_params![],
-            "Runtime API call failed: ",
-        ),
-        (
-            "poi_getInferenceStatus",
-            rpc_params![alice()],
-            "Runtime API call failed: ",
-        ),
-        (
             "dcf_getCurrentAuthor",
             rpc_params![],
             "Runtime API call failed: ",
@@ -799,12 +642,12 @@ async fn every_method_reports_a_failed_runtime_read() {
         (
             "cerulea_getValidatorProfile",
             rpc_params![alice()],
-            "Failed to get validator stake: ",
+            "Failed to get validator profile: ",
         ),
         (
             "cerulea_getTrustScore",
             rpc_params![alice()],
-            "Failed to get PoS score: ",
+            "Failed to get validator profile: ",
         ),
         (
             "cerulea_listValidators",

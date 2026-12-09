@@ -198,11 +198,21 @@ pub fn spawn<C, BE, P>(
                     .flatten()
                     .map(|data| data.0)
             };
-            let published = read(value_key(CUSTODY_PALLET, b"PublishedChallenge")).and_then(
-                |bytes| {
+            // Read the `cecu` digest item from the block header first (CHN-032),
+            // using `PublishedChallenge` storage for the runtime-assigned challenge ID.
+            let header_challenge = notification.header.digest().logs().iter().find_map(|item| {
+                pallet_cerulea_custody::publish::read_digest_item::<AccountId, BlockNumber>(item)
+                    .ok()
+            });
+            let published_from_storage = read(value_key(CUSTODY_PALLET, b"PublishedChallenge"))
+                .and_then(|bytes| {
                     <(u64, Challenge<AccountId, BlockNumber>)>::decode(&mut &bytes[..]).ok()
-                },
-            );
+                });
+            let published = match (header_challenge, published_from_storage) {
+                (Some(hc), Some((id, _))) => Some((id, hc)),
+                (Some(hc), None) => Some((hc.issued as u64, hc)),
+                (None, storage) => storage,
+            };
             let local: Vec<AccountId> = keystore
                 .ed25519_public_keys(cerulea_consensus::CERULEA_KEY_TYPE)
                 .into_iter()

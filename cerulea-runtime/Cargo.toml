@@ -183,6 +183,7 @@ try-runtime = [
 # Feature to enable metadata hashing for compatibility checks
 # Increases compile time due to double compilation (for metadata and final binary)
 metadata-hash = ["substrate-wasm-builder/metadata-hash"]
+intelligence = ["pallet-cerulea-dcf/intelligence"]
 
 # Convenience feature for preparing a runtime for on-chain release
 on-chain-release-build = ["metadata-hash", "sp-api/disable-logging"]

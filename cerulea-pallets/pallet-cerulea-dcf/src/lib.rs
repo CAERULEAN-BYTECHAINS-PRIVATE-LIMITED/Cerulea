@@ -4069,6 +4069,34 @@ pub mod pallet {
     pub type StandingShares<T: Config> =
         StorageMap<_, Blake2_128Concat, T::AccountId, sp_runtime::Perbill, OptionQuery>;
 
+    /// Served Cerulea Intelligence contribution per validator (share of one), gated by `intelligence`.
+    #[cfg(feature = "intelligence")]
+    #[pallet::storage]
+    pub type IntelligenceShares<T: Config> =
+        StorageMap<_, Blake2_128Concat, T::AccountId, sp_runtime::Perbill, OptionQuery>;
+
+    /// Fault count raised when a raw intelligence result exceeds the ceiling or fails challenge.
+    #[cfg(feature = "intelligence")]
+    #[pallet::storage]
+    pub type IntelligenceFaults<T: Config> =
+        StorageMap<_, Blake2_128Concat, T::AccountId, u32, ValueQuery>;
+
+    /// Next intelligence task identifier.
+    #[cfg(feature = "intelligence")]
+    #[pallet::storage]
+    pub type NextIntelligenceTaskId<T: Config> = StorageValue<_, u64, ValueQuery>;
+
+    /// Provisional intelligence tasks open to challenge inside the challenge window.
+    #[cfg(feature = "intelligence")]
+    #[pallet::storage]
+    pub type IntelligenceTasks<T: Config> = StorageMap<
+        _,
+        Blake2_128Concat,
+        u64,
+        crate::engines::standing::intelligence::ProvisionalTask<T::AccountId>,
+        OptionQuery,
+    >;
+
     /// The measured operational performance of each validator.
     #[pallet::storage]
     #[pallet::getter(fn performance_share_of)]
@@ -5614,6 +5642,21 @@ pub mod pallet {
             /// The policy the amendment changed.
             policy: crate::engines::amendment::PolicyKind,
         },
+        /// A raw Cerulea Intelligence contribution exceeded the ceiling and was clamped (CHN-089).
+        #[cfg(feature = "intelligence")]
+        IntelligenceCeilingExceeded {
+            validator: T::AccountId,
+            raw_parts: u64,
+            ceiling_parts: u32,
+            faults: u32,
+        },
+        /// A challenged Cerulea Intelligence task was settled by committee re-execution (CHN-088).
+        #[cfg(feature = "intelligence")]
+        IntelligenceChallengeSettled {
+            task_id: u64,
+            winner: T::AccountId,
+            loser: T::AccountId,
+        },
     }
 
     /// Errors that can occur during replay validation.
@@ -6264,6 +6307,15 @@ pub mod pallet {
         /// One slot, one rank and one seal key take one penalty. Read the fault
         /// record for what the chain proved.
         EquivocationAlreadyPenalised,
+        /// Determinism proof or real-workload check failed for Cerulea Intelligence (CHN-087, CHN-088).
+        #[cfg(feature = "intelligence")]
+        IntelligenceDeterminismUnproven,
+        /// The intelligence task was not found or is already settled.
+        #[cfg(feature = "intelligence")]
+        IntelligenceTaskNotFound,
+        /// The challenge window for the provisional intelligence task has closed.
+        #[cfg(feature = "intelligence")]
+        IntelligenceChallengeWindowClosed,
     }
 
     // --- Dispatchable Calls --- //
@@ -7582,6 +7634,61 @@ pub mod pallet {
             Ok(())
         }
 
+        /// Open an amendment carrying a concrete `PolicySet` payload to be applied on enactment.
+        #[pallet::call_index(51)]
+        #[pallet::weight(<T as Config>::WeightInfo::submit_proposal())]
+        pub fn open_amendment_with_payload(
+            origin: OriginFor<T>,
+            policy: crate::engines::amendment::PolicyKind,
+            payload: crate::engines::amendment::PolicySet,
+        ) -> DispatchResult {
+            let is_operator = ensure_root(origin.clone()).is_ok();
+            let seated = if !is_operator {
+                let who = ensure_signed(origin)?;
+                T::ValidatorRegistry::is_validator_active(&who)
+            } else {
+                false
+            };
+            let policies = Policies::<T>::get();
+            ensure!(
+                crate::engines::amendment::holds_authority(
+                    policies.amendment.authority,
+                    is_operator,
+                    seated,
+                    seated,
+                ),
+                Error::<T>::AmendmentAuthorityAbsent
+            );
+
+            let now = frame_system::Pallet::<T>::block_number().saturated_into::<u32>();
+            let body_size = T::ValidatorRegistry::get_active_validators().len() as u32;
+            let amendment = crate::engines::amendment::open(
+                &policies,
+                policy,
+                now,
+                body_size,
+                crate::engines::amendment::DEFAULT_VOTING_WINDOW_BLOCKS,
+            );
+
+            let id = NextAmendmentId::<T>::get();
+            NextAmendmentId::<T>::put(id.saturating_add(1));
+            let approvals_required = crate::engines::amendment::approvals_for_quorum(
+                amendment.body_size,
+                amendment.quorum,
+            );
+            let effective_at = amendment.effective_at;
+            Amendments::<T>::insert(id, amendment);
+            PendingPolicyPayloads::<T>::insert(id, payload);
+
+            Self::deposit_event(Event::AmendmentOpened {
+                id,
+                policy,
+                approvals_required,
+                effective_at,
+            });
+            Ok(())
+        }
+
         /// Approve an amendment.
         #[pallet::call_index(45)]
         #[pallet::weight(<T as Config>::WeightInfo::vote_proposal())]
@@ -7624,6 +7731,7 @@ pub mod pallet {
                 .map_err(Self::amendment_error)?;
             Amendments::<T>::insert(id, amendment);
             if let Some(next_policies) = PendingPolicyPayloads::<T>::take(id) {
+                Self::sync_policies_to_engines(&next_policies);
                 Policies::<T>::put(next_policies);
             }
 
@@ -7644,7 +7752,122 @@ pub mod pallet {
             ensure_root(origin)?;
             crate::engines::amendment::inspect_point(&point)
                 .map_err(|_| Error::<T>::ProfileCrossesFixedLimit)?;
+            Self::sync_policies_to_engines(&policies);
             Policies::<T>::put(policies);
+            Ok(())
+        }
+
+        /// Submit a provisional Cerulea Intelligence workload result with determinism proof (CHN-086..089).
+        #[cfg(feature = "intelligence")]
+        #[pallet::call_index(52)]
+        #[pallet::weight(<T as Config>::WeightInfo::update_validator_activity())]
+        pub fn submit_intelligence_work(
+            origin: OriginFor<T>,
+            raw_parts_per_billion: u64,
+            determinism: crate::engines::standing::intelligence::DeterminismProof,
+            workload: crate::engines::standing::intelligence::WorkloadKind,
+            challenge_window_blocks: u32,
+        ) -> DispatchResult {
+            let who = ensure_signed(origin)?;
+            let (share, exceeded) =
+                crate::engines::standing::intelligence::evaluate_contribution(
+                    raw_parts_per_billion,
+                    &determinism,
+                    workload,
+                );
+            if exceeded {
+                let faults = IntelligenceFaults::<T>::mutate(&who, |f| {
+                    *f = f.saturating_add(1);
+                    *f
+                });
+                Self::deposit_event(Event::IntelligenceCeilingExceeded {
+                    validator: who.clone(),
+                    raw_parts: raw_parts_per_billion,
+                    ceiling_parts: crate::engines::standing::intelligence::INTELLIGENCE_CEILING
+                        .deconstruct(),
+                    faults,
+                });
+            }
+            ensure!(
+                workload == crate::engines::standing::intelligence::WorkloadKind::RealWorkload
+                    && determinism.is_proven(),
+                Error::<T>::IntelligenceDeterminismUnproven
+            );
+
+            let now = frame_system::Pallet::<T>::block_number().saturated_into::<u32>();
+            let task_id = NextIntelligenceTaskId::<T>::get();
+            NextIntelligenceTaskId::<T>::put(task_id.saturating_add(1));
+            IntelligenceTasks::<T>::insert(
+                task_id,
+                crate::engines::standing::intelligence::ProvisionalTask {
+                    submitter: who.clone(),
+                    output_hash: determinism.validator_a_output,
+                    window_end: now.saturating_add(challenge_window_blocks.max(1)),
+                    challenger: None,
+                    settled: false,
+                },
+            );
+            IntelligenceShares::<T>::insert(&who, share);
+            Ok(())
+        }
+
+        /// Challenge a provisional intelligence task within its challenge window (CHN-088).
+        #[cfg(feature = "intelligence")]
+        #[pallet::call_index(53)]
+        #[pallet::weight(<T as Config>::WeightInfo::update_validator_activity())]
+        pub fn challenge_intelligence_work(origin: OriginFor<T>, task_id: u64) -> DispatchResult {
+            let challenger = ensure_signed(origin)?;
+            let mut task =
+                IntelligenceTasks::<T>::get(task_id).ok_or(Error::<T>::IntelligenceTaskNotFound)?;
+            ensure!(!task.settled, Error::<T>::IntelligenceTaskNotFound);
+            let now = frame_system::Pallet::<T>::block_number().saturated_into::<u32>();
+            ensure!(
+                now <= task.window_end,
+                Error::<T>::IntelligenceChallengeWindowClosed
+            );
+            task.challenger = Some(challenger);
+            IntelligenceTasks::<T>::insert(task_id, task);
+            Ok(())
+        }
+
+        /// Settle a challenged intelligence task using the drawn committee's re-execution hash (CHN-088).
+        #[cfg(feature = "intelligence")]
+        #[pallet::call_index(54)]
+        #[pallet::weight(<T as Config>::WeightInfo::update_validator_activity())]
+        pub fn settle_intelligence_challenge(
+            origin: OriginFor<T>,
+            task_id: u64,
+            committee_output_hash: [u8; 32],
+        ) -> DispatchResult {
+            ensure_root(origin)?;
+            let mut task =
+                IntelligenceTasks::<T>::get(task_id).ok_or(Error::<T>::IntelligenceTaskNotFound)?;
+            ensure!(!task.settled, Error::<T>::IntelligenceTaskNotFound);
+            let challenger = task
+                .challenger
+                .clone()
+                .ok_or(Error::<T>::IntelligenceTaskNotFound)?;
+            let outcome = crate::engines::standing::intelligence::settle_challenge(
+                task.output_hash,
+                committee_output_hash,
+            );
+            let (winner, loser) = match outcome {
+                crate::engines::standing::intelligence::ChallengeOutcome::SubmitterUpheld => {
+                    (task.submitter.clone(), challenger)
+                }
+                crate::engines::standing::intelligence::ChallengeOutcome::SubmitterFaulted => {
+                    IntelligenceShares::<T>::insert(&task.submitter, sp_runtime::Perbill::zero());
+                    (challenger, task.submitter.clone())
+                }
+            };
+            IntelligenceFaults::<T>::mutate(&loser, |f| *f = f.saturating_add(1));
+            task.settled = true;
+            IntelligenceTasks::<T>::insert(task_id, task);
+            Self::deposit_event(Event::IntelligenceChallengeSettled {
+                task_id,
+                winner,
+                loser,
+            });
             Ok(())
         }
 
@@ -7897,6 +8120,21 @@ pub mod pallet {
             Self::trust_score(validator).weight()
         }
 
+        /// The current standing share of one validator, if any record exists.
+        pub fn standing_share_opt(validator: &T::AccountId) -> Option<sp_runtime::Perbill> {
+            if let Some(share) = StandingShares::<T>::get(validator) {
+                return Some(share);
+            }
+            if ServiceRecords::<T>::contains_key(validator) {
+                let record = ServiceRecords::<T>::get(validator);
+                return Some(crate::engines::standing::accumulated(
+                    &record,
+                    crate::engines::standing::DEFAULT_RAMP_EPOCHS,
+                ));
+            }
+            None
+        }
+
         /// Apply the penalty for two votes one validator signed in one round.
         ///
         /// A vote is the signed result of a validator for one checkpoint, so
@@ -8063,6 +8301,50 @@ pub mod pallet {
                 effective_at,
             });
             Ok(id)
+        }
+
+        /// Return the blocks remaining before a scheduled change's delay window closes,
+        /// or `None` if the change is not found or already ready.
+        pub fn scheduled_change_blocks_remaining(id: u64) -> Option<u32> {
+            let change = ScheduledChanges::<T>::get(id)?;
+            let now = frame_system::Pallet::<T>::block_number().saturated_into::<u32>();
+            if change.is_ready(now) {
+                None
+            } else {
+                Some(change.window.effective_at.saturating_sub(now))
+            }
+        }
+
+        /// Synchronize enacted `PolicySet` thresholds into the Assurance Engine's `ClassTable`.
+        pub fn sync_policies_to_engines(policies: &crate::engines::amendment::PolicySet) {
+            use crate::engines::assurance::{ClassEntry, ClassTable, TransactionClass};
+            let table = ClassTable {
+                entries: [
+                    ClassEntry {
+                        class: TransactionClass::Routine,
+                        threshold_percent: policies.assurance.routine_percent,
+                        delay_blocks: 0,
+                    },
+                    ClassEntry {
+                        class: TransactionClass::Financial,
+                        threshold_percent: policies.assurance.financial_percent,
+                        delay_blocks: 0,
+                    },
+                    ClassEntry {
+                        class: TransactionClass::Structural,
+                        threshold_percent: policies.assurance.structural_percent,
+                        delay_blocks: 0,
+                    },
+                    ClassEntry {
+                        class: TransactionClass::Constitutional,
+                        threshold_percent: policies.assurance.constitutional_percent,
+                        delay_blocks: policies.assurance.constitutional_delay_blocks,
+                    },
+                ],
+            };
+            if table.inspect().is_ok() {
+                AssuranceClassTable::<T>::put(table);
+            }
         }
 
         /// Release one scheduled change where its window has run out.
@@ -9270,8 +9552,26 @@ pub mod pallet {
             let dvf_input: Vec<(T::AccountId, u128, u128)> = new_active_validators
                 .iter()
                 .map(|validator| {
+                    // Automatically record an epoch of service for active validators with zero custody faults.
+                    let custody_faults = CustodyFaults::<T>::get(validator);
+                    if custody_faults == 0 {
+                        let mut record = ServiceRecords::<T>::get(validator);
+                        let evidence = crate::engines::standing::ServiceEvidence {
+                            custody_held: true,
+                            participated: true,
+                            sampling_accurate: true,
+                        };
+                        if crate::engines::standing::record_epoch(&mut record, next_epoch, evidence) {
+                            ServiceRecords::<T>::insert(validator, record);
+                            let standing = crate::engines::standing::accumulated(
+                                &record,
+                                Self::ramp_epochs(),
+                            );
+                            StandingShares::<T>::insert(validator, standing);
+                        }
+                    }
                     let stake = 0u128;
-                    let trust = Self::trust_weight(validator).max(1);
+                    let trust = Self::trust_weight(validator);
                     (validator.clone(), stake, trust)
                 })
                 .collect();
@@ -11676,8 +11976,7 @@ pub mod pallet {
                 // STEP 10.3.N: Genesis validator N initialized
                 log::info!("============== [Cerulea-TRACE] 10.3.{} [pallet-cerulea-dcf::genesis_build] Genesis validator {} initialized ==============", i + 1, i + 1);
                 log::info!("  Account ID: {:?}", validator);
-                log::info!("  Stake: {:?}", stake);
-                log::info!("  Initial score: {}", score);
+                log::info!("  Initial Trust Score: {}", score);
                 if let Some(n) = name {
                     log::info!("  Name: {:?}", String::from_utf8_lossy(n));
                 }
@@ -11706,9 +12005,7 @@ pub mod pallet {
                     + inference_score.saturating_mul(poi_weight))
                     / T::PercentagePrecision::get() as u64;
 
-                log::info!("  PoS score: {}", stake_score);
-                log::info!("  inference contribution: {}", inference_score);
-                log::info!("  Combined DCF score: {}", final_score);
+                log::info!("  Trust Score: {}", final_score);
 
                 // Prepare validator name if provided
                 let validator_name = name.as_ref().map(|n| {
@@ -11756,20 +12053,15 @@ pub mod pallet {
                 // invariants hold from the first block.
                 ValidatorTrustScores::<T>::insert(validator, T::MaxTrustScore::get() / 2);
 
-                log::info!("Genesis validator {:?} initialized with stake: {:?}, final_score: {}, name: {:?}",
-                          validator, stake, final_score, name);
+                log::info!(
+                    "Genesis validator {:?} initialized with trust_score: {}, name: {:?}",
+                    validator,
+                    final_score,
+                    name
+                );
             }
 
-            // STEP 10.4: PoS scores calculated for all genesis validators
-            log::info!("============== [Cerulea-TRACE] 10.4 [pallet-cerulea-dcf::genesis_build] PoS scores calculated for all genesis validators ==============");
-
-            // STEP 10.5: PoI scores calculated for all genesis validators
-            log::info!("============== [Cerulea-TRACE] 10.5 [pallet-cerulea-dcf::genesis_build] PoI scores calculated for all genesis validators ==============");
-
-            // STEP 10.6: Combined DCF scores computed for all validators
-            log::info!("============== [Cerulea-TRACE] 10.6 [pallet-cerulea-dcf::genesis_build] Combined DCF scores computed for all validators ==============");
-            log::info!("  stake share: {}", T::DefaultPosWeight::get());
-            log::info!("  inference share: {}", T::DefaultPoiWeight::get());
+            log::info!("============== [Cerulea-TRACE] 10.4 [pallet-cerulea-dcf::genesis_build] Trust Scores initialized for all genesis validators ==============");
 
             // The active set holds the genesis validators whose stake was
             // reserved. A validator the build skipped stays outside it.

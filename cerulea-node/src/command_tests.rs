@@ -112,7 +112,6 @@ fn the_node_describes_itself_through_the_shared_argument_parser() {
         ("local", "cerulea_local"),
         ("local_testnet", "cerulea_local"),
         ("multi_validator", "cerulea_multi_validator"),
-        ("high_stake", "cerulea_high_stake"),
     ] {
         let spec = entry.load_spec(name).expect("the named chain loads");
         assert_eq!(spec.id(), id, "{name}");

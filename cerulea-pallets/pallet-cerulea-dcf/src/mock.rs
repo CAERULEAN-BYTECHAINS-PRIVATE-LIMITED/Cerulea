@@ -1050,10 +1050,4 @@ const _: fn() = || {
 
     fn weight_freezer_holds<T: crate::traits::WeightFreezer<u64>>() {}
     weight_freezer_holds::<<Test as crate::Config>::WeightFreezer>();
-
-    fn stake_settings_hold<T: pallet_cerulea_pos::Config>() {}
-    stake_settings_hold::<Test>();
-
-    fn inference_settings_hold<T: pallet_cerulea_poi::Config>() {}
-    inference_settings_hold::<Test>();
 };

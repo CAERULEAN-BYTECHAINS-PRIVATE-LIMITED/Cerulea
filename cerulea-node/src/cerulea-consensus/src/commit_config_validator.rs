@@ -31,20 +31,18 @@ impl std::error::Error for ConfigValidationError {}
 
 /// Commit Engine policy parameters to validate
 #[derive(Debug, Clone)]
-pub struct DvfConfig {
+pub struct CommitPolicyConfig {
     /// Interval between checkpoint blocks (in block numbers)
     pub finality_checkpoint_interval: u32,
     /// Threshold percentage of voting weight required for finality (e.g., 67% for 2/3)
     pub finality_threshold: Perbill,
-    /// Weight factor applied to validator stake
-    pub stake_weight_factor: u128,
     /// Weight factor applied to validator score
     pub score_weight_factor: u128,
     /// Number of rounds to retain votes in memory
     pub vote_retention_rounds: u32,
 }
 
-impl DvfConfig {
+impl CommitPolicyConfig {
     /// Validate all policy parameters
     ///
     /// Returns Ok(()) if all parameters are valid, or Err with the first validation error found.
@@ -123,19 +121,8 @@ impl DvfConfig {
 
     /// Validate weight factors
     ///
-    /// Verify StakeWeightFactor and ScoreWeightFactor are greater than zero
+    /// Verify ScoreWeightFactor is greater than zero
     fn validate_weight_factors(&self) -> Result<(), ConfigValidationError> {
-        if self.stake_weight_factor == 0 {
-            return Err(ConfigValidationError {
-                parameter: "StakeWeightFactor".to_string(),
-                reason: "Value must be greater than zero".to_string(),
-                recommendation: Some(
-                    "Set StakeWeightFactor to a positive value (e.g., 1 for 1:1 stake-to-weight ratio)"
-                        .to_string(),
-                ),
-            });
-        }
-
         if self.score_weight_factor == 0 {
             return Err(ConfigValidationError {
                 parameter: "ScoreWeightFactor".to_string(),
@@ -188,7 +175,6 @@ impl DvfConfig {
             self.finality_checkpoint_interval
         );
         log::info!("  FinalityThreshold: {:.2}%", threshold_percent);
-        log::info!("  StakeWeightFactor: {}", self.stake_weight_factor);
         log::info!("  ScoreWeightFactor: {}", self.score_weight_factor);
         log::info!("  VoteRetentionRounds: {}", self.vote_retention_rounds);
         log::info!("=========================");
@@ -201,10 +187,9 @@ mod tests {
 
     #[test]
     fn test_valid_configuration() {
-        let config = DvfConfig {
+        let config = CommitPolicyConfig {
             finality_checkpoint_interval: 10,
             finality_threshold: Perbill::from_percent(67),
-            stake_weight_factor: 1,
             score_weight_factor: 1000,
             vote_retention_rounds: 2,
         };
@@ -214,10 +199,9 @@ mod tests {
 
     #[test]
     fn test_invalid_checkpoint_interval_zero() {
-        let config = DvfConfig {
+        let config = CommitPolicyConfig {
             finality_checkpoint_interval: 0,
             finality_threshold: Perbill::from_percent(67),
-            stake_weight_factor: 1,
             score_weight_factor: 1000,
             vote_retention_rounds: 2,
         };
@@ -230,10 +214,9 @@ mod tests {
 
     #[test]
     fn test_invalid_threshold_too_low() {
-        let config = DvfConfig {
+        let config = CommitPolicyConfig {
             finality_checkpoint_interval: 10,
             finality_threshold: Perbill::from_percent(49),
-            stake_weight_factor: 1,
             score_weight_factor: 1000,
             vote_retention_rounds: 2,
         };
@@ -245,27 +228,10 @@ mod tests {
     }
 
     #[test]
-    fn test_invalid_stake_weight_factor_zero() {
-        let config = DvfConfig {
-            finality_checkpoint_interval: 10,
-            finality_threshold: Perbill::from_percent(67),
-            stake_weight_factor: 0,
-            score_weight_factor: 1000,
-            vote_retention_rounds: 2,
-        };
-
-        let result = config.validate();
-        assert!(result.is_err());
-        let err = result.unwrap_err();
-        assert_eq!(err.parameter, "StakeWeightFactor");
-    }
-
-    #[test]
     fn test_invalid_score_weight_factor_zero() {
-        let config = DvfConfig {
+        let config = CommitPolicyConfig {
             finality_checkpoint_interval: 10,
             finality_threshold: Perbill::from_percent(67),
-            stake_weight_factor: 1,
             score_weight_factor: 0,
             vote_retention_rounds: 2,
         };
@@ -278,10 +244,9 @@ mod tests {
 
     #[test]
     fn test_invalid_vote_retention_rounds_zero() {
-        let config = DvfConfig {
+        let config = CommitPolicyConfig {
             finality_checkpoint_interval: 10,
             finality_threshold: Perbill::from_percent(67),
-            stake_weight_factor: 1,
             score_weight_factor: 1000,
             vote_retention_rounds: 0,
         };
@@ -294,10 +259,9 @@ mod tests {
 
     #[test]
     fn test_threshold_at_boundary_50_percent() {
-        let config = DvfConfig {
+        let config = CommitPolicyConfig {
             finality_checkpoint_interval: 10,
             finality_threshold: Perbill::from_percent(50),
-            stake_weight_factor: 1,
             score_weight_factor: 1000,
             vote_retention_rounds: 2,
         };
@@ -307,10 +271,9 @@ mod tests {
 
     #[test]
     fn test_threshold_at_boundary_100_percent() {
-        let config = DvfConfig {
+        let config = CommitPolicyConfig {
             finality_checkpoint_interval: 10,
             finality_threshold: Perbill::from_percent(100),
-            stake_weight_factor: 1,
             score_weight_factor: 1000,
             vote_retention_rounds: 2,
         };

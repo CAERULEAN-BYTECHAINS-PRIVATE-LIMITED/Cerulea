@@ -52,7 +52,7 @@ use pallet_cerulea_dcf::{
 use pallet_cerulea_registry::keys::{PublishedDraw, SlotCommitteeSeat, ValidatorKeySet};
 use pallet_cerulea_registry::{CeruleaAuthoringApi, CommitApi, FinalityInfo};
 
-use crate::dvf_gossip::{CommitVoteMessage, RoundTimeoutMessage};
+use crate::commit_gossip::{CommitVoteMessage, RoundTimeoutMessage};
 
 /// The block type every client-backed test runs on.
 pub(crate) type Block = cerulea_runtime::opaque::Block;
@@ -1003,7 +1003,7 @@ impl NetworkBlock<H256, u32> for PeerlessSync {
 /// The gossip engine of the commit protocol on a network with no peers.
 pub(crate) fn peerless_gossip() -> Arc<std::sync::Mutex<GossipEngine<Block>>> {
     let (_set, notifications) = sc_network::config::NonDefaultSetConfig::new(
-        ProtocolName::from(crate::dvf_gossip::DVF_PROTOCOL_NAME),
+        ProtocolName::from(crate::commit_gossip::COMMIT_PROTOCOL_NAME),
         Vec::new(),
         1024 * 1024,
         None,
@@ -1013,7 +1013,7 @@ pub(crate) fn peerless_gossip() -> Arc<std::sync::Mutex<GossipEngine<Block>>> {
         PeerlessNetwork,
         PeerlessSync,
         notifications,
-        crate::dvf_gossip::DVF_PROTOCOL_NAME,
+        crate::commit_gossip::COMMIT_PROTOCOL_NAME,
         Arc::new(sc_network_gossip::DiscardAll),
         None,
     );

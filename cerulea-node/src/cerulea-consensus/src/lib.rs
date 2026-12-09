@@ -18,13 +18,6 @@ pub mod clock;
 /// Core consensus engine implementation
 pub mod dcf;
 
-/// Validator and author selection
-pub mod author_selection;
-/// Validator set management and operations
-pub mod validator_set;
-
-/// Epoch management
-pub mod epoch_manager;
 pub mod import_queue;
 pub mod inherent_providers;
 /// Block production and import
@@ -59,9 +52,9 @@ pub const CERULEA_COMMIT_ENGINE_ID: sp_runtime::ConsensusEngineId = *b"cerf";
 pub mod error;
 
 /// Deployment policy checks
-pub mod dvf_config_validator;
+pub mod commit_config_validator;
 /// Vote propagation across peers
-pub mod dvf_gossip;
+pub mod commit_gossip;
 /// Equivocation report propagation across peers
 pub mod equivocation_gossip;
 /// Commitment record builder
@@ -86,7 +79,7 @@ pub(crate) mod test_support;
 
 // Re-export commonly used types
 pub use dcf::{DcfConsensus, RealBlockImport};
-pub use dvf_config_validator::{ConfigValidationError, DvfConfig};
+pub use commit_config_validator::{CommitPolicyConfig, ConfigValidationError};
 pub use error::{ConsensusError, ConsensusResult};
 pub use finality::{CommitLedger, CommitRecord};
 pub use finality::{FinalityNotification, FinalityNotifier};

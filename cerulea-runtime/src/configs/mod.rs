@@ -99,33 +99,12 @@ parameter_types! {
     pub const SS58Prefix: u8 = 42;
 
     pub const MaxValidators: u32 = 100;
-    pub const MinStake: u128 = 1000;
-    pub const MaxStake: u128 = 1000000;
-    pub const EpochDuration: u32 = 100;
-    pub const SlashingPenalty: u32 = 10;
-    pub const RewardRate: u32 = 5;
-    pub const MaxInferenceResults: u32 = 1000;
-    pub const ChallengePeriod: u32 = 10;
-    pub const MaxChallenges: u32 = 100;
     // The legacy stake and inference split the framework pallet still reads on
     // its retired scoring path. The Trust Score composition in the Standing
     // Engine carries the live weighting. These two values reach no live path.
     pub const RetiredStakeSplit: u64 = 6000;
     pub const RetiredInferenceSplit: u64 = 4000;
     pub const ValidatorScoreDecay: u32 = 5;  // 5% score decay per inactive epoch
-
-    // New parameters for governance
-    pub const GovernanceQuorum: u32 = 50;  // 50% of validators needed for quorum
-    pub const ProposalLifetime: u32 = 1000; // Blocks until proposal expires
-    pub const MinProposalDeposit: Balance = 100_000;
-    pub const MaxProposalsPerValidator: u32 = 5;
-
-    // Parameters for validator management
-    pub const ValidatorUptimeRequirement: u32 = 90; // 90% uptime requirement
-    pub const MaxMissedBlocksPerEpoch: u32 = 50;
-    pub const InactivityEjectionBlocks: u32 = 1000;
-
-
 }
 
 // === FRAME System Settings ===

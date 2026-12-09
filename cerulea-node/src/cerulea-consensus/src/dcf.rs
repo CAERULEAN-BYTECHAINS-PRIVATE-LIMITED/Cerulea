@@ -390,83 +390,29 @@ where
         should_produce
     }
 
-    /// Update validator metrics from runtime with fresh PoS and PoI scores
+    /// Update validator metrics from runtime Trust Scores
     async fn update_validator_metrics(&mut self) {
         let api = self.client.runtime_api();
         let best_hash = self.client.info().best_hash;
 
-        // Update consensus metrics manually since we can't use the generic update_from_runtime
-        // due to trait bound constraints. The service layer will handle periodic updates.
         if let Some(ref _metrics) = self.consensus_metrics {
             debug!("DCF: Consensus metrics available, updates handled by service layer");
         }
 
-        // FB-09: Do not fabricate weights if the API fails — different nodes could get
-        // different API errors and silently use different weights during an upgrade/migration.
-        // Skip this metrics cycle entirely instead.
-        // Note: the contribution part holds at zero until the optional module lands.
-        let (pos_weight, poi_weight) = match api.get_consensus_weights(best_hash) {
-            Ok(weights) => weights,
-            Err(e) => {
-                warn!(
-                    "DCF: get_consensus_weights API error: {:?} — skipping metrics update cycle.",
-                    e
-                );
-                return;
-            }
-        };
-
-        // Get all validator scores and update metrics
         if let Ok(scores) = api.get_validator_scores(best_hash) {
-            for (account_id, _final_score) in scores {
+            for (account_id, final_score) in scores {
                 let public_key = Public::from_raw(*account_id.as_ref());
+                let (participation_rate, missed_blocks) =
+                    self.get_validator_participation_metrics(&account_id);
 
-                // Get detailed validator information with fresh scores
-                if let Ok(Some(profile)) = api.get_validator_profile(best_hash, account_id.clone())
-                {
-                    let combined_score = profile.final_score;
-                    let poi_score = profile.poi_score as u64;
-                    let _trust_score = profile.trust_score;
-                    let inference_count = profile.inference_count;
-                    // Get actual metrics from PoS pallet and validator state
-                    let pos_score = self.get_pos_score(&account_id);
-                    let uptime = self.calculate_validator_uptime(&account_id);
-                    let (participation_rate, missed_blocks) =
-                        self.get_validator_participation_metrics(&account_id);
+                self.metrics
+                    .update_validator_score(public_key, final_score.try_into().unwrap_or(0));
 
-                    self.metrics.update_validator_score(
-                        public_key,
-                        uptime,
-                        inference_count.try_into().unwrap_or(0),
-                        combined_score.try_into().unwrap_or(0),
+                if self.current_slot % self.params.detailed_logging_interval == 0 {
+                    info!(
+                        "DCF: Validator {:?} - TrustScore: {}, Participation: {}%, Missed: {}",
+                        account_id, final_score, participation_rate, missed_blocks
                     );
-
-                    // Log detailed metrics periodically
-                    if self.current_slot % self.params.detailed_logging_interval == 0 {
-                        info!("DCF: Validator {:?} - Combined: {} (PoS: {} @{}%, PoI: {} @{}%), Participation: {}%, Missed: {}", 
-                              account_id, combined_score, pos_score, pos_weight, poi_score, poi_weight, participation_rate, missed_blocks);
-                    }
-
-                    // Check for score imbalances and log warnings
-                    if self.current_slot % 500 == 0 {
-                        // Check every 500 slots
-                        let total_weighted = pos_score.saturating_mul(pos_weight)
-                            + poi_score.saturating_mul(poi_weight);
-                        if total_weighted > 0u64 {
-                            let pos_contribution =
-                                (pos_score.saturating_mul(pos_weight) * 100) / total_weighted;
-                            let poi_contribution =
-                                (poi_score.saturating_mul(poi_weight) * 100) / total_weighted;
-
-                            if pos_contribution > 85u64 {
-                                debug!("DCF: Validator {:?} PoS-heavy ({}%) - consider increasing PoI activity", 
-                                      account_id, pos_contribution);
-                            } else if poi_contribution > 85u64 {
-                                debug!("DCF: Validator {:?} PoI-heavy ({}%) - consider increasing stake", 
-                                      account_id, poi_contribution);
-                            }
-                        }
-                    }
                 }
             }
         }
@@ -477,31 +423,6 @@ where
         if let Some(ref metrics) = self.consensus_metrics {
             metrics.record_reward_distribution(amount);
             debug!("DCF: Recorded reward distribution of {}", amount);
-        }
-    }
-
-    /// Record slashing event in consensus metrics
-    pub fn record_slashing_event(&self, amount: u128) {
-        if let Some(ref metrics) = self.consensus_metrics {
-            metrics.record_slashing(amount);
-            debug!("DCF: Recorded slashing event of {}", amount);
-        }
-    }
-
-    /// Get PoS score for a validator from the PoS pallet
-    fn get_pos_score(&self, validator: &AccountId) -> u64 {
-        let api = self.client.runtime_api();
-        let best_hash = self.client.info().best_hash;
-
-        match api.get_validator_stake_score(best_hash, validator.clone()) {
-            Ok(score) => score,
-            Err(e) => {
-                debug!(
-                    "Failed to get PoS score for validator {:?}: {:?}",
-                    validator, e
-                );
-                0u64
-            }
         }
     }
 
@@ -812,7 +733,7 @@ where
 
         // Update validator-specific metrics
         let author_public = Public::from_raw(*author.as_ref());
-        self.metrics.update_validator_score(author_public, 0, 0, 1); // Increment block count
+        self.metrics.update_validator_score(author_public, 0); // Increment block count
 
         // Record successful block authorship in runtime
         let api = self.client.runtime_api();
@@ -856,12 +777,8 @@ where
 
         // Update validator performance in runtime
         if let Ok(Some(profile)) = api.get_validator_profile(best_hash, author.clone()) {
-            let combined_score = profile.final_score;
-            let pos_score = self.get_pos_score(author);
-            let poi_score = profile.poi_score as u64;
             let trust_score = profile.trust_score;
             let uptime = self.calculate_validator_uptime(author);
-            let inference_count = profile.inference_count;
             let (participation_rate, missed_blocks) =
                 self.get_validator_participation_metrics(author);
 
@@ -871,22 +788,10 @@ where
             metadata.author = Some(format!("{:?}", author));
             metadata
                 .custom
-                .insert("pos_score".to_string(), pos_score.to_string());
-            metadata
-                .custom
-                .insert("poi_score".to_string(), poi_score.to_string());
-            metadata
-                .custom
-                .insert("combined_score".to_string(), combined_score.to_string());
-            metadata
-                .custom
                 .insert("trust_score".to_string(), trust_score.to_string());
             metadata
                 .custom
                 .insert("uptime".to_string(), uptime.to_string());
-            metadata
-                .custom
-                .insert("inference_count".to_string(), inference_count.to_string());
             metadata.custom.insert(
                 "participation_rate".to_string(),
                 participation_rate.to_string(),
@@ -897,26 +802,24 @@ where
             LifecycleTracer::global().trace_step(
                 54,
                 "dcf.rs::update_consensus_state",
-                &format!("Author scores updated - PoS: {}, PoI: {}, Combined: {}, Trust: {}, Uptime: {}, Inferences: {}, Participation: {}%, Missed: {}", 
-                         pos_score, poi_score, combined_score, trust_score, uptime, inference_count, participation_rate, missed_blocks),
+                &format!(
+                    "Author scores updated - TrustScore: {}, Uptime: {}, Participation: {}%, Missed: {}",
+                    trust_score, uptime, participation_rate, missed_blocks
+                ),
                 Some(metadata),
             );
 
-            // Log the successful block production
             debug!(
                 "Block #{} produced successfully by {:?}",
                 block_number, author
             );
-            debug!("Validator stats - Combined: {}, PoS: {}, PoI: {}, Trust: {}, Uptime: {}, Inferences: {}, Participation: {}%, Missed: {}", 
-                  combined_score, pos_score, poi_score, trust_score, uptime, inference_count, participation_rate, missed_blocks);
-
-            // Update local metrics with current runtime state
-            self.metrics.update_validator_score(
-                author_public,
-                uptime,
-                inference_count.try_into().unwrap_or(0),
-                combined_score.try_into().unwrap_or(0),
+            debug!(
+                "Validator stats - TrustScore: {}, Uptime: {}, Participation: {}%, Missed: {}",
+                trust_score, uptime, participation_rate, missed_blocks
             );
+
+            self.metrics
+                .update_validator_score(author_public, trust_score.try_into().unwrap_or(0));
         }
 
         // Log consensus state update
@@ -943,16 +846,10 @@ where
             let mut updated_count = 0;
 
             for validator in active_validators.iter() {
-                // Get fresh validator profile which includes updated PoS and PoI scores
                 if let Ok(Some(profile)) = api.get_validator_profile(best_hash, validator.clone()) {
-                    let combined_score = profile.final_score;
-                    let pos_score = self.get_pos_score(validator);
-                    let poi_score = profile.poi_score as u64;
-
-                    // Log the fresh scores
                     debug!(
-                        "DCF: Refreshed scores for {:?} - Combined: {}, PoS: {}, PoI: {}",
-                        validator, combined_score, pos_score, poi_score
+                        "DCF: Refreshed TrustScore for {:?}: {}",
+                        validator, profile.trust_score
                     );
                     updated_count += 1;
                 }
@@ -1057,22 +954,19 @@ where
             );
         }
 
-        // Log the failure for monitoring
         info!(
-            "PoS+PoI: Block production failed - Slot: {}, Failed blocks: {}, Author: {:?}",
+            "DCF: Block production failed - Slot: {}, Failed blocks: {}, Author: {:?}",
             self.current_slot, self.metrics.failed_blocks, author
         );
 
-        // Get updated validator metrics after recording the missed block
         if let Ok(Some(profile)) = api.get_validator_profile(best_hash, author.clone()) {
-            let combined_score = profile.final_score;
-            let pos_score = self.get_pos_score(author);
-            let poi_score = profile.poi_score as u64;
             let (participation_rate, missed_blocks) =
                 self.get_validator_participation_metrics(author);
 
-            info!("PoS+PoI: Validator {:?} missed block - Combined: {}, PoS: {}, PoI: {}, Participation: {}%, Total Missed: {}", 
-                  author, combined_score, pos_score, poi_score, participation_rate, missed_blocks);
+            info!(
+                "DCF: Validator {:?} missed block - TrustScore: {}, Participation: {}%, Total Missed: {}",
+                author, profile.trust_score, participation_rate, missed_blocks
+            );
         }
 
         Ok(())
@@ -1320,27 +1214,21 @@ where
             // Update validator metrics
             if let Ok(Some(profile)) = api.get_validator_profile(best_hash, expected_author.clone())
             {
-                let combined_score = profile.final_score;
-                let pos_score = api
-                    .get_validator_stake_score(best_hash, expected_author.clone())
-                    .unwrap_or(0);
-                let poi_score = profile.poi_score as u64;
                 let trust_score = profile.trust_score;
                 let uptime = api
                     .get_validator_uptime(best_hash, expected_author.clone())
                     .unwrap_or(None)
                     .map(|stats| stats.participation_rate)
                     .unwrap_or(0);
-                let inference_count = profile.inference_count;
 
-                // Log validator metrics
-                debug!("Validator {:?} metrics - Combined: {}, PoS: {}, PoI: {}, Trust: {}, Uptime: {}, Inferences: {}", 
-                      expected_author, combined_score, pos_score, poi_score, trust_score, uptime, inference_count);
-
-                // Log successful block production
                 debug!(
-                    "Block #{} successfully produced by validator {:?} (combined score: {})",
-                    block_number, expected_author, combined_score
+                    "Validator {:?} metrics - TrustScore: {}, Uptime: {}",
+                    expected_author, trust_score, uptime
+                );
+
+                debug!(
+                    "Block #{} successfully produced by validator {:?} (TrustScore: {})",
+                    block_number, expected_author, trust_score
                 );
             }
         }

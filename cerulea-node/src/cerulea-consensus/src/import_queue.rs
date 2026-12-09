@@ -393,6 +393,40 @@ where
         })
     }
 
+    /// Verify any `AggregateSignature` digest item (`CERULEA_COMMIT_ENGINE_ID`)
+    /// carried in the block header, refusing any bitmap that claims a non-member (CHN-013).
+    pub fn verify_aggregate_commit_digest(&self, header: &B::Header) -> Result<(), String> {
+        let Some(agg) = crate::engines::commit::AggregateSignature::from_digest(header.digest())
+        else {
+            return Ok(());
+        };
+        let state = *header.parent_hash();
+        let key_sets = self
+            .client
+            .runtime_api()
+            .active_validator_keys(state)
+            .map_err(|reason| {
+                format!(
+                    "Failed to load validator keys for aggregate check: {:?}",
+                    reason
+                )
+            })?;
+        if !agg.signers.well_formed() || agg.signers.len() != key_sets.len() {
+            return Err(format!(
+                "Block {:?} carries an aggregate signer bitmap claiming non-members (bitmap_len={}, active_validators={})",
+                header.number(),
+                agg.signers.len(),
+                key_sets.len()
+            ));
+        }
+        let seal_keys: Vec<sp_core::ed25519::Public> = key_sets
+            .iter()
+            .map(|(_, keys)| sp_core::ed25519::Public::from_raw(keys.seal))
+            .collect();
+        agg.verify(&seal_keys)
+            .map_err(|reason| format!("Aggregate signature verification failed: {:?}", reason))
+    }
+
     /// Keep the sealed head of one block and raise any equivocation it shows.
     ///
     /// The call runs on every block that passes the seal checks. A header
@@ -603,6 +637,7 @@ where
             }
         }
         let authorship = self.verify_authorship(&block.header)?;
+        self.verify_aggregate_commit_digest(&block.header)?;
         debug!(
             "Commit Engine import: block #{} passed the seal checks at slot {} rank {}",
             block_number, authorship.slot.0, authorship.rank

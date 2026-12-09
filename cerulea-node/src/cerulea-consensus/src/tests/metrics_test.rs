@@ -16,12 +16,10 @@ mod tests {
 
         // Test manual updates
         metrics.update_active_validators(5);
-        metrics.update_total_reserved_stake(1000000);
         metrics.update_current_epoch(10);
 
         // Test recording events
         metrics.record_reward_distribution(500);
-        metrics.record_slashing(100);
 
         // Verify metrics are accessible (this would normally be done by Prometheus scraping)
         // For now, we just verify the methods don't panic
@@ -50,7 +48,6 @@ mod tests {
 
         // Test multiple slashing recordings
         for i in 1..=5 {
-            metrics.record_slashing(i * 50);
         }
 
         println!("Metrics recording test completed successfully");
@@ -69,7 +66,6 @@ mod tests {
         // Test stake updates
         let stake_values = [1000, 5000, 10000, 50000, 100000];
         for stake in stake_values {
-            metrics.update_total_reserved_stake(stake);
         }
 
         println!("Validator metrics update test completed successfully");
@@ -89,7 +85,6 @@ mod tests {
                 metrics.record_reward_distribution(1000);
             }
             if epoch % 20 == 0 {
-                metrics.record_slashing(100);
             }
         }
 
@@ -103,17 +98,13 @@ mod tests {
 
         // Test zero values
         metrics.update_active_validators(0);
-        metrics.update_total_reserved_stake(0);
         metrics.update_current_epoch(0);
         metrics.record_reward_distribution(0);
-        metrics.record_slashing(0);
 
         // Test large values
         metrics.update_active_validators(u32::MAX as u64);
-        metrics.update_total_reserved_stake(u64::MAX as u128);
         metrics.update_current_epoch(u32::MAX);
         metrics.record_reward_distribution(u64::MAX as u128);
-        metrics.record_slashing(u64::MAX as u128);
 
         println!("Edge cases test completed successfully");
     }
@@ -140,7 +131,6 @@ mod tests {
                     }
 
                     if i % 20 == 0 {
-                        metrics_clone.record_slashing((thread_id * 10 + i / 20) as u128);
                     }
                 }
             });
@@ -167,7 +157,6 @@ mod tests {
 
         for i in 0..10000 {
             metrics.update_active_validators(i % 100);
-            metrics.update_total_reserved_stake(u128::from(i * 1000));
 
             if i % 100 == 0 {
                 metrics.update_current_epoch((i / 100) as u32);
@@ -175,7 +164,6 @@ mod tests {
 
             if i % 1000 == 0 {
                 metrics.record_reward_distribution(i as u128);
-                metrics.record_slashing((i / 10) as u128);
             }
         }
 
@@ -203,10 +191,8 @@ mod tests {
 
         // Update some metrics
         metrics.update_active_validators(10);
-        metrics.update_total_reserved_stake(50000);
         metrics.update_current_epoch(5);
         metrics.record_reward_distribution(1000);
-        metrics.record_slashing(100);
 
         // Check that metrics were registered in the registry
         let metric_families = registry.gather();

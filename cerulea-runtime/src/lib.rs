@@ -145,19 +145,12 @@ pub const DAYS: BlockNumber = HOURS * 24;
 // Constants for blockchain parameters.
 pub const BLOCK_HASH_COUNT: BlockNumber = 2400; // Number of recent blocks to store in the block hash map.
 
-// Constants for balances.
-pub const UNIT: Balance = 1_000_000_000_000; // Base unit for balances.
-pub const MILLI_UNIT: Balance = 1_000_000_000; // Milli unit for balances.
-pub const MICRO_UNIT: Balance = 1_000_000; // Micro unit for balances.
-pub const EXISTENTIAL_DEPOSIT: Balance = MILLI_UNIT; // Minimum balance required to keep an account alive.
 /// The unit of account the runtime reckons in. One unit carries 10^12
 /// subunits.
 ///
 /// Cerulea operates with no token. Nothing is issued, held, traded or paid
-/// here. The figure is the internal balance unit the framework crates ask for,
-/// and it exists so the deposit arithmetic, the stake arithmetic and the
-/// genesis endowments of a test chain have a scale to count in.
-pub const ACCOUNTING_UNIT: Balance = UNIT;
+/// here. The figure is the internal balance unit the framework crates ask for.
+pub const ACCOUNTING_UNIT: Balance = 1_000_000_000_000;
 
 // Define the native runtime version for native execution.
 #[cfg(feature = "std")]
@@ -306,47 +299,16 @@ mod runtime {
 use sp_runtime::traits::parameter_types;
 
 parameter_types! {
-    pub const EnterDuration: BlockNumber = 4 * HOURS;
-    pub const EnterDepositAmount: Balance = 2_000_000 * ACCOUNTING_UNIT;
-    pub const ExtendDuration: BlockNumber = 2 * HOURS;
-    pub const ExtendDepositAmount: Balance = 1_000_000 * ACCOUNTING_UNIT;
-    pub const ReleaseDelay: u32 = 2 * DAYS;
-
     // Validator parameters
     pub const MinValidatorScore: u32 = 50;
     pub const MinActiveValidators: u32 = 3;
     pub const MaxValidators: u32 = 100;
     pub const ValidatorScoreDecay: u32 = 10;
-    pub const MaxSlashingCount: u32 = 3;
-
-
-    // Inference parameters
-    pub const MinInferenceConfidence: u32 = 80;
-    pub const MaxInferenceAge: u32 = 10;
-    pub const ChallengeWindow: u32 = 5;
-    pub const InferenceReward: u128 = 1000;
-    pub const ChallengeReward: u128 = 500;
-
-    // Framework parameters
-    pub const DcfMaxValidators: u32 = 100;
-    // The Trust Score composition carries the weighting. The Standing Engine in
-    // the framework pallet holds it. The public-access chain weighs standing at
-    // 40 percent, performance at 30 percent, custody at 20 percent and sampling
-    // at 10 percent. A private chain weighs role at 35 percent, attestation at
-    // 25 percent, performance at 25 percent and custody at 15 percent.
-    pub const MinStake: Balance = 1000 * ACCOUNTING_UNIT; // Minimum stake required
-    pub const MaxValidatorsPerEpoch: u32 = 50; // Maximum validators per epoch
     pub const MaxValidatorScore: u64 = 100;
 
-    // Block authorship and inference boosting parameters
+    // Block authorship parameters
     pub const BlockAuthorshipBoost: u64 = 10;
     pub const MissedBlockPenalty: u64 = 5;
-    pub const InferenceBoostLow: u64 = 2;
-    pub const InferenceBoostMedium: u64 = 5;
-    pub const InferenceBoostHigh: u64 = 10;
-    pub const InferencePenaltyLow: u64 = 1;
-    pub const InferencePenaltyMedium: u64 = 3;
-    pub const InferencePenaltyHigh: u64 = 7;
 
     pub const MaxEpochHistory: u32 = 24;
 
@@ -393,12 +355,9 @@ parameter_types! {
     pub const MisbehaviorSlashThreshold: u32 = 3;
 }
 
-// Legacy pos/poi re-exports removed.
+// Runtime parameters
 
 parameter_types! {
-    pub const StakeWeightFactor: u128 = 1;
-    pub const ScoreWeightFactor: u128 = 1000;
-    pub const ScoreBoostCap: u128 = 100_000;
     pub const FinalityThreshold: sp_runtime::Perbill = sp_runtime::Perbill::from_percent(67);
     pub const FinalityCheckpointInterval: u32 = 10;
     pub const VoteRetentionRounds: u32 = 20;
@@ -416,17 +375,44 @@ impl pallet_cerulea_registry::VoteEquivocationPenalty<AccountId> for StandingEng
     }
 }
 
+pub struct StandingEngineProvider;
+
+impl pallet_cerulea_registry::StandingScoreProvider<AccountId> for StandingEngineProvider {
+    fn standing_share(validator: &AccountId) -> Option<sp_runtime::Perbill> {
+        pallet_cerulea_dcf::Pallet::<Runtime>::standing_share_opt(validator)
+    }
+}
+
+pub struct DcfDomainAssuranceProvider;
+
+impl pallet_cerulea_registry::DomainAssuranceProvider for DcfDomainAssuranceProvider {
+    fn domain_threshold(classes: &[u8], total_weight: u128) -> Option<u128> {
+        let tx_classes: Vec<pallet_cerulea_dcf::engines::assurance::TransactionClass> = classes
+            .iter()
+            .map(|c| match c {
+                0 => pallet_cerulea_dcf::engines::assurance::TransactionClass::Routine,
+                1 => pallet_cerulea_dcf::engines::assurance::TransactionClass::Financial,
+                2 => pallet_cerulea_dcf::engines::assurance::TransactionClass::Structural,
+                _ => pallet_cerulea_dcf::engines::assurance::TransactionClass::Constitutional,
+            })
+            .collect();
+        pallet_cerulea_dcf::Pallet::<Runtime>::domain_assurance(tx_classes, total_weight)
+            .ok()
+            .map(|d| d.required_weight)
+    }
+}
+
 impl pallet_cerulea_registry::Config for Runtime {
     type RuntimeEvent = RuntimeEvent;
     type Balance = Balance;
     type LeaveCooldown = ConstU32<1000>;
     type MinValidatorScore = MinValidatorScore;
     type VotePenalty = StandingEnginePenalty;
+    type StandingProvider = StandingEngineProvider;
+    type EpochLength = ConstU32<100>;
+    type DomainAssurance = DcfDomainAssuranceProvider;
     type Signature = Signature;
     type Signer = <Signature as Verify>::Signer;
-    type StakeWeightFactor = StakeWeightFactor;
-    type ScoreWeightFactor = ScoreWeightFactor;
-    type ScoreBoostCap = ScoreBoostCap;
     type FinalityThreshold = FinalityThreshold;
     type FinalityCheckpointInterval = FinalityCheckpointInterval;
     type VoteRetentionRounds = VoteRetentionRounds;

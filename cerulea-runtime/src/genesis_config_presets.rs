@@ -229,7 +229,7 @@ fn testnet_genesis_with_stakes_and_names(
     // starts under the same Trust Score share and therefore the same commit
     // weight. Service, performance, custody and sampling move the share from
     // the first epoch boundary onward.
-    let dvf_initial_weights: Vec<(AccountId, u128, u128)> = initial_validators
+    let initial_weights: Vec<(AccountId, u128, u128)> = initial_validators
         .iter()
         .zip(stakes.iter())
         .map(|(validator, stake)| (validator.clone(), *stake, GENESIS_TRUST_SHARE))
@@ -257,7 +257,7 @@ fn testnet_genesis_with_stakes_and_names(
         // Synchronized with DCF validators to ensure consistency between
         // validator set membership and voting weights at genesis
         registry: pallet_cerulea_registry::GenesisConfig {
-            initial_validator_weights: dvf_initial_weights,
+            initial_validator_weights: initial_weights,
             initial_validator_keys: validator_keys,
             // A production chain spec names its genesis validators, so
             // genesis stops on a spec that names none.
@@ -440,7 +440,7 @@ pub fn private_config_genesis(control_plane_key: [u8; 32]) -> Value {
 }
 
 /// Fetches the JSON representation of the genesis config for the given `PresetId`.
-/// - Supports "development", "local", "multi_validator", and "high_stake" presets.
+/// - Supports "development", "local", and "multi_validator" presets.
 /// - Returns None for unknown presets.
 pub fn get_preset(id: &Option<PresetId>) -> Option<Vec<u8>> {
     match id.as_deref() {
@@ -450,7 +450,6 @@ pub fn get_preset(id: &Option<PresetId>) -> Option<Vec<u8>> {
         Some("multi_validator") => {
             Some(serde_json::to_vec(&multi_validator_config_genesis()).unwrap())
         }
-        Some("high_stake") => Some(serde_json::to_vec(&high_stake_config_genesis()).unwrap()),
         Some("bob_sudo") => Some(serde_json::to_vec(&local_config_genesis()).unwrap()),
         Some("local_testnet") => Some(serde_json::to_vec(&local_config_genesis()).unwrap()),
         _ => None,
@@ -498,41 +497,6 @@ pub fn multi_validator_config_genesis() -> Value {
     )
 }
 
-/// Returns a high-stake validator settings for stress testing
-pub fn high_stake_config_genesis() -> Value {
-    let initial_validators = vec![
-        Ed25519Keyring::Alice.to_account_id(),
-        Ed25519Keyring::Bob.to_account_id(),
-        Ed25519Keyring::Charlie.to_account_id(),
-    ];
-
-    // High stakes for all validators
-    let validator_stakes = vec![
-        50_000_000, // Alice: 50M units
-        45_000_000, // Bob: 45M units
-        40_000_000, // Charlie: 40M units
-    ];
-
-    // High-stake validator names
-    let validator_names = vec![
-        Some(b"Alice-HighStake".to_vec()),
-        Some(b"Bob-HighStake".to_vec()),
-        Some(b"Charlie-HighStake".to_vec()),
-    ];
-
-    let endowed_accounts = Ed25519Keyring::iter()
-        .map(|v| v.to_account_id())
-        .collect::<Vec<_>>();
-
-    testnet_genesis_with_stakes_and_names(
-        initial_validators,
-        endowed_accounts,
-        Ed25519Keyring::Alice.to_account_id(),
-        Some(validator_stakes),
-        Some(validator_names),
-    )
-}
-
 /// Returns the list of preset names that are supported by this runtime.
 /// These identifiers can be used when launching the chain with a specific genesis preset.
 pub fn preset_names() -> Vec<PresetId> {
@@ -540,6 +504,5 @@ pub fn preset_names() -> Vec<PresetId> {
         "development".into(),
         "local".into(),
         "multi_validator".into(),
-        "high_stake".into(),
     ]
 }

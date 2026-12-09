@@ -16,12 +16,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::{
-    dvf_gossip::CommitVotePool,
+    commit_gossip::CommitVotePool,
     engines::commit::commit::ThresholdTable,
     engines::{commit::DomainCommitter, CommitEngine, Slot, TransactionClass, TrustScore},
     finality::FinalityNotifier,
     justification_builder::JustificationBuilder,
-    metrics::DvfMetrics,
+    metrics::CommitMetrics,
     CERULEA_COMMIT_ENGINE_ID,
 };
 use pallet_cerulea_dcf::DcfApi as RuntimeDcfApi;
@@ -52,7 +52,7 @@ where
     stall_warning_threshold: u32,
     last_validator_set_id: std::sync::RwLock<u32>,
     last_triggered_block: std::sync::RwLock<u32>,
-    metrics: Option<Arc<DvfMetrics>>,
+    metrics: Option<Arc<CommitMetrics>>,
     checkpoint_times: Arc<std::sync::RwLock<std::collections::HashMap<u32, std::time::Instant>>>,
     transaction_pool: Arc<TP>,
     _phantom: std::marker::PhantomData<Backend>,
@@ -119,7 +119,7 @@ where
     }
 
     /// Sets the metrics for this service
-    pub fn with_metrics(mut self, metrics: Arc<DvfMetrics>) -> Self {
+    pub fn with_metrics(mut self, metrics: Arc<CommitMetrics>) -> Self {
         self.metrics = Some(metrics);
         self
     }
@@ -178,7 +178,7 @@ where
                 "Commit Engine Vote Aggregator: Validator set ID changed from {} to {} (pool retained for in-flight votes).",
                 *last_id, current_validator_set_id
             );
-            // Do NOT clear the pool here — votes for the current checkpoint block
+            // Do NOT clear the pool here â€” votes for the current checkpoint block
             // may have just been inserted and must survive until the aggregator acts.
         }
         *last_id = current_validator_set_id;
@@ -213,7 +213,7 @@ where
         let last_triggered = *self.last_triggered_block.read().unwrap();
 
         // Also query the actual pallet finalized head to avoid re-justifying what others already finalized
-        let dvf_finalized = api
+        let commit_finalized = api
             .get_finalized_block(best_hash)
             .map_err(|e| format!("Failed to get Commit Engine finalized block: {:?}", e))?
             .saturated_into::<u32>();
@@ -221,7 +221,7 @@ where
         candidate_blocks.retain(|hash| {
             if let Ok(Some(header)) = self.client.header(*hash) {
                 let num = (*header.number()).saturated_into::<u32>();
-                num > last_triggered && num > dvf_finalized
+                num > last_triggered && num > commit_finalized
             } else {
                 false
             }
@@ -330,7 +330,7 @@ where
                 metrics.update_accumulated_weight(&format!("{:?}", block_hash), accumulated_weight);
             }
 
-            // Check if threshold is reached (both DVF runtime threshold and DomainCommitter settlement)
+            // Check if threshold is reached (both Commit Engine runtime threshold and DomainCommitter settlement)
             if accumulated_weight >= finality_threshold || committer_crossed {
                 // Select block with highest weight if multiple reach threshold
                 if accumulated_weight > best_weight {
@@ -353,7 +353,7 @@ where
                 .ok_or_else(|| "Block header not found".to_string())?
                 .number();
 
-            let dvf_finalized: NumberFor<Block> = {
+            let commit_finalized: NumberFor<Block> = {
                 let api = self.client.runtime_api();
                 let bh = self.client.info().best_hash;
                 api.get_finalized_block(bh)
@@ -371,10 +371,10 @@ where
                 return Ok(());
             }
 
-            if block_number <= dvf_finalized {
+            if block_number <= commit_finalized {
                 debug!(
                     "Commit Engine Vote Aggregator: Block #{} ({:?}) is already committed (commit finalized: #{}), skipping",
-                    block_number, block_hash, dvf_finalized
+                    block_number, block_hash, commit_finalized
                 );
                 return Ok(());
             }
@@ -628,7 +628,7 @@ where
     /// since the chain checks both signatures itself.
     async fn report_evidence(&self, best_hash: Block::Hash) {
         for (first, second) in self.vote_pool.take_evidence() {
-            let to_chain = |vote: &crate::dvf_gossip::CommitVoteMessage<Block::Hash, AccountId>| {
+            let to_chain = |vote: &crate::commit_gossip::CommitVoteMessage<Block::Hash, AccountId>| {
                 pallet_cerulea_registry::CommitVote {
                     epoch_id: vote.epoch_id,
                     validator_set_id: vote.validator_set_id,
@@ -859,7 +859,7 @@ where
         // Guard: only prune at checkpoint boundaries
         if checkpoint_interval == 0 || finalized_block_number % checkpoint_interval != 0 {
             debug!(
-                "Commit Engine Vote Pool Pruning Service: Skipping pruning — block {} is not a checkpoint boundary (interval: {})",
+                "Commit Engine Vote Pool Pruning Service: Skipping pruning â€” block {} is not a checkpoint boundary (interval: {})",
                 finalized_block_number, checkpoint_interval
             );
             return;
@@ -895,7 +895,7 @@ where
             );
         }
 
-        // 2. Finalized block pruning — retain votes for the finalized checkpoint block
+        // 2. Finalized block pruning â€” retain votes for the finalized checkpoint block
         //    itself (block_number >= finalized_block_number) so the aggregator can still
         //    act on them during this cycle. Only votes strictly below are removed.
         let finalized_removed = self
@@ -939,7 +939,7 @@ mod coverage_tests {
     //! did.
 
     use super::*;
-    use crate::dvf_gossip::{CommitJustification, CommitVoteMessage};
+    use crate::commit_gossip::{CommitJustification, CommitVoteMessage};
     use crate::finality::FinalityNotification;
     use crate::test_support::{
         capture_logs, AccountId, Block, InMemBackend, PoolError, SubmissionLog, TestChain, Voter,
@@ -959,7 +959,7 @@ mod coverage_tests {
         chain: Arc<TestChain>,
         pool: Arc<Pool>,
         submissions: Arc<SubmissionLog>,
-        metrics: Arc<DvfMetrics>,
+        metrics: Arc<CommitMetrics>,
         voters: [Voter; 3],
     }
 
@@ -997,7 +997,7 @@ mod coverage_tests {
                 .collect::<Vec<_>>(),
         );
         let registry = prometheus::Registry::new();
-        let metrics = Arc::new(DvfMetrics::new(&registry).expect("the metrics register"));
+        let metrics = Arc::new(CommitMetrics::new(&registry).expect("the metrics register"));
         Scene {
             chain,
             pool: Pool::new(),
@@ -1101,7 +1101,7 @@ mod coverage_tests {
         assert_eq!(
             scene
                 .metrics
-                .dvf_accumulated_weight
+                .commit_accumulated_weight
                 .with_label_values(&[&weight_label(&target)])
                 .get(),
             800.0
@@ -1109,7 +1109,7 @@ mod coverage_tests {
         assert_eq!(
             scene
                 .metrics
-                .dvf_finality_latency_seconds
+                .commit_finality_latency_seconds
                 .get_sample_count(),
             1
         );
@@ -1138,7 +1138,7 @@ mod coverage_tests {
         assert_eq!(
             scene
                 .metrics
-                .dvf_accumulated_weight
+                .commit_accumulated_weight
                 .with_label_values(&[&weight_label(&target)])
                 .get(),
             200.0
@@ -1327,7 +1327,7 @@ mod coverage_tests {
         scene.pool.insert_vote(first.clone());
         assert_eq!(
             scene.pool.offer_vote(second.clone()),
-            crate::dvf_gossip::VoteOffer::Conflicting
+            crate::commit_gossip::VoteOffer::Conflicting
         );
         let service = aggregator(&scene);
         let logs = capture_logs();

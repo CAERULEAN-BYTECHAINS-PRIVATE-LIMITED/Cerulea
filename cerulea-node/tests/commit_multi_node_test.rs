@@ -22,7 +22,7 @@ use std::time::Duration;
 
 /// Start values for validation framework multi-node testing
 #[derive(Debug, Clone)]
-pub struct DvfMultiNodeConfig {
+pub struct CommitMultiNodeConfig {
     /// Number of validator nodes
     pub node_count: usize,
     /// Validator weights (stake percentages)
@@ -43,7 +43,7 @@ pub struct DvfMultiNodeConfig {
     pub finality_timeout: Duration,
 }
 
-impl Default for DvfMultiNodeConfig {
+impl Default for CommitMultiNodeConfig {
     fn default() -> Self {
         Self {
             node_count: 3,
@@ -63,7 +63,7 @@ impl Default for DvfMultiNodeConfig {
     }
 }
 
-impl DvfMultiNodeConfig {
+impl CommitMultiNodeConfig {
     /// Create start values with equal weights
     pub fn equal_weights() -> Self {
         Self {
@@ -107,7 +107,7 @@ impl DvfMultiNodeConfig {
 
 /// validation framework vote message
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DvfVote {
+pub struct CommitVote {
     pub epoch_id: u32,
     pub validator_set_id: u32,
     pub round_number: u32,
@@ -117,7 +117,7 @@ pub struct DvfVote {
     pub validator_weight: u128,
 }
 
-impl DvfVote {
+impl CommitVote {
     pub fn new(
         epoch_id: u32,
         validator_set_id: u32,
@@ -145,7 +145,7 @@ impl DvfVote {
 
 /// Mock validation framework validator node for testing
 #[derive(Debug)]
-pub struct DvfMockNode {
+pub struct CommitMockNode {
     pub index: usize,
     pub name: String,
     pub account: AccountId32,
@@ -158,22 +158,22 @@ pub struct DvfMockNode {
     pub finalized_hash: Option<[u8; 32]>,
     pub peer_count: usize,
     pub is_running: bool,
-    pub config: DvfMultiNodeConfig,
+    pub config: CommitMultiNodeConfig,
     /// Votes created by this node
-    pub created_votes: Arc<RwLock<Vec<DvfVote>>>,
+    pub created_votes: Arc<RwLock<Vec<CommitVote>>>,
     /// Votes received from other nodes
-    pub received_votes: Arc<RwLock<Vec<DvfVote>>>,
+    pub received_votes: Arc<RwLock<Vec<CommitVote>>>,
     /// Vote pool for accumulating votes
-    pub vote_pool: Arc<RwLock<HashMap<u32, Vec<DvfVote>>>>, // block_number -> votes
+    pub vote_pool: Arc<RwLock<HashMap<u32, Vec<CommitVote>>>>, // block_number -> votes
 }
 
-impl DvfMockNode {
+impl CommitMockNode {
     pub fn new(
         index: usize,
         name: String,
         account: AccountId32,
         weight: u128,
-        config: DvfMultiNodeConfig,
+        config: CommitMultiNodeConfig,
     ) -> Self {
         Self {
             index,
@@ -238,7 +238,7 @@ impl DvfMockNode {
     }
 
     /// Create a vote for a checkpoint block
-    pub fn create_vote(&mut self, block_number: u32, block_hash: [u8; 32]) -> Option<DvfVote> {
+    pub fn create_vote(&mut self, block_number: u32, block_hash: [u8; 32]) -> Option<CommitVote> {
         if !self.is_checkpoint_block(block_number) {
             log::debug!(
                 "Validation framework: Node {} skipping vote for non-checkpoint block {}",
@@ -257,7 +257,7 @@ impl DvfMockNode {
             return None;
         }
 
-        let vote = DvfVote::new(
+        let vote = CommitVote::new(
             self.current_epoch,
             self.validator_set_id,
             self.current_round,
@@ -282,7 +282,7 @@ impl DvfMockNode {
     }
 
     /// Receive a vote from another node (via gossip)
-    pub fn receive_vote(&mut self, vote: DvfVote) -> bool {
+    pub fn receive_vote(&mut self, vote: CommitVote) -> bool {
         // Validate vote
         if vote.epoch_id != self.current_epoch {
             log::warn!(
@@ -418,14 +418,14 @@ impl DvfMockNode {
 // =============================================================================
 
 /// Mock validation framework network for multi-node testing
-pub struct DvfMockNetwork {
-    pub config: DvfMultiNodeConfig,
-    pub nodes: Vec<DvfMockNode>,
+pub struct CommitMockNetwork {
+    pub config: CommitMultiNodeConfig,
+    pub nodes: Vec<CommitMockNode>,
     pub total_weight: u128,
 }
 
-impl DvfMockNetwork {
-    pub fn new(config: DvfMultiNodeConfig) -> Self {
+impl CommitMockNetwork {
+    pub fn new(config: CommitMultiNodeConfig) -> Self {
         let mut nodes = Vec::new();
         let total_weight: u128 = config.validator_weights.iter().sum();
 
@@ -440,7 +440,7 @@ impl DvfMockNetwork {
             validators.iter().zip(&config.validator_weights).enumerate()
         {
             let account = keyring.to_account_id();
-            let node = DvfMockNode::new(i, name.to_string(), account, weight, config.clone());
+            let node = CommitMockNode::new(i, name.to_string(), account, weight, config.clone());
             nodes.push(node);
         }
 
@@ -578,12 +578,12 @@ impl DvfMockNetwork {
                 // Check finality consensus
                 if self.check_finality_consensus(block_num, block_hash) {
                     log::info!(
-                        "Validation framework: ✓ Finality reached on all nodes for block {}",
+                        "Validation framework: âœ“ Finality reached on all nodes for block {}",
                         block_num
                     );
                 } else {
                     log::warn!(
-                        "Validation framework: ✗ Finality NOT reached for block {}",
+                        "Validation framework: âœ— Finality NOT reached for block {}",
                         block_num
                     );
                 }
@@ -622,7 +622,7 @@ impl DvfMockNetwork {
         }
 
         log::info!(
-            "Validation framework: ✓ All nodes have same finalized head: block {}",
+            "Validation framework: âœ“ All nodes have same finalized head: block {}",
             first_block
         );
         Ok(())
@@ -709,8 +709,8 @@ fn test_three_node_setup() {
 
     log::info!("\n=== Task 14.1: Three-Node Test Setup ===");
 
-    let config = DvfMultiNodeConfig::equal_weights();
-    let network = DvfMockNetwork::new(config.clone());
+    let config = CommitMultiNodeConfig::equal_weights();
+    let network = CommitMockNetwork::new(config.clone());
 
     // Verify nodes are created
     assert_eq!(network.nodes.len(), 3, "Should have 3 nodes");
@@ -733,7 +733,7 @@ fn test_three_node_setup() {
     // Verify total weight
     assert_eq!(network.total_weight, 100, "Total weight should be 100");
 
-    log::info!("✓ Task 14.1 PASSED: Three-node setup complete");
+    log::info!("âœ“ Task 14.1 PASSED: Three-node setup complete");
     log::info!("  - {} validator nodes created", network.nodes.len());
     log::info!("  - Total weight: {}", network.total_weight);
     log::info!("  - Weights: {:?}", config.validator_weights);
@@ -747,11 +747,11 @@ async fn test_vote_propagation() {
 
     log::info!("\n=== Task 14.2: Vote Propagation Test ===");
 
-    let config = DvfMultiNodeConfig::equal_weights()
+    let config = CommitMultiNodeConfig::equal_weights()
         .with_checkpoint_interval(10)
         .with_target_blocks(10);
 
-    let mut network = DvfMockNetwork::new(config.clone());
+    let mut network = CommitMockNetwork::new(config.clone());
 
     // Start network
     network.start_all().await.expect("Failed to start network");
@@ -762,7 +762,7 @@ async fn test_vote_propagation() {
 
     // Test vote propagation for checkpoint block 10
     let checkpoint_block = 10;
-    let block_hash = DvfMockNetwork::generate_block_hash(checkpoint_block);
+    let block_hash = CommitMockNetwork::generate_block_hash(checkpoint_block);
 
     log::info!(
         "Testing vote propagation for checkpoint block {}",
@@ -822,7 +822,7 @@ async fn test_vote_propagation() {
         }
     }
 
-    log::info!("✓ Task 14.2 PASSED: Vote propagation verified");
+    log::info!("âœ“ Task 14.2 PASSED: Vote propagation verified");
     log::info!("  - All nodes created votes for checkpoint block");
     log::info!("  - All nodes received votes from peers");
     log::info!("  - Gossip protocol forwarded votes correctly");
@@ -836,11 +836,11 @@ async fn test_finality_consensus() {
 
     log::info!("\n=== Task 14.3: Finality Consensus Test ===");
 
-    let config = DvfMultiNodeConfig::equal_weights()
+    let config = CommitMultiNodeConfig::equal_weights()
         .with_checkpoint_interval(10)
         .with_target_blocks(30);
 
-    let mut network = DvfMockNetwork::new(config.clone());
+    let mut network = CommitMockNetwork::new(config.clone());
 
     // Start network
     network.start_all().await.expect("Failed to start network");
@@ -888,7 +888,7 @@ async fn test_finality_consensus() {
         assert_eq!(hash, first_hash, "Node {} finalized hash mismatch", i);
     }
 
-    log::info!("✓ Task 14.3 PASSED: Finality consensus verified");
+    log::info!("âœ“ Task 14.3 PASSED: Finality consensus verified");
     log::info!(
         "  - All nodes reached same finalized head: block {}",
         first_finalized
@@ -910,11 +910,11 @@ async fn test_varying_validator_weights() {
 
     // Test 1: Equal weights (33%, 33%, 34%)
     log::info!("\nTest 1: Equal weights (33%, 33%, 34%)");
-    let config_equal = DvfMultiNodeConfig::equal_weights()
+    let config_equal = CommitMultiNodeConfig::equal_weights()
         .with_checkpoint_interval(10)
         .with_target_blocks(10);
 
-    let mut network_equal = DvfMockNetwork::new(config_equal.clone());
+    let mut network_equal = CommitMockNetwork::new(config_equal.clone());
     network_equal
         .start_all()
         .await
@@ -947,11 +947,11 @@ async fn test_varying_validator_weights() {
 
     // Test 2: Unequal weights (50%, 30%, 20%)
     log::info!("\nTest 2: Unequal weights (50%, 30%, 20%)");
-    let config_unequal = DvfMultiNodeConfig::unequal_weights()
+    let config_unequal = CommitMultiNodeConfig::unequal_weights()
         .with_checkpoint_interval(10)
         .with_target_blocks(10);
 
-    let mut network_unequal = DvfMockNetwork::new(config_unequal.clone());
+    let mut network_unequal = CommitMockNetwork::new(config_unequal.clone());
     network_unequal
         .start_all()
         .await
@@ -984,11 +984,11 @@ async fn test_varying_validator_weights() {
 
     // Test 3: Dominant validator (70%, 20%, 10%)
     log::info!("\nTest 3: Dominant validator (70%, 20%, 10%)");
-    let config_dominant = DvfMultiNodeConfig::dominant_validator()
+    let config_dominant = CommitMultiNodeConfig::dominant_validator()
         .with_checkpoint_interval(10)
         .with_target_blocks(10);
 
-    let mut network_dominant = DvfMockNetwork::new(config_dominant.clone());
+    let mut network_dominant = CommitMockNetwork::new(config_dominant.clone());
     network_dominant
         .start_all()
         .await
@@ -1028,7 +1028,7 @@ async fn test_varying_validator_weights() {
         "Dominant + smallest should reach threshold"
     );
 
-    log::info!("✓ Task 14.4 PASSED: Varying validator weights verified");
+    log::info!("âœ“ Task 14.4 PASSED: Varying validator weights verified");
     log::info!("  - Equal weights: finality achieved");
     log::info!("  - Unequal weights: finality achieved");
     log::info!("  - Dominant validator: finality achieved");
@@ -1045,11 +1045,11 @@ async fn test_checkpoint_finalization() {
 
     // Test with checkpoint interval of 10
     log::info!("\nTest 1: Checkpoint interval = 10");
-    let config_10 = DvfMultiNodeConfig::equal_weights()
+    let config_10 = CommitMultiNodeConfig::equal_weights()
         .with_checkpoint_interval(10)
         .with_target_blocks(25);
 
-    let mut network_10 = DvfMockNetwork::new(config_10.clone());
+    let mut network_10 = CommitMockNetwork::new(config_10.clone());
     network_10
         .start_all()
         .await
@@ -1062,7 +1062,7 @@ async fn test_checkpoint_finalization() {
     // Verify only checkpoint blocks are voted on
     let checkpoint_block = 10;
     let non_checkpoint_block = 15;
-    let block_hash = DvfMockNetwork::generate_block_hash(checkpoint_block);
+    let block_hash = CommitMockNetwork::generate_block_hash(checkpoint_block);
 
     // Test checkpoint block
     assert!(
@@ -1108,11 +1108,11 @@ async fn test_checkpoint_finalization() {
 
     // Test with different checkpoint interval
     log::info!("\nTest 2: Checkpoint interval = 5");
-    let config_5 = DvfMultiNodeConfig::equal_weights()
+    let config_5 = CommitMultiNodeConfig::equal_weights()
         .with_checkpoint_interval(5)
         .with_target_blocks(20);
 
-    let mut network_5 = DvfMockNetwork::new(config_5.clone());
+    let mut network_5 = CommitMockNetwork::new(config_5.clone());
     network_5
         .start_all()
         .await
@@ -1138,7 +1138,7 @@ async fn test_checkpoint_finalization() {
         "Should have at least 3 checkpoints with interval 5"
     );
 
-    log::info!("✓ Task 14.5 PASSED: Checkpoint finalization verified");
+    log::info!("âœ“ Task 14.5 PASSED: Checkpoint finalization verified");
     log::info!("  - Only checkpoint blocks are voted on");
     log::info!("  - Non-checkpoint blocks inherit finality");
     log::info!("  - Multiple checkpoint intervals tested");
@@ -1152,11 +1152,11 @@ async fn test_validator_set_transitions() {
 
     log::info!("\n=== Task 14.6: Validator Set Transitions Test ===");
 
-    let config = DvfMultiNodeConfig::equal_weights()
+    let config = CommitMultiNodeConfig::equal_weights()
         .with_checkpoint_interval(10)
         .with_target_blocks(20);
 
-    let mut network = DvfMockNetwork::new(config.clone());
+    let mut network = CommitMockNetwork::new(config.clone());
 
     // Start network
     network.start_all().await.expect("Failed to start network");
@@ -1221,7 +1221,7 @@ async fn test_validator_set_transitions() {
         .expect("Finality consensus failed after transition");
 
     // Test that old validator set votes are rejected
-    let old_vote = DvfVote::new(
+    let old_vote = CommitVote::new(
         1,              // epoch_id
         initial_set_id, // old validator_set_id
         0,              // round_number
@@ -1234,7 +1234,7 @@ async fn test_validator_set_transitions() {
     let accepted = network.nodes[1].receive_vote(old_vote);
     assert!(!accepted, "Should reject vote with old validator set ID");
 
-    log::info!("✓ Task 14.6 PASSED: Validator set transitions verified");
+    log::info!("âœ“ Task 14.6 PASSED: Validator set transitions verified");
     log::info!("  - ValidatorSetId incremented consistently");
     log::info!("  - Vote pool cleared on transition");
     log::info!("  - Finality continues with new validator set");
@@ -1249,11 +1249,11 @@ async fn test_byzantine_fault_tolerance() {
 
     log::info!("\n=== Task 14.7: Byzantine Fault Tolerance Test ===");
 
-    let config = DvfMultiNodeConfig::equal_weights()
+    let config = CommitMultiNodeConfig::equal_weights()
         .with_checkpoint_interval(10)
         .with_target_blocks(10);
 
-    let mut network = DvfMockNetwork::new(config.clone());
+    let mut network = CommitMockNetwork::new(config.clone());
 
     // Start network
     network.start_all().await.expect("Failed to start network");
@@ -1266,7 +1266,7 @@ async fn test_byzantine_fault_tolerance() {
     log::info!("\nTest 1: One Byzantine validator (33% weight)");
 
     let checkpoint_block = 10;
-    let block_hash = DvfMockNetwork::generate_block_hash(checkpoint_block);
+    let block_hash = CommitMockNetwork::generate_block_hash(checkpoint_block);
 
     // Byzantine node (index 2) doesn't vote
     let byzantine_index = 2;
@@ -1321,7 +1321,7 @@ async fn test_byzantine_fault_tolerance() {
     // Test 2: Double voting detection
     log::info!("\nTest 2: Double voting detection");
 
-    let double_vote_1 = DvfVote::new(
+    let double_vote_1 = CommitVote::new(
         1, // epoch_id
         1, // validator_set_id
         0, // round_number
@@ -1331,7 +1331,7 @@ async fn test_byzantine_fault_tolerance() {
         network.nodes[0].weight,
     );
 
-    let _double_vote_2 = DvfVote::new(
+    let _double_vote_2 = CommitVote::new(
         1, // epoch_id
         1, // validator_set_id
         0, // same round_number
@@ -1360,7 +1360,7 @@ async fn test_byzantine_fault_tolerance() {
     // Test 3: Conflicting vote detection
     log::info!("\nTest 3: Conflicting vote detection");
 
-    let _conflicting_vote = DvfVote::new(
+    let _conflicting_vote = CommitVote::new(
         1, // epoch_id
         1, // validator_set_id
         0, // round_number
@@ -1376,7 +1376,7 @@ async fn test_byzantine_fault_tolerance() {
     // In production, the system should detect this as Byzantine behavior
     // and not finalize either block until honest consensus is reached
 
-    log::info!("✓ Task 14.7 PASSED: Byzantine fault tolerance verified");
+    log::info!("âœ“ Task 14.7 PASSED: Byzantine fault tolerance verified");
     log::info!("  - System tolerates 33% Byzantine weight");
     log::info!("  - Finality requires 67% threshold (2/3)");
     log::info!("  - Double voting can be detected");
@@ -1385,21 +1385,21 @@ async fn test_byzantine_fault_tolerance() {
 
 /// Comprehensive multi-node validation framework test
 #[tokio::test]
-async fn test_comprehensive_dvf_multi_node() {
+async fn test_comprehensive_commit_multi_node() {
     env_logger::try_init().ok();
 
     log::info!("\n=== Comprehensive Validation framework multi-node Integration Test ===");
 
-    let config = DvfMultiNodeConfig::equal_weights()
+    let config = CommitMultiNodeConfig::equal_weights()
         .with_checkpoint_interval(10)
         .with_target_blocks(30);
 
-    let mut network = DvfMockNetwork::new(config.clone());
+    let mut network = CommitMockNetwork::new(config.clone());
 
     // Step 1: Start all nodes
     log::info!("Step 1: Starting {} validator nodes...", config.node_count);
     network.start_all().await.expect("Failed to start network");
-    log::info!("✓ All nodes started successfully");
+    log::info!("âœ“ All nodes started successfully");
 
     // Step 2: Establish peer connections
     log::info!("Step 2: Establishing peer connections...");
@@ -1407,7 +1407,7 @@ async fn test_comprehensive_dvf_multi_node() {
         .establish_peer_connections()
         .await
         .expect("Failed to establish peer connections");
-    log::info!("✓ Peer connections established");
+    log::info!("âœ“ Peer connections established");
 
     // Step 3: Produce blocks with finality
     log::info!("Step 3: Producing blocks with finality...");
@@ -1415,19 +1415,19 @@ async fn test_comprehensive_dvf_multi_node() {
         .produce_blocks_with_finality(config.target_blocks)
         .await
         .expect("Failed to produce blocks");
-    log::info!("✓ Block production completed");
+    log::info!("âœ“ Block production completed");
 
     // Step 4: Verify finality consensus
     log::info!("Step 4: Verifying finality consensus...");
     network
         .verify_finalized_head_consensus()
         .expect("Finality consensus failed");
-    log::info!("✓ Finality consensus verified");
+    log::info!("âœ“ Finality consensus verified");
 
     // Step 5: Measure vote propagation
     log::info!("Step 5: Measuring vote propagation...");
     let propagation_stats = network.measure_vote_propagation();
-    log::info!("✓ Vote propagation measured");
+    log::info!("âœ“ Vote propagation measured");
 
     // Step 6: Get network summary
     log::info!("Step 6: Generating network summary...");
@@ -1472,7 +1472,7 @@ async fn test_comprehensive_dvf_multi_node() {
 // =============================================================================
 
 #[cfg(test)]
-mod dvf_finality_assertions {
+mod commit_finality_assertions {
     use super::*;
 
     /// Requirements 12.6: validation framework finalized head advances at every checkpoint block.
@@ -1480,14 +1480,14 @@ mod dvf_finality_assertions {
     /// Runs 30 blocks and asserts finalized_block on all nodes equals 10, 20, 30
     /// at checkpoints 10, 20, 30.
     #[tokio::test]
-    async fn test_dvf_finalized_head_advances_at_every_checkpoint() {
+    async fn test_commit_finalized_head_advances_at_every_checkpoint() {
         env_logger::try_init().ok();
 
-        let config = DvfMultiNodeConfig::equal_weights()
+        let config = CommitMultiNodeConfig::equal_weights()
             .with_checkpoint_interval(10)
             .with_target_blocks(30);
 
-        let mut network = DvfMockNetwork::new(config.clone());
+        let mut network = CommitMockNetwork::new(config.clone());
         network.start_all().await.expect("Failed to start network");
         network
             .establish_peer_connections()
@@ -1500,7 +1500,7 @@ mod dvf_finality_assertions {
             let start = if checkpoint == 10 { 1 } else { checkpoint - 9 };
 
             for block_num in start..=checkpoint {
-                let block_hash = DvfMockNetwork::generate_block_hash(block_num);
+                let block_hash = CommitMockNetwork::generate_block_hash(block_num);
                 for node in &mut network.nodes {
                     node.advance_block();
                 }
@@ -1549,11 +1549,11 @@ mod dvf_finality_assertions {
     async fn test_vote_pool_has_all_validator_votes_before_finalization() {
         env_logger::try_init().ok();
 
-        let config = DvfMultiNodeConfig::equal_weights()
+        let config = CommitMultiNodeConfig::equal_weights()
             .with_checkpoint_interval(10)
             .with_target_blocks(30);
 
-        let mut network = DvfMockNetwork::new(config.clone());
+        let mut network = CommitMockNetwork::new(config.clone());
         network.start_all().await.expect("Failed to start network");
         network
             .establish_peer_connections()
@@ -1563,7 +1563,7 @@ mod dvf_finality_assertions {
         for checkpoint in [10u32, 20, 30] {
             // Advance all nodes to this checkpoint
             for block_num in (checkpoint - 9)..=checkpoint {
-                let block_hash = DvfMockNetwork::generate_block_hash(block_num);
+                let block_hash = CommitMockNetwork::generate_block_hash(block_num);
                 for node in &mut network.nodes {
                     node.advance_block();
                 }
@@ -1609,17 +1609,17 @@ mod dvf_finality_assertions {
     /// gets finalized, so the client never gets ahead of validation framework.
     ///
     /// Simulates that once validation framework finalizes block 10, subsequent checkpoints (20, 30) are also
-    /// finalized, meaning the condition `client_finalized > dvf_finalized` never holds after
+    /// finalized, meaning the condition `client_finalized > commit_finalized` never holds after
     /// the first checkpoint.
     #[tokio::test]
-    async fn test_no_client_ahead_of_dvf_warning_after_first_checkpoint() {
+    async fn test_no_client_ahead_of_commit_warning_after_first_checkpoint() {
         env_logger::try_init().ok();
 
-        let config = DvfMultiNodeConfig::equal_weights()
+        let config = CommitMultiNodeConfig::equal_weights()
             .with_checkpoint_interval(10)
             .with_target_blocks(30);
 
-        let mut network = DvfMockNetwork::new(config.clone());
+        let mut network = CommitMockNetwork::new(config.clone());
         network.start_all().await.expect("Failed to start network");
         network
             .establish_peer_connections()
@@ -1631,12 +1631,12 @@ mod dvf_finality_assertions {
         // After the first checkpoint, validation framework must never fall behind the client.
 
         let mut client_finalized: u32 = 0;
-        let mut dvf_finalized: u32 = 0;
+        let mut commit_finalized: u32 = 0;
         let mut warning_triggered_after_first_checkpoint = false;
         let mut first_checkpoint_done = false;
 
         for block_num in 1u32..=30 {
-            let block_hash = DvfMockNetwork::generate_block_hash(block_num);
+            let block_hash = CommitMockNetwork::generate_block_hash(block_num);
 
             for node in &mut network.nodes {
                 node.advance_block();
@@ -1660,16 +1660,16 @@ mod dvf_finality_assertions {
                     block_num
                 );
 
-                dvf_finalized = block_num;
+                commit_finalized = block_num;
                 first_checkpoint_done = true;
             }
 
             // After the first checkpoint is done, check the warning condition
-            if first_checkpoint_done && client_finalized > dvf_finalized {
+            if first_checkpoint_done && client_finalized > commit_finalized {
                 warning_triggered_after_first_checkpoint = true;
                 eprintln!(
-                    "WARNING: client_finalized ({}) > dvf_finalized ({}) at block {}",
-                    client_finalized, dvf_finalized, block_num
+                    "WARNING: client_finalized ({}) > commit_finalized ({}) at block {}",
+                    client_finalized, commit_finalized, block_num
                 );
             }
         }
@@ -1682,11 +1682,11 @@ mod dvf_finality_assertions {
         // The key invariant: after validation framework finalizes block 10, every subsequent checkpoint
         // is also finalized before the client can get more than checkpoint_interval blocks ahead.
         // With checkpoint_interval=10 and progressive finality advancing by 1 per block,
-        // validation framework finalizes at 10, 20, 30. The client never exceeds dvf_finalized by more than
+        // validation framework finalizes at 10, 20, 30. The client never exceeds commit_finalized by more than
         // checkpoint_interval-1 blocks. The warning condition (client > validation framework) may transiently
         // hold between checkpoints, but once validation framework catches up at each checkpoint it resolves.
         //
-        // The critical assertion: after the LAST checkpoint (30), client_finalized (29) <= dvf_finalized (30).
+        // The critical assertion: after the LAST checkpoint (30), client_finalized (29) <= commit_finalized (30).
         assert!(
             !warning_triggered_after_first_checkpoint
                 || network.nodes[0].get_finalized_block() >= client_finalized,
