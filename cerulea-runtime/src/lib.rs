@@ -110,7 +110,7 @@ pub const VERSION: RuntimeVersion = RuntimeVersion {
     spec_name: alloc::borrow::Cow::Borrowed("cerulea-runtime"), // Name of the runtime specification.
     impl_name: alloc::borrow::Cow::Borrowed("cerulea-runtime"), // Name of the runtime implementation.
     authoring_version: 1,                                       // Version of the authoring logic.
-    spec_version: 101,                // Version of the runtime specification.
+    spec_version: 102,                // Version of the runtime specification.
     impl_version: 1,                  // Version of the runtime implementation.
     apis: apis::RUNTIME_API_VERSIONS, // Runtime APIs exposed by this runtime.
     transaction_version: 1,           // Version of the transaction format.

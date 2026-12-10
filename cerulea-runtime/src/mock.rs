@@ -110,31 +110,10 @@ pub fn new_test_ext_with_config(config: MockRuntimeConfig) -> sp_io::TestExterna
         .assimilate_storage(&mut storage)
         .unwrap();
 
-        // The stake pallet takes the scores alone. A test registers a
-        // validator there itself, so the register starts empty.
-        pallet_cerulea_pos::GenesisConfig::<Runtime> {
-            validators: alloc::vec![],
-            validator_scores: alloc::vec![],
-            current_epoch: 0,
-            slashing_count: alloc::vec![],
-        }
-        .assimilate_storage(&mut storage)
-        .unwrap();
-
-        // The inference pallet takes its results from the validators
-        // themselves, so the register starts empty.
-        pallet_cerulea_poi::GenesisConfig::<Runtime> {
-            inference_results: alloc::vec![],
-            challenges: alloc::vec![],
-            current_epoch: 0,
-        }
-        .assimilate_storage(&mut storage)
-        .unwrap();
-
         // The commit weight reads the Trust Score, as a share of one in parts
         // per billion. The mock scores read as percentages, so each one scales
         // to the share it names.
-        pallet_cerulea_dvf::GenesisConfig::<Runtime> {
+        pallet_cerulea_registry::GenesisConfig::<Runtime> {
             initial_validator_weights: config
                 .validators
                 .iter()
@@ -260,10 +239,8 @@ pub fn advance_to_next_epoch() {
 /// Helper function to create a test account with balance
 pub fn create_funded_account(_account_id: AccountId, _balance: Balance) {}
 
-/// Helper function to setup a validator with stake
-pub fn setup_validator_with_stake(validator: AccountId, stake: Balance) {
-    pallet_cerulea_pos::Stake::<Runtime>::insert(&validator, stake);
-}
+/// Helper function to setup a validator with stake (no-op in stake-free DCF)
+pub fn setup_validator_with_stake(_validator: AccountId, _stake: Balance) {}
 
 /// Helper function to create multiple test validators
 pub fn create_test_validators(count: u32) -> Vec<AccountId> {

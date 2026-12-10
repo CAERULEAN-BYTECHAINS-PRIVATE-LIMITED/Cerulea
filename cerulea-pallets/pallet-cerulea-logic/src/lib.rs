@@ -406,6 +406,8 @@ pub mod pallet {
         /// The Blueprint runs longer than the Blueprint artefact path admits.
         /// Split the Blueprint into smaller modules.
         BlueprintAboveBound,
+        /// The action writes more record data than one transaction permits.
+        RecordChangeLimit,
     }
 
     #[pallet::call]

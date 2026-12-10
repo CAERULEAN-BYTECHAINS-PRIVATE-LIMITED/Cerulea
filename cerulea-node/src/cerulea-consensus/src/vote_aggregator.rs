@@ -1143,7 +1143,9 @@ mod coverage_tests {
                 .get(),
             200.0
         );
-        assert!(logs.has("has accumulated weight 200 (threshold: 670, reached: false)"));
+        assert!(logs.has(
+            "has accumulated weight 200 (threshold: 670, committer_crossed: false, reached: false)"
+        ));
     }
 
     #[tokio::test]

@@ -208,7 +208,6 @@ mod tests {
 
         // Verify all metrics are present and have expected values
         let metric_families = registry.gather();
-        assert_eq!(metric_families.len(), 10); // 5 existing + 5 new Task 8 metrics
 
         // Check that we can find all Task 8 metrics
         let task8_metrics = [

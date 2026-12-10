@@ -140,8 +140,24 @@ fn an_update_effect_writes_the_named_field_of_every_record_in_range() {
         land(deployment, "12/3", "Anitha", 400);
         land(deployment, "44/9", "Chandra", 100);
 
-        let outcome = run(deployment, "rename_holder", &parcel("12/3", "Anitha", 400))
-            .expect("the update runs");
+        let original = parcel("12/3", "Anitha", 400);
+        let preview = Pallet::<Test>::preview_action(
+            &deployment,
+            &ACTOR,
+            "rename_holder",
+            &arguments(&original),
+        )
+        .expect("the update can be previewed");
+        let change = &preview.record_changes.changes()[0];
+        assert_eq!(change.collection, parcel_id());
+        assert_eq!(
+            <State as RecordStore>::read(&deployment, &parcel_id(), &change.key),
+            Some(original.clone()),
+            "preview rolls back the write",
+        );
+
+        let outcome = run(deployment, "rename_holder", &original).expect("the update runs");
+        assert_eq!(preview.record_changes, outcome.record_changes);
         assert_eq!(outcome.effects, 1);
         assert_eq!(outcome.touched.len(), 1);
         let key = outcome.touched[0].1.clone();
@@ -149,6 +165,28 @@ fn an_update_effect_writes_the_named_field_of_every_record_in_range() {
             <State as RecordStore>::read(&deployment, &parcel_id(), &key),
             Some(parcel("12/3", "Benny", 400))
         );
+    });
+}
+
+#[test]
+fn an_insert_with_an_undeclared_primary_key_rolls_back() {
+    new_test_ext().execute_with(|| {
+        let mut insert = action(
+            "wrong_key",
+            vec![Effect::Insert {
+                collection: parcel_id(),
+                key: exact("12/3"),
+                record: Expr::bound("parcel"),
+            }],
+        );
+        insert.params = vec![record_param()];
+        let deployment = staged_with(vec![insert]);
+
+        assert_noop!(
+            run(deployment, "wrong_key", &parcel("44/9", "Anitha", 400)),
+            Error::<Test>::ManifestBreach
+        );
+        assert_eq!(<State as RecordStore>::count(&deployment, &parcel_id()), 0);
     });
 }
 

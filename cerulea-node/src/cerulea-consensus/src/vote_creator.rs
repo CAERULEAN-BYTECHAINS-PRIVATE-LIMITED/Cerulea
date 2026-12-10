@@ -593,37 +593,33 @@ mod seal_key_tests {
     /// against the seal key the registry names.
     #[test]
     fn a_node_holding_both_keys_signs_with_the_registry_seal_key() {
-        let mut orders = (false, false);
-        for index in 0..24u32 {
-            let folder = tempfile::tempdir().unwrap();
-            let keystore = sc_keystore::LocalKeystore::open(folder.path(), None).unwrap();
-            let seed = format!("//Cerulea//order//{}", index);
-            let seal = ed25519::Pair::from_string(&seed, None).unwrap().public();
-            let draw = sr25519::Pair::from_string(&seed, None).unwrap().public();
+        let folder = tempfile::tempdir().unwrap();
+        let keystore = sc_keystore::LocalKeystore::open(folder.path(), None).unwrap();
+        let seed = "//Cerulea//order";
+        let seal = ed25519::Pair::from_string(seed, None).unwrap().public();
+        let draw = sr25519::Pair::from_string(seed, None).unwrap().public();
 
-            // The earlier layout kept both keys under one key type. A file
-            // keystore lists both as ed25519 keys, in file name order.
-            keystore
-                .insert(crate::CERULEA_KEY_TYPE, &seed, draw.as_ref())
-                .unwrap();
-            keystore
-                .insert(crate::CERULEA_KEY_TYPE, &seed, seal.as_ref())
-                .unwrap();
-            let listed = keystore.ed25519_public_keys(crate::CERULEA_KEY_TYPE);
-            assert_eq!(listed.len(), 2, "the file keystore lists both keys");
-            if listed[0] == seal {
-                orders.0 = true;
-            } else {
-                orders.1 = true;
-            }
+        // The earlier layout kept both keys under one key type.
+        keystore
+            .insert(crate::CERULEA_KEY_TYPE, seed, draw.as_ref())
+            .unwrap();
+        keystore
+            .insert(crate::CERULEA_KEY_TYPE, seed, seal.as_ref())
+            .unwrap();
+        let listed = keystore.ed25519_public_keys(crate::CERULEA_KEY_TYPE);
+        assert_eq!(listed.len(), 2, "the file keystore lists both keys");
+        assert!(listed.contains(&seal));
+        assert!(listed.iter().any(|key| key.0 == draw.0));
 
-            let account = [index as u8; 32];
-            let registry = vec![
-                ([200u8; 32], ValidatorKeySet::new([7u8; 32], [8u8; 32])),
-                (account, ValidatorKeySet::new(draw.0, seal.0)),
-            ];
+        let account = [42u8; 32];
+        let registry = vec![
+            ([200u8; 32], ValidatorKeySet::new([7u8; 32], [8u8; 32])),
+            (account, ValidatorKeySet::new(draw.0, seal.0)),
+        ];
+        let reversed: Vec<_> = listed.iter().rev().copied().collect();
+        for keys in [listed, reversed] {
             let (named, key) =
-                registry_seal_key(&listed, &registry).expect("the registry names the key");
+                registry_seal_key(&keys, &registry).expect("the registry names the key");
             assert_eq!(named, account);
             assert_eq!(key, seal);
 
@@ -634,11 +630,6 @@ mod seal_key_tests {
                 .expect("the keystore signs with the seal key");
             assert!(ed25519::Pair::verify(&signature, payload, &seal));
         }
-        assert!(
-            orders.0 && orders.1,
-            "both file orders appeared: {:?}",
-            orders
-        );
     }
 
     /// A node the registry names no seal key for signs nothing.

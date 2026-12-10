@@ -23,11 +23,9 @@ use sp_runtime::{
 
 use cerulea_platform_api::runtime_decl_for_cerulea_platform_api::CeruleaPlatformApiV1 as PlatformApi;
 use frame_system_rpc_runtime_api::runtime_decl_for_account_nonce_api::AccountNonceApiV1 as NonceApi;
-use pallet_cerulea_dcf::runtime_decl_for_dcf_api::DcfApiV1 as DcfApi;
-use pallet_cerulea_dvf::runtime_decl_for_cerulea_authoring_api::CeruleaAuthoringApiV1 as AuthoringApi;
-use pallet_cerulea_dvf::runtime_decl_for_dvf_api::DvfApiV1 as DvfApi;
-use pallet_cerulea_poi::runtime_decl_for_poi_api::PoiApiV1 as PoiApi;
-use pallet_cerulea_pos::runtime_decl_for_pos_api::PosApiV1 as PosApi;
+use pallet_cerulea_dcf::runtime_decl_for_dcf_api::DcfApiV2 as DcfApi;
+use pallet_cerulea_registry::runtime_decl_for_cerulea_authoring_api::CeruleaAuthoringApiV1 as AuthoringApi;
+use pallet_cerulea_registry::runtime_decl_for_commit_api::CommitApiV1 as CommitApi;
 use pallet_transaction_payment_rpc_runtime_api::runtime_decl_for_transaction_payment_api::TransactionPaymentApiV4 as PaymentApi;
 use pallet_transaction_payment_rpc_runtime_api::runtime_decl_for_transaction_payment_call_api::TransactionPaymentCallApiV3 as PaymentCallApi;
 use sp_api::runtime_decl_for_core::CoreV5 as CoreApi;
@@ -122,7 +120,7 @@ fn build_block_one() -> Block {
         }
         let transfer = signed_by_alice(remark(b"the registry opened"), 0);
         let outcome = <Runtime as BlockBuilderApi<Block>>::apply_extrinsic(transfer.clone());
-        assert!(matches!(outcome, Ok(Ok(()))), "the signed remark applies");
+        assert_eq!(outcome, Ok(Ok(())), "the signed remark applies");
         extrinsics.push(transfer);
         let header = <Runtime as BlockBuilderApi<Block>>::finalize_block();
         Block::new(header, extrinsics)
@@ -263,7 +261,10 @@ fn the_session_interface_decodes_the_commit_key() {
 #[test]
 fn the_genesis_interface_names_and_builds_every_preset() {
     let names = <Runtime as GenesisApi<Block>>::preset_names();
-    assert!(names.len() >= 4);
+    assert_eq!(
+        names,
+        ["development", "local", "multi_validator"].map(String::from).to_vec()
+    );
     for preset in names.iter() {
         let bytes = <Runtime as GenesisApi<Block>>::get_preset(&Some(preset.clone()))
             .expect("every named preset answers");
@@ -274,43 +275,6 @@ fn the_genesis_interface_names_and_builds_every_preset() {
     }
     assert!(<Runtime as GenesisApi<Block>>::get_preset(&None).is_some());
     assert!(<Runtime as GenesisApi<Block>>::get_preset(&Some("unknown".into())).is_none());
-}
-
-#[test]
-fn the_stake_and_inference_interfaces_answer_for_the_genesis_validator() {
-    development_ext().execute_with(|| {
-        assert!(<Runtime as PosApi<Block, AccountId, Balance>>::get_validator_stake(alice()) > 0);
-        assert_eq!(
-            <Runtime as PosApi<Block, AccountId, Balance>>::get_validator_stake(bob()),
-            0
-        );
-        assert_eq!(
-            <Runtime as PosApi<Block, AccountId, Balance>>::get_validator_score(alice()),
-            80
-        );
-        assert_eq!(
-            <Runtime as PosApi<Block, AccountId, Balance>>::get_validator_score(bob()),
-            0
-        );
-        assert_eq!(
-            <Runtime as PosApi<Block, AccountId, Balance>>::get_slashing_count(bob()),
-            0
-        );
-        let _ = <Runtime as PosApi<Block, AccountId, Balance>>::get_active_validators();
-
-        assert_eq!(
-            <Runtime as PoiApi<Block, AccountId>>::get_inference_result(bob()),
-            None
-        );
-        assert_eq!(
-            <Runtime as PoiApi<Block, AccountId>>::get_challenge(bob()),
-            None
-        );
-        assert_eq!(
-            <Runtime as PoiApi<Block, AccountId>>::get_current_epoch(),
-            0
-        );
-    });
 }
 
 #[test]
@@ -443,7 +407,7 @@ fn the_standing_interface_answers_for_the_genesis_validator() {
         let _ = <Api as DcfApi<Block, AccountId, Balance, BlockNumber>>::is_validator_at_risk(alice());
         assert_eq!(
             <Api as DcfApi<Block, AccountId, Balance, BlockNumber>>::get_validator_stake(alice()),
-            pallet_cerulea_pos::Pallet::<Runtime>::stake(alice())
+            0
         );
     });
 }
@@ -464,9 +428,9 @@ fn the_standing_interface_reports_the_leave_request_window() {
             ),
             None
         );
-        pallet_cerulea_dvf::ValidatorLeaveRequests::<Runtime>::insert(alice(), 1);
+        pallet_cerulea_registry::ValidatorLeaveRequests::<Runtime>::insert(alice(), 1);
         let cooldown: u32 =
-            <<Runtime as pallet_cerulea_pos::Config>::LeaveCooldown as frame_support::traits::Get<u32>>::get();
+            <<Runtime as pallet_cerulea_dcf::Config>::LeaveCooldown as frame_support::traits::Get<u32>>::get();
         assert_eq!(
             <Api as DcfApi<Block, AccountId, Balance, BlockNumber>>::get_validator_leave_request(
                 alice()
@@ -569,39 +533,39 @@ fn the_registry_interface_answers_the_finality_figures() {
     development_ext().execute_with(|| {
         type Api = Runtime;
         assert_eq!(
-            <Api as DvfApi<Block, BlockNumber, AccountId, H256>>::get_finality_threshold_perbill(),
+            <Api as CommitApi<Block, BlockNumber, AccountId, H256>>::get_finality_threshold_perbill(),
             sp_runtime::Perbill::from_percent(67)
         );
         assert_eq!(
-            <Api as DvfApi<Block, BlockNumber, AccountId, H256>>::get_finality_checkpoint_interval(
+            <Api as CommitApi<Block, BlockNumber, AccountId, H256>>::get_finality_checkpoint_interval(
             ),
             10
         );
         assert_eq!(
-            <Api as DvfApi<Block, BlockNumber, AccountId, H256>>::get_vote_retention_rounds(),
+            <Api as CommitApi<Block, BlockNumber, AccountId, H256>>::get_vote_retention_rounds(),
             20
         );
         assert_eq!(
-            <Api as DvfApi<Block, BlockNumber, AccountId, H256>>::get_dvf_finalized_block(),
+            <Api as CommitApi<Block, BlockNumber, AccountId, H256>>::get_finalized_block(),
             0
         );
         assert_eq!(
-            <Api as DvfApi<Block, BlockNumber, AccountId, H256>>::get_current_epoch(),
+            <Api as CommitApi<Block, BlockNumber, AccountId, H256>>::get_current_epoch(),
             0
         );
         assert!(
-            <Api as DvfApi<Block, BlockNumber, AccountId, H256>>::get_validator_set()
+            <Api as CommitApi<Block, BlockNumber, AccountId, H256>>::get_validator_set()
                 .contains(&alice())
         );
-        let weights = <Api as DvfApi<Block, BlockNumber, AccountId, H256>>::get_validator_weights();
+        let weights = <Api as CommitApi<Block, BlockNumber, AccountId, H256>>::get_validator_weights();
         assert!(weights.iter().any(|(validator, _)| *validator == alice()));
-        let _ = <Api as DvfApi<Block, BlockNumber, AccountId, H256>>::get_finality_info(1);
-        let _ = <Api as DvfApi<Block, BlockNumber, AccountId, H256>>::get_validator_set_id();
-        let _ = <Api as DvfApi<Block, BlockNumber, AccountId, H256>>::get_current_round();
+        let _ = <Api as CommitApi<Block, BlockNumber, AccountId, H256>>::get_finality_info(1);
+        let _ = <Api as CommitApi<Block, BlockNumber, AccountId, H256>>::get_validator_set_id();
+        let _ = <Api as CommitApi<Block, BlockNumber, AccountId, H256>>::get_current_round();
         let _ =
-            <Api as DvfApi<Block, BlockNumber, AccountId, H256>>::get_validator_set_id_changed_at();
+            <Api as CommitApi<Block, BlockNumber, AccountId, H256>>::get_validator_set_id_changed_at();
         assert_eq!(
-            <Api as DvfApi<Block, BlockNumber, AccountId, H256>>::get_vote_tally(
+            <Api as CommitApi<Block, BlockNumber, AccountId, H256>>::get_vote_tally(
                 H256::repeat_byte(3)
             ),
             0

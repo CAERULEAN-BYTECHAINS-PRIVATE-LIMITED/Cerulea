@@ -20,31 +20,8 @@ mod benchmark_integration_tests {
             create_funded_account(validator, 100000);
 
             // These calls should not panic when benchmarking is enabled
-            let _ = DvfPallet::join_validators(RuntimeOrigin::signed(validator), None);
-            let _ = DvfPallet::leave_validators(RuntimeOrigin::signed(validator));
-        });
-    }
-
-    #[test]
-    fn test_pos_benchmarks() {
-        new_test_ext().execute_with(|| {
-            // Test that PoS benchmarks can be executed
-            let validator: u64 = whitelisted_caller();
-
-            // These calls should not panic when benchmarking is enabled
-            let _ = PalletCeruleaPos::register_validator(RuntimeOrigin::signed(validator));
-            let _ = PalletCeruleaPos::submit_score(RuntimeOrigin::signed(validator), validator, 75);
-        });
-    }
-
-    #[test]
-    fn test_poi_benchmarks() {
-        new_test_ext().execute_with(|| {
-            // Test that PoI benchmarks can be executed
-            let validator: u64 = whitelisted_caller();
-
-            // These calls should not panic when benchmarking is enabled
-            let _ = PalletCeruleaPoi::submit_inference(RuntimeOrigin::signed(validator), 42, 80);
+            let _ = crate::Registry::join_validators(RuntimeOrigin::signed(validator), None);
+            let _ = crate::Registry::leave_validators(RuntimeOrigin::signed(validator));
         });
     }
 
@@ -80,15 +57,10 @@ mod benchmark_integration_tests {
 
             // Verify weights are non-zero
             assert!(CERULEA_DCF_WEIGHT.ref_time() > 0);
-            assert!(CERULEA_POS_WEIGHT.ref_time() > 0);
-            assert!(CERULEA_POI_WEIGHT.ref_time() > 0);
 
             // Verify DCF operations have appropriate weights
             assert!(DCF_JOIN_VALIDATORS_WEIGHT.ref_time() > DCF_LEAVE_VALIDATORS_WEIGHT.ref_time());
             assert!(DCF_EPOCH_TRANSITION_WEIGHT.ref_time() > DCF_JOIN_VALIDATORS_WEIGHT.ref_time());
-
-            // Verify PoI operations are heavier than PoS operations
-            assert!(POI_SUBMIT_INFERENCE_WEIGHT.ref_time() > POS_SUBMIT_SCORE_WEIGHT.ref_time());
         });
     }
 }
@@ -104,17 +76,9 @@ mod benchmark_disabled_tests {
             let validator = 1u64;
 
             // Basic operations should work
-            assert_ok!(DvfPallet::join_validators(
+            assert_ok!(crate::Registry::join_validators(
                 RuntimeOrigin::signed(validator),
                 None
-            ));
-            assert_ok!(PalletCeruleaPos::register_validator(RuntimeOrigin::signed(
-                validator
-            )));
-            assert_ok!(PalletCeruleaPoi::submit_inference(
-                RuntimeOrigin::signed(validator),
-                42,
-                80
             ));
         });
     }

@@ -197,6 +197,10 @@ pub fn execute_revm_with_manifest(
 
     let mut evm = Evm::builder()
         .with_db(guarded)
+        // FRAME handles fees. This zero-price execution has no EVM beneficiary payout.
+        .append_handler_register(|handler| {
+            handler.post_execution.reward_beneficiary = alloc::sync::Arc::new(|_, _| Ok(()));
+        })
         .modify_tx_env(|tx| {
             tx.caller = caller_addr;
             tx.transact_to = TransactTo::Call(target_addr);

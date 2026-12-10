@@ -32,8 +32,12 @@ use cerulea_blueprint::{
     types::{CollectionId, EventId, FieldName, FieldPath, ParamName, Value},
     Blueprint, Path,
 };
+use codec::Encode;
 use frame_support::{
-    ensure, pallet_prelude::DispatchResult, storage::with_storage_layer, traits::Get,
+    ensure,
+    pallet_prelude::DispatchResult,
+    storage::{with_storage_layer, with_transaction, TransactionOutcome},
+    traits::Get,
 };
 use pallet_cerulea_identity::{DelegationOutcome, IdentityRegistry};
 use pallet_cerulea_schema::primitives::{name_of, DeploymentId, RecordKey};
@@ -83,6 +87,40 @@ impl<AccountId> TransitionSink for NoWorkflows<AccountId> {
     }
 }
 
+/// Maximum encoded record change bytes charged to one native action.
+pub const MAX_RECORD_CHANGE_BYTES: usize = 1024 * 1024;
+
+/// One record change in execution order. A missing value represents deletion.
+#[derive(Clone, Debug, PartialEq, Eq, Encode)]
+pub struct RecordChange {
+    pub collection: CollectionId,
+    pub key: RecordKey,
+    pub value: Option<Vec<u8>>,
+}
+
+/// Record changes produced by one action. Only the executor can append entries.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RecordChangeSet {
+    changes: Vec<RecordChange>,
+    encoded_bytes: usize,
+}
+
+impl RecordChangeSet {
+    pub fn changes(&self) -> &[RecordChange] {
+        &self.changes
+    }
+
+    fn push(&mut self, change: RecordChange) -> Result<(), ()> {
+        let bytes = self.encoded_bytes.saturating_add(change.encoded_size());
+        if bytes > MAX_RECORD_CHANGE_BYTES {
+            return Err(());
+        }
+        self.encoded_bytes = bytes;
+        self.changes.push(change);
+        Ok(())
+    }
+}
+
 /// What one action run produced.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ExecutionOutcome {
@@ -94,6 +132,8 @@ pub struct ExecutionOutcome {
     pub events: Vec<(EventId, Value)>,
     /// The records the run wrote.
     pub touched: Vec<(CollectionId, RecordKey)>,
+    /// The actual canonical record changes made by the action or its compensation.
+    pub record_changes: RecordChangeSet,
     /// The plain sentence a failed run carries.
     pub failure: Option<String>,
 }
@@ -106,6 +146,7 @@ impl ExecutionOutcome {
             steps: 0,
             events: Vec::new(),
             touched: Vec::new(),
+            record_changes: RecordChangeSet::default(),
             failure: None,
         }
     }
@@ -216,12 +257,51 @@ impl<T: Config> Pallet<T> {
                 Ok(outcome)
             }
             Err(failure) => {
-                if failure == Error::<T>::ManifestBreach.into() || action.compensation.is_empty() {
+                if failure == Error::<T>::ManifestBreach.into()
+                    || failure == Error::<T>::RecordChangeLimit.into()
+                    || action.compensation.is_empty()
+                {
                     return Err(failure);
                 }
-                Self::compensate(deployment, actor, &action, &bound, &blueprint, failure)
+                with_storage_layer(|| {
+                    Self::compensate(deployment, actor, &action, &bound, &blueprint, failure)
+                })
             }
         }
+    }
+
+    /// Evaluate an action in the current state and return its bounded record changes.
+    /// Roll back all runtime storage, including indexes, workflow state and events.
+    pub fn preview_action(
+        deployment: &DeploymentId,
+        actor: &T::AccountId,
+        action_name: &str,
+        arguments: &Bindings,
+    ) -> Result<ExecutionOutcome, DispatchError> {
+        with_transaction(|| {
+            TransactionOutcome::Rollback(Self::run_action(deployment, actor, action_name, arguments))
+        })
+    }
+
+    fn record_change(
+        deployment: &DeploymentId,
+        collection: &CollectionId,
+        key: &RecordKey,
+        deleted: bool,
+        outcome: &mut ExecutionOutcome,
+    ) -> DispatchResult {
+        let value = if deleted {
+            None
+        } else {
+            Some(T::Records::read_bytes(deployment, collection, key)
+                .ok_or(Error::<T>::RecordInvalid)?)
+        };
+        outcome.record_changes.push(RecordChange {
+            collection: collection.clone(),
+            key: key.clone(),
+            value,
+        })
+        .map_err(|_| Error::<T>::RecordChangeLimit.into())
     }
 
     /// Derive the same guard manifest used by native action execution.
@@ -413,6 +493,11 @@ impl<T: Config> Pallet<T> {
                 );
                 let value = Self::run_in(record, env, meter, &path)?;
                 let written = T::Records::insert(deployment, collection, actor, &value)?;
+                ensure!(
+                    manifest.admits_write(collection, &KeyRange::Exact(written.to_vec())),
+                    Error::<T>::ManifestBreach
+                );
+                Self::record_change(deployment, collection, &written, false, outcome)?;
                 outcome.touched.push((collection.clone(), written));
             }
             Effect::Update {
@@ -433,6 +518,7 @@ impl<T: Config> Pallet<T> {
                     let changed = set_at(&record, field, produced.clone())
                         .ok_or(Error::<T>::RecordInvalid)?;
                     T::Records::update(deployment, collection, actor, &record_key, &changed)?;
+                    Self::record_change(deployment, collection, &record_key, false, outcome)?;
                     outcome.touched.push((collection.clone(), record_key));
                 }
             }
@@ -446,6 +532,7 @@ impl<T: Config> Pallet<T> {
                 for record_key in held.into_iter() {
                     if Self::in_range(&range, record_key.as_slice()) {
                         T::Records::delete(deployment, collection, actor, &record_key)?;
+                        Self::record_change(deployment, collection, &record_key, true, outcome)?;
                     }
                 }
             }
@@ -496,6 +583,7 @@ impl<T: Config> Pallet<T> {
                     .find(|found| Self::in_range(&range, found.as_slice()))
                     .ok_or(Error::<T>::RecordInvalid)?;
                 T::Workflows::transition(deployment, workflow, collection, &record_key, to, actor)?;
+                Self::record_change(deployment, collection, &record_key, false, outcome)?;
                 outcome.touched.push((collection.clone(), record_key));
             }
             Effect::RunBlock { block, arguments } => {

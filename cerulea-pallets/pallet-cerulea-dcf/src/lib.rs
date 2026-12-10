@@ -11728,28 +11728,16 @@ pub mod pallet {
             let top_performer_score = scores.iter().max().copied().unwrap_or(0);
             let lowest_performer_score = scores.iter().min().copied().unwrap_or(0);
 
-            // Calculate score variance (simplified)
-            let mean_score = if !scores.is_empty() {
-                scores.iter().sum::<u64>() / scores.len() as u64
-            } else {
+            let score_distribution_variance = if scores.is_empty() {
                 0
-            };
-
-            let score_distribution_variance = if !scores.is_empty() {
-                scores
-                    .iter()
-                    .map(|&score| {
-                        let diff = if score > mean_score {
-                            score - mean_score
-                        } else {
-                            mean_score - score
-                        };
-                        diff * diff
-                    })
-                    .sum::<u64>()
-                    / scores.len() as u64
             } else {
-                0
+                let count = scores.len() as u128;
+                let mean = scores.iter().copied().map(u128::from).sum::<u128>() / count;
+                let squares = scores.iter().fold(0u128, |sum, &score| {
+                    let difference = u128::from(score).abs_diff(mean);
+                    sum.saturating_add(difference * difference)
+                });
+                (squares / count).min(u128::from(u64::MAX)) as u64
             };
 
             // Calculate participation rate
@@ -12004,11 +11992,12 @@ pub mod pallet {
                 let stake_score = (*stake).saturated_into::<u64>() / T::RewardBoostDivisor::get();
                 let inference_score = *score as u64;
 
-                let pos_weight = T::DefaultPosWeight::get();
-                let poi_weight = T::DefaultPoiWeight::get();
-                let final_score = (stake_score.saturating_mul(pos_weight)
-                    + inference_score.saturating_mul(poi_weight))
-                    / T::PercentagePrecision::get() as u64;
+                let pos_weight = u128::from(T::DefaultPosWeight::get());
+                let poi_weight = u128::from(T::DefaultPoiWeight::get());
+                let weighted_score = (u128::from(stake_score) * pos_weight)
+                    .saturating_add(u128::from(inference_score) * poi_weight);
+                let final_score = (weighted_score / u128::from(T::PercentagePrecision::get()))
+                    .min(u128::from(u64::MAX)) as u64;
 
                 log::info!("  Trust Score: {}", final_score);
 
@@ -12076,9 +12065,17 @@ pub mod pallet {
                 .filter(|validator| ValidatorStates::<T>::contains_key(*validator))
                 .cloned()
                 .collect();
-            ActiveValidators::<T>::put(BoundedVec::try_from(admitted).unwrap_or_else(|_| {
-                panic!("Initial validators exceed MaxValidators");
-            }));
+            let admitted = BoundedVec::try_from(admitted)
+                .unwrap_or_else(|_| panic!("Initial validators exceed MaxValidators"));
+            for validator in &admitted {
+                let account = frame_system::Account::<T>::get(validator);
+                if account.providers == 0 && account.sufficients == 0 {
+                    // A genesis validator needs persistent nonce storage even
+                    // when the chain has no balances pallet.
+                    frame_system::Pallet::<T>::inc_providers(validator);
+                }
+            }
+            ActiveValidators::<T>::put(admitted);
 
             CurrentEpoch::<T>::put(self.current_epoch);
             EpochConfigStorage::<T>::put(self.epoch_config.clone());
@@ -13511,12 +13508,13 @@ pub mod pallet {
             validator: &T::AccountId,
         ) -> Option<(u64, u64, u64)> {
             ValidatorStates::<T>::get(validator).map(|state| {
-                let pos_weight = Self::pos_weight();
-                let poi_weight = Self::poi_weight();
-                let pos_contribution =
-                    (state.current.stake_score * pos_weight) / T::PercentagePrecision::get() as u64;
-                let poi_contribution = (state.current.inference_score * poi_weight)
-                    / T::PercentagePrecision::get() as u64;
+                let precision = u128::from(T::PercentagePrecision::get());
+                let contribution = |score: u64, weight: u64| {
+                    (u128::from(score) * u128::from(weight) / precision)
+                        .min(u128::from(u64::MAX)) as u64
+                };
+                let pos_contribution = contribution(state.current.stake_score, Self::pos_weight());
+                let poi_contribution = contribution(state.current.inference_score, Self::poi_weight());
                 (
                     pos_contribution,
                     poi_contribution,
