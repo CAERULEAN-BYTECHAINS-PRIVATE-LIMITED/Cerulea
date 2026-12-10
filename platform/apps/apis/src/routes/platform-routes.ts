@@ -16,6 +16,7 @@ import {
 import { enforceSurfaceAccessKey } from '../security/surface-auth.js';
 import { runAccessibilityGate } from '../services/app-engine.js';
 import { compileBlueprint } from '../services/compiler.js';
+import { inspectPoint, maxFaulty, solveDcfProfiles } from '../services/dcf-solver.js';
 import { deliverSignedWebhooks } from '../services/surface-events.js';
 import type { AccessTokenClaims } from '../security/crypto.js';
 import type { ApisContext, RouteManifestEntry } from './router.js';
@@ -669,9 +670,32 @@ export async function handlePlatformRoutes(
   }
   if (method === 'GET' && pathname === '/api/presets/dcf-profiles') return sendJson(res, 200, { ok: true, profiles: DCF_PROFILES }), true;
   if (method === 'POST' && pathname === '/api/presets/dcf-profiles/solve') {
-    const body = parseBody(z.object({ finalityPriority: z.string().default('balanced'), validatorCount: z.number().int().min(1).default(5) }), await readJsonBody(req));
-    const recommended = body.validatorCount >= 7 ? DCF_PROFILES[2] : body.finalityPriority === 'speed' ? DCF_PROFILES[0] : DCF_PROFILES[1];
-    return sendJson(res, 200, { ok: true, recommended, candidates: DCF_PROFILES }), true;
+    const body = parseBody(
+      z.object({
+        finalityPriority: z.string().default('balanced'),
+        validatorCount: z.number().int().min(1).default(4),
+      }),
+      await readJsonBody(req)
+    );
+    const inspection = inspectPoint({
+      validatorCount: body.validatorCount,
+      toleratedFailures: maxFaulty(body.validatorCount),
+      routinePercent: 51,
+      constitutionalPercent: 90,
+      partitionChoice: 'HaltToStayConsistent',
+      partitionChoiceStated: true,
+    });
+    if (!inspection.ok) {
+      throw new ApiError(400, 'DCF_LIMIT_BREACH', inspection.message, 'Use at least 4 validators.');
+    }
+    const candidates = solveDcfProfiles({
+      confirmation: body.finalityPriority === 'speed' ? 'InstantConfirmation' : 'MaximumCertainty',
+      operators: body.validatorCount <= 6 ? 'SingleOrganisation' : body.validatorCount <= 20 ? 'SeveralOrganisations' : 'ManyOrganisations',
+      errorCost: 'Expensive',
+      split: 'HaltToStayConsistent',
+      retention: 'SeveralYears',
+    });
+    return sendJson(res, 200, { ok: true, recommended: candidates[0], candidates }), true;
   }
   if (method === 'GET' && pathname === '/api/presets/tracks') return sendJson(res, 200, { ok: true, tracks: ['Web3 & Dapps', 'Supply & Trade', 'Finance & Treasury', 'Public Sector'] }), true;
   if (method === 'GET' && pathname === '/api/presets/logic-palette') return sendJson(res, 200, { ok: true, blocks: ['requireRole', 'requireField', 'emitEvent', 'writeCollection', 'callWebhook'] }), true;
@@ -1503,67 +1527,29 @@ export async function handlePlatformRoutes(
     const body = parseBody(
       z.object({
         confirmationVsCertainty: z.enum(['instant', 'balanced', 'maximum']).default('balanced'),
-        organisationsCount: z.number().int().min(4).max(1000).default(7),
+        organisationsCount: z.number().int().min(1).max(1000).default(7),
         wrongRecordCost: z.enum(['low', 'medium', 'critical']).default('medium'),
         networkSplitBehavior: z.enum(['availability', 'consistency']).default('consistency'),
         retentionPeriod: z.enum(['months', 'years', 'permanent']).default('years'),
       }),
       await readJsonBody(req)
     );
-    const minValidators = Math.max(4, body.organisationsCount);
-    const profiles = [
-      {
-        id: 'dcf-balanced',
-        name: 'Balanced Starting Profile',
-        validatorCount: minValidators,
-        partitionChoice: body.networkSplitBehavior,
-        thresholds: { routine: 51, financial: 67, structural: 80, constitutional: 90 },
-        constitutionalDelayBlocks: 100,
-        rankTimeoutMs: 1500,
-        roundTimeoutBlocks: 20,
-        custodyChallengeInterval: 10,
-        consequence: 'Starts from the Cerulea starting profile with 51%-90% assurance classes and 100-block constitutional delay.',
-      },
-      {
-        id: 'dcf-fast-routine',
-        name: 'Fast Routine Confirmation',
-        validatorCount: minValidators,
-        partitionChoice: body.networkSplitBehavior,
-        thresholds: { routine: 51, financial: 67, structural: 80, constitutional: 95 },
-        constitutionalDelayBlocks: 150,
-        rankTimeoutMs: 1500,
-        roundTimeoutBlocks: 20,
-        custodyChallengeInterval: 10,
-        consequence: 'Keeps routine commits at 51% for faster confirmation while raising constitutional certainty to 95%.',
-      },
-      {
-        id: 'dcf-high-audit',
-        name: 'High-Certainty Assurance',
-        validatorCount: Math.max(7, minValidators),
-        partitionChoice: 'consistency',
-        thresholds: { routine: 67, financial: 75, structural: 85, constitutional: 95 },
-        constitutionalDelayBlocks: 200,
-        rankTimeoutMs: 1500,
-        roundTimeoutBlocks: 20,
-        custodyChallengeInterval: 10,
-        consequence: 'Raises routine threshold to 67%, trading higher confirmation latency for stronger fault tolerance.',
-      },
-      {
-        id: 'dcf-sovereign-council',
-        name: 'Sovereign Council',
-        validatorCount: Math.max(4, minValidators),
-        partitionChoice: 'consistency',
-        thresholds: { routine: 60, financial: 75, structural: 90, constitutional: 99 },
-        constitutionalDelayBlocks: 250,
-        rankTimeoutMs: 1500,
-        roundTimeoutBlocks: 20,
-        custodyChallengeInterval: 5,
-        consequence: 'Maximises constitutional threshold (99%) and halves custody challenge interval to 5 blocks.',
-      },
-    ];
+    const profiles = solveDcfProfiles({
+      confirmation: body.confirmationVsCertainty === 'instant' ? 'InstantConfirmation' : 'MaximumCertainty',
+      operators: body.organisationsCount <= 1 ? 'SingleOrganisation' : body.organisationsCount <= 20 ? 'SeveralOrganisations' : 'ManyOrganisations',
+      errorCost: body.wrongRecordCost === 'low' ? 'Recoverable' : body.wrongRecordCost === 'medium' ? 'Expensive' : 'Irreversible',
+      split: body.networkSplitBehavior === 'availability' ? 'KeepServing' : 'HaltToStayConsistent',
+      retention: body.retentionPeriod === 'months' ? 'RecentOnly' : body.retentionPeriod === 'years' ? 'SeveralYears' : 'Permanent',
+    });
     return sendJson(res, 200, {
       ok: true,
-      fixedLimits: { minValidators: 4, minThresholdPercent: 51, maxThresholdPercent: 99, faultBound: 'f < n / 3' },
+      fixedLimits: {
+        minValidators: 4,
+        minThresholdPercent: 51,
+        maxThresholdPercent: 99,
+        faultBound: 'f < n / 3',
+        assumedMessageDelayBoundMs: 2000,
+      },
       profiles,
     }), true;
   }

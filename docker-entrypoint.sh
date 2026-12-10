@@ -13,53 +13,28 @@ P2P_PORT="${P2P_PORT:-30333}"
 RPC_PORT="${PORT:-${RPC_PORT:-9944}}"
 PROMETHEUS_PORT="${PROMETHEUS_PORT:-9615}"
 
-# Alice's network key — baked into the image for a deterministic peer-id.
-# If not baked (e.g. local dev without the keys/ dir), one is generated.
-ALICE_BAKED_KEY="/etc/cbc/alice_network_key"
-
-# ── Alice: install her fixed key so her peer-id is always the same ──────────
-if [ "$NODE_ROLE" = "alice" ]; then
-    if [ ! -f "$NETWORK_KEY_PATH" ]; then
-        mkdir -p "$(dirname "$NETWORK_KEY_PATH")"
-        if [ -f "$ALICE_BAKED_KEY" ]; then
-            echo "Installing Alice's fixed network key..."
-            cp "$ALICE_BAKED_KEY" "$NETWORK_KEY_PATH"
-        else
-            echo "No baked key found — generating Alice's network key..."
-            cerulea-node key generate-node-key --file "$NETWORK_KEY_PATH" 2>/dev/null
-        fi
-        chmod 600 "$NETWORK_KEY_PATH"
-    fi
-fi
-
-# ── Bob / Charlie: generate their own key if missing ────────────────────────
-if [ "$NODE_ROLE" != "alice" ] && [ ! -f "$NETWORK_KEY_PATH" ]; then
-    echo "Generating network key for $NODE_ROLE..."
+# Keep the network identity on this validator's persistent data mount.
+case "$NODE_ROLE" in alice|bob|charlie) ;; *) echo "Invalid NODE_ROLE" >&2; exit 1 ;; esac
+if [ ! -f "$NETWORK_KEY_PATH" ]; then
     mkdir -p "$(dirname "$NETWORK_KEY_PATH")"
-    cerulea-node key generate-node-key --file "$NETWORK_KEY_PATH" 2>/dev/null
+    (umask 077; cerulea-node key generate-node-key --file "$NETWORK_KEY_PATH")
 fi
 
-# ── Derive Alice's peer-id ───────────────────────────────────────────────────
-# Prefer the baked key (always available); fall back to Alice's live key
-# (useful in docker-compose where all nodes share a network volume).
-if [ -f "$ALICE_BAKED_KEY" ]; then
-    ALICE_PEER_ID=$(cerulea-node key inspect-node-key --file "$ALICE_BAKED_KEY" 2>/dev/null | tail -n 1)
-else
-    # docker-compose local mode: wait for Alice's key to appear on the shared volume
-    ALICE_LIVE_KEY="${ALICE_DATA_PATH:-/data-alice}/chains/cerulea_local/network/secret_ed25519"
-    MAX_RETRIES=15
-    RETRY=0
-    echo "Waiting for Alice's network key at $ALICE_LIVE_KEY..."
-    while [ ! -f "$ALICE_LIVE_KEY" ] && [ $RETRY -lt $MAX_RETRIES ]; do
-        sleep 2
-        RETRY=$((RETRY + 1))
-        echo "  ...attempt $RETRY/$MAX_RETRIES"
-    done
-    if [ ! -f "$ALICE_LIVE_KEY" ]; then
-        echo "ERROR: Alice's network key not found after $MAX_RETRIES attempts."
-        exit 1
+if [ "$NODE_ROLE" = alice ]; then
+    ALICE_PEER_ID=$(cerulea-node key inspect-node-key --file "$NETWORK_KEY_PATH")
+    if [ -n "${CERULEA_PEER_ID_FILE:-}" ] && [ -n "$ALICE_PEER_ID" ]; then
+        peer_file=$(mktemp "${CERULEA_PEER_ID_FILE}.XXXXXX")
+        printf '%s\n' "$ALICE_PEER_ID" > "$peer_file"
+        chmod 644 "$peer_file"
+        mv "$peer_file" "$CERULEA_PEER_ID_FILE"
     fi
-    ALICE_PEER_ID=$(cerulea-node key inspect-node-key --file "$ALICE_LIVE_KEY" 2>/dev/null | tail -n 1)
+elif [ -z "${ALICE_PEER_ID:-}" ]; then
+    peer_file=${CERULEA_PEER_ID_FILE:?Supply ALICE_PEER_ID or a shared public peer ID file}
+    for ((attempt=0; attempt<15; attempt++)); do
+        [ -s "$peer_file" ] && break
+        sleep 2
+    done
+    ALICE_PEER_ID=$(cat "$peer_file")
 fi
 
 if [ -z "$ALICE_PEER_ID" ]; then

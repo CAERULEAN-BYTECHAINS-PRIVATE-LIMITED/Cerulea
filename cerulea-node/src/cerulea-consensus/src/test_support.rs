@@ -374,8 +374,15 @@ sp_api::mock_impl_runtime_apis! {
         }
         fn blueprint_manifest(
             _extrinsic: <Block as sp_runtime::traits::Block>::Extrinsic,
-        ) -> Option<([u8; 32], Vec<u8>)> {
+        ) -> Option<Result<([u8; 32], Vec<u8>), Vec<u8>>> {
             None
+        }
+        fn execute_domain_extrinsics(
+            _header: <Block as sp_runtime::traits::Block>::Header,
+            _inherents: Vec<<Block as sp_runtime::traits::Block>::Extrinsic>,
+            _extrinsics: Vec<<Block as sp_runtime::traits::Block>::Extrinsic>,
+        ) -> Result<[u8; 32], Vec<u8>> {
+            Err(b"test_support mock does not execute runtime domains".to_vec())
         }
 
         #[advanced]

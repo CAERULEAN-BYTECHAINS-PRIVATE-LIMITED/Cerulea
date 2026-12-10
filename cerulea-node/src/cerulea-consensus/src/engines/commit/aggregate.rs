@@ -76,7 +76,11 @@ impl SignerBitmap {
                 members: self.len(),
             });
         }
-        self.bits[position / 8] |= 1u8 << (position % 8);
+        let byte = self
+            .bits
+            .get_mut(position / 8)
+            .ok_or(EngineError::AggregateBitmapMalformed)?;
+        *byte |= 1u8 << (position % 8);
         Ok(())
     }
 
@@ -85,7 +89,9 @@ impl SignerBitmap {
         if position >= self.len() {
             return false;
         }
-        self.bits[position / 8] & (1u8 << (position % 8)) != 0
+        self.bits
+            .get(position / 8)
+            .is_some_and(|byte| byte & (1u8 << (position % 8)) != 0)
     }
 
     /// The signer positions, in ascending order.
@@ -451,6 +457,20 @@ mod tests {
         assert!(!bitmap.holds(20));
         assert!(bitmap.well_formed());
         assert!(SignerBitmap::new(0).is_empty());
+    }
+
+    #[test]
+    fn a_truncated_bitmap_cannot_panic_on_access() {
+        let mut bitmap = SignerBitmap {
+            members: 8,
+            bits: vec![],
+        };
+        assert!(!bitmap.holds(0));
+        assert!(matches!(
+            bitmap.set(0),
+            Err(EngineError::AggregateBitmapMalformed)
+        ));
+        assert!(!bitmap.well_formed());
     }
 
     #[test]

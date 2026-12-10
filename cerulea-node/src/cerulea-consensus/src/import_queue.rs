@@ -110,7 +110,7 @@ pub fn registry_from_keys(
 /// local clock.
 ///
 /// A block inside the arrival allowance needs no wait. A block ahead by more,
-/// up to the rank timeout, waits until it falls inside the allowance: two
+/// up to the rank timeout, waits until its claimed moment arrives. Two
 /// honest clocks and a short network path explain that much, and the peer
 /// that relayed the block keeps its connection. A block further ahead comes
 /// from a clock that runs fast, gets no wait, and the arrival check refuses
@@ -121,7 +121,7 @@ pub fn early_wait_ms(claimed_ms: u64, now_ms: u64, rank_timeout_ms: u64) -> Opti
     if ahead <= ARRIVAL_ALLOWANCE_MS || ahead > rank_timeout_ms {
         return None;
     }
-    Some(ahead - ARRIVAL_ALLOWANCE_MS)
+    Some(ahead)
 }
 
 /// The state a block is checked against: the state of its parent.
@@ -393,6 +393,113 @@ where
         })
     }
 
+/// Block height at which Cerulea execution domain root commitments become mandatory (`CHN-003`).
+pub const EXECUTION_COMMITMENT_ACTIVATION_BLOCK: u32 = 1;
+
+    /// Verify any `StateRoots` digest item (`CERULEA_ENGINE_ID`) carried in the
+    /// block header against the block's native Blueprint transactions (`CHN-001`..`004`).
+    pub fn verify_domain_roots(
+        &self,
+        header: &B::Header,
+        body: Option<&[B::Extrinsic]>,
+    ) -> Result<(), String> {
+        use codec::DecodeAll;
+        let mut raw_commitments = header.digest().logs().iter().filter_map(|item| match item {
+            sp_runtime::generic::DigestItem::Consensus(engine, payload)
+                if *engine == crate::CERULEA_ENGINE_ID =>
+            {
+                Some(payload)
+            }
+            _ => None,
+        });
+
+        let first = raw_commitments.next();
+        if raw_commitments.next().is_some() {
+            return Err(format!(
+                "Block {:?} carries duplicate Cerulea domain root commitments. \
+                 Fix: include at most one execution commitment in the block header.",
+                header.number()
+            ));
+        }
+
+        let committed = match first {
+            Some(payload) => Some(
+                crate::engines::StateRoots::decode_all(&mut &payload[..]).map_err(|reason| {
+                    format!(
+                        "Block {:?} carries a malformed or trailing-byte Cerulea domain root commitment: {:?}. \
+                         Fix: encode StateRoots canonically without trailing bytes.",
+                        header.number(),
+                        reason
+                    )
+                })?,
+            ),
+            None => None,
+        };
+
+        if let Some(ref roots) = committed {
+            if !roots.consistent() {
+                return Err(format!(
+                    "Block {:?} carries an inconsistent combined domain root. \
+                     Fix: recompute the combined root from the per-domain roots.",
+                    header.number()
+                ));
+            }
+        }
+
+        let block_number = (*header.number()).saturated_into::<u32>();
+        if let Some(extrinsics) = body {
+            let parent_hash = *header.parent_hash();
+            let api = self.client.runtime_api();
+            let mut inherent_end = 0usize;
+            for (idx, tx) in extrinsics.iter().enumerate() {
+                if crate::classify_extrinsic_manifest_checked(&*api, parent_hash, idx, tx)?
+                    .is_some()
+                {
+                    break;
+                }
+                inherent_end = idx + 1;
+            }
+            let context_header = B::Header::new(
+                *header.number(),
+                Default::default(),
+                Default::default(),
+                parent_hash,
+                strip_seal(header).digest().clone(),
+            );
+            let (manifest_count, expected) = crate::compute_runtime_domain_roots(
+                &*self.client,
+                parent_hash,
+                context_header,
+                &extrinsics[..inherent_end],
+                &extrinsics[inherent_end..],
+                None,
+            )?;
+            match committed {
+                None if manifest_count > 0
+                    && block_number >= Self::EXECUTION_COMMITMENT_ACTIVATION_BLOCK =>
+                {
+                    return Err(format!(
+                        "Block {:?} contains {} Blueprint action(s) without an execution domain root commitment. \
+                         Fix: author blocks with StateRoots attached to the header.",
+                        header.number(),
+                        manifest_count
+                    ));
+                }
+                Some(roots) if roots != expected => {
+                    return Err(format!(
+                        "Block {:?} committed domain roots ({:?}) do not match execution result ({:?}). \
+                         Fix: ensure authoring and import use the same Execution Engine domain partitioning and ordering.",
+                        header.number(),
+                        roots.combined,
+                        expected.combined
+                    ));
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
     /// Verify any `AggregateSignature` digest item (`CERULEA_COMMIT_ENGINE_ID`)
     /// carried in the block header, refusing any bitmap that claims a non-member (CHN-013).
     pub fn verify_aggregate_commit_digest(&self, header: &B::Header) -> Result<(), String> {
@@ -651,6 +758,7 @@ where
         }
         let authorship = self.verify_authorship(&block.header)?;
         self.verify_aggregate_commit_digest(&block.header)?;
+        self.verify_domain_roots(&block.header, block.body.as_deref())?;
         debug!(
             "Commit Engine import: block #{} passed the seal checks at slot {} rank {}",
             block_number, authorship.slot.0, authorship.rank
@@ -793,11 +901,11 @@ mod tests {
         let rank = crate::engines::authoring::fallback::DEFAULT_RANK_TIMEOUT_MS;
         // Inside the allowance: no wait.
         assert_eq!(super::early_wait_ms(10_400, 10_000, rank), None);
-        // A block 800 milliseconds ahead, as the delay exercise recorded,
-        // waits 300 milliseconds and then passes the arrival check.
-        assert_eq!(super::early_wait_ms(10_800, 10_000, rank), Some(300));
+        assert_eq!(super::early_wait_ms(10_500, 10_000, rank), None);
+        assert_eq!(super::early_wait_ms(10_501, 10_000, rank), Some(501));
+        assert_eq!(super::early_wait_ms(10_800, 10_000, rank), Some(800));
         // The bound is the rank timeout.
-        assert_eq!(super::early_wait_ms(11_500, 10_000, rank), Some(1_000));
+        assert_eq!(super::early_wait_ms(11_500, 10_000, rank), Some(1_500));
         assert_eq!(super::early_wait_ms(11_501, 10_000, rank), None);
         // A clock thirty seconds fast: no wait, the arrival check refuses.
         assert_eq!(super::early_wait_ms(40_000, 10_000, rank), None);

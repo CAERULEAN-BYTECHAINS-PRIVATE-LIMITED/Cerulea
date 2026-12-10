@@ -69,10 +69,10 @@ pub use commit::{
 };
 
 pub use execution::{
-    domain_root, empty_root, leaf_hash, merkle_root, node_hash, order_domains, order_members,
-    DisjointSet, DomainOutcome, DomainPartitioner, DomainRunner, DomainStore, ExecutionReport,
-    OrderKey, ResourceLimits, ResourceMeter, ResourceUse, StateRoot, StateRoots,
-    TransactionOutcome, TransactionRunner,
+    domain_root, empty_root, execute_pending_domains, leaf_hash, merkle_root, node_hash,
+    order_domains, order_members, DisjointSet, DomainOutcome, DomainPartitioner, DomainRunner,
+    DomainStore, ExecutionReport, OrderKey, ResourceLimits, ResourceMeter, ResourceUse, StateRoot,
+    StateRoots, TransactionOutcome, TransactionRunner,
 };
 
 pub use bounds::{admit_and_decode, admit_bytes, price, Admitted, BoundFault, MessagePath};

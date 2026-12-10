@@ -407,13 +407,14 @@ impl_runtime_apis! {
             pallet_cerulea_dcf::Pallet::<Runtime>::get_metrics_last_updated()
         }
 
-        fn blueprint_manifest(extrinsic: <Block as BlockT>::Extrinsic) -> Option<([u8; 32], Vec<u8>)> {
+        fn blueprint_manifest(
+            extrinsic: <Block as BlockT>::Extrinsic,
+        ) -> Option<Result<([u8; 32], Vec<u8>), Vec<u8>>> {
             use codec::Decode;
 
             let sp_runtime::generic::Preamble::Signed(address, _, _) = extrinsic.preamble else {
                 return None;
             };
-            let actor = <Runtime as frame_system::Config>::Lookup::lookup(address).ok()?;
             let RuntimeCall::Logic(pallet_cerulea_logic::Call::execute_action {
                 deployment,
                 action,
@@ -421,10 +422,75 @@ impl_runtime_apis! {
             }) = extrinsic.function else {
                 return None;
             };
-            let name = core::str::from_utf8(action.as_slice()).ok()?;
-            let arguments = Decode::decode(&mut arguments.as_slice()).ok()?;
-            let manifest = crate::Logic::action_manifest(&deployment, &actor, name, &arguments).ok()?;
-            Some((deployment, manifest.encode()))
+            let actor = match <Runtime as frame_system::Config>::Lookup::lookup(address) {
+                Ok(actor) => actor,
+                Err(_) => return Some(Err(b"Failed to resolve Blueprint action actor".to_vec())),
+            };
+            let name = match core::str::from_utf8(action.as_slice()) {
+                Ok(name) => name,
+                Err(_) => return Some(Err(b"Blueprint action name is not valid UTF-8".to_vec())),
+            };
+            let arguments = match Decode::decode(&mut arguments.as_slice()) {
+                Ok(args) => args,
+                Err(_) => return Some(Err(b"Failed to decode Blueprint action arguments".to_vec())),
+            };
+            match crate::Logic::action_manifest(&deployment, &actor, name, &arguments) {
+                Ok(manifest) => Some(Ok((deployment, manifest.encode()))),
+                Err(_) => Some(Err(b"Failed to derive Blueprint AccessManifest".to_vec())),
+            }
+        }
+
+        fn execute_domain_extrinsics(
+            header: <Block as BlockT>::Header,
+            inherents: Vec<<Block as BlockT>::Extrinsic>,
+            extrinsics: Vec<<Block as BlockT>::Extrinsic>,
+        ) -> Result<[u8; 32], Vec<u8>> {
+            use frame_support::storage::TransactionOutcome;
+            let outcome: Result<Result<[u8; 32], Vec<u8>>, sp_runtime::DispatchError> =
+                frame_support::storage::with_transaction(
+                    || -> TransactionOutcome<Result<Result<[u8; 32], Vec<u8>>, sp_runtime::DispatchError>> {
+                        Executive::initialize_block(&header);
+                        for inherent in inherents {
+                            match Executive::apply_extrinsic(inherent) {
+                                Ok(Ok(())) => {}
+                                Ok(Err(err)) => {
+                                    return TransactionOutcome::Rollback(Ok(Err(
+                                        alloc::format!("Inherent dispatch failed in domain: {:?}", err).into_bytes(),
+                                    )));
+                                }
+                                Err(err) => {
+                                    return TransactionOutcome::Rollback(Ok(Err(
+                                        alloc::format!("Inherent validity failed in domain: {:?}", err).into_bytes(),
+                                    )));
+                                }
+                            }
+                        }
+                        let base_records = pallet_cerulea_custody::PendingRecords::<Runtime>::get().len();
+                        for extrinsic in extrinsics {
+                            if let Err(validity) = Executive::apply_extrinsic(extrinsic) {
+                                return TransactionOutcome::Rollback(Ok(Err(
+                                    alloc::format!("Domain extrinsic validity failed: {:?}", validity).into_bytes(),
+                                )));
+                            }
+                        }
+                        let all_records = pallet_cerulea_custody::PendingRecords::<Runtime>::get();
+                        let domain_records = &all_records[base_records.min(all_records.len())..];
+                        let state_root = sp_io::storage::root(sp_runtime::StateVersion::V1);
+                        let mut preimage = Vec::new();
+                        preimage.extend_from_slice(b"cerulea.domain.runtime.v1");
+                        preimage.extend_from_slice(state_root.as_ref());
+                        preimage.extend_from_slice(&(domain_records.len() as u32).to_be_bytes());
+                        for rec in domain_records {
+                            preimage.extend_from_slice(&rec.encode());
+                        }
+                        let domain_hash = sp_core::hashing::blake2_256(&preimage);
+                        TransactionOutcome::Rollback(Ok(Ok(domain_hash)))
+                    },
+                );
+            match outcome {
+                Ok(inner) => inner,
+                Err(err) => Err(alloc::format!("Runtime storage transaction failed: {:?}", err).into_bytes()),
+            }
         }
 
         fn get_assurance_thresholds() -> (u8, u8, u8, u8) {

@@ -217,7 +217,6 @@ impl<T: Config> Pallet<T> {
         // Stage five and stage six inside one storage layer.
         let attempt = with_storage_layer(|| {
             let mut outcome = ExecutionOutcome::new();
-            let mut held = Self::meter();
             Self::run_effects(
                 deployment,
                 actor,
@@ -225,17 +224,16 @@ impl<T: Config> Pallet<T> {
                 &bound,
                 &blueprint,
                 &manifest,
-                &mut held,
+                &mut meter,
                 &mut outcome,
             )?;
-            Self::check_invariants(deployment, actor, &blueprint, &outcome, &mut held)?;
-            outcome.steps = held.used();
+            Self::check_invariants(deployment, actor, &blueprint, &outcome, &mut meter)?;
+            outcome.steps = meter.used();
             Ok(outcome)
         });
 
         match attempt {
-            Ok(mut outcome) => {
-                outcome.steps = outcome.steps.saturating_add(meter.used());
+            Ok(outcome) => {
                 for (event, payload) in outcome.events.iter() {
                     Self::deposit_event(Event::EventEmitted {
                         deployment: *deployment,
@@ -258,13 +256,14 @@ impl<T: Config> Pallet<T> {
             }
             Err(failure) => {
                 if failure == Error::<T>::ManifestBreach.into()
+                    || failure == Error::<T>::BudgetSpent.into()
                     || failure == Error::<T>::RecordChangeLimit.into()
                     || action.compensation.is_empty()
                 {
                     return Err(failure);
                 }
                 with_storage_layer(|| {
-                    Self::compensate(deployment, actor, &action, &bound, &blueprint, failure)
+                    Self::compensate(deployment, actor, &action, &bound, &blueprint, failure, &mut meter)
                 })
             }
         }
@@ -663,11 +662,11 @@ impl<T: Config> Pallet<T> {
         bound: &Bindings,
         blueprint: &Blueprint,
         failure: DispatchError,
+        meter: &mut Meter,
     ) -> Result<ExecutionOutcome, DispatchError> {
         let reversed: Vec<Effect> = action.compensation.iter().rev().cloned().collect();
         let manifest = Self::derive_manifest(deployment, actor, action, bound, blueprint)?;
         let mut outcome = ExecutionOutcome::new();
-        let mut meter = Self::meter();
         Self::run_effects(
             deployment,
             actor,
@@ -675,7 +674,7 @@ impl<T: Config> Pallet<T> {
             bound,
             blueprint,
             &manifest,
-            &mut meter,
+            meter,
             &mut outcome,
         )?;
         outcome.steps = meter.used();

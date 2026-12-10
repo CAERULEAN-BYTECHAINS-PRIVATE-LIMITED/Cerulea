@@ -16,7 +16,8 @@ pub use meter::{ResourceLimits, ResourceMeter, ResourceUse};
 pub use ordering::{order_domains, order_members, OrderKey};
 pub use partition::{DisjointSet, DomainPartitioner};
 pub use roots::{
-    domain_root, empty_root, leaf_hash, merkle_root, node_hash, StateRoot, StateRoots,
+    domain_root, empty_root, execute_pending_domains, leaf_hash, merkle_root, node_hash,
+    StateRoot, StateRoots,
 };
 pub use runner::{
     DomainOutcome, DomainRunner, DomainStore, ExecutionReport, TransactionOutcome,

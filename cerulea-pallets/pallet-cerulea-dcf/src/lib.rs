@@ -389,9 +389,20 @@ sp_api::decl_runtime_apis! {
         /// Returns the Assurance Engine threshold percentages `(routine, financial, structural, constitutional)`.
         fn get_assurance_thresholds() -> (u8, u8, u8, u8);
 
-        /// Return the deployment and SCALE-encoded Blueprint manifest of a native action.
+        /// Return the deployment and SCALE-encoded Blueprint manifest of a native action,
+        /// `None` for non-Blueprint extrinsics, or `Some(Err(reason))` if manifest
+        /// decoding/derivation fails.
         fn blueprint_manifest(extrinsic: <Block as sp_runtime::traits::Block>::Extrinsic)
-            -> Option<([u8; 32], sp_std::vec::Vec<u8>)>;
+            -> Option<Result<([u8; 32], sp_std::vec::Vec<u8>), sp_std::vec::Vec<u8>>>;
+
+        /// Execute one conflict domain's ordered extrinsics inside an initialized block
+        /// context (with inherents applied) inside a rolled-back transaction and return
+        /// the resulting domain state root or an explicit error.
+        fn execute_domain_extrinsics(
+            header: <Block as sp_runtime::traits::Block>::Header,
+            inherents: sp_std::vec::Vec<<Block as sp_runtime::traits::Block>::Extrinsic>,
+            extrinsics: sp_std::vec::Vec<<Block as sp_runtime::traits::Block>::Extrinsic>,
+        ) -> Result<[u8; 32], sp_std::vec::Vec<u8>>;
     }
 }
 

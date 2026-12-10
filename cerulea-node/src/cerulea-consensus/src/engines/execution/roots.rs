@@ -17,8 +17,12 @@ use codec::{Decode, Encode};
 use scale_info::TypeInfo;
 use sp_runtime::generic::{Digest, DigestItem};
 
-use crate::engines::execution::runner::{DomainOutcome, ExecutionReport};
-use crate::engines::CollectionId;
+use crate::engines::execution::ordering::order_domains;
+use crate::engines::execution::partition::DomainPartitioner;
+use crate::engines::execution::runner::{DomainOutcome, DomainRunner, ExecutionReport};
+use crate::engines::manifest::{DeclaresAccess, PendingTransaction};
+use crate::engines::manifest_guard::MemoryStateStore;
+use crate::engines::{CollectionId, KeyRange};
 use crate::CERULEA_ENGINE_ID;
 
 /// The separator mixed into the hash of an empty tree.
@@ -172,6 +176,47 @@ impl StateRoots {
             _ => None,
         })
     }
+}
+
+/// Partition, deterministically order, and execute pending transactions across
+/// conflict domains, returning per-domain and combined state roots (`CHN-001`..`004`).
+pub fn execute_pending_domains(
+    pending: &[PendingTransaction],
+    workers: Option<usize>,
+) -> StateRoots {
+    if pending.is_empty() {
+        return StateRoots::from_domain_roots(Vec::new());
+    }
+    let mut ordered = DomainPartitioner::new().partition_domains(pending);
+    order_domains(pending, &mut ordered);
+    let runner = match workers {
+        Some(count) => DomainRunner::with_workers(count),
+        None => DomainRunner::across_available_cores(),
+    };
+    let mut state = MemoryStateStore::new();
+    let report = runner.run(
+        pending,
+        &ordered,
+        &mut state,
+        &|transaction: &PendingTransaction, guard| {
+            for access in transaction.manifest().reads.iter() {
+                let key = match &access.keys {
+                    KeyRange::Exact(k) | KeyRange::Prefix(k) => k.as_slice(),
+                    KeyRange::Full => &[],
+                };
+                let _ = guard.read(&access.collection, key)?;
+            }
+            for access in transaction.manifest().writes.iter() {
+                let key = match &access.keys {
+                    KeyRange::Exact(k) | KeyRange::Prefix(k) => k.as_slice(),
+                    KeyRange::Full => &[],
+                };
+                guard.write(&access.collection, key, transaction.body.clone())?;
+            }
+            Ok(())
+        },
+    );
+    StateRoots::from_report(&report)
 }
 
 #[cfg(test)]

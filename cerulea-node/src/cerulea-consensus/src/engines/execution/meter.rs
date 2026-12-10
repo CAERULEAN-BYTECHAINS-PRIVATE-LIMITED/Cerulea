@@ -137,8 +137,9 @@ impl ResourceMeter {
     /// A transaction body calls this for the work it does between state
     /// accesses.
     pub fn charge_work(&mut self, units: u64) -> Result<(), EngineError> {
+        let overflow = self.used.computation.checked_add(units).is_none();
         self.used.computation = self.used.computation.saturating_add(units);
-        if self.used.computation > self.limits.computation {
+        if overflow || self.used.computation > self.limits.computation {
             return Err(EngineError::ComputationLimitCrossed {
                 used: self.used.computation,
                 limit: self.limits.computation,
@@ -149,11 +150,12 @@ impl ResourceMeter {
 
     /// Take memory for bytes the transaction now holds.
     pub fn take_memory(&mut self, bytes: u64) -> Result<(), EngineError> {
+        let overflow = self.used.held_memory.checked_add(bytes).is_none();
         self.used.held_memory = self.used.held_memory.saturating_add(bytes);
         if self.used.held_memory > self.used.peak_memory {
             self.used.peak_memory = self.used.held_memory;
         }
-        if self.used.peak_memory > self.limits.memory {
+        if overflow || self.used.peak_memory > self.limits.memory {
             return Err(EngineError::MemoryLimitCrossed {
                 used: self.used.peak_memory,
                 limit: self.limits.memory,
@@ -169,8 +171,9 @@ impl ResourceMeter {
 
     /// Charge storage bytes.
     pub fn charge_storage(&mut self, bytes: u64) -> Result<(), EngineError> {
+        let overflow = self.used.storage.checked_add(bytes).is_none();
         self.used.storage = self.used.storage.saturating_add(bytes);
-        if self.used.storage > self.limits.storage {
+        if overflow || self.used.storage > self.limits.storage {
             return Err(EngineError::StorageLimitCrossed {
                 used: self.used.storage,
                 limit: self.limits.storage,
@@ -181,24 +184,46 @@ impl ResourceMeter {
 
     /// Charge one read of the given value length.
     pub fn charge_read(&mut self, value_bytes: u64) -> Result<(), EngineError> {
-        self.charge_work(
-            READ_UNIT_COST.saturating_add(value_bytes.saturating_mul(READ_BYTE_COST)),
-        )?;
+        let work = value_bytes
+            .checked_mul(READ_BYTE_COST)
+            .and_then(|cost| READ_UNIT_COST.checked_add(cost))
+            .ok_or(EngineError::ComputationLimitCrossed {
+                used: u64::MAX,
+                limit: self.limits.computation,
+            })?;
+        self.charge_work(work)?;
         self.take_memory(value_bytes)
     }
 
     /// Charge one write of the given key and value lengths.
     pub fn charge_write(&mut self, key_bytes: u64, value_bytes: u64) -> Result<(), EngineError> {
-        let moved = key_bytes.saturating_add(value_bytes);
-        self.charge_work(WRITE_UNIT_COST.saturating_add(moved.saturating_mul(WRITE_BYTE_COST)))?;
+        let moved = key_bytes
+            .checked_add(value_bytes)
+            .ok_or(EngineError::StorageLimitCrossed {
+                used: u64::MAX,
+                limit: self.limits.storage,
+            })?;
+        let work = moved
+            .checked_mul(WRITE_BYTE_COST)
+            .and_then(|cost| WRITE_UNIT_COST.checked_add(cost))
+            .ok_or(EngineError::ComputationLimitCrossed {
+                used: u64::MAX,
+                limit: self.limits.computation,
+            })?;
+        self.charge_work(work)?;
         self.charge_storage(moved)
     }
 
     /// Charge one removal of the given key length.
     pub fn charge_removal(&mut self, key_bytes: u64) -> Result<(), EngineError> {
-        self.charge_work(
-            REMOVAL_UNIT_COST.saturating_add(key_bytes.saturating_mul(WRITE_BYTE_COST)),
-        )?;
+        let work = key_bytes
+            .checked_mul(WRITE_BYTE_COST)
+            .and_then(|cost| REMOVAL_UNIT_COST.checked_add(cost))
+            .ok_or(EngineError::ComputationLimitCrossed {
+                used: u64::MAX,
+                limit: self.limits.computation,
+            })?;
+        self.charge_work(work)?;
         self.charge_storage(key_bytes)
     }
 }
@@ -298,6 +323,25 @@ mod tests {
         meter.take_memory(100).expect("the take lands");
         assert_eq!(meter.used().peak_memory, 700);
         assert_eq!(meter.used().held_memory, 300);
+    }
+
+    #[test]
+    fn overflowing_resource_counters_are_rejected_at_the_maximum_limit() {
+        let limits = ResourceLimits::new(u64::MAX, u64::MAX, u64::MAX);
+        let mut computation = ResourceMeter::new(limits);
+        assert!(computation.charge_work(u64::MAX).is_ok());
+        assert!(computation.charge_work(1).is_err());
+        let mut memory = ResourceMeter::new(limits);
+        assert!(memory.take_memory(u64::MAX).is_ok());
+        assert!(memory.take_memory(1).is_err());
+        let mut storage = ResourceMeter::new(limits);
+        assert!(storage.charge_storage(u64::MAX).is_ok());
+        assert!(storage.charge_storage(1).is_err());
+        assert!(ResourceMeter::new(limits).charge_read(u64::MAX).is_err());
+        assert!(ResourceMeter::new(limits)
+            .charge_write(u64::MAX, 1)
+            .is_err());
+        assert!(ResourceMeter::new(limits).charge_removal(u64::MAX).is_err());
     }
 
     #[test]

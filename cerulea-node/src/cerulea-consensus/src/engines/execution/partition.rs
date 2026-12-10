@@ -11,9 +11,8 @@
 //!
 //! A disjoint set structure carries the components. Each transaction joins the
 //! set once. Union and find both run in close to constant time, so the pass
-//! costs time proportional to the number of declared accesses plus the number
-//! of true conflicts. An exact key declaration costs one map lookup. A prefix
-//! span costs a sorted lookup over the keys of that collection.
+//! visits each declared key byte and each stored prefix. It does not enumerate
+//! every pair of transactions that conflicts on a popular key.
 
 use std::collections::BTreeMap;
 
@@ -90,12 +89,47 @@ struct Reach {
     writes: bool,
 }
 
-/// Every access declared inside one collection.
-#[derive(Clone, Debug, Default)]
+/// Prefixes form a tree. Exact declarations occupy a separate terminal child,
+/// so an exact key never covers a longer key starting with the same bytes.
+#[derive(Default)]
+struct Span {
+    children: BTreeMap<Option<u8>, usize>,
+    reaches: Vec<Reach>,
+    subtree_writer: Option<usize>,
+}
+
+#[derive(Default)]
 struct CollectionReaches {
-    exact: BTreeMap<Vec<u8>, Vec<Reach>>,
-    prefix: Vec<(Vec<u8>, Reach)>,
-    whole: Vec<Reach>,
+    spans: Vec<Span>,
+}
+
+impl CollectionReaches {
+    fn insert(&mut self, keys: &KeyRange, reach: Reach) {
+        if self.spans.is_empty() {
+            self.spans.push(Span::default());
+        }
+        let (bytes, exact): (&[u8], bool) = match keys {
+            KeyRange::Full => (&[], false),
+            KeyRange::Prefix(prefix) => (prefix, false),
+            KeyRange::Exact(key) => (key, true),
+        };
+        let mut index = 0;
+        for edge in bytes.iter().copied().map(Some).chain(exact.then_some(None)) {
+            index = match self.spans[index].children.get(&edge).copied() {
+                Some(child) => child,
+                None => {
+                    let child = self.spans.len();
+                    self.spans.push(Span::default());
+                    self.spans[index].children.insert(edge, child);
+                    child
+                }
+            };
+        }
+        if reach.writes {
+            self.spans[index].subtree_writer = Some(reach.member);
+        }
+        self.spans[index].reaches.push(reach);
+    }
 }
 
 /// The Execution Engine partitioner.
@@ -118,8 +152,8 @@ impl DomainPartitioner {
     /// ordering step settles the execution order afterwards.
     pub fn partition_domains<T: DeclaresAccess>(&self, pending: &[T]) -> Vec<ConflictDomain> {
         let mut set = DisjointSet::new(pending.len());
-        let reaches = collect_reaches(pending);
-        for collection in reaches.values() {
+        let mut reaches = collect_reaches(pending);
+        for collection in reaches.values_mut() {
             join_collection(collection, &mut set);
         }
         assemble(pending, &mut set)
@@ -132,124 +166,52 @@ fn collect_reaches<T: DeclaresAccess>(pending: &[T]) -> BTreeMap<CollectionId, C
         let manifest = transaction.manifest();
         for (accesses, writes) in [(&manifest.writes, true), (&manifest.reads, false)] {
             for access in accesses.iter() {
-                let entry = reaches.entry(access.collection).or_default();
-                let reach = Reach { member, writes };
-                match &access.keys {
-                    KeyRange::Exact(key) => {
-                        entry.exact.entry(key.clone()).or_default().push(reach);
-                    }
-                    KeyRange::Prefix(prefix) => entry.prefix.push((prefix.clone(), reach)),
-                    KeyRange::Full => entry.whole.push(reach),
-                }
+                reaches
+                    .entry(access.collection)
+                    .or_default()
+                    .insert(&access.keys, Reach { member, writes });
             }
         }
     }
     reaches
 }
 
-fn join_collection(collection: &CollectionReaches, set: &mut DisjointSet) {
-    // A whole collection write reaches every record of the collection. Every
-    // transaction touching the collection joins one domain.
-    if collection.whole.iter().any(|reach| reach.writes) {
-        let mut members = Vec::new();
-        members.extend(collection.whole.iter().map(|reach| reach.member));
-        members.extend(collection.prefix.iter().map(|(_, reach)| reach.member));
-        for group in collection.exact.values() {
-            members.extend(group.iter().map(|reach| reach.member));
-        }
-        join_all(&members, set);
-        return;
-    }
-
-    // A group of transactions naming one exact key joins where one of them
-    // writes that key.
-    for group in collection.exact.values() {
-        if group.iter().any(|reach| reach.writes) {
-            join_all(
-                &group.iter().map(|reach| reach.member).collect::<Vec<_>>(),
-                set,
-            );
+fn join_collection(collection: &mut CollectionReaches, set: &mut DisjointSet) {
+    let spans = &mut collection.spans;
+    // A reader connects to every writer underneath it. One representative
+    // suffices here; the downward pass connects the rest to that same reader.
+    for index in (0..spans.len()).rev() {
+        if spans[index].subtree_writer.is_none() {
+            let writer = spans[index]
+                .children
+                .values()
+                .find_map(|&child| spans[child].subtree_writer);
+            spans[index].subtree_writer = writer;
         }
     }
-
-    // A whole collection read meets every write of the collection.
-    if !collection.whole.is_empty() {
-        let readers: Vec<usize> = collection.whole.iter().map(|reach| reach.member).collect();
-        let mut writers: Vec<usize> = collection
-            .prefix
-            .iter()
-            .filter(|(_, reach)| reach.writes)
-            .map(|(_, reach)| reach.member)
-            .collect();
-        for group in collection.exact.values() {
-            writers.extend(
-                group
-                    .iter()
-                    .filter(|reach| reach.writes)
-                    .map(|reach| reach.member),
-            );
+    let mut stack = vec![(0, None::<usize>, None::<usize>)];
+    while let Some((index, mut reader, mut writer)) = stack.pop() {
+        let span = &spans[index];
+        if let (Some(parent_reader), Some(descendant_writer)) = (reader, span.subtree_writer) {
+            set.union(parent_reader, descendant_writer);
         }
-        for reader in &readers {
-            for writer in &writers {
-                set.union(*reader, *writer);
+        for reach in &span.reaches {
+            if let Some(parent) = writer {
+                set.union(reach.member, parent);
             }
-        }
-        join_all(&readers, set);
-    }
-
-    join_prefix_spans(collection, set);
-}
-
-fn join_prefix_spans(collection: &CollectionReaches, set: &mut DisjointSet) {
-    if collection.prefix.is_empty() {
-        return;
-    }
-    // A prefix span meets every exact key beneath it. The exact keys sit in a
-    // sorted map, so the span reads as one contiguous run.
-    for (prefix, reach) in &collection.prefix {
-        for (key, group) in collection.exact.range(prefix.clone()..) {
-            if !key.starts_with(prefix) {
-                break;
-            }
-            for other in group {
-                if reach.writes || other.writes {
-                    set.union(reach.member, other.member);
+            if reach.writes {
+                if let Some(parent) = reader {
+                    set.union(reach.member, parent);
                 }
+                writer = Some(reach.member);
+            } else {
+                reader = Some(reach.member);
+            }
+            if let Some(descendant) = span.subtree_writer {
+                set.union(reach.member, descendant);
             }
         }
-    }
-
-    // Two prefix spans meet where one prefix starts the other. Sorting brings
-    // every such pair next to each other, so one pass over a stack finds them.
-    let mut spans: Vec<(Vec<u8>, Reach)> = collection.prefix.clone();
-    spans.sort_by(|left, right| {
-        left.0
-            .cmp(&right.0)
-            .then(left.1.member.cmp(&right.1.member))
-    });
-    let mut stack: Vec<(Vec<u8>, Reach)> = Vec::new();
-    for (prefix, reach) in spans {
-        while let Some((top, _)) = stack.last() {
-            if prefix.starts_with(top) {
-                break;
-            }
-            stack.pop();
-        }
-        for (_, held) in stack.iter() {
-            if reach.writes || held.writes {
-                set.union(reach.member, held.member);
-            }
-        }
-        stack.push((prefix, reach));
-    }
-}
-
-fn join_all(members: &[usize], set: &mut DisjointSet) {
-    let mut walk = members.iter();
-    if let Some(first) = walk.next() {
-        for member in walk {
-            set.union(*first, *member);
-        }
+        stack.extend(span.children.values().map(|&child| (child, reader, writer)));
     }
 }
 
@@ -491,6 +453,83 @@ mod tests {
         ];
         let domains = DomainPartitioner::new().partition_domains(&pending);
         assert_eq!(domains.len(), 1);
+    }
+
+    #[test]
+    fn whole_collection_reads_without_writes_remain_independent() {
+        let pending = vec![
+            transaction(
+                1,
+                TransactionClass::Routine,
+                vec![CollectionAccess::full(parcel())],
+                vec![],
+            ),
+            transaction(
+                2,
+                TransactionClass::Routine,
+                vec![CollectionAccess::full(parcel())],
+                vec![],
+            ),
+        ];
+        let domains = DomainPartitioner::new().partition_domains(&pending);
+        assert_eq!(domains.len(), 2);
+        assert_eq!(domains[0].members, vec![0]);
+        assert_eq!(domains[1].members, vec![1]);
+    }
+
+    #[test]
+    fn a_write_connects_whole_collection_readers() {
+        let pending = vec![
+            transaction(
+                1,
+                TransactionClass::Routine,
+                vec![CollectionAccess::full(parcel())],
+                vec![],
+            ),
+            transaction(
+                2,
+                TransactionClass::Routine,
+                vec![CollectionAccess::full(parcel())],
+                vec![],
+            ),
+            writes_key(3, b"parcel-1"),
+        ];
+        let domains = DomainPartitioner::new().partition_domains(&pending);
+        assert_eq!(domains.len(), 1);
+        assert_eq!(domains[0].members, vec![0, 1, 2]);
+    }
+
+    #[test]
+    fn partition_matches_pairwise_manifest_conflicts() {
+        let accesses = vec![
+            CollectionAccess::full(parcel()),
+            CollectionAccess::prefix(parcel(), b"a"),
+            CollectionAccess::prefix(parcel(), b"ab"),
+            CollectionAccess::exact(parcel(), b"ab1"),
+            CollectionAccess::exact(parcel(), b"b1"),
+            CollectionAccess::full(holder()),
+        ];
+        for left in &accesses {
+            for right in &accesses {
+                for left_writes in [false, true] {
+                    for right_writes in [false, true] {
+                        let make = |id, access: &CollectionAccess, writes| {
+                            transaction(
+                                id,
+                                TransactionClass::Routine,
+                                if writes { vec![] } else { vec![access.clone()] },
+                                if writes { vec![access.clone()] } else { vec![] },
+                            )
+                        };
+                        let pending =
+                            vec![make(1, left, left_writes), make(2, right, right_writes)];
+                        let expected_conflict = pending[0].manifest.touches(&pending[1].manifest);
+                        let domains = DomainPartitioner::new().partition_domains(&pending);
+                        assert_eq!(domains.len() == 1, expected_conflict);
+                    }
+                }
+            }
+        }
     }
 
     #[test]

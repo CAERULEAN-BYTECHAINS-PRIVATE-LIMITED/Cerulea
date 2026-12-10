@@ -272,7 +272,8 @@ describe('Cerulea APIs 246-route gate and coverage suite', () => {
     expect((await ctx.call('GET', '/api/presets/modules')).status).toBe(200);
     expect((await ctx.call('GET', '/api/presets/modules/kyc-gate')).status).toBe(200);
     expect((await ctx.call('GET', '/api/presets/dcf-profiles')).status).toBe(200);
-    expect((await ctx.call('POST', '/api/presets/dcf-profiles/solve', { body: { finalityPriority: 'speed', validatorCount: 3 } })).status).toBe(200);
+    expect((await ctx.call('POST', '/api/presets/dcf-profiles/solve', { body: { finalityPriority: 'speed', validatorCount: 4 } })).status).toBe(200);
+    expect((await ctx.call('POST', '/api/presets/dcf-profiles/solve', { body: { finalityPriority: 'speed', validatorCount: 3 } })).status).toBe(400);
     expect((await ctx.call('GET', '/api/presets/tracks')).status).toBe(200);
     expect((await ctx.call('GET', '/api/presets/logic-palette')).status).toBe(200);
     expect((await ctx.call('GET', '/api/presets/currencies')).status).toBe(200);
