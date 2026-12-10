@@ -334,8 +334,24 @@ fn a_block_runs_its_effects_with_the_arguments_it_receives() {
         let deployment = stage(blueprint);
         grant_everything(deployment);
 
-        let outcome =
-            run(deployment, "file", &parcel("12/3", "Anitha", 400)).expect("the block runs");
+        let record = parcel("12/3", "Anitha", 400);
+        let manifest = Pallet::<Test>::action_manifest(
+            &deployment,
+            &ACTOR,
+            "file",
+            &arguments(&record),
+        )
+        .expect("the nested block declares its write");
+        assert_eq!(manifest.writes.len(), 1);
+        assert_eq!(manifest.writes[0].collection, parcel_id());
+        assert_eq!(
+            manifest.writes[0].range,
+            cerulea_blueprint::collections::KeyRange::Exact(
+                Value::Text("12/3".into()).canonical_bytes(),
+            ),
+        );
+
+        let outcome = run(deployment, "file", &record).expect("the block runs");
         // The run block effect and the insert inside it both count.
         assert_eq!(outcome.effects, 2);
         assert_eq!(<State as RecordStore>::count(&deployment, &parcel_id()), 1);

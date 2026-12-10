@@ -381,6 +381,14 @@ where
         config.rpc.max_request_size = interface_body_limit;
     }
 
+    let is_private_chain = config.chain_spec.id() == "cerulea_private";
+    if is_private_chain {
+        if let sc_network::config::TransportConfig::Normal { enable_mdns, .. } =
+            &mut config.network.transport
+        {
+            *enable_mdns = false;
+        }
+    }
     let mut net_config = sc_network::config::FullNetworkConfiguration::<
         Block,
         <Block as sp_runtime::traits::Block>::Hash,
@@ -418,7 +426,11 @@ where
             in_peers: 0,
             out_peers: 0,
             reserved_nodes: Vec::new(),
-            non_reserved_mode: sc_network::config::NonReservedPeerMode::Accept,
+            non_reserved_mode: if is_private_chain {
+                sc_network::config::NonReservedPeerMode::Deny
+            } else {
+                sc_network::config::NonReservedPeerMode::Accept
+            },
         },
         metrics.clone(),
         _peer_store_handle.clone(),
@@ -439,7 +451,11 @@ where
                 in_peers: 0,
                 out_peers: 0,
                 reserved_nodes: Vec::new(),
-                non_reserved_mode: sc_network::config::NonReservedPeerMode::Accept,
+                non_reserved_mode: if is_private_chain {
+                    sc_network::config::NonReservedPeerMode::Deny
+                } else {
+                    sc_network::config::NonReservedPeerMode::Accept
+                },
             },
             metrics.clone(),
             _peer_store_handle.clone(),
@@ -856,7 +872,7 @@ where
                 commit_gossip_pool.clone(),
                 justification_builder,
                 transaction_pool.clone(),
-                std::time::Duration::from_secs(1), // Check every 1 second
+                std::time::Duration::from_millis(150), // Sub-second polling cadence (CHN-077)
             );
 
             task_manager
@@ -950,14 +966,14 @@ where
     let consensus_params = ConsensusParams {
         author_selection_mode: AuthorSelectionMode::RoundRobin,
         finality_threshold: 10,
-        block_time: 6,
+        block_time: 1500,
         max_block_size: 2 * 1024 * 1024,
         max_transactions_per_block: 1000,
-        slot_duration: std::time::Duration::from_secs(6),
+        slot_duration: std::time::Duration::from_millis(1500),
         min_block_time: 1000,
         metrics_update_interval: 10,
         score_refresh_interval: 50,
-        consensus_loop_interval: 1000,
+        consensus_loop_interval: 100,
         detailed_logging_interval: 100,
         health_check_interval: 10,
         min_performance_score: 30,
@@ -1010,9 +1026,52 @@ where
 
     // Set up Dynamic Consensus Framework block production
     if config.role.is_authority() {
-        let peer_set = Arc::new(parking_lot::RwLock::new(
-            cerulea_consensus::engines::peers::PeerSet::new(Default::default()),
-        ));
+        let mut initial_peer_set = if is_private_chain {
+            cerulea_consensus::engines::peers::PeerSet::with_reserved_peers(
+                config
+                    .network
+                    .default_peers_set
+                    .reserved_nodes
+                    .iter()
+                    .map(|addr| addr.peer_id.to_string()),
+            )
+        } else {
+            cerulea_consensus::engines::peers::PeerSet::new(Default::default())
+        };
+        // Pre-seed real IPv4/IPv6 addresses from configured reserved Multiaddrs (CHN-074).
+        let mut reserved_ips: std::collections::HashMap<
+            String,
+            cerulea_consensus::engines::peers::PeerAddress,
+        > = std::collections::HashMap::new();
+        for addr in &config.network.default_peers_set.reserved_nodes {
+            for proto in addr.multiaddr.iter() {
+                match proto {
+                    sc_network::multiaddr::Protocol::Ip4(ip4) => {
+                        reserved_ips.insert(
+                            addr.peer_id.to_string(),
+                            cerulea_consensus::engines::peers::PeerAddress::V4(ip4.octets()),
+                        );
+                        break;
+                    }
+                    sc_network::multiaddr::Protocol::Ip6(ip6) => {
+                        reserved_ips.insert(
+                            addr.peer_id.to_string(),
+                            cerulea_consensus::engines::peers::PeerAddress::V6(ip6.octets()),
+                        );
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        for (pid, addr) in &reserved_ips {
+            let _ = initial_peer_set.admit(cerulea_consensus::engines::peers::PeerRecord::new(
+                pid,
+                *addr,
+                None,
+            ));
+        }
+        let peer_set = Arc::new(parking_lot::RwLock::new(initial_peer_set));
         {
             let sync_for_peers = sync_service.clone();
             let peer_set_updater = peer_set.clone();
@@ -1024,15 +1083,15 @@ where
                         let mut guard = peer_set_updater.write();
                         for (idx, (peer_id, _info)) in peers_info.into_iter().enumerate() {
                             let peer_id_str = peer_id.to_string();
-                            // Derive a deterministic synthetic IPv4 diversity bucket from peer_id
-                            // when raw socket addresses are abstracted by libp2p.
-                            let h = sp_core::hashing::blake2_256(peer_id_str.as_bytes());
-                            let addr = cerulea_consensus::engines::peers::PeerAddress::V4([
-                                h[0].max(1),
-                                h[1],
-                                h[2],
-                                ((idx as u8) & 0xfe).max(1),
-                            ]);
+                            let addr = reserved_ips.get(&peer_id_str).copied().unwrap_or_else(|| {
+                                let h = sp_core::hashing::blake2_256(peer_id_str.as_bytes());
+                                cerulea_consensus::engines::peers::PeerAddress::V4([
+                                    h[0].max(1),
+                                    h[1],
+                                    h[2],
+                                    ((idx as u8) & 0xfe).max(1),
+                                ])
+                            });
                             let _ = guard.admit(cerulea_consensus::engines::peers::PeerRecord::new(
                                 &peer_id_str,
                                 addr,

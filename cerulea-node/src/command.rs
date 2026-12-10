@@ -84,14 +84,6 @@ pub fn run_with(entry: NodeCommand) -> sc_cli::Result<()> {
             runner.sync_run(|config| cmd.run(config.chain_spec, config.network))
         }
 
-        Some(Subcommand::CheckBlock(_))
-        | Some(Subcommand::ImportBlocks(_))
-        | Some(Subcommand::ExportBlocks(_))
-        | Some(Subcommand::ExportState(_))
-        | Some(Subcommand::Revert(_)) => {
-            Err("This subcommand is not supported in DCF-only mode (no import queue).".into())
-        }
-
         Some(Subcommand::PurgeChain(cmd)) => {
             let runner = entry.create_runner(cmd)?;
             runner.sync_run(|config| cmd.run(config.database))
@@ -206,6 +198,18 @@ pub fn run_with(entry: NodeCommand) -> sc_cli::Result<()> {
             runner.run_node_until_exit(|mut config| async move {
                 config.trie_cache_maximum_size =
                     state_cache_bytes(state_cache_passed, config.trie_cache_maximum_size);
+                // CHN-071: Enforce private-chain hardening when running `cerulea_private`.
+                if config.chain_spec.id() == "cerulea_private" {
+                    config.network.default_peers_set.non_reserved_mode =
+                        sc_network::config::NonReservedPeerMode::Deny;
+                    config.network.allow_non_globals_in_dht = false;
+                    config.network.kademlia_disjoint_query_paths = true;
+                    config.state_pruning = Some(sc_service::PruningMode::ArchiveAll);
+                    config.blocks_pruning = sc_service::BlocksPruning::KeepAll;
+                    log::info!(
+                        "Cerulea Private Chain: reserved-only peers, DHT non-globals off, and archive pruning enforced"
+                    );
+                }
                 log::info!(
                     "Cerulea: the state cache holds up to {} bytes{}",
                     config.trie_cache_maximum_size.unwrap_or(0),

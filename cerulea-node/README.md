@@ -87,13 +87,6 @@ cargo build --release
 # Build chain specification
 ./target/release/cerulea-node build-spec --chain dev
 
-# Check block integrity
-./target/release/cerulea-node check-block --chain dev
-
-# Export/Import blocks
-./target/release/cerulea-node export-blocks --chain dev
-./target/release/cerulea-node import-blocks --chain dev
-
 # Purge chain data
 ./target/release/cerulea-node purge-chain --chain dev
 ```

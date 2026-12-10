@@ -276,7 +276,7 @@ use scale_info::prelude::string::String;
 /// - Adding optional fields to existing structures (with proper defaults)
 /// - Improving documentation
 /// - Internal implementation changes that don't affect the API contract
-pub const DCF_API_VERSION: u32 = 1;
+pub const DCF_API_VERSION: u32 = 2;
 
 sp_api::decl_runtime_apis! {
     /// DCF Runtime API for querying validator and consensus state.
@@ -305,6 +305,7 @@ sp_api::decl_runtime_apis! {
     /// - Handle `None` returns gracefully for optional data
     /// - Use encoded return types for complex data structures
     /// - Monitor for `ApiVersionChanged` events in production systems
+    #[api_version(2)]
     pub trait DcfApi<AccountId, Balance, BlockNumber>
     where
         AccountId: codec::Codec + Clone + Eq + sp_std::fmt::Debug,
@@ -387,6 +388,10 @@ sp_api::decl_runtime_apis! {
         fn get_metrics_last_updated() -> u32;
         /// Returns the Assurance Engine threshold percentages `(routine, financial, structural, constitutional)`.
         fn get_assurance_thresholds() -> (u8, u8, u8, u8);
+
+        /// Return the deployment and SCALE-encoded Blueprint manifest of a native action.
+        fn blueprint_manifest(extrinsic: <Block as sp_runtime::traits::Block>::Extrinsic)
+            -> Option<([u8; 32], sp_std::vec::Vec<u8>)>;
     }
 }
 

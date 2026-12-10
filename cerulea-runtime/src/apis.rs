@@ -7,7 +7,7 @@ use frame_support::{genesis_builder_helper::build_state, traits::Get, weights::W
 use sp_api::impl_runtime_apis;
 use sp_core::{crypto::KeyTypeId, OpaqueMetadata};
 use sp_runtime::{
-    traits::Block as BlockT,
+    traits::{Block as BlockT, StaticLookup},
     transaction_validity::{TransactionSource, TransactionValidity},
     ApplyExtrinsicResult,
 };
@@ -405,6 +405,26 @@ impl_runtime_apis! {
 
         fn get_metrics_last_updated() -> u32 {
             pallet_cerulea_dcf::Pallet::<Runtime>::get_metrics_last_updated()
+        }
+
+        fn blueprint_manifest(extrinsic: <Block as BlockT>::Extrinsic) -> Option<([u8; 32], Vec<u8>)> {
+            use codec::Decode;
+
+            let sp_runtime::generic::Preamble::Signed(address, _, _) = extrinsic.preamble else {
+                return None;
+            };
+            let actor = <Runtime as frame_system::Config>::Lookup::lookup(address).ok()?;
+            let RuntimeCall::Logic(pallet_cerulea_logic::Call::execute_action {
+                deployment,
+                action,
+                arguments,
+            }) = extrinsic.function else {
+                return None;
+            };
+            let name = core::str::from_utf8(action.as_slice()).ok()?;
+            let arguments = Decode::decode(&mut arguments.as_slice()).ok()?;
+            let manifest = crate::Logic::action_manifest(&deployment, &actor, name, &arguments).ok()?;
+            Some((deployment, manifest.encode()))
         }
 
         fn get_assurance_thresholds() -> (u8, u8, u8, u8) {

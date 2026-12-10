@@ -83,8 +83,8 @@ where
         params: ConsensusParams,
         keystore: KeystorePtr,
     ) -> Self {
-        // Initialize last_block_time to 0 so the first block can be produced immediately
-        let last_block_time = Duration::from_secs(0);
+        // Startup grace precedes the first authored block (CHN-077).
+        let last_block_time = Duration::from_millis(Self::now_ms());
 
         let proposer_factory = ProposerFactory::new(
             client.clone(),
@@ -123,8 +123,8 @@ where
         keystore: KeystorePtr,
         consensus_metrics: ConsensusMetrics,
     ) -> Self {
-        // Initialize last_block_time to 0 so the first block can be produced immediately
-        let last_block_time = Duration::from_secs(0);
+        // Startup grace precedes the first authored block (CHN-077).
+        let last_block_time = Duration::from_millis(Self::now_ms());
 
         let proposer_factory = ProposerFactory::new(
             client.clone(),
@@ -343,7 +343,7 @@ where
         let tracker = FallbackTracker::new(context.schedule);
         let gate = AuthorGate::new(self.keystore.clone());
         let peers = self.peer_set.read();
-        if !peers.is_empty() {
+        if peers.policy().private_chain || !peers.is_empty() {
             gate.decide_with_peers(&context, &registry, &tracker, moment_ms, &peers)
                 .map_err(|e| ConsensusError::AuthorSelection(e.to_string()))
         } else {
@@ -375,7 +375,11 @@ where
     fn should_produce_block(&self) -> bool {
         let now = Duration::from_millis(Self::now_ms());
 
-        let block_interval = Duration::from_secs(self.params.block_time);
+        let block_interval = if !self.params.slot_duration.is_zero() {
+            self.params.slot_duration
+        } else {
+            Duration::from_millis(self.params.min_block_time.max(500))
+        };
         let time_since_last = now.saturating_sub(self.last_block_time);
 
         let should_produce = time_since_last >= block_interval;

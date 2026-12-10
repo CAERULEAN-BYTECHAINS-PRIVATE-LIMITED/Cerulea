@@ -77,6 +77,9 @@ impl DomainAssuranceProvider for () {
     }
 }
 
+/// Maximum number of votes a single commitment justification may carry (CHN-021).
+pub const MAX_VOTES_PER_JUSTIFICATION: usize = 256;
+
 /// The highest Trust Score one validator reaches.
 ///
 /// The Standing Engine composes the Trust Score as a share of one, counted in
@@ -1079,6 +1082,8 @@ pub mod pallet {
         IdentityNotConfirmed,
         /// Private-chain admission requirements (approvals or credentials) were not met.
         PrivateAdmissionRejected,
+        /// Justification exceeds the maximum vote count bound (CHN-021).
+        TooManyVotes,
     }
 
     #[pallet::hooks]
@@ -1495,9 +1500,19 @@ pub mod pallet {
             Ok(())
         }
 
-        /// Submit a Registry justification to finalize a block.
+        /// Submit a Registry justification to finalize a block (CHN-021: bounded & priced by vote count).
         #[pallet::call_index(1)]
-        #[pallet::weight(Weight::from_parts(100_000, 0) + T::DbWeight::get().reads_writes(10, 10))]
+        #[pallet::weight(
+            Weight::from_parts(10_000, 0)
+                .saturating_add(
+                    Weight::from_parts(25_000, 0)
+                        .saturating_mul(justification.votes.len().min(crate::MAX_VOTES_PER_JUSTIFICATION) as u64)
+                )
+                .saturating_add(T::DbWeight::get().reads_writes(
+                    justification.votes.len().min(crate::MAX_VOTES_PER_JUSTIFICATION) as u64 + 2,
+                    justification.votes.len().min(crate::MAX_VOTES_PER_JUSTIFICATION) as u64 + 2,
+                ))
+        )]
         pub fn submit_justification(
             origin: OriginFor<T>,
             justification: CommitJustification<T::Hash, T::AccountId, T::Signature>,
@@ -2056,6 +2071,10 @@ pub mod pallet {
             ensure!(
                 !justification.votes.is_empty(),
                 Error::<T>::EmptyJustification
+            );
+            ensure!(
+                justification.votes.len() <= crate::MAX_VOTES_PER_JUSTIFICATION,
+                Error::<T>::TooManyVotes
             );
 
             // A justification names the round its votes were cast in. That
@@ -2730,6 +2749,9 @@ pub mod pallet {
             if let Call::submit_justification { justification } = call {
                 if justification.votes.is_empty() {
                     return InvalidTransaction::Custom(1).into();
+                }
+                if justification.votes.len() > crate::MAX_VOTES_PER_JUSTIFICATION {
+                    return InvalidTransaction::ExhaustsResources.into();
                 }
 
                 let block_number: BlockNumberFor<T> =

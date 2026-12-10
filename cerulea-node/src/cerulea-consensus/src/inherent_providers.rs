@@ -31,15 +31,28 @@ impl CeruleaInherentDataProviders {
     /// - Timestamp inherent with current system time
     /// - Future: Block number, validator set updates, etc.
     pub async fn create_inherent_data(&self) -> ConsensusResult<InherentData> {
+        self.create_inherent_data_with_parent(0).await
+    }
+
+    /// Create inherent data lifting the timestamp to at least `parent_timestamp_ms + 500`
+    /// when the local author clock reads less (CHN-012).
+    pub async fn create_inherent_data_with_parent(
+        &self,
+        parent_timestamp_ms: u64,
+    ) -> ConsensusResult<InherentData> {
         let mut inherent_data = InherentData::new();
 
         trace!("Creating inherent data for block production");
 
-        // The timestamp comes from the Cerulea clock, the one the Authoring
-        // Engine names the slot from.
-        let timestamp_provider = TimestampInherentDataProvider::new(sp_timestamp::Timestamp::new(
-            crate::clock::now_ms(),
-        ));
+        let min_ts = if parent_timestamp_ms > 0 {
+            parent_timestamp_ms.saturating_add(500)
+        } else {
+            0
+        };
+        let ts = crate::clock::now_ms().max(min_ts);
+
+        // The timestamp comes from the Cerulea clock, lifted if below parent + 500ms.
+        let timestamp_provider = TimestampInherentDataProvider::new(sp_timestamp::Timestamp::new(ts));
 
         // Add timestamp inherent
         timestamp_provider

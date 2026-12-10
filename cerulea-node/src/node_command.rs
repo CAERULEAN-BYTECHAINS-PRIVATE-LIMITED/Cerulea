@@ -80,17 +80,7 @@ pub enum Subcommand {
 
     BuildSpec(sc_cli::BuildSpecCmd),
 
-    CheckBlock(sc_cli::CheckBlockCmd),
-
-    ExportBlocks(sc_cli::ExportBlocksCmd),
-
-    ExportState(sc_cli::ExportStateCmd),
-
-    ImportBlocks(sc_cli::ImportBlocksCmd),
-
     PurgeChain(sc_cli::PurgeChainCmd),
-
-    Revert(sc_cli::RevertCmd),
 
     #[command(subcommand)]
     Benchmark(frame_benchmarking_cli::BenchmarkCmd),

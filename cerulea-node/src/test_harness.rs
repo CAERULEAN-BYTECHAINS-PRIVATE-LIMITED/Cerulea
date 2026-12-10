@@ -457,6 +457,11 @@ impl TestNetwork {
                 }
             }
 
+            assert!(
+                self.conflicting_commit().is_none(),
+                "CHN-026 safety invariant violated: two conflicting blocks finalised at the same height"
+            );
+
             return if committed {
                 SlotOutcome::Committed {
                     height,

@@ -87,26 +87,6 @@ impl TraceOutput for FileOutput {
     }
 }
 
-/// Metrics output implementation (placeholder for Prometheus integration)
-pub struct MetricsOutput;
-
-impl TraceOutput for MetricsOutput {
-    fn write(&self, _formatted_entry: &str) -> Result<(), OutputError> {
-        // TODO: Implement Prometheus metrics integration
-        // For now, this is a no-op placeholder
-        // In a full implementation, this would:
-        // 1. Parse the trace entry
-        // 2. Extract relevant metrics (step number, timing, etc.)
-        // 3. Update Prometheus counters/gauges/histograms
-        Ok(())
-    }
-
-    fn flush(&self) -> Result<(), OutputError> {
-        // No-op for metrics output
-        Ok(())
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -156,13 +136,6 @@ mod tests {
         let output = FileOutput::new(path.clone());
         assert!(output.is_ok());
         assert!(path.exists());
-    }
-
-    #[test]
-    fn test_metrics_output() {
-        let output = MetricsOutput;
-        assert!(output.write("Test metric").is_ok());
-        assert!(output.flush().is_ok());
     }
 
     #[cfg(unix)]

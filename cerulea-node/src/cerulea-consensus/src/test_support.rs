@@ -372,6 +372,12 @@ sp_api::mock_impl_runtime_apis! {
         fn get_metrics_last_updated(&self, at: H256) -> Result<u32, ApiError> {
             self.ask("DcfApi_get_metrics_last_updated", at, ())
         }
+        fn blueprint_manifest(
+            _extrinsic: <Block as sp_runtime::traits::Block>::Extrinsic,
+        ) -> Option<([u8; 32], Vec<u8>)> {
+            None
+        }
+
         #[advanced]
         fn get_assurance_thresholds(&self, at: H256) -> Result<(u8, u8, u8, u8), ApiError> {
             self.ask("DcfApi_get_assurance_thresholds", at, ())

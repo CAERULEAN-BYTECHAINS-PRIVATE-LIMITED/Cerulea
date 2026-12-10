@@ -242,6 +242,7 @@ pub struct PeerSet {
     records: BTreeMap<String, PeerRecord>,
     policy: DiversityPolicy,
     allow_list: BTreeSet<[u8; 32]>,
+    reserved_peers: Option<BTreeSet<String>>,
     refusals: u64,
 }
 
@@ -258,8 +259,16 @@ impl PeerSet {
             records: BTreeMap::new(),
             policy,
             allow_list: BTreeSet::new(),
+            reserved_peers: None,
             refusals: 0,
         }
+    }
+
+    /// Use authenticated network peer IDs from the private deployment's reserved list.
+    pub fn with_reserved_peers(peers: impl IntoIterator<Item = String>) -> Self {
+        let mut set = Self::new(DiversityPolicy::private_chain());
+        set.reserved_peers = Some(peers.into_iter().collect());
+        set
     }
 
     /// The policy this set applies.
@@ -301,15 +310,16 @@ impl PeerSet {
 
     /// Admit one peer into the set.
     ///
-    /// On a private chain the peer presents a validator seal key the registry
-    /// allow-list names. Every other peer is refused with a sentence naming the
-    /// fix.
+    /// A private set checks the reserved network peer IDs when configured,
+    /// or the registry's validator seal keys when using the validator list.
     pub fn admit(&mut self, record: PeerRecord) -> Result<(), EngineError> {
         if self.policy.private_chain {
-            let allowed = record
-                .validator
-                .map(|key| self.allow_list.contains(&key))
-                .unwrap_or(false);
+            let allowed = match &self.reserved_peers {
+                Some(peers) => peers.contains(&record.peer_id),
+                None => record
+                    .validator
+                    .is_some_and(|key| self.allow_list.contains(&key)),
+            };
             if !allowed {
                 self.refusals = self.refusals.saturating_add(1);
                 return Err(EngineError::PeerOutsideAllowList {
@@ -529,6 +539,15 @@ mod tests {
         assert!(error.to_string().contains("Fix:"));
         assert_eq!(set.len(), 1);
         assert_eq!(set.refusals(), 1);
+    }
+
+    #[test]
+    fn a_private_chain_with_reserved_peers_checks_network_identity() {
+        let mut set = PeerSet::with_reserved_peers(["reserved".to_owned()]);
+
+        assert!(set.admit(peer("reserved", [10, 0, 0, 1])).is_ok());
+        assert!(set.admit(peer("unlisted", [10, 0, 1, 1])).is_err());
+        assert_eq!(set.len(), 1);
     }
 
     #[test]

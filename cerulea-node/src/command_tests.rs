@@ -167,19 +167,17 @@ fn the_key_subcommand_generates_and_inspects_keys() {
 }
 
 #[test]
-fn the_block_file_subcommands_name_the_unsupported_mode() {
-    for arguments in [
-        vec!["check-block", "1"],
-        vec!["import-blocks"],
-        vec!["export-blocks"],
-        vec!["export-state"],
-        vec!["revert"],
+fn removed_block_file_subcommands_are_rejected_by_the_parser() {
+    for command in [
+        "check-block",
+        "import-blocks",
+        "export-blocks",
+        "export-state",
+        "revert",
     ] {
-        let reason = outcome(&arguments).expect_err("the subcommand stays unsupported");
-        assert!(
-            reason.contains("This subcommand is not supported in DCF-only mode (no import queue)."),
-            "{reason}"
-        );
+        let error = NodeCommand::try_parse_from(["cerulea-node", command])
+            .expect_err("the removed subcommand is rejected");
+        assert_eq!(error.kind(), clap::error::ErrorKind::InvalidSubcommand);
     }
 }
 

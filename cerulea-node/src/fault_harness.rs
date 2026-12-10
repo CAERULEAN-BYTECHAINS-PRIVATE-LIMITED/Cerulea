@@ -368,6 +368,7 @@ impl FaultNetwork {
                 refused_by,
             };
             self.reports.push(report.clone());
+            self.assert_no_conflicting_finalisation("after fault slot");
             return report;
         }
 

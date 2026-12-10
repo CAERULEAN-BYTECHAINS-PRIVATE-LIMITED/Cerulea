@@ -97,6 +97,4 @@ pub enum OutputDestination {
     Stdout,
     /// Output to a file
     File(PathBuf),
-    /// Output to metrics (Prometheus)
-    Metrics,
 }

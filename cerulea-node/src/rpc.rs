@@ -182,6 +182,74 @@ where
     }
 }
 
+/// Rate-limited, pre-decode size-checked extrinsic submission RPC (CHN-072, CHN-075).
+#[rpc(server)]
+pub trait ExtrinsicAdmissionRpcApi {
+    #[method(name = "cerulea_submitExtrinsic")]
+    async fn submit_extrinsic(&self, hex_extrinsic: String) -> RpcResult<String>;
+}
+
+pub struct ExtrinsicAdmissionRpcApiImpl<C, P> {
+    client: Arc<C>,
+    pool: Arc<P>,
+    rate_limiter: RateLimiter,
+}
+
+#[jsonrpsee::core::async_trait]
+impl<C, P> ExtrinsicAdmissionRpcApiServer for ExtrinsicAdmissionRpcApiImpl<C, P>
+where
+    C: HeaderBackend<Block> + Send + Sync + 'static,
+    P: TransactionPool<Block = Block> + 'static,
+{
+    async fn submit_extrinsic(&self, hex_extrinsic: String) -> RpcResult<String> {
+        if !self.rate_limiter.check_rate_limit("tx_pool") {
+            return Err(jsonrpsee::types::ErrorObject::owned(
+                429,
+                "Transaction pool rate limit exceeded",
+                None::<()>,
+            ));
+        }
+        let hex_str = hex_extrinsic.strip_prefix("0x").unwrap_or(&hex_extrinsic);
+        let raw_len = hex_str.len() / 2;
+        let admitted = cerulea_primitives::bounds::admit(
+            cerulea_primitives::bounds::MessagePath::ExtrinsicBody,
+            raw_len,
+        )
+        .map_err(|e| {
+            jsonrpsee::types::ErrorObject::owned(400, e.plain_language(), None::<()>)
+        })?;
+        let raw = hex::decode(hex_str).map_err(|e| {
+            jsonrpsee::types::ErrorObject::owned(400, format!("Invalid hex: {}", e), None::<()>)
+        })?;
+        let _cost = admitted.cost;
+        let xt: <Block as sp_runtime::traits::Block>::Extrinsic =
+            codec::Decode::decode(&mut &raw[..]).map_err(|e| {
+                jsonrpsee::types::ErrorObject::owned(
+                    400,
+                    format!("Invalid extrinsic encoding: {}", e),
+                    None::<()>,
+                )
+            })?;
+        let best_hash = self.client.info().best_hash;
+        let tx_hash = self
+            .pool
+            .submit_one(
+                best_hash,
+                sc_transaction_pool_api::TransactionSource::External,
+                xt,
+            )
+            .await
+            .map_err(|e| {
+                jsonrpsee::types::ErrorObject::owned(
+                    400,
+                    format!("Pool admission failed: {:?}", e),
+                    None::<()>,
+                )
+            })?;
+        Ok(format!("{:?}", tx_hash))
+    }
+}
+
 // DCF RPC API
 #[rpc(server)]
 pub trait DcfRpcApi {
@@ -1336,7 +1404,7 @@ where
     C::Api: pallet_cerulea_registry::CeruleaAuthoringApi<Block, AccountId>,
     C::Api: cerulea_platform_api::CeruleaPlatformApi<Block, AccountId>,
     C: sc_client_api::BlockBackend<Block>,
-    P: TransactionPool + 'static,
+    P: TransactionPool<Block = Block> + 'static,
     B: sc_client_api::Backend<Block> + Send + Sync + 'static,
 {
     use pallet_transaction_payment_rpc::{TransactionPayment, TransactionPaymentApiServer};
@@ -1354,8 +1422,15 @@ where
     let rate_limiter =
         RateLimiter::new(rpc_config.rate_limit_window, rpc_config.rate_limit_requests);
 
-    module.merge(System::new(client.clone(), pool).into_rpc())?;
+    module.merge(System::new(client.clone(), pool.clone()).into_rpc())?;
     module.merge(TransactionPayment::new(client.clone()).into_rpc())?;
+    module.merge(ExtrinsicAdmissionRpcApiServer::into_rpc(
+        ExtrinsicAdmissionRpcApiImpl {
+            client: client.clone(),
+            pool,
+            rate_limiter: rate_limiter.clone(),
+        },
+    ))?;
 
     if rpc_config.enable_cerulea_extensions {
         let chain_api = ChainApiImpl {

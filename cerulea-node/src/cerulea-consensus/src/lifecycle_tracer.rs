@@ -19,7 +19,7 @@ pub use config::{OutputDestination, TraceFormat, TracerConfig};
 pub use entry::{TraceEntry, TraceEntryType, TraceMetadata};
 pub use error::{OutputError, TracerError};
 pub use formatter::{HumanReadableFormatter, JsonFormatter, TraceFormatter};
-pub use output::{FileOutput, MetricsOutput, StdoutOutput, TraceOutput};
+pub use output::{FileOutput, StdoutOutput, TraceOutput};
 
 /// Global lifecycle tracer instance
 static GLOBAL_TRACER: once_cell::sync::Lazy<LifecycleTracer> = once_cell::sync::Lazy::new(|| {
@@ -53,7 +53,6 @@ impl LifecycleTracer {
                     Ok(output) => outputs.push(Box::new(output)),
                     Err(e) => eprintln!("Failed to create file output: {}", e),
                 },
-                OutputDestination::Metrics => outputs.push(Box::new(MetricsOutput)),
             }
         }
 
@@ -101,7 +100,6 @@ impl LifecycleTracer {
                         )))
                     }
                 },
-                OutputDestination::Metrics => new_outputs.push(Box::new(MetricsOutput)),
             }
         }
 

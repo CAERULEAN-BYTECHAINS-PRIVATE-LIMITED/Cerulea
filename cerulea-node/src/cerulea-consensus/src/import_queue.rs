@@ -574,12 +574,25 @@ where
             let raw = block_hash.as_ref();
             let copy_len = raw.len().min(32);
             hash_bytes[..copy_len].copy_from_slice(&raw[..copy_len]);
-            if let Err(reason) = store.read().accepts_block(block_number, &hash_bytes) {
+            let guard = store.read();
+            if let Err(reason) = guard.accepts_block(block_number, &hash_bytes) {
                 error!(
                     "Commit Engine import: block #{} rejected by CheckpointStore: {}",
                     block_number, reason
                 );
                 return Err(sp_consensus::Error::ClientImport(reason.to_string()));
+            }
+            // CHN-073: Enforce checkpoint anchoring against deep reorganisations.
+            let best_number = self.client.info().best_number.saturated_into::<u32>();
+            let parent_number = block_number.saturating_sub(1);
+            if parent_number < best_number {
+                if let Err(reason) = guard.accepts_reorganisation(parent_number) {
+                    error!(
+                        "Commit Engine import: reorg at parent #{} rejected by CheckpointStore: {}",
+                        parent_number, reason
+                    );
+                    return Err(sp_consensus::Error::ClientImport(reason.to_string()));
+                }
             }
         }
 

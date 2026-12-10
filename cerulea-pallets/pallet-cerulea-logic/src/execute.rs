@@ -161,23 +161,7 @@ impl<T: Config> Pallet<T> {
         arguments: &Bindings,
     ) -> Result<ExecutionOutcome, DispatchError> {
         let blueprint = Self::installed(deployment)?;
-        let action = blueprint
-            .actions
-            .iter()
-            .find(|held| held.id.as_str() == action_name)
-            .cloned()
-            .ok_or(Error::<T>::ActionUnknown)?;
-
-        // Stage one. Every declared parameter takes a value.
-        let mut bound: Bindings = Vec::new();
-        for param in action.params.iter() {
-            let value = arguments
-                .iter()
-                .find(|(name, _)| name == &param.name)
-                .map(|(_, value)| value.clone())
-                .ok_or(Error::<T>::ParameterMissing)?;
-            bound.push((param.name.clone(), value));
-        }
+        let (action, bound) = Self::bind_action(&blueprint, action_name, arguments)?;
 
         // Stage two. The roles the action names.
         Self::check_roles(deployment, actor, &action)?;
@@ -232,12 +216,49 @@ impl<T: Config> Pallet<T> {
                 Ok(outcome)
             }
             Err(failure) => {
-                if action.compensation.is_empty() {
+                if failure == Error::<T>::ManifestBreach.into() || action.compensation.is_empty() {
                     return Err(failure);
                 }
                 Self::compensate(deployment, actor, &action, &bound, &blueprint, failure)
             }
         }
+    }
+
+    /// Derive the same guard manifest used by native action execution.
+    pub fn action_manifest(
+        deployment: &DeploymentId,
+        actor: &T::AccountId,
+        action_name: &str,
+        arguments: &Bindings,
+    ) -> Result<AccessManifest, DispatchError> {
+        let blueprint = Self::installed(deployment)?;
+        let (action, bound) = Self::bind_action(&blueprint, action_name, arguments)?;
+        Self::derive_manifest(deployment, actor, &action, &bound, &blueprint)
+    }
+
+    fn bind_action(
+        blueprint: &Blueprint,
+        action_name: &str,
+        arguments: &Bindings,
+    ) -> Result<(Action, Bindings), DispatchError> {
+        let action = blueprint
+            .actions
+            .iter()
+            .find(|held| held.id.as_str() == action_name)
+            .cloned()
+            .ok_or(Error::<T>::ActionUnknown)?;
+
+
+        let mut bound: Bindings = Vec::new();
+        for param in action.params.iter() {
+            let value = arguments
+                .iter()
+                .find(|(name, _)| name == &param.name)
+                .map(|(_, value)| value.clone())
+                .ok_or(Error::<T>::ParameterMissing)?;
+            bound.push((param.name.clone(), value));
+        }
+        Ok((action, bound))
     }
 
     fn check_roles(

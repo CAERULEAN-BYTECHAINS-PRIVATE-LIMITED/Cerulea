@@ -60,15 +60,36 @@ fn header_number(reply: &serde_json::Value) -> Option<u32> {
     u32::from_str_radix(number.trim_start_matches("0x"), 16).ok()
 }
 
-/// The height of the committed head one node reports.
-pub fn committed_height(port: u16) -> Option<u32> {
+/// The height and hash of the committed head one node reports.
+pub fn committed_head(port: u16) -> Option<(u32, String)> {
     let hash = request(port, "chain_getFinalizedHead", "[]")?;
     let hash = hash["result"].as_str()?.to_string();
-    header_number(&request(
+    let height = header_number(&request(
         port,
         "chain_getHeader",
         &format!(r#"["{hash}"]"#),
-    )?)
+    )?)?;
+    Some((height, hash))
+}
+
+/// The height of the committed head one node reports.
+pub fn committed_height(port: u16) -> Option<u32> {
+    committed_head(port).map(|(height, _)| height)
+}
+
+/// Assert that no two loopback validators finalised conflicting blocks at the same height (CHN-026).
+pub fn assert_no_conflicting_finalisation(ports: &[u16]) {
+    let mut seen: std::collections::HashMap<u32, String> = std::collections::HashMap::new();
+    for &port in ports {
+        if let Some((height, hash)) = committed_head(port) {
+            if let Some(prev) = seen.insert(height, hash.clone()) {
+                assert_eq!(
+                    prev, hash,
+                    "CHN-026 violated on loopback network at height {height}: {prev} != {hash}"
+                );
+            }
+        }
+    }
 }
 
 /// One plain storage value of the best block one node holds, encoded.

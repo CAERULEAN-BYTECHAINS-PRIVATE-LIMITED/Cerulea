@@ -6,7 +6,7 @@ set -e
 NODE_ROLE="${NODE_ROLE:?ERROR: NODE_ROLE must be set to alice, bob, or charlie}"
 
 BASE_PATH="/data"
-NETWORK_KEY_PATH="$BASE_PATH/chains/cbc_local/network/secret_ed25519"
+NETWORK_KEY_PATH="${NODE_KEY_FILE:-$BASE_PATH/chains/cerulea_local/network/secret_ed25519}"
 P2P_PORT="${P2P_PORT:-30333}"
 # Render sets PORT to tell its proxy which port to forward to.
 # We use it as the RPC port so both are in sync.
@@ -46,7 +46,7 @@ if [ -f "$ALICE_BAKED_KEY" ]; then
     ALICE_PEER_ID=$(cerulea-node key inspect-node-key --file "$ALICE_BAKED_KEY" 2>/dev/null | tail -n 1)
 else
     # docker-compose local mode: wait for Alice's key to appear on the shared volume
-    ALICE_LIVE_KEY="${ALICE_DATA_PATH:-/data-alice}/chains/cbc_local/network/secret_ed25519"
+    ALICE_LIVE_KEY="${ALICE_DATA_PATH:-/data-alice}/chains/cerulea_local/network/secret_ed25519"
     MAX_RETRIES=15
     RETRY=0
     echo "Waiting for Alice's network key at $ALICE_LIVE_KEY..."
@@ -85,6 +85,7 @@ RPC_CORS="${CERULEA_RPC_CORS_ORIGINS:-http://127.0.0.1:3000}"
 BASE_ARGS=(
     --base-path "$BASE_PATH"
     --chain local
+    --node-key-file "$NETWORK_KEY_PATH"
     --port "$P2P_PORT"
     --rpc-port "$RPC_PORT"
     --prometheus-port "$PROMETHEUS_PORT"

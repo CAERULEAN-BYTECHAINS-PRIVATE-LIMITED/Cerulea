@@ -43,6 +43,7 @@ pub type DcfPublic = cerulea_key_crypto::Public;
 use sp_version::NativeVersion; // Used for native runtime versioning.
 use sp_version::RuntimeVersion; // Defines the runtime version.
 
+pub use cerulea_blueprint::{actions as blueprint_actions, collections as blueprint_collections};
 pub use frame_system::Call as SystemCall; // Expose the `frame_system` pallet's call type.
 pub use pallet_timestamp::Call as TimestampCall; // Expose the `pallet_timestamp` pallet's call type.
 #[cfg(any(feature = "std", test))]
@@ -109,7 +110,7 @@ pub const VERSION: RuntimeVersion = RuntimeVersion {
     spec_name: alloc::borrow::Cow::Borrowed("cerulea-runtime"), // Name of the runtime specification.
     impl_name: alloc::borrow::Cow::Borrowed("cerulea-runtime"), // Name of the runtime implementation.
     authoring_version: 1,                                       // Version of the authoring logic.
-    spec_version: 100,                // Version of the runtime specification.
+    spec_version: 101,                // Version of the runtime specification.
     impl_version: 1,                  // Version of the runtime implementation.
     apis: apis::RUNTIME_API_VERSIONS, // Runtime APIs exposed by this runtime.
     transaction_version: 1,           // Version of the transaction format.

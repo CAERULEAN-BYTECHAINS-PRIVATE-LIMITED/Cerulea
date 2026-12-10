@@ -57,8 +57,7 @@ exec "$BINARY" \
     --port "$PORT" \
     --rpc-port "$RPC_PORT" \
     --prometheus-port "$PROM_PORT" \
-    --unsafe-rpc-external \
-    --rpc-cors all \
+    --no-mdns \
     --validator \
     --name "$NAME" \
     --bootnodes "/ip4/127.0.0.1/tcp/30333/p2p/$ALICE_PEER_ID" \

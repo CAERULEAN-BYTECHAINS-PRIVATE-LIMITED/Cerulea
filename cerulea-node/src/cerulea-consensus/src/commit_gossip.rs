@@ -586,22 +586,23 @@ impl<
 /// message on the path. The commit vote bound covers the one vote or round
 /// timeout statement the message carries. A message longer than either bound
 /// is refused on the length alone.
-pub fn admit_vote_message(bytes: &[u8]) -> Result<(), crate::engines::EngineError> {
+pub fn admit_vote_message(bytes: &[u8]) -> Result<u64, crate::engines::EngineError> {
     // A commitment carries the votes of a whole round, so it crosses the
     // bound of a submission rather than the bound of one vote.
     if bytes.first() == Some(&COMMITMENT_MESSAGE_INDEX) {
-        crate::engines::bounds::admit(
+        let admitted = crate::engines::bounds::admit(
             crate::engines::bounds::MessagePath::CommitSubmission,
             bytes.len(),
         )?;
-        return Ok(());
+        return Ok(admitted.cost);
     }
-    crate::engines::bounds::admit(
+    let gossip_admitted = crate::engines::bounds::admit(
         crate::engines::bounds::MessagePath::GossipMessage,
         bytes.len(),
     )?;
-    crate::engines::bounds::admit(crate::engines::bounds::MessagePath::CommitVote, bytes.len())?;
-    Ok(())
+    let vote_admitted =
+        crate::engines::bounds::admit(crate::engines::bounds::MessagePath::CommitVote, bytes.len())?;
+    Ok(gossip_admitted.cost.saturating_add(vote_admitted.cost))
 }
 
 /// Report whether a vote of one epoch is still current.
@@ -941,10 +942,13 @@ where
     ) -> Result<CommitMessage<B::Hash, AccountId>, &'static str> {
         // The size bounds of the propagation path and the vote path run before
         // the decoding, so an oversized message costs two length comparisons.
-        if let Err(reason) = admit_vote_message(message_data) {
-            warn!("Commit Engine Gossip: {}", reason);
-            return Err(self.reject("above_bound"));
-        }
+        let _admitted_cost = match admit_vote_message(message_data) {
+            Ok(cost) => cost,
+            Err(reason) => {
+                warn!("Commit Engine Gossip: {}", reason);
+                return Err(self.reject("above_bound"));
+            }
+        };
 
         let message =
             CommitMessage::<B::Hash, AccountId>::decode(&mut &message_data[..]).map_err(|_| {

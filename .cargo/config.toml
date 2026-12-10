@@ -4,6 +4,7 @@
 # under modern compilers.
 [build]
 jobs = 4
+rustflags = ["--remap-path-prefix", "/mnt/c/Users/bharat/Downloads/Cerulea=/cerulea", "--remap-path-prefix", "/workspace=/cerulea"]
 # rustc-wrapper = "sccache"
 
 # [target.x86_64-unknown-linux-gnu]

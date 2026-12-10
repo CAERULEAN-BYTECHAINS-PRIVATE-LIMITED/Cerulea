@@ -2,14 +2,10 @@
 //!
 //! This module creates real blocks with transactions using the DCF runtime API for author selection.
 
-use crate::engines::commit::commit::ThresholdTable;
 use crate::engines::execution::partition::DomainPartitioner;
-use crate::engines::execution::roots::StateRoots;
-use crate::engines::execution::runner::{DomainRunner, DomainStore};
 use crate::engines::manifest::{AccessManifest, CollectionAccess, PendingTransaction};
-use crate::engines::manifest_guard::{ManifestGuard, MemoryStateStore};
 use crate::engines::TransactionClass;
-use codec::Encode;
+use codec::{Decode, Encode};
 use crate::error::{ConsensusError, ConsensusResult};
 use crate::inherent_providers::CeruleaInherentDataProviders;
 use crate::lifecycle_tracer::{LifecycleTracer, TraceMetadata};
@@ -17,7 +13,7 @@ use cerulea_runtime::AccountId;
 use log::{debug, error, warn};
 use pallet_cerulea_dcf::DcfApi as RuntimeDcfApi;
 use sc_transaction_pool_api::{InPoolTransaction, TransactionPool};
-use sp_api::{Core, ProvideRuntimeApi};
+use sp_api::{ApiExt, Core, ProvideRuntimeApi, TransactionOutcome};
 use sp_block_builder::BlockBuilder as BlockBuilderApi;
 use sp_blockchain::HeaderBackend;
 use sp_core::ed25519::Public;
@@ -247,16 +243,8 @@ where
             }
         };
 
-        // Get transactions from the pool and partition/guard them via the Execution Engine.
         let ready_transactions = self.collect_transactions_from_pool().await?;
-        let (ready_transactions, domain_roots, threshold_table, highest_class) =
-            self.partition_and_guard_transactions(parent_hash, ready_transactions);
-        log::trace!(
-            "ProposerFactory: Execution Engine partitioned {} domain(s), highest_class={:?}, required_threshold={}%",
-            domain_roots.domains.len(),
-            highest_class,
-            threshold_table.percent_for(highest_class)
-        );
+        self.trace_blueprint_domains(parent_hash, &ready_transactions);
 
         // STEP 47: Transactions harvested from mempool
         let mut metadata = TraceMetadata::new();
@@ -319,7 +307,13 @@ where
         );
 
         let block = self
-            .build_block_with_state_root(parent_hash, header_number, digest, all_extrinsics)
+            .build_block_with_state_root(
+                parent_hash,
+                header_number,
+                digest,
+                all_extrinsics,
+                inherent_count,
+            )
             .await?;
 
         // Final validation
@@ -353,91 +347,61 @@ where
         Ok((block, author))
     }
 
-    /// Partition ready transactions into conflict domains, enforce each transaction's
-    /// Access Manifest via `ManifestGuard` inside `DomainRunner`, and resolve the
-    /// active `AssuranceClassTable` threshold table from the runtime.
-    fn partition_and_guard_transactions(
-        &self,
-        parent_hash: B::Hash,
-        transactions: Vec<B::Extrinsic>,
-    ) -> (Vec<B::Extrinsic>, StateRoots, ThresholdTable, TransactionClass) {
-        let threshold_table = match self
-            .client
-            .runtime_api()
-            .get_assurance_thresholds(parent_hash)
-        {
-            Ok((r, f, s, c)) => ThresholdTable::new(r, f, s, c),
-            Err(_) => ThresholdTable::standard(),
+    /// Classify native actions against the parent state. Pool order is preserved
+    /// for nonce dependencies and calls whose complete access set is unknown.
+    fn trace_blueprint_domains(&self, parent_hash: B::Hash, transactions: &[B::Extrinsic]) {
+        use cerulea_runtime::blueprint_actions::{
+            AccessManifest as BlueprintManifest, TransactionClass as BlueprintClass,
         };
+        use cerulea_runtime::blueprint_collections::KeyRange as BlueprintRange;
 
-        if transactions.is_empty() {
-            return (
-                transactions,
-                StateRoots::from_report(&crate::engines::execution::runner::ExecutionReport {
-                    domains: Vec::new(),
-                }),
-                threshold_table,
-                TransactionClass::Routine,
-            );
+        if !log::log_enabled!(log::Level::Trace) {
+            return;
         }
 
-        let pending: Vec<PendingTransaction> = transactions
+        let api = self.client.runtime_api();
+        let pending: Vec<_> = transactions
             .iter()
             .enumerate()
-            .map(|(idx, tx)| {
-                let encoded = tx.encode();
-                let hash = sp_core::hashing::blake2_256(&encoded);
-                let mut manifest = AccessManifest::new(TransactionClass::Routine);
-                let _ = manifest.writes.try_push(CollectionAccess::exact(
-                    crate::engines::CollectionId([0u8; 16]),
-                    &hash[..16],
-                ));
-                PendingTransaction::new(hash, idx as u64, manifest, encoded)
+            .filter_map(|(arrival, tx)| {
+                let (deployment, encoded) = api.blueprint_manifest(parent_hash, tx.clone()).ok()??;
+                let manifest = BlueprintManifest::decode(&mut encoded.as_slice()).ok()?;
+                let class = match manifest.class {
+                    BlueprintClass::Routine => TransactionClass::Routine,
+                    BlueprintClass::Financial => TransactionClass::Financial,
+                    BlueprintClass::Structural => TransactionClass::Structural,
+                    BlueprintClass::Constitutional => TransactionClass::Constitutional,
+                };
+                let access = |entry: cerulea_runtime::blueprint_actions::AccessEntry| {
+                    let identity = (deployment, entry.collection.as_str()).encode();
+                    let collection =
+                        crate::engines::CollectionId(sp_core::hashing::blake2_128(&identity));
+                    let keys = match entry.range {
+                        BlueprintRange::Exact(key) => crate::engines::KeyRange::Exact(key),
+                        BlueprintRange::Prefix(key) => crate::engines::KeyRange::Prefix(key),
+                        BlueprintRange::Full => crate::engines::KeyRange::Full,
+                    };
+                    CollectionAccess::new(collection, keys)
+                };
+                let manifest = AccessManifest::build(
+                    class,
+                    manifest.reads.into_iter().map(access).collect(),
+                    manifest.writes.into_iter().map(access).collect(),
+                )
+                .ok()?;
+                let body = tx.encode();
+                let hash = sp_core::hashing::blake2_256(&body);
+                Some(PendingTransaction::new(hash, arrival as u64, manifest, body))
             })
             .collect();
 
-        let domains = DomainPartitioner::new().partition_domains(&pending);
-        let highest_class = domains
-            .iter()
-            .map(|d| d.highest_class)
-            .max()
-            .unwrap_or(TransactionClass::Routine);
-
-        let runner = DomainRunner::across_available_cores();
-        let mut state = MemoryStateStore::new();
-        let report = runner.run(
-            &pending,
-            &domains,
-            &mut state,
-            &|transaction: &PendingTransaction, guard: &mut ManifestGuard<'_, DomainStore<'_>>| {
-                if let Some(access) = transaction.manifest.writes.first() {
-                    let key = match &access.keys {
-                        crate::engines::KeyRange::Exact(k) => k.as_slice(),
-                        _ => &transaction.hash[..16],
-                    };
-                    guard.write(&access.collection, key, transaction.body.clone())
-                } else {
-                    Ok(())
-                }
-            },
-        );
-        let roots = StateRoots::from_report(&report);
-
-        // Order transactions deterministically by conflict domain member order.
-        let mut ordered = Vec::with_capacity(transactions.len());
-        let mut txs_opt: Vec<Option<B::Extrinsic>> = transactions.into_iter().map(Some).collect();
-        for domain in &domains {
-            for &member_idx in &domain.members {
-                if let Some(tx) = txs_opt.get_mut(member_idx).and_then(Option::take) {
-                    ordered.push(tx);
-                }
-            }
+        for domain in DomainPartitioner::new().partition_domains(&pending) {
+            log::trace!(
+                "ProposerFactory: candidate Blueprint domain has {} actions, highest class {:?}",
+                domain.members.len(),
+                domain.highest_class,
+            );
         }
-        for tx in txs_opt.into_iter().flatten() {
-            ordered.push(tx);
-        }
-
-        (ordered, roots, threshold_table, highest_class)
     }
 
     /// Validate the final block before returning it
@@ -542,12 +506,14 @@ where
         );
 
         // Build block with only inherents
+        let inherent_count = inherent_extrinsics.len();
         let block = self
             .build_block_with_state_root(
                 parent_hash,
                 header_number,
                 Default::default(), // No special digest
                 inherent_extrinsics,
+                inherent_count,
             )
             .await?;
 
@@ -571,6 +537,7 @@ where
         block_number: <<B as BlockTrait>::Header as HeaderTrait>::Number,
         digest: sp_runtime::generic::Digest,
         extrinsics: Vec<B::Extrinsic>,
+        inherent_count: usize,
     ) -> ConsensusResult<B> {
         log::trace!(
             "ProposerFactory: Starting block building process for block #{}",
@@ -621,51 +588,30 @@ where
             "ProposerFactory: Applying {} extrinsics to runtime state",
             extrinsics.len()
         );
-        let mut applied_count = 0;
-        let mut failed_count = 0;
-
-        for (i, extrinsic) in extrinsics.iter().enumerate() {
-            log::trace!(
-                "ProposerFactory: Applying extrinsic {} of {}",
-                i + 1,
-                extrinsics.len()
-            );
-
-            match api.apply_extrinsic(parent_hash, extrinsic.clone()) {
-                Ok(_apply_result) => {
-                    log::trace!("ProposerFactory: Successfully applied extrinsic {}", i);
-                    applied_count += 1;
+        let mut included = Vec::with_capacity(extrinsics.len());
+        for (index, extrinsic) in extrinsics.into_iter().enumerate() {
+            let result = api.execute_in_transaction(|api| {
+                let result = api.apply_extrinsic(parent_hash, extrinsic.clone());
+                match result {
+                    // A dispatch failure still belongs in the block. The
+                    // runtime records it and can charge the sender.
+                    Ok(Ok(_)) => TransactionOutcome::Commit(result),
+                    _ => TransactionOutcome::Rollback(result),
                 }
-                Err(api_error) => {
-                    error!(
-                        "ProposerFactory: Failed to apply extrinsic {} due to API error: {:?}",
-                        i, api_error
-                    );
-                    failed_count += 1;
+            });
 
-                    // For critical extrinsics (like inherents), we might want to fail the entire block
-                    if i < 1 {
-                        // Assume first extrinsic is critical (timestamp inherent)
-                        return Err(ConsensusError::Proposer(format!(
-                            "Failed to apply critical extrinsic {}: {:?}",
-                            i, api_error
-                        )));
-                    }
-
-                    // For non-critical extrinsics, we can continue but log the failure
-                    warn!(
-                        "ProposerFactory: Skipping failed extrinsic {} and continuing",
-                        i
-                    );
+            match result {
+                Ok(Ok(_)) => included.push(extrinsic),
+                Ok(Err(reason)) if index >= inherent_count => {
+                    warn!("ProposerFactory: Skipping invalid pool extrinsic {index}: {reason:?}");
+                }
+                failure => {
+                    return Err(ConsensusError::Proposer(format!(
+                        "Failed to apply extrinsic {index}: {failure:?}"
+                    )));
                 }
             }
         }
-
-        log::trace!(
-            "ProposerFactory: Applied {} extrinsics successfully, {} failed",
-            applied_count,
-            failed_count
-        );
 
         // Step 4: Finalize the block to calculate the correct state root and extrinsics root
         log::trace!(
@@ -718,10 +664,8 @@ where
                   digest.logs().len(), final_header.digest().logs().len());
         }
 
-        // Step 6: Create the final block with the calculated header and original extrinsics
-        // Note: We use the original extrinsics list, not just the applied ones,
-        // because the block should contain all extrinsics that were attempted
-        let final_block = B::new(final_header, extrinsics);
+        // The body must match the extrinsics root calculated by the runtime.
+        let final_block = B::new(final_header, included);
 
         // STEP 51: Block N sealed successfully
         let mut metadata = TraceMetadata::new();
