@@ -14,6 +14,18 @@ impl<AccountId> WeightFreezer<AccountId> for () {
     fn freeze_epoch_weights(_epoch: u32, _validators: &[(AccountId, u128, u128)]) {}
 }
 
+/// Provides finalized custody history `(settled_challenges, missed_challenges)` for
+/// a validator so standing reflects missing historical records over time (`CHN-037`).
+pub trait CustodyHistoryProvider<AccountId> {
+    fn custody_counts(who: &AccountId) -> (u32, u32);
+}
+
+impl<AccountId> CustodyHistoryProvider<AccountId> for () {
+    fn custody_counts(_who: &AccountId) -> (u32, u32) {
+        (0, 0)
+    }
+}
+
 /// Trait-friendly representation of a validator's state.
 #[derive(
     codec::Encode,

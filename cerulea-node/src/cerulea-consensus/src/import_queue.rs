@@ -466,14 +466,41 @@ pub const EXECUTION_COMMITMENT_ACTIVATION_BLOCK: u32 = 1;
                 parent_hash,
                 strip_seal(header).digest().clone(),
             );
-            let (manifest_count, expected) = crate::compute_runtime_domain_roots(
-                &*self.client,
-                parent_hash,
-                context_header,
-                &extrinsics[..inherent_end],
-                &extrinsics[inherent_end..],
-                None,
-            )?;
+            let txs = &extrinsics[inherent_end..];
+            let (manifest_count, ordered_indices, expected, domain_results) =
+                crate::compute_runtime_domain_execution(
+                    &*self.client,
+                    parent_hash,
+                    context_header,
+                    &extrinsics[..inherent_end],
+                    txs,
+                    None,
+                    cerulea_primitives::domain_execution::DomainResourceLimits::default(),
+                )?;
+            // CHN-002: Import must reject any block whose non-inherent extrinsic order
+            // diverges from canonical domain ordering.
+            if !ordered_indices.iter().copied().eq(0..txs.len()) {
+                return Err(format!(
+                    "Block {:?} transaction order diverges from canonical domain ordering ({:?}). \
+                     Fix: author blocks using compute_runtime_domain_roots_ordered.",
+                    header.number(),
+                    ordered_indices
+                ));
+            }
+            // CHN-004: Import must reject any block containing a limit-rejected transaction.
+            if domain_results.iter().any(|r| {
+                r.tx_outcomes.iter().any(|o| {
+                    matches!(
+                        o.status,
+                        cerulea_primitives::domain_execution::TxExecutionStatus::RejectedByLimit(_)
+                    )
+                })
+            }) {
+                return Err(format!(
+                    "Block {:?} contains a transaction that exceeded CHN-004 resource limits.",
+                    header.number()
+                ));
+            }
             match committed {
                 None if manifest_count > 0
                     && block_number >= Self::EXECUTION_COMMITMENT_ACTIVATION_BLOCK =>
@@ -501,8 +528,12 @@ pub const EXECUTION_COMMITMENT_ACTIVATION_BLOCK: u32 = 1;
     }
 
     /// Verify any `AggregateSignature` digest item (`CERULEA_COMMIT_ENGINE_ID`)
-    /// carried in the block header, refusing any bitmap that claims a non-member (CHN-013).
-    pub fn verify_aggregate_commit_digest(&self, header: &B::Header) -> Result<(), String> {
+    /// carried in the block header, refusing any bitmap that claims a non-member (CHN-013, CHN-014).
+    pub fn verify_aggregate_commit_digest(
+        &self,
+        header: &B::Header,
+        body: Option<&[B::Extrinsic]>,
+    ) -> Result<(), String> {
         let Some(agg) = crate::engines::commit::AggregateSignature::from_digest(header.digest())
         else {
             return Ok(());
@@ -531,7 +562,122 @@ pub const EXECUTION_COMMITMENT_ACTIVATION_BLOCK: u32 = 1;
             .map(|(_, keys)| sp_core::ed25519::Public::from_raw(keys.seal))
             .collect();
         agg.verify(&seal_keys)
-            .map_err(|reason| format!("Aggregate signature verification failed: {:?}", reason))
+            .map_err(|reason| format!("Aggregate signature verification failed: {:?}", reason))?;
+
+        // CHN-013 / CHN-014: Fail closed if scores, thresholds, or body are unavailable,
+        // and verify each conflict domain's highest TransactionClass threshold.
+        let scores = self
+            .client
+            .runtime_api()
+            .get_validator_scores(state)
+            .map_err(|reason| {
+                format!(
+                    "Failed to load validator scores for aggregate threshold check: {:?}",
+                    reason
+                )
+            })?;
+        let (routine_pct, financial_pct, structural_pct, constitutional_pct) = self
+            .client
+            .runtime_api()
+            .get_assurance_thresholds(state)
+            .map_err(|reason| {
+                format!(
+                    "Failed to load assurance thresholds for aggregate check: {:?}",
+                    reason
+                )
+            })?;
+        let score_map: std::collections::BTreeMap<_, u128> = scores
+            .into_iter()
+            .map(|(acc, score)| (acc, score as u128))
+            .collect();
+        let mut weights = Vec::with_capacity(key_sets.len());
+        for (acc, _) in &key_sets {
+            let score = score_map.get(acc).copied().ok_or_else(|| {
+                format!(
+                    "Block {:?} aggregate check failed: validator {:?} missing Trust Score in parent state.",
+                    header.number(),
+                    acc
+                )
+            })?;
+            if score == 0 {
+                return Err(format!(
+                    "Block {:?} aggregate check failed: validator {:?} has zero Trust Score.",
+                    header.number(),
+                    acc
+                ));
+            }
+            weights.push(score);
+        }
+        let trust_weights: Vec<crate::engines::TrustScore> = weights
+            .iter()
+            .map(|&w| crate::engines::TrustScore(w.min(u32::MAX as u128) as u32))
+            .collect();
+        let total_weight: u128 = trust_weights.iter().map(|t| t.weight()).sum();
+        if total_weight == 0 {
+            return Err(format!(
+                "Block {:?} has zero total validator weight for aggregate check.",
+                header.number()
+            ));
+        }
+        let signed_weight = agg.signed_weight(&trust_weights);
+
+        let extrinsics = body.ok_or_else(|| {
+            format!(
+                "Block {:?} carries an aggregate signature without a body for domain-class verification.",
+                header.number()
+            )
+        })?;
+        let api = self.client.runtime_api();
+        let mut pending = Vec::new();
+        for (idx, tx) in extrinsics.iter().enumerate() {
+            if let Some(item) = crate::classify_extrinsic_manifest_checked(&*api, state, idx, tx)?
+            {
+                pending.push(item);
+            }
+        }
+        let mut domains =
+            crate::engines::execution::DomainPartitioner::new().partition_domains(&pending);
+        crate::engines::execution::order_domains(&pending, &mut domains);
+
+        // Verify 1-to-1 correspondence between partitioned conflict domains and committed StateRoots.
+        if let Some(committed_roots) = crate::engines::StateRoots::from_digest(header.digest()) {
+            if !domains.is_empty() && committed_roots.len() != domains.len() {
+                return Err(format!(
+                    "Block {:?} domain count ({}) does not match committed StateRoots count ({}).",
+                    header.number(),
+                    domains.len(),
+                    committed_roots.len()
+                ));
+            }
+        }
+
+        let mut domain_thresholds: Vec<u128> = if domains.is_empty() {
+            vec![routine_pct.max(51) as u128]
+        } else {
+            Vec::with_capacity(domains.len())
+        };
+        for domain in &domains {
+            let mut domain_pct = routine_pct.max(51) as u128;
+            for &member in &domain.members {
+                let class_pct = match pending[member].manifest.class {
+                    crate::engines::TransactionClass::Routine => routine_pct,
+                    crate::engines::TransactionClass::Financial => financial_pct,
+                    crate::engines::TransactionClass::Structural => structural_pct,
+                    crate::engines::TransactionClass::Constitutional => constitutional_pct,
+                };
+                domain_pct = domain_pct.max(class_pct as u128);
+            }
+            domain_thresholds.push(domain_pct);
+        }
+        for (domain_idx, required_pct) in domain_thresholds.into_iter().enumerate() {
+            if signed_weight.saturating_mul(100) < total_weight.saturating_mul(required_pct) {
+                return Err(format!(
+                    "Block {:?} domain {domain_idx} aggregate weight ({signed_weight}) is below required {required_pct}% of {total_weight}.",
+                    header.number()
+                ));
+            }
+        }
+        Ok(())
     }
 
     /// Keep the sealed head of one block and raise any equivocation it shows.
@@ -745,7 +891,11 @@ where
         // arrives, so a small difference between two clocks costs a short
         // wait rather than the peer that relayed the block.
         if let Some(seal) = extract_seal(&block.header) {
-            let rank_timeout = AuthoringPolicy::standard().rank_timeout_ms;
+            let rank_timeout = self
+                .client
+                .runtime_api()
+                .get_authoring_rank_timeout_ms(*block.header.parent_hash())
+                .unwrap_or_else(|_| AuthoringPolicy::standard().rank_timeout_ms);
             if let Some(wait) =
                 early_wait_ms(seal.claim.moment_ms, crate::clock::now_ms(), rank_timeout)
             {
@@ -757,7 +907,7 @@ where
             }
         }
         let authorship = self.verify_authorship(&block.header)?;
-        self.verify_aggregate_commit_digest(&block.header)?;
+        self.verify_aggregate_commit_digest(&block.header, block.body.as_deref())?;
         self.verify_domain_roots(&block.header, block.body.as_deref())?;
         debug!(
             "Commit Engine import: block #{} passed the seal checks at slot {} rank {}",

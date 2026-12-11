@@ -380,14 +380,78 @@ sp_api::mock_impl_runtime_apis! {
         fn execute_domain_extrinsics(
             _header: <Block as sp_runtime::traits::Block>::Header,
             _inherents: Vec<<Block as sp_runtime::traits::Block>::Extrinsic>,
-            _extrinsics: Vec<<Block as sp_runtime::traits::Block>::Extrinsic>,
+            extrinsics: Vec<<Block as sp_runtime::traits::Block>::Extrinsic>,
         ) -> Result<[u8; 32], Vec<u8>> {
-            Err(b"test_support mock does not execute runtime domains".to_vec())
+            let mut preimage = b"cerulea.test_support.domain.v1".to_vec();
+            for ext in extrinsics {
+                preimage.extend_from_slice(&ext.encode());
+            }
+            Ok(sp_core::hashing::blake2_256(&preimage))
+        }
+        fn execute_domain_with_outcomes(
+            _header: <Block as sp_runtime::traits::Block>::Header,
+            _inherents: Vec<<Block as sp_runtime::traits::Block>::Extrinsic>,
+            extrinsics: Vec<<Block as sp_runtime::traits::Block>::Extrinsic>,
+            _max_tx_weight: u64,
+            max_tx_bytes: u32,
+        ) -> Result<([u8; 32], Vec<Result<(), Vec<u8>>>), Vec<u8>> {
+            let mut preimage = b"cerulea.test_support.domain.v1".to_vec();
+            let mut outcomes = Vec::with_capacity(extrinsics.len());
+            for ext in extrinsics {
+                let encoded = ext.encode();
+                if encoded.len() > max_tx_bytes as usize {
+                    outcomes.push(Err(b"Transaction exceeds encoded byte limit".to_vec()));
+                } else {
+                    preimage.extend_from_slice(&encoded);
+                    outcomes.push(Ok(()));
+                }
+            }
+            Ok((sp_core::hashing::blake2_256(&preimage), outcomes))
+        }
+        fn execute_domain_with_result(
+            domain_index: u32,
+            _header: <Block as sp_runtime::traits::Block>::Header,
+            _inherents: Vec<<Block as sp_runtime::traits::Block>::Extrinsic>,
+            extrinsics: Vec<<Block as sp_runtime::traits::Block>::Extrinsic>,
+            _limits: cerulea_primitives::domain_execution::DomainResourceLimits,
+        ) -> Result<cerulea_primitives::domain_execution::DomainExecutionResult, Vec<u8>> {
+            use cerulea_primitives::domain_execution::{
+                DomainExecutionResult, TxExecutionRecord, TxExecutionStatus,
+            };
+            let mut preimage = b"cerulea.test_support.domain.v1".to_vec();
+            let mut tx_outcomes = Vec::with_capacity(extrinsics.len());
+            for ext in extrinsics {
+                let encoded = ext.encode();
+                let tx_hash = sp_core::hashing::blake2_256(&encoded);
+                preimage.extend_from_slice(&encoded);
+                tx_outcomes.push(TxExecutionRecord {
+                    tx_hash,
+                    status: TxExecutionStatus::Applied,
+                    compute_weight: 1_000,
+                    memory_bytes: (encoded.len() as u32).saturating_mul(2),
+                    storage_bytes: 0,
+                });
+            }
+            let root = sp_core::hashing::blake2_256(&preimage);
+            DomainExecutionResult::build(domain_index, tx_outcomes, Vec::new(), root)
+                .map_err(|e| format!("{e:?}").into_bytes())
         }
 
         #[advanced]
         fn get_assurance_thresholds(&self, at: H256) -> Result<(u8, u8, u8, u8), ApiError> {
             self.ask("DcfApi_get_assurance_thresholds", at, ())
+        }
+
+        fn get_authoring_rank_timeout_ms() -> u64 {
+            1_500
+        }
+
+        fn get_policy_set() -> Vec<u8> {
+            Vec::new()
+        }
+
+        fn solve_dcf_profiles(_inputs_encoded: Vec<u8>) -> Vec<u8> {
+            Vec::new()
         }
     }
 

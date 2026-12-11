@@ -1276,7 +1276,7 @@ fn the_default_policy_set_is_the_starting_profile() {
             rotate_at_boundary_only: true,
         }
     );
-    assert_eq!(held.authoring.rank_timeout_blocks, 1);
+    assert_eq!(held.authoring.rank_timeout_ms, 1_500);
     assert_eq!(held.authoring.trust_score_weight, Perbill::one());
     assert_eq!(held.eligibility.uptime_floor, Perbill::from_percent(80));
     assert_eq!(
@@ -1313,7 +1313,7 @@ fn every_single_policy_record_defaults_to_zero() {
         AuthoringPolicy::default(),
         AuthoringPolicy {
             committee_size: 0,
-            rank_timeout_blocks: 0,
+            rank_timeout_ms: 0,
             trust_score_weight: Perbill::zero(),
         }
     );

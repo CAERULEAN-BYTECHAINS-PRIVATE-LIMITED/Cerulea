@@ -389,6 +389,15 @@ sp_api::decl_runtime_apis! {
         /// Returns the Assurance Engine threshold percentages `(routine, financial, structural, constitutional)`.
         fn get_assurance_thresholds() -> (u8, u8, u8, u8);
 
+        /// Returns the configured authoring rank timeout in milliseconds (`CHN-006`).
+        fn get_authoring_rank_timeout_ms() -> u64;
+
+        /// Returns the SCALE-encoded 8-policy `PolicySet` (`CHN-050`).
+        fn get_policy_set() -> sp_std::vec::Vec<u8>;
+
+        /// Evaluates the deterministic DCF profile solver over SCALE-encoded `ProfileInputs` (`CHN-052`..`056`).
+        fn solve_dcf_profiles(inputs_encoded: sp_std::vec::Vec<u8>) -> sp_std::vec::Vec<u8>;
+
         /// Return the deployment and SCALE-encoded Blueprint manifest of a native action,
         /// `None` for non-Blueprint extrinsics, or `Some(Err(reason))` if manifest
         /// decoding/derivation fails.
@@ -403,6 +412,27 @@ sp_api::decl_runtime_apis! {
             inherents: sp_std::vec::Vec<<Block as sp_runtime::traits::Block>::Extrinsic>,
             extrinsics: sp_std::vec::Vec<<Block as sp_runtime::traits::Block>::Extrinsic>,
         ) -> Result<[u8; 32], sp_std::vec::Vec<u8>>;
+
+        /// Execute one conflict domain's ordered extrinsics under explicit per-transaction
+        /// weight and byte limits (`CHN-003`, `CHN-004`), returning the domain root and
+        /// per-transaction outcomes so callers can distinguish limit/dispatch failures.
+        fn execute_domain_with_outcomes(
+            header: <Block as sp_runtime::traits::Block>::Header,
+            inherents: sp_std::vec::Vec<<Block as sp_runtime::traits::Block>::Extrinsic>,
+            extrinsics: sp_std::vec::Vec<<Block as sp_runtime::traits::Block>::Extrinsic>,
+            max_tx_weight: u64,
+            max_tx_bytes: u32,
+        ) -> Result<([u8; 32], sp_std::vec::Vec<Result<(), sp_std::vec::Vec<u8>>>), sp_std::vec::Vec<u8>>;
+
+        /// Execute one conflict domain's ordered extrinsics under [`DomainResourceLimits`]
+        /// (`CHN-003`, `CHN-004`), returning a bounded, versioned [`DomainExecutionResult`].
+        fn execute_domain_with_result(
+            domain_index: u32,
+            header: <Block as sp_runtime::traits::Block>::Header,
+            inherents: sp_std::vec::Vec<<Block as sp_runtime::traits::Block>::Extrinsic>,
+            extrinsics: sp_std::vec::Vec<<Block as sp_runtime::traits::Block>::Extrinsic>,
+            limits: cerulea_primitives::domain_execution::DomainResourceLimits,
+        ) -> Result<cerulea_primitives::domain_execution::DomainExecutionResult, sp_std::vec::Vec<u8>>;
     }
 }
 
@@ -2054,6 +2084,9 @@ pub mod pallet {
             <Self as pallet::Config>::Balance,
             BlockNumberFor<Self>,
         >;
+
+        /// Finalized custody history provider for standing updates (`CHN-037`).
+        type CustodyHistory: crate::traits::CustodyHistoryProvider<Self::AccountId>;
 
         // MaxValidators and MinActiveValidators are inherited from pos::Config
 
@@ -4212,6 +4245,71 @@ pub mod pallet {
     pub type Policies<T: Config> =
         StorageValue<_, crate::engines::amendment::PolicySet, ValueQuery>;
 
+    /// Recorded verification sampling submissions per `(validator, (round, block_hash))` (`CHN-041`).
+    #[pallet::storage]
+    pub type SamplingSubmissions<T: Config> = StorageDoubleMap<
+        _,
+        Blake2_128Concat,
+        T::AccountId,
+        Blake2_128Concat,
+        (u32, sp_core::H256),
+        crate::engines::standing::sampling::SampleOutcome,
+        OptionQuery,
+    >;
+
+    /// Pinned transaction counts per block hash for verification sampling (`CHN-041`).
+    #[pallet::storage]
+    pub type SamplingBlockTxCounts<T: Config> =
+        StorageMap<_, Blake2_128Concat, sp_core::H256, u32, OptionQuery>;
+
+    /// Pinned committed transaction execution digests per `(block_hash, tx_index)` (`CHN-041`).
+    #[pallet::storage]
+    pub type SamplingCommittedDigests<T: Config> = StorageDoubleMap<
+        _,
+        Blake2_128Concat,
+        sp_core::H256,
+        Blake2_128Concat,
+        u32,
+        [u8; 32],
+        OptionQuery,
+    >;
+
+    /// Pending block transaction count captured in `on_finalize` and committed under `parent_hash` in `on_initialize` (`CHN-041`).
+    #[pallet::storage]
+    pub type PendingSamplingTxCount<T: Config> = StorageValue<_, u32, OptionQuery>;
+
+    /// Pending block transaction digests captured in `on_finalize` (`CHN-041`).
+    #[pallet::storage]
+    pub type PendingSamplingDigests<T: Config> =
+        StorageMap<_, Blake2_128Concat, u32, [u8; 32], OptionQuery>;
+
+    /// Pending mismatch claims `(first_reporter, reexecution_digest)` awaiting independent corroboration (`CHN-041`).
+    #[pallet::storage]
+    pub type SamplingFaultClaims<T: Config> = StorageMap<
+        _,
+        Blake2_128Concat,
+        (sp_core::H256, u32),
+        (T::AccountId, [u8; 32]),
+        OptionQuery,
+    >;
+
+    /// Pending first-reporter sampling claims keyed by `(validator, (round, block_hash))` (`CHN-041`).
+    #[pallet::storage]
+    pub type SamplingPendingClaims<T: Config> = StorageDoubleMap<
+        _,
+        Blake2_128Concat,
+        T::AccountId,
+        Blake2_128Concat,
+        (u32, sp_core::H256),
+        u32,
+        OptionQuery,
+    >;
+
+    /// Last settled and missed custody counts applied per validator so each epoch only applies deltas (`CHN-037`).
+    #[pallet::storage]
+    pub type LastCustodyCounts<T: Config> =
+        StorageMap<_, Blake2_128Concat, T::AccountId, (u32, u32), ValueQuery>;
+
     /// The identifier the next amendment receives.
     #[pallet::storage]
     #[pallet::getter(fn next_amendment_id)]
@@ -5657,6 +5755,14 @@ pub mod pallet {
             id: u64,
             /// The policy the amendment changed.
             policy: crate::engines::amendment::PolicyKind,
+        },
+        /// A verification sampling outcome was recorded for a validator (`CHN-041`).
+        SamplingRecorded {
+            validator: T::AccountId,
+            round: u32,
+            block_hash: sp_core::H256,
+            outcome: crate::engines::standing::sampling::SampleOutcome,
+            standing_delta_ppb: i64,
         },
         /// A raw Cerulea Intelligence contribution exceeded the ceiling and was clamped (CHN-089).
         #[cfg(feature = "intelligence")]
@@ -7846,16 +7952,21 @@ pub mod pallet {
             Ok(())
         }
 
-        /// Settle a challenged intelligence task using the drawn committee's re-execution hash (CHN-088).
+        /// Settle a challenged intelligence task using signed committee re-execution votes (CHN-088).
+        ///
+        /// Verifies each voter is an active validator deterministically drawn for `(task_id, output_hash)`,
+        /// verifies the ed25519 signature over `(b"cerulea.intel.vote.v1", task_id, output_hash)`,
+        /// rejects duplicate voters, and settles by strict majority.
         #[cfg(feature = "intelligence")]
         #[pallet::call_index(54)]
         #[pallet::weight(<T as Config>::WeightInfo::update_validator_activity())]
         pub fn settle_intelligence_challenge(
             origin: OriginFor<T>,
             task_id: u64,
-            committee_output_hash: [u8; 32],
+            committee_votes: BoundedVec<(T::AccountId, [u8; 32], [u8; 64]), ConstU32<16>>,
         ) -> DispatchResult {
             ensure_root(origin)?;
+            ensure!(!committee_votes.is_empty(), Error::<T>::NotEnoughValidators);
             let mut task =
                 IntelligenceTasks::<T>::get(task_id).ok_or(Error::<T>::IntelligenceTaskNotFound)?;
             ensure!(!task.settled, Error::<T>::IntelligenceTaskNotFound);
@@ -7863,6 +7974,61 @@ pub mod pallet {
                 .challenger
                 .clone()
                 .ok_or(Error::<T>::IntelligenceTaskNotFound)?;
+
+            let active = Self::active_validators();
+            let committee_size = 5usize.min(active.len());
+            let mut ranked: Vec<([u8; 32], T::AccountId)> = active
+                .into_iter()
+                .map(|v| {
+                    let mut preimage = b"cerulea.intel.committee.v1".to_vec();
+                    preimage.extend_from_slice(&task_id.to_le_bytes());
+                    preimage.extend_from_slice(&task.output_hash);
+                    v.encode_to(&mut preimage);
+                    (sp_io::hashing::blake2_256(&preimage), v)
+                })
+                .collect();
+            ranked.sort_by(|a, b| a.0.cmp(&b.0));
+            let expected_committee: Vec<T::AccountId> = ranked
+                .into_iter()
+                .take(committee_size)
+                .map(|(_, v)| v)
+                .collect();
+            ensure!(!expected_committee.is_empty(), Error::<T>::NotEnoughValidators);
+
+            let mut seen_voters = sp_std::collections::btree_set::BTreeSet::new();
+            let mut hash_counts: sp_std::collections::btree_map::BTreeMap<[u8; 32], u32> =
+                sp_std::collections::btree_map::BTreeMap::new();
+            for (voter, output_hash, raw_sig) in committee_votes.iter() {
+                ensure!(Self::is_validator_active(voter), Error::<T>::NotValidator);
+                ensure!(expected_committee.contains(voter), Error::<T>::NotValidator);
+                ensure!(seen_voters.insert(voter.clone()), Error::<T>::AlreadyVoted);
+
+                // Verify ed25519 signature over `(b"cerulea.intel.vote.v1", task_id, output_hash)`
+                // using the validator's registered seal key rather than raw account bytes (CHN-086..089).
+                let mut vote_msg = b"cerulea.intel.vote.v1".to_vec();
+                vote_msg.extend_from_slice(&task_id.to_le_bytes());
+                vote_msg.extend_from_slice(output_hash);
+                let pub_bytes: [u8; 32] = T::ValidatorRegistry::validator_seal_key(voter)
+                    .ok_or(Error::<T>::NotValidator)?;
+                let sig = sp_core::ed25519::Signature::from_raw(*raw_sig);
+                let pub_key = sp_core::ed25519::Public::from_raw(pub_bytes);
+                ensure!(
+                    sp_io::crypto::ed25519_verify(&sig, &vote_msg, &pub_key),
+                    Error::<T>::InvalidWeight
+                );
+
+                *hash_counts.entry(*output_hash).or_insert(0) += 1;
+            }
+            let (committee_output_hash, count) = hash_counts
+                .into_iter()
+                .max_by_key(|(_, c)| *c)
+                .ok_or(Error::<T>::NotEnoughValidators)?;
+            // Require strict majority of the fixed selected committee (not just submitted votes).
+            ensure!(
+                (count as usize) * 2 > expected_committee.len(),
+                Error::<T>::NotEnoughValidators
+            );
+
             let outcome = crate::engines::standing::intelligence::settle_challenge(
                 task.output_hash,
                 committee_output_hash,
@@ -8020,6 +8186,99 @@ pub mod pallet {
             CheckpointInterval::<T>::put(blocks);
             Ok(())
         }
+
+        /// Submit a verification sampling result for a deterministically drawn transaction (`CHN-041`).
+        ///
+        /// Reads the pinned block transaction count and committed digest populated by block hooks,
+        /// verifies `tx_index` is in `draw_sample(block_hash, round, tx_count, DEFAULT_SAMPLE_SIZE)`,
+        /// and derives `Agreed` (1x gain), `FaultCaught` (5x gain upon independent second-validator
+        /// corroboration of a mismatch), or `FalseReport` on-chain.
+        #[pallet::call_index(55)]
+        #[pallet::weight(<T as Config>::WeightInfo::update_consensus_weights())]
+        pub fn submit_sampling_result(
+            origin: OriginFor<T>,
+            round: u32,
+            block_hash: sp_core::H256,
+            tx_index: u32,
+            reexecution_digest: [u8; 32],
+        ) -> DispatchResult {
+            let who = ensure_signed(origin)?;
+            ensure!(Self::is_validator_active(&who), Error::<T>::NotValidator);
+
+            let tx_count = SamplingBlockTxCounts::<T>::get(block_hash)
+                .ok_or(Error::<T>::InvalidWeight)?;
+            ensure!(tx_count > 0 && tx_index < tx_count, Error::<T>::InvalidWeight);
+            let committed_digest = SamplingCommittedDigests::<T>::get(block_hash, tx_index)
+                .ok_or(Error::<T>::InvalidWeight)?;
+
+            let drawn = crate::engines::standing::sampling::draw_sample(
+                block_hash,
+                round as u64,
+                tx_count,
+                crate::engines::standing::sampling::DEFAULT_SAMPLE_SIZE,
+            );
+            ensure!(drawn.contains(&tx_index), Error::<T>::InvalidWeight);
+            ensure!(
+                !SamplingSubmissions::<T>::contains_key(&who, (round, block_hash))
+                    && !SamplingPendingClaims::<T>::contains_key(&who, (round, block_hash)),
+                Error::<T>::AlreadyVoted
+            );
+
+            use crate::engines::standing::sampling::{
+                AGREEMENT_GAIN, FALSE_REPORT_LOSS, FAULT_CAUGHT_GAIN, SampleOutcome,
+            };
+
+            let (reward_account, outcome) = if reexecution_digest == committed_digest {
+                (who.clone(), SampleOutcome::Agreed)
+            } else if let Some((first_reporter, claimed_digest)) =
+                SamplingFaultClaims::<T>::get((block_hash, tx_index))
+            {
+                ensure!(first_reporter != who, Error::<T>::AlreadyVoted);
+                if claimed_digest == reexecution_digest {
+                    SamplingFaultClaims::<T>::remove((block_hash, tx_index));
+                    SamplingPendingClaims::<T>::remove(&first_reporter, (round, block_hash));
+                    SamplingSubmissions::<T>::insert(
+                        &first_reporter,
+                        (round, block_hash),
+                        SampleOutcome::FaultCaught,
+                    );
+                    (first_reporter, SampleOutcome::FaultCaught)
+                } else {
+                    (who.clone(), SampleOutcome::FalseReport)
+                }
+            } else {
+                SamplingFaultClaims::<T>::insert(
+                    (block_hash, tx_index),
+                    (who.clone(), reexecution_digest),
+                );
+                SamplingPendingClaims::<T>::insert(&who, (round, block_hash), tx_index);
+                return Ok(());
+            };
+
+            SamplingSubmissions::<T>::insert(&who, (round, block_hash), outcome);
+
+            let delta_ppb: i64 = match outcome {
+                SampleOutcome::Agreed => AGREEMENT_GAIN as i64,
+                SampleOutcome::FaultCaught => FAULT_CAUGHT_GAIN as i64,
+                SampleOutcome::FalseReport => -(FALSE_REPORT_LOSS as i64),
+            };
+            ValidatorStates::<T>::mutate(&reward_account, |maybe_state| {
+                if let Some(state) = maybe_state {
+                    let current = state.current.inference_score as i64;
+                    let updated =
+                        (current.saturating_add(delta_ppb / 1_000_000)).clamp(0, 1_000) as u64;
+                    state.current.inference_score = updated;
+                }
+            });
+            Self::deposit_event(Event::SamplingRecorded {
+                validator: reward_account,
+                round,
+                block_hash,
+                outcome,
+                standing_delta_ppb: delta_ppb,
+            });
+            Ok(())
+        }
     }
 
     // --- Internal Logic --- //
@@ -8043,6 +8302,28 @@ pub mod pallet {
                 block,
                 Self::checkpoint_interval_blocks(),
             )
+        }
+
+        /// Update validator standing from finalized custody history `(settled, missed)` (`CHN-037`).
+        ///
+        /// Missing historical records lower standing proportionally so recent-history-only
+        /// validators cannot evade custody penalties over time.
+        pub fn apply_custody_history_standing(
+            validator: &T::AccountId,
+            settled: u32,
+            missed: u32,
+        ) {
+            if missed == 0 {
+                return;
+            }
+            let total = settled.saturating_add(missed).max(1) as u64;
+            let penalty = ((missed as u64).saturating_mul(1_000) / total).max(50);
+            ValidatorStates::<T>::mutate(validator, |maybe_state| {
+                if let Some(state) = maybe_state {
+                    state.current.final_score = state.current.final_score.saturating_sub(penalty);
+                    state.current.stake_score = state.current.stake_score.saturating_sub(penalty);
+                }
+            });
         }
 
         /// The anchored checkpoints the chain holds, in index order.
@@ -10970,10 +11251,34 @@ pub mod pallet {
             let block_number = now.saturated_into::<u32>();
             let current_epoch = Self::current_epoch();
 
+            // CHN-041: Anchor the previous finalized block's transaction count & digests under `parent_hash`.
+            if let Some(tx_count) = PendingSamplingTxCount::<T>::take() {
+                let parent = frame_system::Pallet::<T>::parent_hash();
+                let mut parent_h256 = sp_core::H256::zero();
+                let raw = parent.as_ref();
+                let copy_len = raw.len().min(32);
+                parent_h256.as_mut()[..copy_len].copy_from_slice(&raw[..copy_len]);
+                SamplingBlockTxCounts::<T>::insert(parent_h256, tx_count);
+                for (idx, digest) in PendingSamplingDigests::<T>::drain() {
+                    SamplingCommittedDigests::<T>::insert(parent_h256, idx, digest);
+                }
+            }
+
             // Lower the standing of every validator that let an epoch pass.
             // An absent validator drifts downward with no person acting.
             let epoch_length = <T as Config>::EpochLength::get();
             if epoch_length > 0 && block_number > 0 && block_number % epoch_length == 0 {
+                use crate::traits::CustodyHistoryProvider;
+                for v in Self::active_validators() {
+                    let (settled, missed) = <T as Config>::CustodyHistory::custody_counts(&v);
+                    let (prev_settled, prev_missed) = LastCustodyCounts::<T>::get(&v);
+                    let delta_settled = settled.saturating_sub(prev_settled);
+                    let delta_missed = missed.saturating_sub(prev_missed);
+                    if delta_settled > 0 || delta_missed > 0 {
+                        Self::apply_custody_history_standing(&v, delta_settled, delta_missed);
+                        LastCustodyCounts::<T>::insert(&v, (settled, missed));
+                    }
+                }
                 let moved = Self::apply_standing_decay(current_epoch);
                 if moved > 0 {
                     weight = weight.saturating_add(Weight::from_parts(
@@ -11023,6 +11328,24 @@ pub mod pallet {
         /// Called at the end of each block.
         fn on_finalize(_n: BlockNumberFor<T>) {
             let block_number = _n.saturated_into::<u32>();
+
+            // CHN-041: Capture the block's transaction count and execution-bound digests
+            // (tx index + extrinsic bytes + block emitted events digest) before `frame_system::on_finalize` clears `ExtrinsicData`.
+            let tx_count = frame_system::Pallet::<T>::extrinsic_count();
+            let captured_count = tx_count.min(256);
+            PendingSamplingTxCount::<T>::put(captured_count);
+            let mut events_buf = Vec::new();
+            for ev in frame_system::Pallet::<T>::read_events_no_consensus() {
+                ev.encode_to(&mut events_buf);
+            }
+            let events_digest = sp_io::hashing::blake2_256(&events_buf);
+            for idx in 0..captured_count {
+                let raw_tx = frame_system::Pallet::<T>::extrinsic_data(idx);
+                let mut preimage = idx.to_le_bytes().to_vec();
+                preimage.extend_from_slice(&raw_tx);
+                preimage.extend_from_slice(&events_digest);
+                PendingSamplingDigests::<T>::insert(idx, sp_io::hashing::blake2_256(&preimage));
+            }
 
             // Full DCF finalization logic - updated to avoid destructive score recalculation
             log::trace!("DCF: Processing on_finalize for block #{}", block_number);

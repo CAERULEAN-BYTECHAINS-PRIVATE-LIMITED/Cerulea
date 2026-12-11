@@ -279,6 +279,8 @@ impl LocalRuntime {
                 writes: vec![text("parcel")],
                 roles: vec![text("registrar")],
                 emits: vec![text("transfer_recorded")],
+                read_spans: vec![(text("parcel"), text("exact"))],
+                write_spans: vec![(text("parcel"), text("exact"))],
             }],
         }
     }

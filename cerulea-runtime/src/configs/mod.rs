@@ -413,9 +413,18 @@ impl pallet_transaction_payment::Config for Runtime {
 
 // Legacy POI and POS pallet configs removed in favor of DCF Standing & Admission Engines.
 
+pub struct RuntimeCustodyHistory;
+impl pallet_cerulea_dcf::traits::CustodyHistoryProvider<AccountId> for RuntimeCustodyHistory {
+    fn custody_counts(who: &AccountId) -> (u32, u32) {
+        let rec = pallet_cerulea_custody::CustodyRecords::<Runtime>::get(who);
+        (rec.settled(), rec.missed)
+    }
+}
+
 // === Cerulea the framework pallet Pallet Settings ===
 impl pallet_cerulea_dcf::Config for Runtime {
     type RuntimeEvent = RuntimeEvent;
+    type CustodyHistory = RuntimeCustodyHistory;
     type Balance = Balance;
     type MaxValidators = MaxValidators;
     type MinActiveValidators = MinActiveValidators;

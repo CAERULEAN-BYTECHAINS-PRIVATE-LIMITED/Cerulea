@@ -832,7 +832,8 @@ pub fn action_manifest(
     deployment: DeploymentId,
     action: Vec<u8>,
 ) -> Option<cerulea_platform_api::ActionManifestReply> {
-    use cerulea_blueprint::actions::Effect;
+    use cerulea_blueprint::actions::AccessMode;
+    use cerulea_blueprint::collections::KeySelector;
     let name = String::from_utf8(action.clone()).ok()?;
     let blueprint = pallet_cerulea_logic::Installed::<Runtime>::get(deployment)?;
     let held = blueprint
@@ -842,20 +843,35 @@ pub fn action_manifest(
 
     let mut reads: Vec<Vec<u8>> = Vec::new();
     let mut writes: Vec<Vec<u8>> = Vec::new();
-    let note = |list: &mut Vec<Vec<u8>>, collection: &CollectionId| {
+    let mut read_spans: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
+    let mut write_spans: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
+    let span_label = |selector: &KeySelector| -> Vec<u8> {
+        match selector {
+            KeySelector::Exact(_) => b"exact".to_vec(),
+            KeySelector::Prefix(_) => b"prefix".to_vec(),
+            KeySelector::Full => b"full".to_vec(),
+        }
+    };
+    let note = |list: &mut Vec<Vec<u8>>,
+                spans: &mut Vec<(Vec<u8>, Vec<u8>)>,
+                collection: &CollectionId,
+                span: Vec<u8>| {
         let bytes = collection.as_str().as_bytes().to_vec();
         if !list.contains(&bytes) {
-            list.push(bytes);
+            list.push(bytes.clone());
+        }
+        let pair = (bytes, span);
+        if !spans.contains(&pair) {
+            spans.push(pair);
         }
     };
     for effect in held.effects.iter() {
-        match effect {
-            Effect::Insert { collection, .. }
-            | Effect::Update { collection, .. }
-            | Effect::Delete { collection, .. } => note(&mut writes, collection),
-            Effect::Read { collection, .. } => note(&mut reads, collection),
-            Effect::Transition { collection, .. } => note(&mut writes, collection),
-            _ => {}
+        if let Some((collection, key_selector, mode)) = effect.access() {
+            let span = span_label(key_selector);
+            match mode {
+                AccessMode::Read => note(&mut reads, &mut read_spans, collection, span),
+                AccessMode::Write => note(&mut writes, &mut write_spans, collection, span),
+            }
         }
     }
 
@@ -874,6 +890,8 @@ pub fn action_manifest(
             .iter()
             .map(|event| event.as_str().as_bytes().to_vec())
             .collect(),
+        read_spans,
+        write_spans,
     })
 }
 

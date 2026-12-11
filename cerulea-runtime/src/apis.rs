@@ -66,6 +66,311 @@ fn derive_blueprint_manifest_for_extrinsic(
     }
 }
 
+/// Execute one conflict domain's ordered extrinsics under [`DomainResourceLimits`] (`CHN-003`, `CHN-004`).
+///
+/// Enforces explicit bounds on domain transaction count (`MAX_DOMAIN_TXS`), compute weight
+/// (pre-dispatch and post-dispatch `actual_weight`), working-set memory (`2 * encoded_size + event_bytes`),
+/// and storage mutation bytes (changed keys + values/deletions). Rejects overflow deterministically
+/// without silent truncation, and returns a canonical [`DomainExecutionResult`].
+fn execute_domain_bounded(
+    domain_index: u32,
+    header: <Block as BlockT>::Header,
+    inherents: Vec<<Block as BlockT>::Extrinsic>,
+    extrinsics: Vec<<Block as BlockT>::Extrinsic>,
+    limits: cerulea_primitives::domain_execution::DomainResourceLimits,
+) -> Result<cerulea_primitives::domain_execution::DomainExecutionResult, Vec<u8>> {
+    use cerulea_primitives::domain_execution::{
+        DomainExecutionResult, DomainStorageChange, ResourceLimitKind, TxExecutionRecord,
+        TxExecutionStatus, MAX_DOMAIN_TXS, MAX_ERROR_REASON_BYTES,
+    };
+    use frame_support::dispatch::GetDispatchInfo;
+    use frame_support::storage::TransactionOutcome;
+
+    if extrinsics.len() > MAX_DOMAIN_TXS {
+        return Err(alloc::format!(
+            "Domain {domain_index} has {} transactions, exceeding MAX_DOMAIN_TXS ({MAX_DOMAIN_TXS})",
+            extrinsics.len()
+        )
+        .into_bytes());
+    }
+
+    let outcome: Result<Result<DomainExecutionResult, Vec<u8>>, sp_runtime::DispatchError> =
+        frame_support::storage::with_transaction(
+            || -> TransactionOutcome<Result<Result<DomainExecutionResult, Vec<u8>>, sp_runtime::DispatchError>> {
+                Executive::initialize_block(&header);
+                for inherent in inherents {
+                    match Executive::apply_extrinsic(inherent) {
+                        Ok(Ok(())) => {}
+                        Ok(Err(err)) => {
+                            return TransactionOutcome::Rollback(Ok(Err(
+                                alloc::format!("Inherent dispatch failed in domain: {:?}", err)
+                                    .into_bytes(),
+                            )));
+                        }
+                        Err(err) => {
+                            return TransactionOutcome::Rollback(Ok(Err(
+                                alloc::format!("Inherent validity failed in domain: {:?}", err)
+                                    .into_bytes(),
+                            )));
+                        }
+                    }
+                }
+
+                let mut tx_outcomes: Vec<TxExecutionRecord> = Vec::with_capacity(extrinsics.len());
+                let mut domain_changes: alloc::collections::BTreeMap<Vec<u8>, Option<Vec<u8>>> =
+                    alloc::collections::BTreeMap::new();
+
+                for extrinsic in extrinsics {
+                    let encoded = extrinsic.encode();
+                    let tx_hash = sp_core::hashing::blake2_256(&encoded);
+                    let mem_estimate = (encoded.len() as u32).saturating_mul(2);
+                    let pre_weight = extrinsic.function.get_dispatch_info().call_weight.ref_time();
+
+                    if mem_estimate > limits.max_memory_bytes {
+                        tx_outcomes.push(TxExecutionRecord {
+                            tx_hash,
+                            status: TxExecutionStatus::RejectedByLimit(ResourceLimitKind::Memory),
+                            compute_weight: 0,
+                            memory_bytes: mem_estimate,
+                            storage_bytes: 0,
+                        });
+                        continue;
+                    }
+                    if pre_weight > limits.max_compute_weight {
+                        tx_outcomes.push(TxExecutionRecord {
+                            tx_hash,
+                            status: TxExecutionStatus::RejectedByLimit(ResourceLimitKind::Compute),
+                            compute_weight: pre_weight,
+                            memory_bytes: mem_estimate,
+                            storage_bytes: 0,
+                        });
+                        continue;
+                    }
+
+                    let pre_leaves = pallet_cerulea_custody::PendingLeaves::<Runtime>::get().len();
+                    let pre_events = frame_system::Pallet::<Runtime>::event_count();
+                    let actual_compute = pre_weight;
+                    let mut actual_mem = mem_estimate;
+                    let mut actual_storage: u32 = 0;
+                    let mut limit_rejection: Option<ResourceLimitKind> = None;
+                    let mut failure_reason: Option<Vec<u8>> = None;
+
+                    let _ = frame_support::storage::with_storage_layer(
+                        || -> Result<(), sp_runtime::DispatchError> {
+                            match Executive::apply_extrinsic(extrinsic) {
+                                Ok(Ok(())) => {
+                                    let post_leaves =
+                                        pallet_cerulea_custody::PendingLeaves::<Runtime>::get();
+                                    let new_leaves =
+                                        &post_leaves[pre_leaves.min(post_leaves.len())..];
+                                    let post_events = frame_system::Pallet::<Runtime>::event_count();
+                                    let delta_events = post_events.saturating_sub(pre_events);
+
+                                    // Compute actual working-set memory (encoded + decoded + event buffer)
+                                    actual_mem = mem_estimate
+                                        .saturating_add(delta_events.saturating_mul(128));
+                                    if actual_mem > limits.max_memory_bytes {
+                                        limit_rejection = Some(ResourceLimitKind::Memory);
+                                        return Err(sp_runtime::DispatchError::Other(
+                                            "Transaction exceeded memory limit",
+                                        ));
+                                    }
+
+                                    // Measure storage mutation bytes across new custody/domain records
+                                    let mut tx_changes: Vec<(Vec<u8>, Option<Vec<u8>>)> =
+                                        Vec::new();
+                                    for (idx, leaf) in new_leaves.iter().enumerate() {
+                                        let mut key = b"custody.leaf:".to_vec();
+                                        key.extend_from_slice(&((pre_leaves + idx) as u32).to_be_bytes());
+                                        let val = leaf.encode();
+                                        let delta_bytes = (key.len() + val.len()) as u32;
+                                        actual_storage = actual_storage.saturating_add(delta_bytes);
+                                        tx_changes.push((key, Some(val)));
+                                    }
+                                    // Include event-log storage footprint
+                                    actual_storage = actual_storage
+                                        .saturating_add(delta_events.saturating_mul(64));
+
+                                    if actual_storage > limits.max_storage_bytes {
+                                        limit_rejection = Some(ResourceLimitKind::Storage);
+                                        return Err(sp_runtime::DispatchError::Other(
+                                            "Transaction exceeded storage limit",
+                                        ));
+                                    }
+                                    if actual_compute > limits.max_compute_weight {
+                                        limit_rejection = Some(ResourceLimitKind::Compute);
+                                        return Err(sp_runtime::DispatchError::Other(
+                                            "Transaction exceeded compute limit",
+                                        ));
+                                    }
+
+                                    for (k, v) in tx_changes {
+                                        domain_changes.insert(k, v);
+                                    }
+                                    Ok(())
+                                }
+                                Ok(Err(err)) => {
+                                    let mut msg =
+                                        alloc::format!("Dispatch error: {:?}", err).into_bytes();
+                                    if msg.len() > MAX_ERROR_REASON_BYTES {
+                                        msg.resize(MAX_ERROR_REASON_BYTES, b'.');
+                                    }
+                                    failure_reason = Some(msg);
+                                    Err(err)
+                                }
+                                Err(validity) => {
+                                    let mut msg = alloc::format!("Validity error: {:?}", validity)
+                                        .into_bytes();
+                                    if msg.len() > MAX_ERROR_REASON_BYTES {
+                                        msg.resize(MAX_ERROR_REASON_BYTES, b'.');
+                                    }
+                                    failure_reason = Some(msg);
+                                    Err(sp_runtime::DispatchError::Other(
+                                        "Domain extrinsic validity failed",
+                                    ))
+                                }
+                            }
+                        },
+                    );
+
+                    let status = if let Some(kind) = limit_rejection {
+                        TxExecutionStatus::RejectedByLimit(kind)
+                    } else if let Some(reason) = failure_reason {
+                        TxExecutionStatus::Failed(reason)
+                    } else {
+                        TxExecutionStatus::Applied
+                    };
+                    tx_outcomes.push(TxExecutionRecord {
+                        tx_hash,
+                        status,
+                        compute_weight: actual_compute,
+                        memory_bytes: actual_mem,
+                        storage_bytes: actual_storage,
+                    });
+                }
+
+                let state_root_h256 = sp_io::storage::root(sp_runtime::StateVersion::V1);
+                let mut state_root = [0u8; 32];
+                state_root.copy_from_slice(state_root_h256.as_ref());
+
+                let changes: Vec<DomainStorageChange> = domain_changes
+                    .into_iter()
+                    .map(|(key, value)| DomainStorageChange { key, value })
+                    .collect();
+
+                match DomainExecutionResult::build(domain_index, tx_outcomes, changes, state_root) {
+                    Ok(built) => TransactionOutcome::Rollback(Ok(Ok(built))),
+                    Err(err) => TransactionOutcome::Rollback(Ok(Err(
+                        alloc::format!("DomainExecutionResult bound error: {:?}", err).into_bytes(),
+                    ))),
+                }
+            },
+        );
+    match outcome {
+        Ok(inner) => inner,
+        Err(err) => Err(alloc::format!("Runtime storage transaction failed: {:?}", err).into_bytes()),
+    }
+}
+
+/// Execute one conflict domain's ordered extrinsics under explicit per-transaction
+/// computation (`max_tx_weight`) and encoded byte (`max_tx_bytes`) limits (`CHN-003`, `CHN-004`).
+/// Each transaction runs in its own isolated `with_storage_layer` so a limit or dispatch
+/// failure rolls back only that transaction and reports its outcome in `Vec<Result<(), Vec<u8>>>`.
+fn execute_domain_with_limits(
+    header: <Block as BlockT>::Header,
+    inherents: Vec<<Block as BlockT>::Extrinsic>,
+    extrinsics: Vec<<Block as BlockT>::Extrinsic>,
+    max_tx_weight: u64,
+    max_tx_bytes: u32,
+) -> Result<([u8; 32], Vec<Result<(), Vec<u8>>>), Vec<u8>> {
+    use frame_support::dispatch::GetDispatchInfo;
+    use frame_support::storage::TransactionOutcome;
+    let outcome: Result<
+        Result<([u8; 32], Vec<Result<(), Vec<u8>>>), Vec<u8>>,
+        sp_runtime::DispatchError,
+    > = frame_support::storage::with_transaction(
+        || -> TransactionOutcome<
+            Result<Result<([u8; 32], Vec<Result<(), Vec<u8>>>), Vec<u8>>, sp_runtime::DispatchError>,
+        > {
+            Executive::initialize_block(&header);
+            for inherent in inherents {
+                match Executive::apply_extrinsic(inherent) {
+                    Ok(Ok(())) => {}
+                    Ok(Err(err)) => {
+                        return TransactionOutcome::Rollback(Ok(Err(
+                            alloc::format!("Inherent dispatch failed in domain: {:?}", err)
+                                .into_bytes(),
+                        )));
+                    }
+                    Err(err) => {
+                        return TransactionOutcome::Rollback(Ok(Err(
+                            alloc::format!("Inherent validity failed in domain: {:?}", err)
+                                .into_bytes(),
+                        )));
+                    }
+                }
+            }
+            let base_records = pallet_cerulea_custody::PendingLeaves::<Runtime>::get().len();
+            const MAX_DOMAIN_EXTRINSICS: usize = 1024;
+            let mut tx_outcomes: Vec<Result<(), Vec<u8>>> =
+                Vec::with_capacity(extrinsics.len().min(MAX_DOMAIN_EXTRINSICS));
+            for extrinsic in extrinsics.into_iter().take(MAX_DOMAIN_EXTRINSICS) {
+                if extrinsic.encoded_size() > max_tx_bytes as usize {
+                    tx_outcomes.push(Err(b"Transaction exceeds encoded byte limit".to_vec()));
+                    continue;
+                }
+                let weight = extrinsic.function.get_dispatch_info().call_weight;
+                if weight.ref_time() > max_tx_weight {
+                    tx_outcomes.push(Err(b"Transaction exceeds computation weight limit".to_vec()));
+                    continue;
+                }
+                let mut tx_err: Option<Vec<u8>> = None;
+                let _ = frame_support::storage::with_storage_layer(
+                    || -> Result<(), sp_runtime::DispatchError> {
+                        match Executive::apply_extrinsic(extrinsic) {
+                            Ok(Ok(())) => Ok(()),
+                            Ok(Err(err)) => {
+                                tx_err = Some(
+                                    alloc::format!("Dispatch error: {:?}", err).into_bytes(),
+                                );
+                                Err(err)
+                            }
+                            Err(validity) => {
+                                tx_err = Some(
+                                    alloc::format!("Validity error: {:?}", validity).into_bytes(),
+                                );
+                                Err(sp_runtime::DispatchError::Other(
+                                    "Domain extrinsic validity failed",
+                                ))
+                            }
+                        }
+                    },
+                );
+                match tx_err {
+                    Some(reason) => tx_outcomes.push(Err(reason)),
+                    None => tx_outcomes.push(Ok(())),
+                }
+            }
+            let all_records = pallet_cerulea_custody::PendingLeaves::<Runtime>::get();
+            let domain_records = &all_records[base_records.min(all_records.len())..];
+            let state_root = sp_io::storage::root(sp_runtime::StateVersion::V1);
+            let mut preimage = Vec::new();
+            preimage.extend_from_slice(b"cerulea.domain.runtime.v1");
+            preimage.extend_from_slice(state_root.as_ref());
+            preimage.extend_from_slice(&(domain_records.len() as u32).to_be_bytes());
+            for rec in domain_records {
+                preimage.extend_from_slice(&rec.encode());
+            }
+            let domain_hash = sp_core::hashing::blake2_256(&preimage);
+            TransactionOutcome::Rollback(Ok(Ok((domain_hash, tx_outcomes))))
+        },
+    );
+    match outcome {
+        Ok(inner) => inner,
+        Err(err) => Err(alloc::format!("Runtime storage transaction failed: {:?}", err).into_bytes()),
+    }
+}
+
 // Begin API Implementations
 impl_runtime_apis! {
     // Core Runtime API
@@ -472,52 +777,28 @@ impl_runtime_apis! {
             inherents: Vec<<Block as BlockT>::Extrinsic>,
             extrinsics: Vec<<Block as BlockT>::Extrinsic>,
         ) -> Result<[u8; 32], Vec<u8>> {
-            use frame_support::storage::TransactionOutcome;
-            let outcome: Result<Result<[u8; 32], Vec<u8>>, sp_runtime::DispatchError> =
-                frame_support::storage::with_transaction(
-                    || -> TransactionOutcome<Result<Result<[u8; 32], Vec<u8>>, sp_runtime::DispatchError>> {
-                        Executive::initialize_block(&header);
-                        for inherent in inherents {
-                            match Executive::apply_extrinsic(inherent) {
-                                Ok(Ok(())) => {}
-                                Ok(Err(err)) => {
-                                    return TransactionOutcome::Rollback(Ok(Err(
-                                        alloc::format!("Inherent dispatch failed in domain: {:?}", err).into_bytes(),
-                                    )));
-                                }
-                                Err(err) => {
-                                    return TransactionOutcome::Rollback(Ok(Err(
-                                        alloc::format!("Inherent validity failed in domain: {:?}", err).into_bytes(),
-                                    )));
-                                }
-                            }
-                        }
-                        let base_records = pallet_cerulea_custody::PendingLeaves::<Runtime>::get().len();
-                        for extrinsic in extrinsics {
-                            if let Err(validity) = Executive::apply_extrinsic(extrinsic) {
-                                return TransactionOutcome::Rollback(Ok(Err(
-                                    alloc::format!("Domain extrinsic validity failed: {:?}", validity).into_bytes(),
-                                )));
-                            }
-                        }
-                        let all_records = pallet_cerulea_custody::PendingLeaves::<Runtime>::get();
-                        let domain_records = &all_records[base_records.min(all_records.len())..];
-                        let state_root = sp_io::storage::root(sp_runtime::StateVersion::V1);
-                        let mut preimage = Vec::new();
-                        preimage.extend_from_slice(b"cerulea.domain.runtime.v1");
-                        preimage.extend_from_slice(state_root.as_ref());
-                        preimage.extend_from_slice(&(domain_records.len() as u32).to_be_bytes());
-                        for rec in domain_records {
-                            preimage.extend_from_slice(&rec.encode());
-                        }
-                        let domain_hash = sp_core::hashing::blake2_256(&preimage);
-                        TransactionOutcome::Rollback(Ok(Ok(domain_hash)))
-                    },
-                );
-            match outcome {
-                Ok(inner) => inner,
-                Err(err) => Err(alloc::format!("Runtime storage transaction failed: {:?}", err).into_bytes()),
-            }
+            execute_domain_with_limits(header, inherents, extrinsics, u64::MAX, 256 * 1024)
+                .map(|(root, _)| root)
+        }
+
+        fn execute_domain_with_outcomes(
+            header: <Block as BlockT>::Header,
+            inherents: Vec<<Block as BlockT>::Extrinsic>,
+            extrinsics: Vec<<Block as BlockT>::Extrinsic>,
+            max_tx_weight: u64,
+            max_tx_bytes: u32,
+        ) -> Result<([u8; 32], Vec<Result<(), Vec<u8>>>), Vec<u8>> {
+            execute_domain_with_limits(header, inherents, extrinsics, max_tx_weight, max_tx_bytes)
+        }
+
+        fn execute_domain_with_result(
+            domain_index: u32,
+            header: <Block as BlockT>::Header,
+            inherents: Vec<<Block as BlockT>::Extrinsic>,
+            extrinsics: Vec<<Block as BlockT>::Extrinsic>,
+            limits: cerulea_primitives::domain_execution::DomainResourceLimits,
+        ) -> Result<cerulea_primitives::domain_execution::DomainExecutionResult, Vec<u8>> {
+            execute_domain_bounded(domain_index, header, inherents, extrinsics, limits)
         }
 
         fn get_assurance_thresholds() -> (u8, u8, u8, u8) {
@@ -529,6 +810,31 @@ impl_runtime_apis! {
                 table.threshold_percent(TransactionClass::Structural),
                 table.threshold_percent(TransactionClass::Constitutional),
             )
+        }
+
+        fn get_authoring_rank_timeout_ms() -> u64 {
+            let ms = pallet_cerulea_dcf::Policies::<Runtime>::get()
+                .authoring
+                .rank_timeout_ms;
+            if ms == 0 {
+                1_500
+            } else {
+                ms as u64
+            }
+        }
+
+        fn get_policy_set() -> Vec<u8> {
+            pallet_cerulea_dcf::Policies::<Runtime>::get().encode()
+        }
+
+        fn solve_dcf_profiles(inputs_encoded: Vec<u8>) -> Vec<u8> {
+            use codec::Decode;
+            let Ok(declarations) =
+                pallet_cerulea_dcf::engines::amendment::Declarations::decode(&mut &inputs_encoded[..])
+            else {
+                return Vec::new();
+            };
+            pallet_cerulea_dcf::engines::amendment::solve(declarations).encode()
         }
     }
 

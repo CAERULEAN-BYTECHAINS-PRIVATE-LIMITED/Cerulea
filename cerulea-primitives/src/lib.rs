@@ -16,6 +16,7 @@ extern crate alloc;
 pub mod authoring;
 pub mod bounds;
 pub mod checkpoint;
+pub mod domain_execution;
 pub mod equivocation;
 
 #[cfg(test)]

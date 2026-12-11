@@ -318,7 +318,11 @@ where
         let input = DrawInput::new(slot, seed);
         let committee = committee_from_seats(slot, &seats);
         let registry = registry_from_keys(&key_sets, &commit_weights);
-        let schedule = SlotSchedule::for_slot(slot, self.authoring_policy);
+        let rank_timeout_ms = api
+            .get_authoring_rank_timeout_ms(best_hash)
+            .unwrap_or(self.authoring_policy.rank_timeout_ms);
+        let policy = AuthoringPolicy::new(rank_timeout_ms, self.authoring_policy.committee_size);
+        let schedule = SlotSchedule::for_slot(slot, policy);
         Ok((SlotContext::new(input, committee, schedule), registry))
     }
 

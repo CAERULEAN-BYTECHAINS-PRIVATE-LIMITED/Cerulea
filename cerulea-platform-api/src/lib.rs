@@ -401,6 +401,10 @@ pub struct ActionManifestReply {
     pub roles: Vec<Vec<u8>>,
     /// The events the action raises.
     pub emits: Vec<Vec<u8>>,
+    /// The key spans for each read collection: `(collection, span_kind)` (`exact`, `prefix`, or `full`).
+    pub read_spans: Vec<(Vec<u8>, Vec<u8>)>,
+    /// The key spans for each write collection: `(collection, span_kind)` (`exact`, `prefix`, or `full`).
+    pub write_spans: Vec<(Vec<u8>, Vec<u8>)>,
 }
 
 /// One custody challenge and the answer it drew.

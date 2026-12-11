@@ -198,8 +198,8 @@ pub struct RotationPolicy {
 pub struct AuthoringPolicy {
     /// The committee drawn for one slot.
     pub committee_size: u32,
-    /// The blocks a rank holds before the slot passes to the next rank.
-    pub rank_timeout_blocks: u32,
+    /// The milliseconds a rank holds before the slot passes to the next rank (SRS: 1,500 ms).
+    pub rank_timeout_ms: u32,
     /// The share the Trust Score carries in the draw scaling.
     pub trust_score_weight: Perbill,
 }
@@ -424,7 +424,7 @@ impl PolicySet {
             },
             authoring: AuthoringPolicy {
                 committee_size: 5,
-                rank_timeout_blocks: 1,
+                rank_timeout_ms: 1_500,
                 trust_score_weight: Perbill::from_percent(100),
             },
             assurance: AssurancePolicy {

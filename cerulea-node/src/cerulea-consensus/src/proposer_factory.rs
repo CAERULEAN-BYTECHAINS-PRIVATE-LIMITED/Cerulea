@@ -344,25 +344,30 @@ where
         Ok((block, author))
     }
 
-    /// Compute per-domain and combined state roots for the block's transaction
-    /// extrinsics using the runtime's Execution Engine (`CHN-001`..`004`).
-    fn compute_domain_roots(
+    /// Compute per-domain and combined state roots and canonical domain-ordered
+    /// extrinsic indices for the block's transactions (`CHN-001`..`004`).
+    fn plan_domain_execution(
         &self,
         parent_hash: B::Hash,
         header: B::Header,
         inherents: &[B::Extrinsic],
         txs: &[B::Extrinsic],
-    ) -> ConsensusResult<crate::engines::StateRoots> {
-        let (_, roots) = crate::compute_runtime_domain_roots(
+    ) -> ConsensusResult<(
+        Vec<usize>,
+        crate::engines::StateRoots,
+        Vec<cerulea_primitives::domain_execution::DomainExecutionResult>,
+    )> {
+        let (_, ordered_indices, roots, domain_results) = crate::compute_runtime_domain_execution(
             &*self.client,
             parent_hash,
             header,
             inherents,
             txs,
             None,
+            cerulea_primitives::domain_execution::DomainResourceLimits::default(),
         )
         .map_err(ConsensusError::Proposer)?;
-        Ok(roots)
+        Ok((ordered_indices, roots, domain_results))
     }
 
     /// Classify a native action using the Blueprint installed at the parent.
@@ -532,12 +537,40 @@ where
                 parent_hash,
                 digest.clone(),
             );
-            let domain_roots = self.compute_domain_roots(
+            let (ordered_indices, domain_roots, domain_results) = self.plan_domain_execution(
                 parent_hash,
                 context_header,
                 &current_extrinsics[..inherent_count],
                 &current_extrinsics[inherent_count..],
             )?;
+            // CHN-004: Exclude any transaction rejected by a resource limit before
+            // building the final block body, and recompute domain roots if any were dropped.
+            let rejected_hashes: std::collections::BTreeSet<[u8; 32]> = domain_results
+                .iter()
+                .flat_map(|r| r.tx_outcomes.iter())
+                .filter(|o| matches!(o.status, cerulea_primitives::domain_execution::TxExecutionStatus::RejectedByLimit(_)))
+                .map(|o| o.tx_hash)
+                .collect();
+            if !ordered_indices.is_empty() {
+                use codec::Encode;
+                let mut reordered = Vec::with_capacity(current_extrinsics.len());
+                reordered.extend_from_slice(&current_extrinsics[..inherent_count]);
+                let mut dropped_for_limit = false;
+                for idx in ordered_indices {
+                    let ext = &current_extrinsics[inherent_count + idx];
+                    let tx_hash = sp_core::hashing::blake2_256(&ext.encode());
+                    if rejected_hashes.contains(&tx_hash) {
+                        dropped_for_limit = true;
+                    } else {
+                        reordered.push(ext.clone());
+                    }
+                }
+                if dropped_for_limit {
+                    current_extrinsics = reordered;
+                    continue;
+                }
+                current_extrinsics = reordered;
+            }
             pass_digest.push(domain_roots.digest_item());
 
             // Step 1: Create a temporary header for block initialization
@@ -802,7 +835,8 @@ where
         ordered
     }
 
-    /// Create a new block with the expected author from the DCF runtime API (legacy method for compatibility)
+    /// Create a new block with the expected author from the DCF runtime API (legacy test-only helper).
+    #[deprecated(note = "Test-only legacy helper; production authoring uses create_block_with_transactions")]
     pub fn create_block(
         &mut self,
         parent_hash: B::Hash,

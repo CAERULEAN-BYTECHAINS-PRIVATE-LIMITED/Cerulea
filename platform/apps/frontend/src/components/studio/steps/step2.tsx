@@ -1547,18 +1547,22 @@ export default function Step2({ goPrev, goNext }: { goPrev?: () => void; goNext?
                                         <Chip key={`f-${fIdx}`} label={`FAULT: ${f}`} size="small" color="error" clickable={false} sx={{ height: 20, fontSize: '0.68rem' }} />
                                       ))}
                                     </Stack>
-                                    <FormControl size="small" sx={{ minWidth: 230 }}>
-                                      <Select
-                                        value={manifest.txClass}
-                                        onChange={(e) => updateAccessManifest(mKey, { ...manifest, txClass: e.target.value as any })}
-                                        sx={{ fontSize: '0.72rem', height: 28 }}
-                                      >
-                                        <MenuItem value="routine">Routine (51%) — Scans, readings, log entries</MenuItem>
-                                        <MenuItem value="financial">Financial (67%) — Transfers, settlements, payments</MenuItem>
-                                        <MenuItem value="structural">Structural (80%) — Schema, permission &amp; validator changes</MenuItem>
-                                        <MenuItem value="constitutional">Constitutional (90%) — Policy amendment &amp; upgrade authority</MenuItem>
-                                      </Select>
-                                    </FormControl>
+                                    <Chip
+                                      label={
+                                        manifest.txClass === 'constitutional'
+                                          ? 'CLASS: CONSTITUTIONAL (90%)'
+                                          : manifest.txClass === 'structural'
+                                          ? 'CLASS: STRUCTURAL (80%)'
+                                          : manifest.txClass === 'financial'
+                                          ? 'CLASS: FINANCIAL (67%)'
+                                          : 'CLASS: ROUTINE (51%)'
+                                      }
+                                      size="small"
+                                      variant="outlined"
+                                      color="primary"
+                                      clickable={false}
+                                      sx={{ height: 22, fontSize: '0.68rem', fontFamily: 'monospace', fontWeight: 700 }}
+                                    />
                                   </Stack>
                                 );
                               })()}

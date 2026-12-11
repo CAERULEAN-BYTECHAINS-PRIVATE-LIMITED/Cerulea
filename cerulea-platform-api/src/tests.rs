@@ -409,6 +409,11 @@ fn an_action_manifest_names_its_reads_and_writes() {
         writes: vec![text("parcel"), text("transfer_log")],
         roles: vec![text("registrar")],
         emits: vec![text("transfer_recorded")],
+        read_spans: vec![(text("parcel"), text("exact"))],
+        write_spans: vec![
+            (text("parcel"), text("exact")),
+            (text("transfer_log"), text("full")),
+        ],
     };
     let bytes = round_trip(&held);
     let read = ActionManifestReply::decode(&mut &bytes[..]).expect("reads");
@@ -516,7 +521,7 @@ fn the_type_registry_names_every_reply_field() {
         (field_names::<OracleReply>(), "feed", 4),
         (field_names::<VersionReply>(), "revision", 6),
         (field_names::<RollbackWindowReply>(), "plan", 10),
-        (field_names::<ActionManifestReply>(), "action", 6),
+        (field_names::<ActionManifestReply>(), "action", 8),
     ];
     for (names, first, count) in registered {
         assert_eq!(names.first(), Some(&first));

@@ -590,6 +590,7 @@ impl Config for Test {
     type RuntimeEvent = RuntimeEvent;
     type WeightFreezer = TestWeightFreezer;
     type ValidatorRegistry = TestValidatorRegistry;
+    type CustodyHistory = ();
     type Balance = u128;
     type WeightInfo = MockWeightInfo;
     type MaxValidators = MaxValidators;

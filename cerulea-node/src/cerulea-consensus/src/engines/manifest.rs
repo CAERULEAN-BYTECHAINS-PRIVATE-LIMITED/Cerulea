@@ -31,6 +31,10 @@ pub const MAX_KEY_BYTES: usize = 128;
 /// The bound the manifest lists carry.
 pub type MaxAccess = ConstU32<MAX_ACCESS>;
 
+/// Wildcard collection identifier used for non-Blueprint extrinsics that may touch
+/// arbitrary runtime storage (`CHN-001`). Conflicts with every collection.
+pub const WILDCARD_COLLECTION: CollectionId = CollectionId([0xff; 16]);
+
 /// One collection and the span of keys a transaction touches inside it.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Encode, Decode, TypeInfo, Default)]
 pub struct CollectionAccess {
@@ -77,7 +81,10 @@ impl CollectionAccess {
 
     /// Report whether this access and another access share at least one key.
     pub fn overlaps(&self, other: &CollectionAccess) -> bool {
-        self.collection == other.collection && self.keys.overlaps(&other.keys)
+        (self.collection == WILDCARD_COLLECTION
+            || other.collection == WILDCARD_COLLECTION
+            || self.collection == other.collection)
+            && self.keys.overlaps(&other.keys)
     }
 
     /// Check the key span against the byte limit.

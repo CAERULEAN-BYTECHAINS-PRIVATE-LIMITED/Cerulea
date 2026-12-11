@@ -71,6 +71,9 @@ mod apis_tests; // The runtime interfaces the node calls, against real runtime s
 #[cfg(test)]
 mod workflow_tests; // The workflow adapter and the workflow reads, against real runtime state
 
+#[cfg(test)]
+mod domain_execution_tests; // Bounded CHN-003/004 domain execution tests against real runtime state
+
 #[cfg(feature = "runtime-benchmarks")]
 pub mod benchmark_tests; // Benchmarking tests
 

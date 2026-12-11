@@ -708,6 +708,59 @@ pub mod pallet {
     pub type LicenceNonces<T: Config> =
         StorageMap<_, Blake2_128Concat, T::AccountId, u64, ValueQuery>;
 
+    /// Recorded full-history storage share per candidate for public-access admission (`CHN-046`).
+    #[pallet::storage]
+    pub type PublicHistoryShares<T: Config> =
+        StorageMap<_, Blake2_128Concat, T::AccountId, sp_runtime::Perbill, OptionQuery>;
+
+    /// Recorded custody challenge response share per candidate for public-access admission (`CHN-046`).
+    #[pallet::storage]
+    pub type PublicCustodyShares<T: Config> =
+        StorageMap<_, Blake2_128Concat, T::AccountId, sp_runtime::Perbill, OptionQuery>;
+
+    /// Finalized block hash per domain, updated in class-ordered sequence (`CHN-030`).
+    #[pallet::storage]
+    pub type FinalizedDomainAt<T: Config> =
+        StorageMap<_, Blake2_128Concat, u32, T::Hash, OptionQuery>;
+
+    /// Ordered finalization log `(domain_id, is_constitutional)` scoped per block hash (`CHN-030`).
+    #[pallet::storage]
+    pub type FinalizedDomainOrder<T: Config> = StorageMap<
+        _,
+        Blake2_128Concat,
+        T::Hash,
+        BoundedVec<(u32, bool), ConstU32<128>>,
+        ValueQuery,
+    >;
+
+    /// Finalized block height per domain (`CHN-030`).
+    #[pallet::storage]
+    pub type FinalizedDomainHeight<T: Config> =
+        StorageMap<_, Blake2_128Concat, u32, u32, ValueQuery>;
+
+    /// Highest block height finalized by a routine/non-constitutional domain (`CHN-030`).
+    #[pallet::storage]
+    pub type HighestRoutineFinalized<T: Config> = StorageValue<_, u32, ValueQuery>;
+
+    /// Highest block height finalized by a constitutional domain (`CHN-030`).
+    #[pallet::storage]
+    pub type HighestConstitutionalFinalized<T: Config> = StorageValue<_, u32, ValueQuery>;
+
+    /// Known routine/non-constitutional domain IDs that must all finalize at a height before constitutional commits (`CHN-030`).
+    #[pallet::storage]
+    pub type KnownRoutineDomains<T: Config> =
+        StorageValue<_, BoundedVec<u32, ConstU32<64>>, ValueQuery>;
+
+    /// Routine domain IDs that have finalized at each block height (`CHN-030`).
+    #[pallet::storage]
+    pub type RoutineDomainsFinalizedAtHeight<T: Config> = StorageMap<
+        _,
+        Blake2_128Concat,
+        u32,
+        BoundedVec<u32, ConstU32<64>>,
+        ValueQuery,
+    >;
+
     /// Exit floors enforced by the Admission Engine at epoch boundaries.
     #[pallet::storage]
     pub type AdmissionExitFloors<T: Config> =
@@ -1387,6 +1440,16 @@ pub mod pallet {
             ensure_signed(origin)?;
             // CHN-030: Routine / non-constitutional domains finalise before constitutional domains.
             commits.sort_by_key(|(_, classes, _)| T::DomainAssurance::is_constitutional(classes));
+            for (domain_id, classes, _) in &commits {
+                if !T::DomainAssurance::is_constitutional(classes) {
+                    KnownRoutineDomains::<T>::try_mutate(|known| {
+                        if !known.contains(domain_id) {
+                            known.try_push(*domain_id).map_err(|_| Error::<T>::TooManyVotes)?;
+                        }
+                        Ok::<(), Error<T>>(())
+                    })?;
+                }
+            }
 
             let total_weight = TotalVotingWeight::<T>::get();
             for (domain_id, classes, justification) in commits {
@@ -1426,12 +1489,55 @@ pub mod pallet {
                     accumulated_weight >= threshold,
                     Error::<T>::ThresholdNotReached
                 );
+                let is_constitutional = T::DomainAssurance::is_constitutional(&classes);
+                let commit_height = justification
+                    .votes
+                    .first()
+                    .map(|v| v.block_number.saturated_into::<u32>())
+                    .unwrap_or(0);
+                if is_constitutional {
+                    // CHN-030: Constitutional state cannot finalise ahead of routine state,
+                    // and all known routine domains at `commit_height` must have finalized.
+                    ensure!(
+                        HighestRoutineFinalized::<T>::get() >= commit_height,
+                        Error::<T>::BlockAlreadyFinalized
+                    );
+                    let finalized_routine = RoutineDomainsFinalizedAtHeight::<T>::get(commit_height);
+                    ensure!(!finalized_routine.is_empty(), Error::<T>::BlockAlreadyFinalized);
+                    for routine_domain in KnownRoutineDomains::<T>::get().iter() {
+                        ensure!(
+                            finalized_routine.contains(routine_domain)
+                                || FinalizedDomainHeight::<T>::get(routine_domain) >= commit_height,
+                            Error::<T>::BlockAlreadyFinalized
+                        );
+                    }
+                    HighestConstitutionalFinalized::<T>::mutate(|h| *h = (*h).max(commit_height));
+                } else {
+                    RoutineDomainsFinalizedAtHeight::<T>::try_mutate(commit_height, |list| {
+                        if !list.contains(&domain_id) {
+                            list.try_push(domain_id).map_err(|_| Error::<T>::TooManyVotes)?;
+                        }
+                        Ok::<(), Error<T>>(())
+                    })?;
+                    HighestRoutineFinalized::<T>::mutate(|h| *h = (*h).max(commit_height));
+                    let block_num: BlockNumberFor<T> = commit_height.into();
+                    if block_num > FinalizedBlockNumber::<T>::get() {
+                        FinalizedBlockNumber::<T>::put(block_num);
+                    }
+                }
+                FinalizedDomainAt::<T>::insert(domain_id, justification.block_hash);
+                FinalizedDomainHeight::<T>::insert(domain_id, commit_height);
+                FinalizedDomainOrder::<T>::try_mutate(justification.block_hash, |order| {
+                    order
+                        .try_push((domain_id, is_constitutional))
+                        .map_err(|_| Error::<T>::TooManyVotes)
+                })?;
                 Self::deposit_event(Event::DomainCommitted {
                     domain_id,
                     block_hash: justification.block_hash,
                     weight: accumulated_weight,
                     threshold,
-                    constitutional: T::DomainAssurance::is_constitutional(&classes),
+                    constitutional: is_constitutional,
                 });
             }
             Ok(())
@@ -1808,6 +1914,21 @@ pub mod pallet {
                 validator: who,
                 epoch,
             });
+            Ok(())
+        }
+
+        /// Record a candidate's verified full-history and custody challenge shares (`CHN-046`).
+        #[pallet::call_index(18)]
+        #[pallet::weight(Weight::from_parts(20_000, 0))]
+        pub fn record_public_custody_history(
+            origin: OriginFor<T>,
+            validator: T::AccountId,
+            history_share: sp_runtime::Perbill,
+            custody_share: sp_runtime::Perbill,
+        ) -> DispatchResult {
+            ensure_root(origin)?;
+            PublicHistoryShares::<T>::insert(&validator, history_share);
+            PublicCustodyShares::<T>::insert(&validator, custody_share);
             Ok(())
         }
     }
@@ -2648,10 +2769,14 @@ pub mod pallet {
                 // When a registrar identity is on record, check full public floors;
                 // otherwise require registrar confirmation first.
                 if RegistrarIdentities::<T>::contains_key(who) {
+                    let history_share = PublicHistoryShares::<T>::get(who)
+                        .unwrap_or_else(sp_runtime::Perbill::zero);
+                    let custody_share = PublicCustodyShares::<T>::get(who)
+                        .unwrap_or_else(sp_runtime::Perbill::zero);
                     Self::check_public_admission_floors(
                         who,
-                        sp_runtime::Perbill::from_percent(100),
-                        sp_runtime::Perbill::from_percent(100),
+                        history_share,
+                        custody_share,
                     )?;
                 } else {
                     return Err(Error::<T>::IdentityNotConfirmed.into());
