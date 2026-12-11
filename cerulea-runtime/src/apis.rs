@@ -19,6 +19,53 @@ use super::{
     RuntimeCall, RuntimeGenesisConfig, SessionKeys, System, TransactionPayment, VERSION,
 };
 
+/// Derive the canonical `AccessManifest` for a Blueprint action extrinsic without mutating state (`AMF-001`, `AMF-002`).
+fn derive_blueprint_manifest_for_extrinsic(
+    extrinsic: &<Block as BlockT>::Extrinsic,
+) -> Option<Result<([u8; 32], Vec<u8>), Vec<u8>>> {
+    use codec::Decode;
+
+    let sp_runtime::generic::Preamble::Signed(address, _, _) = &extrinsic.preamble else {
+        return None;
+    };
+    let (deployment, action, arguments) = match &extrinsic.function {
+        RuntimeCall::Logic(pallet_cerulea_logic::Call::execute_action {
+            deployment,
+            action,
+            arguments,
+        })
+        | RuntimeCall::Logic(pallet_cerulea_logic::Call::call_evm_action {
+            deployment,
+            action,
+            arguments,
+            ..
+        })
+        | RuntimeCall::Logic(pallet_cerulea_logic::Call::call_wasm_action {
+            deployment,
+            action,
+            arguments,
+            ..
+        }) => (deployment, action, arguments),
+        _ => return None,
+    };
+    let actor = match <Runtime as frame_system::Config>::Lookup::lookup(address.clone()) {
+        Ok(actor) => actor,
+        Err(_) => return Some(Err(b"Failed to resolve Blueprint action actor".to_vec())),
+    };
+    let name = match core::str::from_utf8(action.as_slice()) {
+        Ok(name) => name,
+        Err(_) => return Some(Err(b"Blueprint action name is not valid UTF-8".to_vec())),
+    };
+    let arguments = match Decode::decode(&mut arguments.as_slice()) {
+        Ok(args) => args,
+        Err(_) => return Some(Err(b"Failed to decode Blueprint action arguments".to_vec())),
+    };
+    match crate::Logic::action_manifest(deployment, &actor, name, &arguments) {
+        Ok(manifest) => Some(Ok((*deployment, manifest.encode()))),
+        Err(_) => Some(Err(b"Failed to derive Blueprint AccessManifest".to_vec())),
+    }
+}
+
 // Begin API Implementations
 impl_runtime_apis! {
     // Core Runtime API
@@ -73,7 +120,14 @@ impl_runtime_apis! {
     // Transaction Validation API
     impl sp_transaction_pool::runtime_api::TaggedTransactionQueue<Block> for Runtime {
         fn validate_transaction(source: TransactionSource, tx: <Block as BlockT>::Extrinsic, block_hash: <Block as BlockT>::Hash) -> TransactionValidity {
-            Executive::validate_transaction(source, tx, block_hash)
+            let manifest_check = derive_blueprint_manifest_for_extrinsic(&tx);
+            let validity = Executive::validate_transaction(source, tx, block_hash)?;
+            if let Some(Err(_)) = manifest_check {
+                return Err(sp_runtime::transaction_validity::TransactionValidityError::Invalid(
+                    sp_runtime::transaction_validity::InvalidTransaction::Custom(1),
+                ));
+            }
+            Ok(validity)
         }
     }
 
@@ -410,34 +464,7 @@ impl_runtime_apis! {
         fn blueprint_manifest(
             extrinsic: <Block as BlockT>::Extrinsic,
         ) -> Option<Result<([u8; 32], Vec<u8>), Vec<u8>>> {
-            use codec::Decode;
-
-            let sp_runtime::generic::Preamble::Signed(address, _, _) = extrinsic.preamble else {
-                return None;
-            };
-            let RuntimeCall::Logic(pallet_cerulea_logic::Call::execute_action {
-                deployment,
-                action,
-                arguments,
-            }) = extrinsic.function else {
-                return None;
-            };
-            let actor = match <Runtime as frame_system::Config>::Lookup::lookup(address) {
-                Ok(actor) => actor,
-                Err(_) => return Some(Err(b"Failed to resolve Blueprint action actor".to_vec())),
-            };
-            let name = match core::str::from_utf8(action.as_slice()) {
-                Ok(name) => name,
-                Err(_) => return Some(Err(b"Blueprint action name is not valid UTF-8".to_vec())),
-            };
-            let arguments = match Decode::decode(&mut arguments.as_slice()) {
-                Ok(args) => args,
-                Err(_) => return Some(Err(b"Failed to decode Blueprint action arguments".to_vec())),
-            };
-            match crate::Logic::action_manifest(&deployment, &actor, name, &arguments) {
-                Ok(manifest) => Some(Ok((deployment, manifest.encode()))),
-                Err(_) => Some(Err(b"Failed to derive Blueprint AccessManifest".to_vec())),
-            }
+            derive_blueprint_manifest_for_extrinsic(&extrinsic)
         }
 
         fn execute_domain_extrinsics(
@@ -465,7 +492,7 @@ impl_runtime_apis! {
                                 }
                             }
                         }
-                        let base_records = pallet_cerulea_custody::PendingRecords::<Runtime>::get().len();
+                        let base_records = pallet_cerulea_custody::PendingLeaves::<Runtime>::get().len();
                         for extrinsic in extrinsics {
                             if let Err(validity) = Executive::apply_extrinsic(extrinsic) {
                                 return TransactionOutcome::Rollback(Ok(Err(
@@ -473,7 +500,7 @@ impl_runtime_apis! {
                                 )));
                             }
                         }
-                        let all_records = pallet_cerulea_custody::PendingRecords::<Runtime>::get();
+                        let all_records = pallet_cerulea_custody::PendingLeaves::<Runtime>::get();
                         let domain_records = &all_records[base_records.min(all_records.len())..];
                         let state_root = sp_io::storage::root(sp_runtime::StateVersion::V1);
                         let mut preimage = Vec::new();

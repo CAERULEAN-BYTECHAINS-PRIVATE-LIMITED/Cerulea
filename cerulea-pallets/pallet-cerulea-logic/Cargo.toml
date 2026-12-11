@@ -26,6 +26,7 @@ pallet-cerulea-identity.workspace = true
 pallet-cerulea-state.workspace = true
 pallet-cerulea-permission.workspace = true
 revm = { workspace = true, default-features = false }
+wasmi = { version = "0.32.3", default-features = false }
 
 [dev-dependencies]
 sp-core = { default-features = true, workspace = true }
@@ -49,6 +50,7 @@ std = [
 	"pallet-cerulea-state/std",
 	"pallet-cerulea-permission/std",
 	"revm/std",
+	"wasmi/std",
 ]
 runtime-benchmarks = [
 	"frame-benchmarking/runtime-benchmarks",

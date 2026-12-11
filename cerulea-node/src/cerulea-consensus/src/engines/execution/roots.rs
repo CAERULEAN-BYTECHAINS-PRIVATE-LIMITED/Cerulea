@@ -19,9 +19,9 @@ use sp_runtime::generic::{Digest, DigestItem};
 
 use crate::engines::execution::ordering::order_domains;
 use crate::engines::execution::partition::DomainPartitioner;
-use crate::engines::execution::runner::{DomainOutcome, DomainRunner, ExecutionReport};
+use crate::engines::execution::runner::{DomainOutcome, DomainRunner, DomainStore, ExecutionReport};
 use crate::engines::manifest::{DeclaresAccess, PendingTransaction};
-use crate::engines::manifest_guard::MemoryStateStore;
+use crate::engines::manifest_guard::{ManifestGuard, MemoryStateStore};
 use crate::engines::{CollectionId, KeyRange};
 use crate::CERULEA_ENGINE_ID;
 
@@ -198,7 +198,7 @@ pub fn execute_pending_domains(
         pending,
         &ordered,
         &mut state,
-        &|transaction: &PendingTransaction, guard| {
+        &|transaction: &PendingTransaction, guard: &mut ManifestGuard<'_, DomainStore<'_>>| {
             for access in transaction.manifest().reads.iter() {
                 let key = match &access.keys {
                     KeyRange::Exact(k) | KeyRange::Prefix(k) => k.as_slice(),

@@ -106,8 +106,61 @@ impl<T: Config> CollectionView for StateView<T> {
     }
 }
 
+/// A `CollectionView` wrapper that enforces `ManifestGuard::check_read` on every
+/// expression/fold read (`AMF-004`, `AMF-005`). Even if a caller treats an empty
+/// return as benign, the guard retains the breach verdict and aborts the action.
+pub struct GuardedStateView<'a, 'g, 'c, T: Config> {
+    inner: StateView<T>,
+    guard: &'c core::cell::RefCell<&'g mut manifest_guard::ManifestGuard<'a>>,
+}
+
+impl<'a, 'g, 'c, T: Config> GuardedStateView<'a, 'g, 'c, T> {
+    /// Wrap a `StateView` with a shared `ManifestGuard` cell.
+    pub fn new(
+        inner: StateView<T>,
+        guard: &'c core::cell::RefCell<&'g mut manifest_guard::ManifestGuard<'a>>,
+    ) -> Self {
+        Self { inner, guard }
+    }
+}
+
+impl<'a, 'g, 'c, T: Config> core::fmt::Debug for GuardedStateView<'a, 'g, 'c, T> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("GuardedStateView")
+    }
+}
+
+impl<'a, 'g, 'c, T: Config> CollectionView for GuardedStateView<'a, 'g, 'c, T> {
+    fn records(&self, collection: &CollectionId, keys: &KeyRange) -> Vec<Value> {
+        if !self.guard.borrow_mut().check_read(collection, keys) {
+            return Vec::new();
+        }
+        self.inner.records(collection, keys)
+    }
+}
+
 /// The bindings one evaluation starts with.
 pub type Bindings = Vec<(ParamName, Value)>;
+
+/// Substrate artifact bound to a Blueprint action (`BLP-031`).
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    codec::Encode,
+    codec::Decode,
+    codec::MaxEncodedLen,
+    scale_info::TypeInfo,
+    frame_support::__private::codec::DecodeWithMemTracking,
+)]
+pub enum SubstrateArtifact {
+    /// Deployed EVM contract address.
+    Evm([u8; 20]),
+    /// Deployed Wasm module code hash.
+    Wasm([u8; 32]),
+}
 
 /// The interpreter a dependant module drives.
 pub trait LogicInterpreter {
@@ -222,6 +275,40 @@ pub mod pallet {
         [u8; 32],
         [u8; 32],
         ValueQuery,
+    >;
+
+    /// Deployed WebAssembly contract bytecode keyed by 32-byte code hash (`AMF-006`).
+    #[pallet::storage]
+    #[pallet::unbounded]
+    pub type WasmContracts<T: Config> =
+        StorageMap<_, Blake2_128Concat, [u8; 32], Vec<u8>, OptionQuery>;
+
+    /// Optional binding from a deployed EVM contract address to its Blueprint collection (`AMF-006`).
+    #[pallet::storage]
+    #[pallet::unbounded]
+    pub type EvmContractCollections<T: Config> =
+        StorageMap<_, Blake2_128Concat, [u8; 20], CollectionId, OptionQuery>;
+
+    /// Account that deployed each EVM contract (`AMF-006` authorization).
+    #[pallet::storage]
+    pub type EvmContractDeployers<T: Config> =
+        StorageMap<_, Blake2_128Concat, [u8; 20], T::AccountId, OptionQuery>;
+
+    /// Account that deployed each Wasm contract (`AMF-006` authorization).
+    #[pallet::storage]
+    pub type WasmContractDeployers<T: Config> =
+        StorageMap<_, Blake2_128Concat, [u8; 32], T::AccountId, OptionQuery>;
+
+    /// Bound substrate artifact per `(DeploymentId, action)` (`BLP-031`).
+    #[pallet::storage]
+    pub type BlueprintActionArtifacts<T: Config> = StorageDoubleMap<
+        _,
+        Blake2_128Concat,
+        DeploymentId,
+        Blake2_128Concat,
+        BoundedName,
+        SubstrateArtifact,
+        OptionQuery,
     >;
 
     /// The Blueprints a chain specification installs at genesis.
@@ -343,6 +430,17 @@ pub mod pallet {
             address: [u8; 20],
             steps_used: u64,
             output_digest: [u8; 32],
+        },
+        /// A WebAssembly contract was deployed (`AMF-006`).
+        WasmContractDeployed {
+            code_hash: [u8; 32],
+            deployer: T::AccountId,
+        },
+        /// A WebAssembly action executed under `ManifestGuard` enforcement (`AMF-006`).
+        WasmActionExecuted {
+            deployment: DeploymentId,
+            code_hash: [u8; 32],
+            ops_executed: u32,
         },
     }
 
@@ -545,6 +643,7 @@ pub mod pallet {
             let mut address = [0u8; 20];
             address.copy_from_slice(&code_hash[..20]);
             EvmContracts::<T>::insert(address, code.into_inner());
+            EvmContractDeployers::<T>::insert(address, who.clone());
             Self::deposit_event(Event::EvmContractDeployed {
                 address,
                 code_hash,
@@ -553,7 +652,8 @@ pub mod pallet {
             Ok(())
         }
 
-        /// Execute a deployed EVM contract via `revm` under `AccessManifest` enforcement (`AMF-006`).
+        /// Execute a deployed EVM contract via `revm` with an explicit root-authorized manifest (`AMF-006`).
+        /// Signed users must use `call_evm_action` so the manifest is derived from the installed Blueprint.
         #[pallet::call_index(5)]
         #[pallet::weight(T::DbWeight::get().reads_writes(2, 2))]
         pub fn call_evm_contract(
@@ -563,12 +663,9 @@ pub mod pallet {
             budget_limit: u64,
             manifest: evm_substrate::EvmAccessManifest,
         ) -> DispatchResult {
-            let who = ensure_signed(origin)?;
+            ensure_root(origin)?;
             let code = EvmContracts::<T>::get(address).ok_or(Error::<T>::BlueprintAbsent)?;
-            let caller_bytes = who.encode();
-            let mut caller = [0u8; 20];
-            let clen = caller_bytes.len().min(20);
-            caller[..clen].copy_from_slice(&caller_bytes[..clen]);
+            let caller = [0u8; 20];
 
             let initial_storage: Vec<([u8; 32], [u8; 32])> =
                 EvmStorage::<T>::iter_prefix(address).collect();
@@ -594,6 +691,194 @@ pub mod pallet {
                 steps_used: outcome.steps_used,
                 output_digest: sp_crypto_hashing::blake2_256(&outcome.output),
             });
+            Ok(())
+        }
+
+        /// Execute a deployed EVM contract bound to a Blueprint action's derived `AccessManifest` (`AMF-006`).
+        #[pallet::call_index(6)]
+        #[pallet::weight(T::DbWeight::get().reads_writes(2, 2))]
+        pub fn call_evm_action(
+            origin: OriginFor<T>,
+            deployment: DeploymentId,
+            action: BoundedName,
+            arguments: BoundedVec<u8, T::MaxPayloadBytes>,
+            address: [u8; 20],
+            calldata: BoundedVec<u8, T::MaxPayloadBytes>,
+            budget_limit: u64,
+        ) -> DispatchResult {
+            let who = ensure_signed(origin)?;
+            let parsed = Bindings::decode(&mut arguments.as_slice())
+                .map_err(|_| Error::<T>::PayloadUnreadable)?;
+            let text = alloc::string::String::from_utf8(action.to_vec())
+                .map_err(|_| Error::<T>::ActionUnknown)?;
+            if let Some(bound_artifact) = BlueprintActionArtifacts::<T>::get(deployment, &action) {
+                ensure!(
+                    bound_artifact == SubstrateArtifact::Evm(address),
+                    Error::<T>::ManifestBreach
+                );
+            }
+            let access_manifest = Self::action_manifest(&deployment, &who, &text, &parsed)?;
+            let bound_col = EvmContractCollections::<T>::get(address);
+            let evm_manifest = evm_substrate::EvmAccessManifest::from_access_manifest_with_binding(
+                &access_manifest,
+                bound_col.as_ref().map(|col| (col, address)),
+            );
+
+            let code = EvmContracts::<T>::get(address).ok_or(Error::<T>::BlueprintAbsent)?;
+            let caller_bytes = who.encode();
+            let mut caller = [0u8; 20];
+            let clen = caller_bytes.len().min(20);
+            caller[..clen].copy_from_slice(&caller_bytes[..clen]);
+
+            let initial_storage: Vec<([u8; 32], [u8; 32])> =
+                EvmStorage::<T>::iter_prefix(address).collect();
+            let outcome = evm_substrate::execute_revm_with_manifest(
+                caller,
+                address,
+                &code,
+                &initial_storage,
+                &calldata,
+                budget_limit,
+                evm_manifest,
+            )
+            .map_err(|err| match err {
+                evm_substrate::EvmSubstrateError::ManifestViolation => Error::<T>::ManifestBreach,
+                _ => Error::<T>::BudgetSpent,
+            })?;
+
+            for (written_addr, slot, val) in outcome.written_slots {
+                EvmStorage::<T>::insert(written_addr, slot, val);
+            }
+            Self::deposit_event(Event::EvmContractCalled {
+                address,
+                steps_used: outcome.steps_used,
+                output_digest: sp_crypto_hashing::blake2_256(&outcome.output),
+            });
+            Ok(())
+        }
+
+        /// Deploy WebAssembly contract bytecode onto the pallet Wasm registry (`AMF-006`).
+        #[pallet::call_index(7)]
+        #[pallet::weight(T::DbWeight::get().reads_writes(1, 1))]
+        pub fn deploy_wasm_contract(
+            origin: OriginFor<T>,
+            code: BoundedVec<u8, ConstU32<65_536>>,
+        ) -> DispatchResult {
+            let who = ensure_signed(origin)?;
+            ensure!(!code.is_empty(), Error::<T>::PayloadUnreadable);
+            let code_hash = sp_crypto_hashing::blake2_256(&code);
+            WasmContracts::<T>::insert(code_hash, code.into_inner());
+            WasmContractDeployers::<T>::insert(code_hash, who.clone());
+            Self::deposit_event(Event::WasmContractDeployed {
+                code_hash,
+                deployer: who,
+            });
+            Ok(())
+        }
+
+        /// Execute a deployed WebAssembly contract bound to a Blueprint action's derived
+        /// `AccessManifest` under `wasmi`, `ManifestGuard`, and `run_guarded_in_domain` (`AMF-005`, `AMF-006`).
+        #[pallet::call_index(8)]
+        #[pallet::weight(T::DbWeight::get().reads_writes(2, 2))]
+        pub fn call_wasm_action(
+            origin: OriginFor<T>,
+            deployment: DeploymentId,
+            action: BoundedName,
+            arguments: BoundedVec<u8, T::MaxPayloadBytes>,
+            code_hash: [u8; 32],
+            fuel_limit: u64,
+        ) -> DispatchResult {
+            let who = ensure_signed(origin)?;
+            let code = WasmContracts::<T>::get(code_hash).ok_or(Error::<T>::BlueprintAbsent)?;
+            let parsed = Bindings::decode(&mut arguments.as_slice())
+                .map_err(|_| Error::<T>::PayloadUnreadable)?;
+            let text = alloc::string::String::from_utf8(action.to_vec())
+                .map_err(|_| Error::<T>::ActionUnknown)?;
+            if let Some(bound_artifact) = BlueprintActionArtifacts::<T>::get(deployment, &action) {
+                ensure!(
+                    bound_artifact == SubstrateArtifact::Wasm(code_hash),
+                    Error::<T>::ManifestBreach
+                );
+            }
+            let access_manifest = Self::action_manifest(&deployment, &who, &text, &parsed)?;
+            let exit_code = wasm_substrate::execute_wasm_bytecode_guarded::<T>(
+                deployment,
+                who,
+                &access_manifest,
+                &code,
+                fuel_limit,
+            )?;
+            Self::deposit_event(Event::WasmActionExecuted {
+                deployment,
+                code_hash,
+                ops_executed: u32::try_from(exit_code.max(0)).unwrap_or(0),
+            });
+            Ok(())
+        }
+
+        /// Bind a deployed EVM contract address to a Blueprint collection (`AMF-006`).
+        /// Requires the caller to be the contract deployer and the collection to exist in `deployment`.
+        #[pallet::call_index(9)]
+        #[pallet::weight(T::DbWeight::get().reads_writes(2, 1))]
+        pub fn bind_evm_contract_collection(
+            origin: OriginFor<T>,
+            deployment: DeploymentId,
+            address: [u8; 20],
+            collection: BoundedName,
+        ) -> DispatchResult {
+            let who = ensure_signed(origin)?;
+            ensure!(
+                EvmContracts::<T>::contains_key(address),
+                Error::<T>::BlueprintAbsent
+            );
+            ensure!(
+                EvmContractDeployers::<T>::get(address).as_ref() == Some(&who),
+                Error::<T>::PermissionDenied
+            );
+            let bp = Self::installed(&deployment)?;
+            let col_str = alloc::string::String::from_utf8(collection.to_vec())
+                .map_err(|_| Error::<T>::PayloadUnreadable)?;
+            let col_id = CollectionId::new(&col_str);
+            ensure!(
+                bp.collections.iter().any(|c| c.id == col_id),
+                Error::<T>::PayloadUnreadable
+            );
+            EvmContractCollections::<T>::insert(address, col_id);
+            Ok(())
+        }
+
+        /// Associate a deployed EVM or Wasm artifact with a Blueprint action (`BLP-031`).
+        #[pallet::call_index(10)]
+        #[pallet::weight(T::DbWeight::get().reads_writes(2, 1))]
+        pub fn bind_action_artifact(
+            origin: OriginFor<T>,
+            deployment: DeploymentId,
+            action: BoundedName,
+            artifact: SubstrateArtifact,
+        ) -> DispatchResult {
+            let who = ensure_signed(origin)?;
+            let bp = Self::installed(&deployment)?;
+            let action_str = alloc::string::String::from_utf8(action.to_vec())
+                .map_err(|_| Error::<T>::ActionUnknown)?;
+            ensure!(
+                bp.actions.iter().any(|a| a.id.as_str() == action_str),
+                Error::<T>::ActionUnknown
+            );
+            match artifact {
+                SubstrateArtifact::Evm(addr) => {
+                    ensure!(
+                        EvmContractDeployers::<T>::get(addr).as_ref() == Some(&who),
+                        Error::<T>::PermissionDenied
+                    );
+                }
+                SubstrateArtifact::Wasm(hash) => {
+                    ensure!(
+                        WasmContractDeployers::<T>::get(hash).as_ref() == Some(&who),
+                        Error::<T>::PermissionDenied
+                    );
+                }
+            }
+            BlueprintActionArtifacts::<T>::insert(deployment, action, artifact);
             Ok(())
         }
     }

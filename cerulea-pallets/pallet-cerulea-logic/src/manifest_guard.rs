@@ -92,3 +92,36 @@ where
         result
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cerulea_blueprint::{
+        actions::{AccessEntry, TransactionClass},
+        types::ActionId,
+    };
+
+    #[test]
+    fn swallowed_guard_refusal_still_aborts_in_domain() {
+        let manifest = AccessManifest {
+            action: ActionId::new("guarded_action"),
+            reads: alloc::vec![AccessEntry {
+                collection: CollectionId::new("allowed"),
+                range: KeyRange::Exact(b"k1".to_vec()),
+            }],
+            writes: alloc::vec![],
+            class: TransactionClass::Routine,
+        };
+
+        // Even when the body catches `false` and returns `Ok(42)`, `run_guarded_in_domain`
+        // must detect the sticky verdict and return `Err`.
+        let res = run_guarded_in_domain(&manifest, |guard| {
+            let _swallowed = guard.check_read(
+                &CollectionId::new("forbidden"),
+                &KeyRange::Exact(b"k1".to_vec()),
+            );
+            Ok(42u32)
+        });
+        assert!(res.is_err());
+    }
+}

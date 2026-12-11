@@ -199,6 +199,7 @@ where
 {
     use engines::execution::{order_domains, DomainPartitioner};
     use engines::{StateRoot, StateRoots};
+    use pallet_cerulea_dcf::DcfApi;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Mutex;
 

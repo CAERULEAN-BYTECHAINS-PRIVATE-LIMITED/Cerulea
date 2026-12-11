@@ -17,6 +17,26 @@ use revm::{
 };
 use scale_info::TypeInfo;
 
+/// Storage slot span in an [`EvmAccessRule`] (`AMF-001`, `AMF-006`).
+#[derive(
+    Clone,
+    Debug,
+    PartialEq,
+    Eq,
+    Encode,
+    Decode,
+    TypeInfo,
+    frame_support::__private::codec::DecodeWithMemTracking,
+)]
+pub enum EvmSlotSpan {
+    /// Exact 32-byte storage slot.
+    Exact([u8; 32]),
+    /// Byte prefix over the 32-byte storage slot (never widens to `Full`).
+    Prefix(Vec<u8>),
+    /// Full contract storage.
+    Full,
+}
+
 /// One declared EVM state access in an `AccessManifest` (`AMF-001`, `AMF-006`).
 #[derive(
     Clone,
@@ -31,8 +51,8 @@ use scale_info::TypeInfo;
 pub struct EvmAccessRule {
     /// Target 20-byte EVM contract address.
     pub address: [u8; 20],
-    /// `Some(slot)` for an exact 32-byte storage slot, or `None` for full contract access.
-    pub slot: Option<[u8; 32]>,
+    /// Declared slot span (`Exact`, `Prefix`, or `Full`).
+    pub span: EvmSlotSpan,
 }
 
 /// Declared read/write manifest enforced by [`ManifestGuardedDb`] (`AMF-006`).
@@ -57,8 +77,58 @@ impl EvmAccessManifest {
         Self::matches(&self.reads, address, slot) || Self::matches(&self.writes, address, slot)
     }
 
+    /// Account-level metadata read (`Database::basic`): allowed if any read or write rule targets `address`.
+    pub fn allows_account_read(&self, address: &[u8; 20]) -> bool {
+        self.reads.iter().chain(self.writes.iter()).any(|rule| &rule.address == address)
+    }
+
     pub fn allows_write(&self, address: &[u8; 20], slot: Option<&[u8; 32]>) -> bool {
         Self::matches(&self.writes, address, slot)
+    }
+
+    /// Derive an `EvmAccessManifest` from a canonical Blueprint `AccessManifest` (`AMF-006`).
+    ///
+    /// Mapping:
+    /// - `CollectionId` -> 20-byte EVM address `blake2_256(collection.as_bytes())[..20]`
+    /// - `KeyRange::Exact(k)` -> `Some(blake2_256(k))`
+    /// - `KeyRange::Prefix(_)` | `KeyRange::Full` -> `None` (full contract storage span)
+    pub fn from_access_manifest(manifest: &cerulea_blueprint::actions::AccessManifest) -> Self {
+        Self::from_access_manifest_with_binding(manifest, None)
+    }
+
+    /// Derive an `EvmAccessManifest` from a canonical Blueprint `AccessManifest`,
+    /// binding an optional `(CollectionId, deployed_address)` pair so a contract deployed
+    /// at an arbitrary content-addressed `address` maps to its declared Blueprint collection (`AMF-006`).
+    pub fn from_access_manifest_with_binding(
+        manifest: &cerulea_blueprint::actions::AccessManifest,
+        bound_collection: Option<(&cerulea_blueprint::types::CollectionId, [u8; 20])>,
+    ) -> Self {
+        let map_entry = |entry: &cerulea_blueprint::actions::AccessEntry| -> EvmAccessRule {
+            let address = match bound_collection {
+                Some((col, bound_addr)) if col == &entry.collection => bound_addr,
+                _ => {
+                    let col_hash =
+                        sp_crypto_hashing::blake2_256(entry.collection.as_str().as_bytes());
+                    let mut addr = [0u8; 20];
+                    addr.copy_from_slice(&col_hash[..20]);
+                    addr
+                }
+            };
+            let span = match &entry.range {
+                cerulea_blueprint::collections::KeyRange::Exact(k) => {
+                    EvmSlotSpan::Exact(sp_crypto_hashing::blake2_256(k))
+                }
+                cerulea_blueprint::collections::KeyRange::Prefix(p) => {
+                    EvmSlotSpan::Prefix(p.clone())
+                }
+                cerulea_blueprint::collections::KeyRange::Full => EvmSlotSpan::Full,
+            };
+            EvmAccessRule { address, span }
+        };
+        Self {
+            reads: manifest.reads.iter().map(map_entry).collect(),
+            writes: manifest.writes.iter().map(map_entry).collect(),
+        }
     }
 
     fn matches(rules: &[EvmAccessRule], address: &[u8; 20], slot: Option<&[u8; 32]>) -> bool {
@@ -66,10 +136,12 @@ impl EvmAccessManifest {
             if &rule.address != address {
                 return false;
             }
-            match (&rule.slot, slot) {
-                (None, _) => true,
-                (Some(allowed), Some(actual)) => allowed == actual,
-                (Some(_), None) => true,
+            match (&rule.span, slot) {
+                (EvmSlotSpan::Full, _) => true,
+                (EvmSlotSpan::Exact(allowed), Some(actual)) => allowed == actual,
+                (EvmSlotSpan::Prefix(prefix), Some(actual)) => actual.starts_with(prefix),
+                // Account-level state mutations (slot = None) require Full span, never a slot-level rule.
+                (EvmSlotSpan::Exact(_), None) | (EvmSlotSpan::Prefix(_), None) => false,
             }
         })
     }
@@ -132,7 +204,7 @@ impl<D: Database> Database for ManifestGuardedDb<D> {
         // Caller and target entry accounts are implicitly readable for call dispatch.
         if address != self.caller
             && address != self.target
-            && !self.manifest.allows_read(&raw, None)
+            && !self.manifest.allows_account_read(&raw)
         {
             self.violation = true;
             return Err(GuardedDbError);
@@ -231,10 +303,16 @@ pub fn execute_revm_with_manifest(
         ExecutionResult::Halt { .. } => return Err(EvmSubstrateError::ExecutionFailed),
     };
 
-    // Verify every storage write in the revm state diff against the AccessManifest (AMF-005, AMF-006).
+    // Verify every storage write and non-storage account state change in the revm diff against the AccessManifest (AMF-005, AMF-006).
     let mut written_slots = Vec::new();
     for (acct_addr, account) in state {
         let raw_addr: [u8; 20] = acct_addr.into();
+        if (account.is_selfdestructed()
+            || (acct_addr != caller_addr && acct_addr != target_addr && account.is_touched()))
+            && !manifest.allows_write(&raw_addr, None)
+        {
+            return Err(EvmSubstrateError::ManifestViolation);
+        }
         for (slot_key, slot_val) in account.storage {
             if slot_val.is_changed() {
                 let raw_slot: [u8; 32] = slot_key.to_be_bytes();
@@ -287,11 +365,11 @@ mod tests {
         let manifest = EvmAccessManifest {
             reads: alloc::vec![EvmAccessRule {
                 address: target,
-                slot: Some([0u8; 32]),
+                span: EvmSlotSpan::Exact([0u8; 32]),
             }],
             writes: alloc::vec![EvmAccessRule {
                 address: target,
-                slot: Some([0u8; 32]),
+                span: EvmSlotSpan::Exact([0u8; 32]),
             }],
         };
 
@@ -319,7 +397,7 @@ mod tests {
         let manifest = EvmAccessManifest {
             reads: alloc::vec![EvmAccessRule {
                 address: target,
-                slot: Some([0u8; 32]),
+                span: EvmSlotSpan::Exact([0u8; 32]),
             }],
             writes: alloc::vec![],
         };
@@ -336,5 +414,45 @@ mod tests {
         .unwrap_err();
 
         assert_eq!(err, EvmSubstrateError::ManifestViolation);
+    }
+
+    #[test]
+    fn from_access_manifest_maps_collections_and_spans_consistently() {
+        use cerulea_blueprint::{
+            actions::{AccessEntry, AccessManifest, TransactionClass},
+            collections::KeyRange,
+            types::{ActionId, CollectionId},
+        };
+
+        let orders = CollectionId::new("orders");
+        let audit = CollectionId::new("audit");
+        let key_exact = b"ord-1".to_vec();
+        let manifest = AccessManifest {
+            action: ActionId::new("settle"),
+            reads: alloc::vec![AccessEntry {
+                collection: orders.clone(),
+                range: KeyRange::Exact(key_exact.clone()),
+            }],
+            writes: alloc::vec![AccessEntry {
+                collection: audit.clone(),
+                range: KeyRange::Full,
+            }],
+            class: TransactionClass::Financial,
+        };
+
+        let evm_manifest = EvmAccessManifest::from_access_manifest(&manifest);
+        let mut orders_addr = [0u8; 20];
+        orders_addr.copy_from_slice(&sp_crypto_hashing::blake2_256(b"orders")[..20]);
+        let orders_slot = sp_crypto_hashing::blake2_256(&key_exact);
+        let other_slot = sp_crypto_hashing::blake2_256(b"ord-2");
+
+        let mut audit_addr = [0u8; 20];
+        audit_addr.copy_from_slice(&sp_crypto_hashing::blake2_256(b"audit")[..20]);
+
+        assert!(evm_manifest.allows_read(&orders_addr, Some(&orders_slot)));
+        assert!(!evm_manifest.allows_read(&orders_addr, Some(&other_slot)));
+        assert!(!evm_manifest.allows_write(&orders_addr, Some(&orders_slot)));
+        assert!(evm_manifest.allows_write(&audit_addr, Some(&other_slot)));
+        assert!(evm_manifest.allows_read(&audit_addr, Some(&other_slot)));
     }
 }

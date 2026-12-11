@@ -1,0 +1,87 @@
+{
+  "collections": [
+    { "name": "orders" },
+    { "name": "audit_log" },
+    { "name": "balances" },
+    { "name": "config" },
+    { "name": "workflows" }
+  ],
+  "composedBlocks": [
+    {
+      "id": "record_audit",
+      "effects": [
+        { "kind": "insert", "collection": "audit_log", "keySelector": "param:orderId" }
+      ]
+    }
+  ],
+  "actions": [
+    {
+      "name": "settle_order",
+      "params": [
+        { "name": "orderId", "type": "text" },
+        { "name": "region", "type": "text" }
+      ],
+      "transactionClass": "financial",
+      "effects": [
+        { "kind": "read", "collection": "orders", "keySelector": "param:orderId" },
+        { "kind": "update", "collection": "balances", "keySelector": "*" },
+        { "kind": "run_block", "block": "record_audit" }
+      ],
+      "compensation": [
+        { "kind": "prefix_scan", "collection": "orders", "prefix": "param:region" }
+      ]
+    },
+    {
+      "name": "archive_workflow",
+      "params": [
+        { "name": "wfId", "type": "text" }
+      ],
+      "transactionClass": "structural",
+      "effects": [
+        { "kind": "transition", "collection": "workflows", "keySelector": "param:wfId" },
+        { "kind": "delete", "collection": "orders", "keySelector": "literal-key" }
+      ]
+    },
+    {
+      "name": "rotate_constitution",
+      "params": [],
+      "transactionClass": "constitutional",
+      "effects": [
+        { "kind": "fold", "collection": "config", "keySelector": "*" },
+        { "kind": "update", "collection": "config", "keySelector": "genesis" }
+      ]
+    }
+  ],
+  "expected": [
+    {
+      "action": "settle_order",
+      "transactionClass": "financial",
+      "reads": [
+        { "collection": "orders", "span": "prefix" }
+      ],
+      "writes": [
+        { "collection": "audit_log", "span": "exact" },
+        { "collection": "balances", "span": "full" }
+      ]
+    },
+    {
+      "action": "archive_workflow",
+      "transactionClass": "structural",
+      "reads": [],
+      "writes": [
+        { "collection": "orders", "span": "exact" },
+        { "collection": "workflows", "span": "exact" }
+      ]
+    },
+    {
+      "action": "rotate_constitution",
+      "transactionClass": "constitutional",
+      "reads": [
+        { "collection": "config", "span": "full" }
+      ],
+      "writes": [
+        { "collection": "config", "span": "exact" }
+      ]
+    }
+  ]
+}

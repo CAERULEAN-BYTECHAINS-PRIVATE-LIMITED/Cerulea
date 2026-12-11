@@ -44,7 +44,7 @@ use pallet_cerulea_schema::primitives::{name_of, DeploymentId, RecordKey};
 use pallet_cerulea_state::RecordStore;
 use sp_runtime::DispatchError;
 
-use crate::{Bindings, Config, Error, Event, Pallet, StateView};
+use crate::{Bindings, Config, Error, Event, GuardedStateView, Pallet, StateView};
 
 /// The place an action sends a workflow transition.
 ///
@@ -210,26 +210,60 @@ impl<T: Config> Pallet<T> {
         // Stage three. The Access Manifest of this call.
         let manifest = Self::derive_manifest(deployment, actor, &action, &bound, &blueprint)?;
 
-        // Stage four. The preconditions.
+        // Stage four, five, and six inside an isolated guarded domain layer (`AMF-004`, `AMF-005`).
         let mut meter = Self::meter();
-        Self::check_preconditions(deployment, actor, &action, &bound, &blueprint, &mut meter)?;
-
-        // Stage five and stage six inside one storage layer.
-        let attempt = with_storage_layer(|| {
+        let mut breached = false;
+        let attempt = crate::manifest_guard::run_guarded_in_domain(&manifest, |guard| {
+            Self::check_preconditions(
+                deployment,
+                actor,
+                &action,
+                &bound,
+                &blueprint,
+                guard,
+                &mut meter,
+            )?;
+            if guard.verdict().is_err() {
+                breached = true;
+                return Err(Error::<T>::ManifestBreach.into());
+            }
             let mut outcome = ExecutionOutcome::new();
-            Self::run_effects(
+            let res = Self::run_effects(
                 deployment,
                 actor,
                 &action.effects,
                 &bound,
                 &blueprint,
-                &manifest,
+                guard,
                 &mut meter,
                 &mut outcome,
+            );
+            if guard.verdict().is_err() {
+                breached = true;
+                return Err(Error::<T>::ManifestBreach.into());
+            }
+            res?;
+            Self::check_invariants(
+                deployment,
+                actor,
+                &blueprint,
+                &outcome,
+                guard,
+                &mut meter,
             )?;
-            Self::check_invariants(deployment, actor, &blueprint, &outcome, &mut meter)?;
+            if guard.verdict().is_err() {
+                breached = true;
+                return Err(Error::<T>::ManifestBreach.into());
+            }
             outcome.steps = meter.used();
             Ok(outcome)
+        })
+        .map_err(|err| {
+            if breached {
+                Error::<T>::ManifestBreach.into()
+            } else {
+                err
+            }
         });
 
         match attempt {
@@ -402,9 +436,14 @@ impl<T: Config> Pallet<T> {
         action: &Action,
         bound: &Bindings,
         blueprint: &Blueprint,
+        guard: &mut crate::manifest_guard::ManifestGuard<'_>,
         meter: &mut Meter,
     ) -> DispatchResult {
-        let view = StateView::<T>::new(*deployment, T::MaxRowsPerRead::get());
+        let guard_cell = core::cell::RefCell::new(guard);
+        let view = GuardedStateView::new(
+            StateView::<T>::new(*deployment, T::MaxRowsPerRead::get()),
+            &guard_cell,
+        );
         let mut env = Env::with_view(Self::identity_of(actor), Self::now(), &view);
         for (name, value) in bound.iter() {
             env.bind(name, value.clone());
@@ -429,17 +468,28 @@ impl<T: Config> Pallet<T> {
         effects: &[Effect],
         bound: &Bindings,
         blueprint: &Blueprint,
-        manifest: &AccessManifest,
+        guard: &mut crate::manifest_guard::ManifestGuard<'_>,
         meter: &mut Meter,
         outcome: &mut ExecutionOutcome,
     ) -> DispatchResult {
-        let view = StateView::<T>::new(*deployment, T::MaxRowsPerRead::get());
+        let guard_cell = core::cell::RefCell::new(guard);
+        let view = GuardedStateView::new(
+            StateView::<T>::new(*deployment, T::MaxRowsPerRead::get()),
+            &guard_cell,
+        );
         let mut env = Env::with_view(Self::identity_of(actor), Self::now(), &view);
         for (name, value) in bound.iter() {
             env.bind(name, value.clone());
         }
         Self::walk_effects(
-            deployment, actor, effects, &mut env, blueprint, manifest, meter, outcome,
+            deployment,
+            actor,
+            effects,
+            &mut env,
+            blueprint,
+            &guard_cell,
+            meter,
+            outcome,
         )
     }
 
@@ -450,7 +500,7 @@ impl<T: Config> Pallet<T> {
         effects: &[Effect],
         env: &mut Env,
         blueprint: &Blueprint,
-        manifest: &AccessManifest,
+        guard: &core::cell::RefCell<&mut crate::manifest_guard::ManifestGuard<'_>>,
         meter: &mut Meter,
         outcome: &mut ExecutionOutcome,
     ) -> DispatchResult {
@@ -461,7 +511,7 @@ impl<T: Config> Pallet<T> {
             );
             outcome.effects = outcome.effects.saturating_add(1);
             Self::run_effect(
-                deployment, actor, effect, env, blueprint, manifest, meter, outcome,
+                deployment, actor, effect, env, blueprint, guard, meter, outcome,
             )?;
         }
         Ok(())
@@ -474,7 +524,7 @@ impl<T: Config> Pallet<T> {
         effect: &Effect,
         env: &mut Env,
         blueprint: &Blueprint,
-        manifest: &AccessManifest,
+        guard: &core::cell::RefCell<&mut crate::manifest_guard::ManifestGuard<'_>>,
         meter: &mut Meter,
         outcome: &mut ExecutionOutcome,
     ) -> DispatchResult {
@@ -487,13 +537,15 @@ impl<T: Config> Pallet<T> {
             } => {
                 let range = Self::resolve_range(key, env, meter, &path)?;
                 ensure!(
-                    manifest.admits_write(collection, &range),
+                    guard.borrow_mut().check_write(collection, &range),
                     Error::<T>::ManifestBreach
                 );
                 let value = Self::run_in(record, env, meter, &path)?;
                 let written = T::Records::insert(deployment, collection, actor, &value)?;
                 ensure!(
-                    manifest.admits_write(collection, &KeyRange::Exact(written.to_vec())),
+                    guard
+                        .borrow_mut()
+                        .check_write(collection, &KeyRange::Exact(written.to_vec())),
                     Error::<T>::ManifestBreach
                 );
                 Self::record_change(deployment, collection, &written, false, outcome)?;
@@ -507,7 +559,7 @@ impl<T: Config> Pallet<T> {
             } => {
                 let range = Self::resolve_range(key, env, meter, &path)?;
                 ensure!(
-                    manifest.admits_write(collection, &range),
+                    guard.borrow_mut().check_write(collection, &range),
                     Error::<T>::ManifestBreach
                 );
                 let produced = Self::run_in(value, env, meter, &path)?;
@@ -524,7 +576,7 @@ impl<T: Config> Pallet<T> {
             Effect::Delete { collection, key } => {
                 let range = Self::resolve_range(key, env, meter, &path)?;
                 ensure!(
-                    manifest.admits_write(collection, &range),
+                    guard.borrow_mut().check_write(collection, &range),
                     Error::<T>::ManifestBreach
                 );
                 let held = T::Records::keys(deployment, collection, T::MaxRowsPerRead::get());
@@ -543,7 +595,7 @@ impl<T: Config> Pallet<T> {
             } => {
                 let range = Self::resolve_range(key, env, meter, &path)?;
                 ensure!(
-                    manifest.admits_read(collection, &range),
+                    guard.borrow_mut().check_read(collection, &range),
                     Error::<T>::ManifestBreach
                 );
                 let held =
@@ -573,7 +625,7 @@ impl<T: Config> Pallet<T> {
             } => {
                 let range = Self::resolve_range(key, env, meter, &path)?;
                 ensure!(
-                    manifest.admits_write(collection, &range),
+                    guard.borrow_mut().check_write(collection, &range),
                     Error::<T>::ManifestBreach
                 );
                 let held = T::Records::keys(deployment, collection, T::MaxRowsPerRead::get());
@@ -602,7 +654,7 @@ impl<T: Config> Pallet<T> {
                     .map(|held| held.substitute(&replacements))
                     .collect();
                 Self::walk_effects(
-                    deployment, actor, &steps, env, blueprint, manifest, meter, outcome,
+                    deployment, actor, &steps, env, blueprint, guard, meter, outcome,
                 )?;
             }
         }
@@ -632,15 +684,26 @@ impl<T: Config> Pallet<T> {
         actor: &T::AccountId,
         blueprint: &Blueprint,
         outcome: &ExecutionOutcome,
+        guard: &mut crate::manifest_guard::ManifestGuard<'_>,
         meter: &mut Meter,
     ) -> DispatchResult {
-        let view = StateView::<T>::new(*deployment, T::MaxRowsPerRead::get());
+        let guard_cell = core::cell::RefCell::new(guard);
+        let view = GuardedStateView::new(
+            StateView::<T>::new(*deployment, T::MaxRowsPerRead::get()),
+            &guard_cell,
+        );
         let env = Env::with_view(Self::identity_of(actor), Self::now(), &view);
         for (collection, key) in outcome.touched.iter() {
             let invariants = blueprint.rules.invariants_over(collection);
             if invariants.is_empty() {
                 continue;
             }
+            ensure!(
+                guard_cell
+                    .borrow_mut()
+                    .check_read(collection, &KeyRange::Exact(key.to_vec())),
+                Error::<T>::ManifestBreach
+            );
             let record = match T::Records::read(deployment, collection, key) {
                 Some(held) => held,
                 None => continue,
@@ -666,17 +729,22 @@ impl<T: Config> Pallet<T> {
     ) -> Result<ExecutionOutcome, DispatchError> {
         let reversed: Vec<Effect> = action.compensation.iter().rev().cloned().collect();
         let manifest = Self::derive_manifest(deployment, actor, action, bound, blueprint)?;
+        let mut guard = crate::manifest_guard::ManifestGuard::new(&manifest);
         let mut outcome = ExecutionOutcome::new();
-        Self::run_effects(
+        let res = Self::run_effects(
             deployment,
             actor,
             &reversed,
             bound,
             blueprint,
-            &manifest,
+            &mut guard,
             meter,
             &mut outcome,
-        )?;
+        );
+        if guard.verdict().is_err() {
+            return Err(Error::<T>::ManifestBreach.into());
+        }
+        res?;
         outcome.steps = meter.used();
         outcome.failure = Some(Self::failure_sentence(&failure));
 

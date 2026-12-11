@@ -340,6 +340,10 @@ export default function Step2({ goPrev, goNext }: { goPrev?: () => void; goNext?
   const [accessManifests, setAccessManifests] = useState<
     Record<string, { reads: string[]; writes: string[]; txClass: 'routine' | 'financial' | 'structural' | 'constitutional' }>
   >(() => (ctxStep2Data?.accessManifests as any) || {});
+  const [compiledBlueprintActions, setCompiledBlueprintActions] = useState<
+    Array<{ action: string; reads: string[]; writes: string[]; txClass: 'routine' | 'financial' | 'structural' | 'constitutional' }>
+  >([]);
+  const [amfFaults, setAmfFaults] = useState<Record<string, string[]>>({});
   const updateAccessManifest = (
     key: string,
     patch: Partial<{ reads: string[]; writes: string[]; txClass: 'routine' | 'financial' | 'structural' | 'constitutional' }>
@@ -352,6 +356,113 @@ export default function Step2({ goPrev, goNext }: { goPrev?: () => void; goNext?
       return next;
     });
   };
+
+  // Sync canonical Access Manifests from the actual Blueprint actions via the 7-stage compiler (AMF-007)
+  useEffect(() => {
+    const collections = Object.values(moduleEntities)
+      .flat()
+      .map((e) => ({ name: e.name }));
+
+    // Clear stale derived manifests whenever the active Blueprint changes or has no actions
+    setCompiledBlueprintActions([]);
+    setAmfFaults({});
+
+    let cancelled = false;
+    const compileBlueprintPayload = (bpPayload: Record<string, unknown>, fallbackKeys?: string[]) => {
+      void fetch('/api/compiler/compile', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ blueprint: bpPayload }),
+      })
+        .then((r) => (r.ok || r.status === 422 ? r.json() : null))
+        .then((compiled) => {
+          if (cancelled) return;
+          if (!compiled || !Array.isArray(compiled.accessManifests)) {
+            setCompiledBlueprintActions([]);
+            setAmfFaults({});
+            return;
+          }
+          const nextMap: Record<string, { reads: string[]; writes: string[]; txClass: 'routine' | 'financial' | 'structural' | 'constitutional' }> = {};
+          for (const entry of compiled.accessManifests as Array<{
+            action: string;
+            reads: Array<{ collection: string; span: string }>;
+            writes: Array<{ collection: string; span: string }>;
+            transactionClass: 'routine' | 'financial' | 'structural' | 'constitutional';
+          }>) {
+            nextMap[entry.action] = {
+              reads: (entry.reads || []).map((r) => `${r.collection} (${r.span})`),
+              writes: (entry.writes || []).map((w) => `${w.collection} (${w.span})`),
+              txClass: entry.transactionClass || 'routine',
+            };
+          }
+          const bpActions = Array.isArray(bpPayload.actions) ? (bpPayload.actions as Array<{ name?: string }>) : [];
+          const faultsByAction: Record<string, string[]> = {};
+          for (const diag of (compiled.diagnostics || []) as Array<{ code?: string; path?: string; message?: string }>) {
+            if (diag.code === 'AMF_DERIVATION_FAULT' && diag.path) {
+              const match = diag.path.match(/^actions\[(\d+)\]/);
+              const idx = match ? Number(match[1]) : -1;
+              const actName = bpActions[idx]?.name ?? fallbackKeys?.[idx];
+              if (actName) {
+                faultsByAction[actName] = [...(faultsByAction[actName] || []), diag.message || diag.path];
+              }
+            }
+          }
+          setAmfFaults(faultsByAction);
+          setCompiledBlueprintActions(
+            Object.entries(nextMap).map(([action, m]) => ({ action, ...m })),
+          );
+          setAccessManifests(nextMap);
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setCompiledBlueprintActions([]);
+            setAmfFaults({});
+          }
+        });
+    };
+
+    if (ctxProjectId) {
+      void fetch(`/api/projects/${ctxProjectId}`)
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          if (cancelled) return;
+          if (!data?.project?.blueprintJson) {
+            setCompiledBlueprintActions([]);
+            setAmfFaults({});
+            setAccessManifests({});
+            return;
+          }
+          try {
+            const bp = JSON.parse(data.project.blueprintJson) as Record<string, unknown>;
+            if (Array.isArray(bp.actions) && bp.actions.length > 0) {
+              compileBlueprintPayload(bp);
+            } else {
+              setCompiledBlueprintActions([]);
+              setAccessManifests({});
+            }
+          } catch {
+            setCompiledBlueprintActions([]);
+            setAccessManifests({});
+          }
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setCompiledBlueprintActions([]);
+          }
+        });
+    } else if (Array.isArray((ctxStep2Data as any)?.actions) && (ctxStep2Data as any).actions.length > 0) {
+      compileBlueprintPayload({
+        collections,
+        actions: (ctxStep2Data as any).actions,
+      });
+    } else {
+      setAccessManifests({});
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [ctxProjectId, ctxStep2Data, moduleEntities]);
 
   /* ---------- derived ---------- */
   const allEntities = useMemo(
@@ -724,6 +835,34 @@ export default function Step2({ goPrev, goNext }: { goPrev?: () => void; goNext?
           display: 'flex', flexDirection: 'column', overflowY: 'auto',
         }}
       >
+        {/* AMF-007: Derived Access Manifests in the Data schema step */}
+        {compiledBlueprintActions.length > 0 && (
+          <Box sx={{ p: 1.5, borderBottom: `1px solid ${theme.palette.divider}`, bgcolor: alpha(theme.palette.info.main, 0.04) }}>
+            <Typography variant="overline" fontWeight={800} fontSize="0.6rem" color="text.secondary" display="block" sx={{ mb: 0.75 }}>
+              ACTION ACCESS MANIFESTS (READ-ONLY)
+            </Typography>
+            <Stack spacing={0.75}>
+              {compiledBlueprintActions.map((entry) => (
+                <Paper key={`data-amf-${entry.action}`} variant="outlined" sx={{ p: 1, borderRadius: 1.5 }}>
+                  <Typography variant="caption" fontWeight={700} sx={{ fontFamily: 'monospace', display: 'block', mb: 0.5 }}>
+                    {entry.action}
+                  </Typography>
+                  <Stack direction="row" flexWrap="wrap" gap={0.5}>
+                    {entry.reads.map((r) => (
+                      <Chip key={`ds-r-${r}`} label={`R: ${r}`} size="small" variant="outlined" color="info" clickable={false} sx={{ height: 18, fontSize: '0.62rem', fontFamily: 'monospace' }} />
+                    ))}
+                    {entry.writes.map((w) => (
+                      <Chip key={`ds-w-${w}`} label={`W: ${w}`} size="small" variant="outlined" color="warning" clickable={false} sx={{ height: 18, fontSize: '0.62rem', fontFamily: 'monospace' }} />
+                    ))}
+                    {entry.reads.length === 0 && entry.writes.length === 0 && (
+                      <Chip label="NO ACCESS" size="small" variant="outlined" clickable={false} sx={{ height: 18, fontSize: '0.62rem', fontFamily: 'monospace' }} />
+                    )}
+                  </Stack>
+                </Paper>
+              ))}
+            </Stack>
+          </Box>
+        )}
         <Box sx={{ p: 2, pb: 1, borderBottom: `1px solid ${theme.palette.divider}` }}>
           <Typography variant="overline" fontWeight={800} fontSize="0.6rem" color="text.secondary">
             ENTITIES
@@ -1230,6 +1369,39 @@ export default function Step2({ goPrev, goNext }: { goPrev?: () => void; goNext?
 
       {/* Per-module trigger cards */}
       <Box sx={{ flex: 1, p: 3, overflowY: 'auto' }}>
+        {compiledBlueprintActions.length > 0 && (
+          <Paper variant="outlined" sx={{ p: 2, mb: 3, borderRadius: 2.5 }}>
+            <Typography variant="subtitle2" fontWeight={800} sx={{ mb: 1 }}>
+              Blueprint Actions — Derived Access Manifests (Read-Only)
+            </Typography>
+            <Stack spacing={1}>
+              {compiledBlueprintActions.map((entry) => (
+                <Paper key={entry.action} variant="outlined" sx={{ p: 1.5, borderRadius: 2 }}>
+                  <Stack direction="row" alignItems="center" justifyContent="space-between" flexWrap="wrap" gap={1}>
+                    <Stack direction="row" alignItems="center" flexWrap="wrap" gap={0.75}>
+                      <Typography variant="body2" fontWeight={700} sx={{ fontFamily: 'monospace' }}>
+                        {entry.action}
+                      </Typography>
+                      {entry.reads.length === 0 && entry.writes.length === 0 && (
+                        <Chip label="NO STATE ACCESS" size="small" variant="outlined" sx={{ height: 20, fontSize: '0.68rem', fontFamily: 'monospace' }} />
+                      )}
+                      {entry.reads.map((r) => (
+                        <Chip key={`bp-r-${r}`} label={`READ: ${r}`} size="small" variant="outlined" color="info" clickable={false} sx={{ height: 20, fontSize: '0.68rem', fontFamily: 'monospace' }} />
+                      ))}
+                      {entry.writes.map((w) => (
+                        <Chip key={`bp-w-${w}`} label={`WRITE: ${w}`} size="small" variant="outlined" color="warning" clickable={false} sx={{ height: 20, fontSize: '0.68rem', fontFamily: 'monospace' }} />
+                      ))}
+                      {(amfFaults[entry.action] || []).map((f, fIdx) => (
+                        <Chip key={`bp-f-${fIdx}`} label={`FAULT: ${f}`} size="small" color="error" clickable={false} sx={{ height: 20, fontSize: '0.68rem' }} />
+                      ))}
+                    </Stack>
+                    <Chip label={`CLASS: ${entry.txClass.toUpperCase()}`} size="small" variant="outlined" clickable={false} sx={{ height: 20, fontSize: '0.68rem', fontFamily: 'monospace' }} />
+                  </Stack>
+                </Paper>
+              ))}
+            </Stack>
+          </Paper>
+        )}
         {blueprintModules.length === 0 ? (
           <Box sx={{ textAlign: 'center', py: 12, opacity: 0.5 }}>
             <BoltIcon sx={{ fontSize: 48, mb: 1 }} />
@@ -1349,24 +1521,30 @@ export default function Step2({ goPrev, goNext }: { goPrev?: () => void; goNext?
                                   <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5, lineHeight: 1.4 }}>{t.description}</Typography>
                                 </Box>
                               </Stack>
-                              {/* Access Manifest (AMF-007) */}
+                              {/* Access Manifest (AMF-007): Read-only derived chips from canonical compiler */}
                               {(() => {
                                 const mKey = `${mod.id}:${t.action}`;
-                                const entityName = (moduleEntities[mod.id]?.[0]?.name || mod.label).toLowerCase().replace(/\s+/g, '_');
-                                const manifest = accessManifests[mKey] || {
-                                  reads: [`${entityName}.state`],
-                                  writes: [`${entityName}.records`],
+                                const manifest = accessManifests[t.action] || accessManifests[mKey] || {
+                                  reads: [],
+                                  writes: [],
                                   txClass: 'routine' as const,
                                 };
+                                const faults = amfFaults[t.action] || amfFaults[mKey] || [];
                                 return (
                                   <Stack direction="row" alignItems="center" justifyContent="space-between" flexWrap="wrap" gap={1} sx={{ mt: 1.5, pt: 1.25, borderTop: '1px dashed', borderColor: 'divider' }}>
                                     <Stack direction="row" alignItems="center" flexWrap="wrap" gap={0.75}>
-                                      <Typography variant="caption" fontWeight={800} color="text.secondary">ACCESS MANIFEST:</Typography>
+                                      <Typography variant="caption" fontWeight={800} color="text.secondary">ACCESS MANIFEST (READ-ONLY):</Typography>
+                                      {manifest.reads.length === 0 && manifest.writes.length === 0 && (
+                                        <Chip label="NO STATE ACCESS" size="small" variant="outlined" sx={{ height: 20, fontSize: '0.68rem', fontFamily: 'monospace' }} />
+                                      )}
                                       {manifest.reads.map((r) => (
-                                        <Chip key={`r-${r}`} label={`READ: ${r}`} size="small" variant="outlined" color="info" sx={{ height: 20, fontSize: '0.68rem', fontFamily: 'monospace' }} />
+                                        <Chip key={`r-${r}`} label={`READ: ${r}`} size="small" variant="outlined" color="info" clickable={false} sx={{ height: 20, fontSize: '0.68rem', fontFamily: 'monospace' }} />
                                       ))}
                                       {manifest.writes.map((w) => (
-                                        <Chip key={`w-${w}`} label={`WRITE: ${w}`} size="small" variant="outlined" color="warning" sx={{ height: 20, fontSize: '0.68rem', fontFamily: 'monospace' }} />
+                                        <Chip key={`w-${w}`} label={`WRITE: ${w}`} size="small" variant="outlined" color="warning" clickable={false} sx={{ height: 20, fontSize: '0.68rem', fontFamily: 'monospace' }} />
+                                      ))}
+                                      {faults.map((f, fIdx) => (
+                                        <Chip key={`f-${fIdx}`} label={`FAULT: ${f}`} size="small" color="error" clickable={false} sx={{ height: 20, fontSize: '0.68rem' }} />
                                       ))}
                                     </Stack>
                                     <FormControl size="small" sx={{ minWidth: 230 }}>

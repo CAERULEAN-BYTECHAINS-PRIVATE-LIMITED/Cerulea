@@ -6998,6 +6998,7 @@ dependencies = [
  "sp-crypto-hashing",
  "sp-io",
  "sp-runtime",
+ "wasmi",
 ]
 
 [[package]]

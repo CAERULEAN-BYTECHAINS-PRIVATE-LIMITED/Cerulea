@@ -139,15 +139,70 @@ export function buildUnifiedManifest(params: {
     };
   });
 
-  // 2. Actions (STU-109)
-  const actionItems: ManifestLineItem[] = actions.map((a, idx) => ({
-    id: `act_${a.name || idx}`,
-    title: `Action: ${a.name || `Action ${idx + 1}`}`,
-    detail: `Class: ${a.transactionClass || 'routine'} (${a.thresholdPercent ?? 51}%) | Params: ${(a.params || []).length} | Preconditions: ${(a.preconditions || []).length} | Effects: ${(a.effects || []).length} | Events: ${(a.emits || []).join(', ') || 'none'} | Roles: ${(a.roles || ['owner']).join(', ')}`,
-    sourceStep: 2,
-    sourceScreen: 'Logic',
-    sourceItem: String(a.name || idx),
-  }));
+  // 2. Actions (STU-109, AMF-008): strictly sourced from canonical compiler output (no non-derived fallback)
+  const compiledActions: any[] = Array.isArray(params.compiledManifest?.accessManifests)
+    ? params.compiledManifest!.accessManifests
+    : Array.isArray(params.compiledManifest?.groups?.actions)
+      ? params.compiledManifest!.groups.actions
+      : Array.isArray(params.compiledManifest?.deploymentManifest?.groups?.actions)
+        ? params.compiledManifest!.deploymentManifest.groups.actions
+        : [];
+  const formatAccess = (list: any[]) =>
+    list.length > 0
+      ? list.map((e) => (typeof e === 'string' ? e : `${e.collection} (${e.span || 'exact'})`)).join(', ')
+      : 'none';
+  const CLASS_THRESHOLD_PCT: Record<string, number> = {
+    routine: 51,
+    financial: 67,
+    structural: 80,
+    constitutional: 90,
+  };
+  const actionsByName = new Map<string, any>(
+    actions.map((act: any) => [String(act?.name || ''), act]),
+  );
+  const actionItems: ManifestLineItem[] = compiledActions.map((a: any, idx: number) => {
+    const actionName = String(a.action || a.name || `Action ${idx + 1}`);
+    const rawAct = actionsByName.get(actionName) || a;
+    const txClass = String(a.transactionClass || 'routine');
+    const threshold = rawAct?.thresholdPercent ?? CLASS_THRESHOLD_PCT[txClass] ?? 51;
+    const reads = Array.isArray(a.reads) ? a.reads : [];
+    const writes = Array.isArray(a.writes) ? a.writes : [];
+
+    const paramList = Array.isArray(rawAct?.params)
+      ? rawAct.params.map((p: any) => (typeof p === 'string' ? p : `${p.name || 'param'}:${p.type || p.ty || 'any'}`))
+      : [];
+    const preconditionList = Array.isArray(rawAct?.preconditions)
+      ? rawAct.preconditions.map((pr: any) => (typeof pr === 'string' ? pr : String(pr.name || pr.id || pr.rule || 'rule')))
+      : [];
+    const rawEffects = Array.isArray(rawAct?.effects) ? rawAct.effects : [];
+    const effectList = rawEffects.map((e: any) =>
+      typeof e === 'string' ? e : `${e.kind || e.op || 'effect'}(${e.collection || e.event || e.block || ''})`,
+    );
+    const derivedEmits = rawEffects
+      .filter((e: any) => e && typeof e === 'object' && String(e.kind || e.op || '').toLowerCase() === 'emit' && e.event)
+      .map((e: any) => String(e.event));
+    const explicitEmits = Array.isArray(rawAct?.emits) ? rawAct.emits.map(String) : [];
+    const eventList = Array.from(new Set([...explicitEmits, ...derivedEmits]));
+    const roleList = Array.isArray(rawAct?.roles) ? rawAct.roles.map(String) : [];
+
+    return {
+      id: `act_${actionName || idx}`,
+      title: `Action: ${actionName}`,
+      detail: [
+        `Class: ${txClass} (${threshold}%)`,
+        `Reads: ${formatAccess(reads)}`,
+        `Writes: ${formatAccess(writes)}`,
+        `Params: ${paramList.length > 0 ? paramList.join(', ') : 'none'}`,
+        `Preconditions: ${preconditionList.length > 0 ? preconditionList.join(', ') : 'none'}`,
+        `Effects: ${effectList.length > 0 ? effectList.join(', ') : 'none'}`,
+        `Events: ${eventList.length > 0 ? eventList.join(', ') : 'none'}`,
+        `Roles: ${roleList.length > 0 ? roleList.join(', ') : 'none'}`,
+      ].join(' | '),
+      sourceStep: 2,
+      sourceScreen: 'Logic',
+      sourceItem: actionName,
+    };
+  });
 
   // 3. Workflows (STU-110)
   const workflowItems: ManifestLineItem[] = workflows.map((w, idx) => ({
