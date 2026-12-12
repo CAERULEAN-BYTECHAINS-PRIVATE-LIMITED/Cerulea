@@ -3,6 +3,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import StepGuidance from '@/components/studio/StepGuidance';
 import { useStudio } from '@/context/StudioContext';
+import { saveBlueprintWithVersion } from '@/lib/project-state';
 import {
   Alert,
   Autocomplete,
@@ -167,6 +168,7 @@ export default function Step3({ goPrev, goNext, projectId: propProjectId }: { go
   const resolvedId = propProjectId || sp?.get('project') || null;
   const {
     projectId: ctxProjectId,
+    blueprintVersion: ctxBlueprintVersion,
     step3Economics: ctxEconomics,
     setStudioState,
     saveDraftToApi,
@@ -280,27 +282,51 @@ export default function Step3({ goPrev, goNext, projectId: propProjectId }: { go
     setStudioState({ step3Economics: payload, dcfAnswers: dcfDeclarations as any });
 
     const pid = resolvedId || ctxProjectId;
-    if (!pid) return;
+    if (!pid) return true;
 
-    await fetch(`/api/projects/${encodeURIComponent(pid)}/blueprint`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        economics: { revenue, payments },
-        governance: governancePayload,
-      }),
-    }).catch(() => {});
+    try {
+      const currentResponse = await fetch(`/api/projects/${encodeURIComponent(pid)}/blueprint`, { cache: 'no-store' });
+      if (!currentResponse.ok) throw new Error('The current Blueprint could not be loaded.');
+      const current = await currentResponse.json() as { version: number; blueprint: Record<string, any> };
+      if (ctxBlueprintVersion > 0 && current.version !== ctxBlueprintVersion) {
+        setStudioState({ draftSaveError: `A newer Blueprint version (${current.version}) exists. Reload the project and reapply your changes.` });
+        return false;
+      }
+      const { meteredRate, ...fiatRevenue } = revenue;
+      const blueprint = {
+        ...current.blueprint,
+        economics: {
+          ...(current.blueprint.economics ?? {}),
+          currency: revenue.currency,
+          revenue: { ...fiatRevenue, meteredRateMinorUnits: Math.round(meteredRate * 100), meteredRateScale: 2 },
+          payments,
+        },
+        governance: { ...(current.blueprint.governance ?? {}), ...governancePayload, compliance, dcfDeclarations },
+      };
+      const saved = await saveBlueprintWithVersion({ projectId: pid, blueprint, expectedVersion: current.version });
+      if (!saved.ok) {
+        setStudioState({ draftSaveError: saved.error ?? 'The Blueprint could not be saved.' });
+        return false;
+      }
+      const savedVersion = saved.version ?? current.version;
+      setStudioState({ blueprintVersion: savedVersion, draftSaveError: undefined });
 
-    await fetch(`/api/projects/${encodeURIComponent(pid)}/build-state`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        policies: payload,
-        ...(markDone ? { stepFlags: { economics: true } } : {}),
-      }),
-    }).catch(() => {});
+      const stateResponse = await fetch(`/api/projects/${encodeURIComponent(pid)}/build-state`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          policies: payload,
+          ...(markDone ? { stepFlags: { economics: true } } : {}),
+        }),
+      });
+      if (!stateResponse.ok) throw new Error(`The Blueprint was saved, but the step marker failed (HTTP ${stateResponse.status}).`);
 
-    await saveDraftToApi(3, { step3Economics: payload, dcfAnswers: dcfDeclarations }, pid);
+      if (!await saveDraftToApi(3, { step3Economics: payload, dcfAnswers: dcfDeclarations }, pid, savedVersion)) return false;
+      return true;
+    } catch (err) {
+      setStudioState({ draftSaveError: err instanceof Error ? err.message : 'The Blueprint could not be saved.' });
+      return false;
+    }
   };
 
   // STU-082: Debounced autosave
@@ -312,8 +338,7 @@ export default function Step3({ goPrev, goNext, projectId: propProjectId }: { go
   }, [revenue, payments, compliance, dcfDeclarations, selectedProfileId, applyGovtPosture, govtOrganisations]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleSaveAndNext = async () => {
-    await persistEconomics(true);
-    if (goNext) goNext();
+    if (await persistEconomics(true)) goNext?.();
   };
 
   const getHelpContent = () => {
@@ -326,7 +351,7 @@ export default function Step3({ goPrev, goNext, projectId: propProjectId }: { go
       case 'pay':
         return {
           title: 'Payments',
-          text: 'Select the fiat payment provider and checkout flow. Provider credentials are stored securely in Cerulea APIs and never in the browser.',
+          text: 'Select the fiat payment provider and checkout flow. Provider credentials are sent to Cerulea APIs for encrypted storage and withheld from the Blueprint.',
         };
       case 'comp':
         return {

@@ -826,6 +826,72 @@ describe('Cerulea APIs control plane', () => {
     expect(econFaults.some((f) => f.code === 'ECONOMICS_FORBIDDEN_TOKEN_FIELD')).toBe(true);
     expect(econFaults.some((f) => f.code === 'ECONOMICS_NON_FIAT_CURRENCY')).toBe(true);
     expect(validateBlueprintDocument({ ...migSource, economics: { currency: 'USD', billingModel: 'subscription' } })).toEqual([]);
+    const decimalField = { name: 'invoice', kind: 'record', fields: [{ name: 'amount', kind: 'decimal' }] };
+    expect(validateBlueprintDocument({ ...migSource, types: [decimalField] }).some((fault) => fault.path === '$.types[0].fields[0].scale')).toBe(true);
+    expect(validateBlueprintDocument({ ...migSource, types: [{ ...decimalField, fields: [{ name: 'amount', kind: 'decimal', scale: 2 }] }] })).toEqual([]);
+    expect(validateBlueprintDocument({ ...migSource, schemaVersion: '9.0.0' }).some((fault) => fault.code === 'BLUEPRINT_UNSUPPORTED_SCHEMA_VERSION')).toBe(true);
+    expect(validateBlueprintDocument({ ...migSource, actions: {} }).some((fault) => fault.path === '$.actions')).toBe(true);
+    expect(validateBlueprintDocument({ ...migSource, governance: [] }).some((fault) => fault.path === '$.governance')).toBe(true);
+    expect(validateBlueprintDocument({ ...migSource, economics: [] }).some((fault) => fault.path === '$.economics')).toBe(true);
+    expect(validateBlueprintDocument({ ...migSource, types: [{}] }).some((fault) => fault.path === '$.types[0].kind')).toBe(true);
+    expect(validateBlueprintDocument({ ...migSource, rules: [{ name: 'approval' }] }).some((fault) => fault.path === '$.rules[0].plainSentence')).toBe(true);
+    const nestedCredential = { ...migSource, integrations: [{ providerId: 'stripe', settings: { auth: { client_secret: 'do-not-publish' } } }] };
+    expect(validateBlueprintDocument(nestedCredential).some((fault) => fault.path === '$.integrations[0].settings.auth.client_secret')).toBe(true);
+
+    const invalidCreate = await ctx.call('POST', '/api/projects', {
+      headers: user.headers,
+      body: { name: 'Invalid Blueprint', division: 'dapps', blueprint: { schemaVersion: '9.0.0' } },
+    });
+    expect(invalidCreate.status).toBe(400);
+    expect((await invalidCreate.json()).error).toMatchObject({ code: 'BLUEPRINT_SCHEMA_INVALID' });
+    const invalidDecimalCreate = await ctx.call('POST', '/api/projects', {
+      headers: user.headers,
+      body: { name: 'Invalid Decimal', division: 'dapps', blueprint: { types: [decimalField] } },
+    });
+    expect(invalidDecimalCreate.status).toBe(400);
+
+    const vaultProjectResponse = await ctx.call('POST', '/api/projects', {
+      headers: user.headers,
+      body: { name: 'Vault Blueprint', division: 'dapps' },
+    });
+    expect(vaultProjectResponse.status).toBe(201);
+    const vaultProject = (await vaultProjectResponse.json()).project as { id: string; blueprintVersion: number };
+    const firstCredentialSave = await ctx.call('PUT', `/api/projects/${vaultProject.id}/integrations`, {
+      headers: user.headers,
+      body: { expectedVersion: vaultProject.blueprintVersion, integrations: [{ providerId: 'stripe', category: 'Payments', credentials: { apiKey: 'test-only-secret' } }] },
+    });
+    expect(firstCredentialSave.status).toBe(200);
+    const firstCredentialVersion = Number((await firstCredentialSave.json()).version);
+    const storedVaultProject = await ctx.store.findProjectById(vaultProject.id);
+    expect(storedVaultProject?.blueprintJson).not.toContain('test-only-secret');
+    const integrationRead = await ctx.call('GET', `/api/projects/${vaultProject.id}/integrations`, { headers: user.headers });
+    const integrationData = await integrationRead.json() as { configuredProviders: string[]; integrations: Array<{ credentialRef: string }> };
+    expect(integrationData.configuredProviders).toEqual(['stripe']);
+    const sealedCredential = await ctx.store.getStateJson<{ ciphertext: string }>(`integration_credentials:${vaultProject.id}:${integrationData.integrations[0].credentialRef}`);
+    expect(sealedCredential?.ciphertext).toBeTruthy();
+    expect(JSON.stringify(sealedCredential)).not.toContain('test-only-secret');
+    const repeatCredentialSave = await ctx.call('PUT', `/api/projects/${vaultProject.id}/integrations`, {
+      headers: user.headers,
+      body: { expectedVersion: firstCredentialVersion, integrations: [{ providerId: 'stripe', category: 'Payments', credentials: { apiKey: 'test-only-secret' } }] },
+    });
+    expect(repeatCredentialSave.status).toBe(200);
+    expect((await repeatCredentialSave.json()).unchanged).toBe(true);
+    expect(await ctx.store.listCheckpoints(vaultProject.id)).toHaveLength(2);
+    const rotatedCredentialSave = await ctx.call('PUT', `/api/projects/${vaultProject.id}/integrations`, {
+      headers: user.headers,
+      body: { expectedVersion: firstCredentialVersion, integrations: [{ providerId: 'stripe', category: 'Payments', credentials: { apiKey: 'rotated-test-secret' } }] },
+    });
+    expect(rotatedCredentialSave.status).toBe(200);
+    const rotatedCredentialVersion = Number((await rotatedCredentialSave.json()).version);
+    expect(rotatedCredentialVersion).toBe(firstCredentialVersion + 1);
+    const rotatedIntegrationRead = await ctx.call('GET', `/api/projects/${vaultProject.id}/integrations`, { headers: user.headers });
+    const rotatedIntegrationData = await rotatedIntegrationRead.json() as { integrations: Array<{ credentialRef: string }> };
+    expect(rotatedIntegrationData.integrations[0].credentialRef).not.toBe(integrationData.integrations[0].credentialRef);
+    expect((await ctx.store.findProjectById(vaultProject.id))?.blueprintJson).not.toContain('rotated-test-secret');
+    expect((await ctx.call('PUT', `/api/projects/${vaultProject.id}/integrations`, {
+      headers: user.headers,
+      body: { expectedVersion: firstCredentialVersion, integrations: [{ providerId: 'stripe', category: 'Payments', credentials: { apiKey: 'stale-secret' } }] },
+    })).status).toBe(409);
 
     // Disclosure levels round-trip with outcomes, modules, links (BLP-023)
     const levelDoc = {
@@ -846,14 +912,69 @@ describe('Cerulea APIs control plane', () => {
       body: { expectedVersion: rtProject.blueprintVersion, blueprint: levelDoc },
     });
     expect(rtSave.status).toBe(200);
+    expect((await rtSave.json()).unchanged).toBe(true);
+    expect(await ctx.store.listCheckpoints(rtProject.id)).toHaveLength(1);
+    const initialHistoryResponse = await ctx.call('GET', `/api/projects/${rtProject.id}/history`, { headers: user.headers });
+    expect(initialHistoryResponse.status).toBe(200);
+    expect(await initialHistoryResponse.json()).toHaveProperty('checkpoints');
+
+    const changedDoc = { ...levelDoc, outcomes: [...levelDoc.outcomes, { id: 'out_review', title: 'Review' }] };
+    const changedSave = await ctx.call('PATCH', `/api/projects/${rtProject.id}/blueprint`, {
+      headers: user.headers,
+      body: { expectedVersion: rtProject.blueprintVersion, blueprint: changedDoc },
+    });
+    expect(changedSave.status).toBe(200);
+    expect((await changedSave.json()).version).toBe(rtProject.blueprintVersion + 1);
+    const staleDraft = await ctx.call('PUT', `/api/projects/${rtProject.id}/draft`, {
+      headers: user.headers,
+      body: { step: 1, payload: { selectedModules: ['mod_audit'] }, expectedVersion: rtProject.blueprintVersion },
+    });
+    expect(staleDraft.status).toBe(409);
+    const composeState = await ctx.call('PUT', `/api/projects/${rtProject.id}/build-state`, {
+      headers: user.headers,
+      body: { expectedVersion: rtProject.blueprintVersion + 1, compose: { moduleIds: ['mod_audit'] } },
+    });
+    expect(composeState.status).toBe(200);
+    const flagsState = await ctx.call('PUT', `/api/projects/${rtProject.id}/build-state`, {
+      headers: user.headers,
+      body: { expectedVersion: rtProject.blueprintVersion + 1, stepFlags: { blueprint: true } },
+    });
+    expect(flagsState.status).toBe(200);
+    const beforeDeploymentMetadata = await ctx.call('GET', `/api/projects/${rtProject.id}/blueprint`, { headers: user.headers });
+    const beforeDeployment = (await beforeDeploymentMetadata.json()) as { version: number; contentAddress: string };
+    const chainState = await ctx.call('PUT', `/api/projects/${rtProject.id}/build-state`, {
+      headers: user.headers,
+      body: {
+        expectedVersion: beforeDeployment.version,
+        chainDeployment: { status: 'active', deploymentId: `0x${'a'.repeat(64)}`, txHash: `0x${'b'.repeat(64)}`, rpcUrl: 'http://127.0.0.1:9944' },
+      },
+    });
+    expect(chainState.status).toBe(200);
+    const afterDeploymentMetadata = await ctx.call('GET', `/api/projects/${rtProject.id}/blueprint`, { headers: user.headers });
+    const afterDeployment = (await afterDeploymentMetadata.json()) as { version: number; contentAddress: string; blueprint: Record<string, unknown> };
+    expect(afterDeployment.version).toBe(beforeDeployment.version);
+    expect(afterDeployment.contentAddress).toBe(beforeDeployment.contentAddress);
+    expect(afterDeployment.blueprint).not.toHaveProperty('deploymentId');
+    const readState = await ctx.call('GET', `/api/projects/${rtProject.id}/build-state`, { headers: user.headers });
+    const mergedState = (await readState.json()).buildState;
+    expect(mergedState.compose.moduleIds).toEqual(['mod_audit']);
+    expect(mergedState.stepFlags.blueprint).toBe(true);
+    expect(mergedState.chainDeployment.deploymentId).toBe(`0x${'a'.repeat(64)}`);
+    const history = await ctx.store.listCheckpoints(rtProject.id);
+    expect(history).toHaveLength(2);
+    expect(history[0].authorId).toBe(history[1].authorId);
+    expect(history[0].authorId).toBeTruthy();
+    expect(history[0].createdAt).toBeTruthy();
+    const changedCheckpoint = history.find((checkpoint) => checkpoint.contentAddress !== rtProject.blueprintHash);
+    expect(changedCheckpoint).toBeDefined();
     const rtRead = await ctx.call('GET', `/api/projects/${rtProject.id}/blueprint`, { headers: user.headers });
     const rtJson = (await rtRead.json()) as { contentAddress: string; blueprint: typeof levelDoc };
-    expect(rtJson.contentAddress).toBe(rtProject.blueprintHash);
-    expect(rtJson.blueprint.outcomes).toEqual(levelDoc.outcomes);
+    expect(rtJson.contentAddress).toBe(changedCheckpoint?.contentAddress);
+    expect(rtJson.blueprint.outcomes).toEqual(changedDoc.outcomes);
     expect(rtJson.blueprint.modules).toEqual(levelDoc.modules);
     expect(rtJson.blueprint.links).toEqual(levelDoc.links);
 
-    // Three-copy Blueprint schema parity across package, APIs, Studio, and chain crate (BLP-024)
+    // API and Studio share the TypeScript schema; Rust module presence is a separate check.
     const fs = await import('node:fs');
     const path = await import('node:path');
     const pkgSchema = fs.readFileSync(path.resolve(process.cwd(), '../../packages/blueprint-schema/src/index.ts'), 'utf8');
@@ -933,8 +1054,34 @@ describe('Cerulea APIs control plane', () => {
 
     const fpRead = await ctx.call('GET', `/api/v1/deployments/${fpDep.id}/records?collection=profiles`);
     expect(fpRead.status).toBe(200);
-    const fpJson = (await fpRead.json()) as { records: Array<{ dataJson: string; inclusionProof?: { recordHash: string } }> };
-    expect(fpJson.records[0].inclusionProof?.recordHash).toMatch(/^[0-9a-f]{64}$/);
+    const fpJson = (await fpRead.json()) as {
+      stateRoot: string;
+      records: Array<{
+        dataJson: string;
+        inclusionProof?: { recordHash: string; stateRoot: string; siblings: Array<{ position: 'left' | 'right'; hash: string }> };
+      }>;
+    };
+    expect(fpJson.records[0].inclusionProof).toBeDefined();
+    expect(fpJson.records[0].inclusionProof?.stateRoot).toBe(fpJson.stateRoot);
+
+    const proofOk = await ctx.call('POST', `/api/v1/deployments/${fpDep.id}/proofs/verify`, {
+      body: { inclusionProof: fpJson.records[0].inclusionProof },
+    });
+    expect(proofOk.status).toBe(200);
+    const proofOkJson = (await proofOk.json()) as { valid: boolean; stateRoot: string };
+    expect(proofOkJson.valid).toBe(true);
+    expect(proofOkJson.stateRoot).toBe(fpJson.stateRoot);
+
+    const proofForged = await ctx.call('POST', `/api/v1/deployments/${fpDep.id}/proofs/verify`, {
+      body: {
+        inclusionProof: {
+          ...fpJson.records[0].inclusionProof,
+          recordHash: '0x0000000000000000000000000000000000000000000000000000000000000000',
+        },
+      },
+    });
+    expect(proofForged.status).toBe(400);
+
     const fpData = JSON.parse(fpJson.records[0].dataJson) as { email: string; ssn: { encrypted: boolean } };
     expect(fpData.email).toBe('alice@cerulea.io');
     expect(fpData.ssn.encrypted).toBe(true);

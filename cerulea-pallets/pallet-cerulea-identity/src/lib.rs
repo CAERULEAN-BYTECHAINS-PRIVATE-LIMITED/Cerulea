@@ -48,6 +48,16 @@ use frame_support::{pallet_prelude::*, traits::UnixTime};
 use frame_system::pallet_prelude::*;
 use pallet_cerulea_schema::primitives::{BoundedName, DeploymentId};
 
+/// Authority allowed to change a deployment's organisation and role assignments.
+pub trait DeploymentManager<AccountId> {
+    fn may_manage(deployment: &DeploymentId, account: &AccountId) -> bool;
+}
+
+/// Test runtimes that have no deployment owner registry.
+impl<AccountId> DeploymentManager<AccountId> for () {
+    fn may_manage(_deployment: &DeploymentId, _account: &AccountId) -> bool { true }
+}
+
 /// One registered account.
 #[derive(
     Clone, Debug, PartialEq, Eq, Encode, Decode, DecodeWithMemTracking, TypeInfo, MaxEncodedLen,
@@ -189,6 +199,9 @@ pub mod pallet {
     pub trait Config: frame_system::Config {
         /// The event type of the runtime.
         type RuntimeEvent: From<Event<Self>> + IsType<<Self as frame_system::Config>::RuntimeEvent>;
+
+        /// Resolves the account permitted to manage a deployment.
+        type Manager: DeploymentManager<Self::AccountId>;
 
         /// The weight figures of the calls.
         type WeightInfo: WeightInfo;
@@ -562,6 +575,8 @@ pub mod pallet {
         /// An account passes a scope to itself. Name another account as
         /// the holder.
         SelfDelegation,
+        /// Only the deployment manager may change this role or unit.
+        NotDeploymentManager,
     }
 
     #[pallet::call]
@@ -622,7 +637,8 @@ pub mod pallet {
             title: Text<T>,
             summary: Text<T>,
         ) -> DispatchResult {
-            let _ = ensure_signed(origin)?;
+            let manager = ensure_signed(origin)?;
+            ensure!(T::Manager::may_manage(&deployment, &manager), Error::<T>::NotDeploymentManager);
             ensure!(
                 Units::<T>::get(deployment, &unit).is_none(),
                 Error::<T>::UnitPresent
@@ -674,7 +690,8 @@ pub mod pallet {
             requires: BoundedVec<BoundedName, T::MaxCredentialsPerRole>,
             title: Text<T>,
         ) -> DispatchResult {
-            let _ = ensure_signed(origin)?;
+            let manager = ensure_signed(origin)?;
+            ensure!(T::Manager::may_manage(&deployment, &manager), Error::<T>::NotDeploymentManager);
             ensure!(
                 Roles::<T>::get(deployment, &role).is_none(),
                 Error::<T>::RolePresent
@@ -719,6 +736,7 @@ pub mod pallet {
             expires_at: Option<u64>,
         ) -> DispatchResult {
             let granter = ensure_signed(origin)?;
+            ensure!(T::Manager::may_manage(&deployment, &granter), Error::<T>::NotDeploymentManager);
             let account = Accounts::<T>::get(&who).ok_or(Error::<T>::AccountUnknown)?;
             ensure!(account.active, Error::<T>::AccountSuspended);
             ensure!(
@@ -971,7 +989,8 @@ pub mod pallet {
             who: T::AccountId,
             role: BoundedName,
         ) -> DispatchResult {
-            let _ = ensure_signed(origin)?;
+            let manager = ensure_signed(origin)?;
+            ensure!(T::Manager::may_manage(&deployment, &manager), Error::<T>::NotDeploymentManager);
             ensure!(
                 Assignments::<T>::get((deployment, who.clone(), role.clone())).is_some(),
                 Error::<T>::RoleNotHeld

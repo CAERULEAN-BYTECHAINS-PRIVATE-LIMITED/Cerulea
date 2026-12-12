@@ -8,6 +8,7 @@ import {
 import Grid from '@mui/material/GridLegacy';
 import { useTheme, styled, alpha } from "@mui/material/styles";
 import { useStudio } from "@/context/StudioContext";
+import { saveBlueprintWithVersion } from "@/lib/project-state";
 import { fetchNodeRpc } from "@/lib/node-rpc-client";
 import {
   SEVEN_DEPLOYMENT_STAGES,
@@ -39,7 +40,7 @@ import TimerIcon from '@mui/icons-material/Timer';
 import OpenInNewIcon from "@mui/icons-material/OpenInNew";
 import DownloadIcon from "@mui/icons-material/Download";
 import SmartToyIcon from "@mui/icons-material/SmartToy";
-import type { GeneratedChainProject } from "@/lib/pallet-generator";
+import type { GeneratedChainBundle } from "@/lib/pallet-generator";
 
 /* ------------------ Types ------------------ */
 type StageStatus = 'pending' | 'running' | 'completed' | 'failed' | 'rolled_back';
@@ -202,7 +203,7 @@ export default function Step6({ goPrev, projectId: propProjectId }: { goPrev?: (
   const [logs, setLogs] = useState<string[]>([]);
   const [nodeOnline, setNodeOnline] = useState<boolean | null>(null);
   const [nodeChain, setNodeChain] = useState<string | null>(null);
-  const [generatedChain, setGeneratedChain] = useState<GeneratedChainProject | null>(null);
+  const [generatedChain, setGeneratedChain] = useState<GeneratedChainBundle | null>(null);
   const [previousDeployments, setPreviousDeployments] = useState<any[]>([]);
   const [deploymentRecord, setDeploymentRecord] = useState<Record<string, any> | null>(null);
 
@@ -239,26 +240,18 @@ export default function Step6({ goPrev, projectId: propProjectId }: { goPrev?: (
   }, [targetRpcUrl]);
 
   useEffect(() => {
+    if (!activeProjectId) return;
     fetch('/api/chain/generate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        projectName: appMetadata?.appName || 'Cerulea Custom Chain',
-        selectedModules: selectedModules || [],
-        blueprint: blueprintDoc || {
-          meta: { name: appMetadata?.appName || 'Cerulea Custom Chain', substrate: 'native', version: 1 },
-          collections: Array.isArray(step2Data?.entities) ? step2Data.entities : [],
-          actions: [],
-          workflows: [],
-        },
-      }),
+      body: JSON.stringify({ projectId: activeProjectId }),
     })
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
         if (data?.ok) setGeneratedChain(data);
       })
       .catch(() => {});
-  }, [appMetadata?.appName, selectedModules, blueprintDoc, step2Data]);
+  }, [activeProjectId, blueprintDoc]);
 
   // STU-100: Check readiness from compiler report and unfinished steps
   const runReadinessCheck = useCallback(async (overrideBp?: Record<string, any>) => {
@@ -275,12 +268,13 @@ export default function Step6({ goPrev, projectId: propProjectId }: { goPrev?: (
 
       if (activeProjectId && !overrideBp) {
         const [projRes, bsRes] = await Promise.all([
-          fetch(`/api/projects/${activeProjectId}`, { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+          fetch(`/api/projects/${encodeURIComponent(activeProjectId)}/blueprint`, { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
           fetch(`/api/projects/${activeProjectId}/build-state`, { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
         ]);
-        if (projRes?.blueprint && typeof projRes.blueprint === 'object') {
-          bp = projRes.blueprint;
+        if (!projRes?.blueprint || typeof projRes.blueprint !== 'object') {
+          throw new Error('The saved Blueprint could not be loaded for readiness checking.');
         }
+        bp = projRes.blueprint;
         if (bsRes?.stepFlags) {
           setStepFlags(bsRes.stepFlags);
         }
@@ -293,6 +287,7 @@ export default function Step6({ goPrev, projectId: propProjectId }: { goPrev?: (
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ blueprint: bp }),
       });
+      if (!compRes.ok && compRes.status !== 422) throw new Error(`Compiler check failed (HTTP ${compRes.status})`);
       const compData = await compRes.json().catch(() => null);
       if (compData) {
         if (compData.blueprintHash) setBlueprintHash(compData.blueprintHash);
@@ -300,6 +295,10 @@ export default function Step6({ goPrev, projectId: propProjectId }: { goPrev?: (
         if (compData.deploymentManifest) setCompiledManifest(compData.deploymentManifest);
         appendLog(`> Compiler check completed (hash=${compData.blueprintHash || 'pending'}, diagnostics=${compData.diagnostics?.length ?? 0}).`);
       }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      setDiagnostics([{ stage: 1, path: '$', severity: 'error', code: 'BLUEPRINT_READINESS_UNAVAILABLE', message, fix: 'Reload the project and run the readiness check again.' }]);
+      appendLog(`> Readiness check failed: ${message}`);
     } finally {
       setCheckingReadiness(false);
     }
@@ -325,15 +324,23 @@ export default function Step6({ goPrev, projectId: propProjectId }: { goPrev?: (
   const handleApplyFix = async (code: string) => {
     if (!blueprintDoc) return;
     const patched = applyFaultFix(blueprintDoc, code);
+    if (activeProjectId) {
+      try {
+        const currentResponse = await fetch(`/api/projects/${encodeURIComponent(activeProjectId)}/blueprint`, { cache: 'no-store' });
+        if (!currentResponse.ok) throw new Error(`Blueprint load failed (HTTP ${currentResponse.status})`);
+        const current = await currentResponse.json() as { blueprint: Record<string, unknown>; version: number };
+        if (JSON.stringify(current.blueprint) !== JSON.stringify(blueprintDoc)) {
+          throw new Error('The Blueprint changed since the readiness check. Reload it and apply the fix again.');
+        }
+        const saved = await saveBlueprintWithVersion({ projectId: activeProjectId, blueprint: patched, expectedVersion: current.version });
+        if (!saved.ok) throw new Error(saved.error ?? 'Blueprint save failed');
+      } catch (error) {
+        appendLog(`> Fix ${code} was not saved: ${error instanceof Error ? error.message : String(error)}`);
+        return;
+      }
+    }
     setBlueprintDoc(patched);
     appendLog(`> Applied one-action fix for ${code}.`);
-    if (activeProjectId) {
-      await fetch(`/api/projects/${activeProjectId}/blueprint`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(patched),
-      }).catch(() => {});
-    }
     await runReadinessCheck(patched);
   };
 
@@ -486,7 +493,7 @@ export default function Step6({ goPrev, projectId: propProjectId }: { goPrev?: (
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${generatedChain.projectSlug}-chain-workspace.json`;
+    a.download = `${generatedChain.projectSlug}-deployment-bundle.json`;
     a.click();
     URL.revokeObjectURL(url);
   };

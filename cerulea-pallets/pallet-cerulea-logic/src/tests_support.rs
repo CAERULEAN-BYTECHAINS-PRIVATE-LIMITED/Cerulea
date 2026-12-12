@@ -22,22 +22,15 @@ fn bounded<M: frame_support::traits::Get<u32>>(bytes: Vec<u8>) -> BoundedVec<u8,
     BoundedVec::try_from(bytes).expect("the payload sits inside the bound")
 }
 
-/// Register the actor, define the registrar role, assign it and grant the
-/// role every capability over the named collections.
+/// Register the actor, assign the Blueprint's registrar role and grant the
+/// capabilities needed by the interpreter tests.
 pub fn grant_over(deployment: DeploymentId, collections: &[&str], actions: &[&str]) {
     assert_ok!(Identity::register_account(
         RuntimeOrigin::signed(ACTOR),
         ACTOR,
         [7u8; 32]
     ));
-    assert_ok!(Identity::define_role(
-        RuntimeOrigin::signed(ACTOR),
-        deployment,
-        name("registrar"),
-        None,
-        BoundedVec::default(),
-        BoundedVec::truncate_from(b"Registrar".to_vec())
-    ));
+    assert!(pallet_cerulea_identity::Roles::<Test>::contains_key(deployment, name("registrar")));
     assert_ok!(Identity::assign_role(
         RuntimeOrigin::signed(ACTOR),
         deployment,

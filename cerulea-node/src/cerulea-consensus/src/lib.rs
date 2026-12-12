@@ -202,6 +202,78 @@ pub fn verify_disjoint_domain_changes(
     Ok(())
 }
 
+/// Partition and canonically order runtime extrinsics using `DcfApi::blueprint_manifest`
+/// and `DcfApi::signer_partition_key`, returning `(blueprint_manifest_count, pending, domains)`
+/// (`CHN-001`, `CHN-002`, `CHN-003`).
+#[cfg(feature = "std")]
+pub fn partition_extrinsics_with_api<B, Api>(
+    api: &Api,
+    parent_hash: B::Hash,
+    extrinsics: &[B::Extrinsic],
+) -> Result<(usize, Vec<engines::manifest::PendingTransaction>, Vec<engines::ConflictDomain>), String>
+where
+    B: sp_runtime::traits::Block,
+    Api: pallet_cerulea_dcf::DcfApi<
+        B,
+        cerulea_runtime::AccountId,
+        u128,
+        sp_runtime::traits::NumberFor<B>,
+    >,
+{
+    use codec::Encode;
+    use engines::execution::{order_domains, DomainPartitioner};
+    use engines::manifest::{AccessManifest, CollectionAccess, PendingTransaction, WILDCARD_COLLECTION};
+    use engines::{CollectionId, KeyRange, TransactionClass};
+
+    let mut pending = Vec::with_capacity(extrinsics.len());
+    let mut blueprint_manifest_count = 0usize;
+
+    for (arrival, tx) in extrinsics.iter().enumerate() {
+        let mut item = if let Some(item) =
+            classify_extrinsic_manifest_checked(api, parent_hash, arrival, tx)?
+        {
+            blueprint_manifest_count += 1;
+            item
+        } else {
+            // CHN-001: Non-Blueprint extrinsics receive an exclusive wildcard full-runtime
+            // manifest so every transaction is accounted for in the conflict graph.
+            let body = tx.encode();
+            let hash = sp_core::hashing::blake2_256(&body);
+            let full = CollectionAccess::new(WILDCARD_COLLECTION, KeyRange::Full);
+            let manifest = AccessManifest::build(
+                TransactionClass::Routine,
+                vec![full.clone()],
+                vec![full],
+            )
+            .map_err(|reason| format!("Invalid fallback AccessManifest: {:?}", reason))?;
+            PendingTransaction::new(hash, arrival as u64, manifest, body)
+        };
+
+        if let Ok(Some(signer_col)) = api.signer_partition_key(parent_hash, tx.clone()) {
+            let signer_access = CollectionAccess::exact(CollectionId(signer_col), &[]);
+            if !item.manifest.writes.contains(&signer_access) {
+                let mut writes = item.manifest.writes.to_vec();
+                writes.push(signer_access);
+                item.manifest = AccessManifest::build(
+                    item.manifest.class,
+                    item.manifest.reads.to_vec(),
+                    writes,
+                )
+                .map_err(|reason| format!("Invalid signer AccessManifest: {:?}", reason))?;
+            }
+        }
+        pending.push(item);
+    }
+
+    if pending.is_empty() {
+        return Ok((0, pending, Vec::new()));
+    }
+
+    let mut domains = DomainPartitioner::new().partition_domains(&pending);
+    order_domains(&pending, &mut domains);
+    Ok((blueprint_manifest_count, pending, domains))
+}
+
 /// Partition, deterministically order, and execute all non-inherent extrinsics
 /// per conflict domain using a bounded worker pool against `execute_domain_with_result`,
 /// returning `(blueprint_manifest_count, ordered_tx_indices, StateRoots, Vec<DomainExecutionResult>)`
@@ -235,42 +307,16 @@ where
     >,
 {
     use cerulea_primitives::domain_execution::DomainExecutionResult;
-    use codec::Encode;
-    use engines::execution::{order_domains, DomainPartitioner};
-    use engines::manifest::{AccessManifest, CollectionAccess, PendingTransaction, WILDCARD_COLLECTION};
-    use engines::{KeyRange, StateRoot, StateRoots, TransactionClass};
+    use engines::{StateRoot, StateRoots};
     use pallet_cerulea_dcf::DcfApi;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Mutex;
 
     let api = client.runtime_api();
-    let mut pending = Vec::with_capacity(extrinsics.len());
-    let mut original_indices = Vec::with_capacity(extrinsics.len());
-    let mut blueprint_manifest_count = 0usize;
+    let (blueprint_manifest_count, _pending, domains) =
+        partition_extrinsics_with_api(&*api, parent_hash, extrinsics)?;
 
-    for (arrival, tx) in extrinsics.iter().enumerate() {
-        if let Some(item) = classify_extrinsic_manifest_checked(&*api, parent_hash, arrival, tx)? {
-            blueprint_manifest_count += 1;
-            pending.push(item);
-            original_indices.push(arrival);
-        } else {
-            // CHN-001: Non-Blueprint extrinsics receive an exclusive wildcard full-runtime
-            // manifest so every transaction is accounted for in the conflict graph.
-            let body = tx.encode();
-            let hash = sp_core::hashing::blake2_256(&body);
-            let full = CollectionAccess::new(WILDCARD_COLLECTION, KeyRange::Full);
-            let manifest = AccessManifest::build(
-                TransactionClass::Routine,
-                vec![full.clone()],
-                vec![full],
-            )
-            .map_err(|reason| format!("Invalid fallback AccessManifest: {:?}", reason))?;
-            pending.push(PendingTransaction::new(hash, arrival as u64, manifest, body));
-            original_indices.push(arrival);
-        }
-    }
-
-    if pending.is_empty() {
+    if domains.is_empty() {
         return Ok((
             0,
             Vec::new(),
@@ -279,13 +325,10 @@ where
         ));
     }
 
-    let mut domains = DomainPartitioner::new().partition_domains(&pending);
-    order_domains(&pending, &mut domains);
-
     // CHN-002: Canonical domain-ordered transaction index sequence.
     let ordered_indices: Vec<usize> = domains
         .iter()
-        .flat_map(|domain| domain.members.iter().map(|&m| original_indices[m]))
+        .flat_map(|domain| domain.members.iter().copied())
         .collect();
 
     let worker_count = workers
@@ -311,7 +354,7 @@ where
                 let domain_txs: Vec<B::Extrinsic> = domain
                     .members
                     .iter()
-                    .map(|&member| extrinsics[original_indices[member]].clone())
+                    .map(|&member| extrinsics[member].clone())
                     .collect();
                 let worker_api = client.runtime_api();
                 let res = match worker_api.execute_domain_with_result(
@@ -575,6 +618,23 @@ mod chn_determinism_tests {
                 let root = sp_core::hashing::blake2_256(&preimage);
                 DomainExecutionResult::build(domain_index, tx_outcomes, changes, root)
                     .map_err(|e| format!("{e:?}").into_bytes())
+            }
+
+            fn is_inherent_extrinsic(_extrinsic: <Block as BlockT>::Extrinsic) -> bool {
+                false
+            }
+
+            fn signer_partition_key(_extrinsic: <Block as BlockT>::Extrinsic) -> Option<[u8; 16]> {
+                None
+            }
+
+            fn finalize_block_with_domain_results(
+                header: <Block as BlockT>::Header,
+                _inherents: Vec<<Block as BlockT>::Extrinsic>,
+                _extrinsics: Vec<<Block as BlockT>::Extrinsic>,
+                _domain_results: Vec<cerulea_primitives::domain_execution::DomainExecutionResult>,
+            ) -> Result<<Block as BlockT>::Header, Vec<u8>> {
+                Ok(header)
             }
         }
     }

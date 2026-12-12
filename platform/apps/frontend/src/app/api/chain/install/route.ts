@@ -5,6 +5,7 @@ import path from 'path';
 import { getSession } from '@/lib/auth';
 import { proxyToCeruleaApis } from '@/lib/cerulea-apis';
 import { runCeruleaBridge, toBridgePosixPath } from '@/lib/chain-bridge';
+import { validateBlueprintDocument } from '@/lib/blueprint-schema';
 
 export const dynamic = 'force-dynamic';
 
@@ -56,9 +57,6 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: false, error: 'Project not found.' }, { status: projectRes.status === 404 ? 404 : projectRes.status });
     }
 
-    let projectName = String(row.name || body?.projectName || body?.slug || 'Cerulea App');
-    let summary = String(body?.summary || '');
-    let entities: any[] = Array.isArray(body?.entities) ? body.entities : [];
     let existingBlueprint: Record<string, any> = {};
     try {
       existingBlueprint =
@@ -68,33 +66,25 @@ export async function POST(req: NextRequest) {
             ? row.blueprintJson
             : {};
     } catch {}
-    if (entities.length === 0 && Array.isArray(existingBlueprint?.entities)) {
-      entities = existingBlueprint.entities;
+    const faults = validateBlueprintDocument(existingBlueprint);
+    if (faults.length > 0) {
+      return NextResponse.json(
+        { ok: false, error: 'Saved Blueprint has validation faults.', faults },
+        { status: 422 }
+      );
     }
-    if (!summary && typeof existingBlueprint?.summary === 'string') {
-      summary = existingBlueprint.summary;
-    }
-
-    const payloadToWrite =
-      body?.blueprint &&
-      typeof body.blueprint === 'object' &&
-      Array.isArray(body.blueprint.collections) &&
-      body.blueprint.collections.length > 0
-        ? body.blueprint
-        : { name: projectName, summary, entities };
-
-    if (!Array.isArray((payloadToWrite as any).collections) && entities.length === 0) {
+    if (!Array.isArray(existingBlueprint.collections) || existingBlueprint.collections.length === 0) {
       return NextResponse.json(
         {
           ok: false,
-          error: 'No entities found in your Studio project. Add at least one entity in Step 3 (Data Schema) first.',
+          error: 'No collections found in the saved Blueprint. Add a collection in Step 3 (Data Schema) first.',
         },
         { status: 400 }
       );
     }
 
     tempPath = path.join(os.tmpdir(), `cerulea-bp-${Date.now()}.json`);
-    await fs.writeFile(tempPath, JSON.stringify(payloadToWrite), 'utf8');
+    await fs.writeFile(tempPath, JSON.stringify(existingBlueprint), 'utf8');
     const inputArg = toBridgePosixPath(tempPath);
 
     const { parsed, stderr } = await runCeruleaBridge([
@@ -106,27 +96,34 @@ export async function POST(req: NextRequest) {
     ]);
 
     if (resolvedProjectId && parsed?.deploymentId) {
-      await proxyToCeruleaApis(
-        `/api/projects/${encodeURIComponent(resolvedProjectId)}/blueprint`,
+      const saved = await proxyToCeruleaApis(
+        `/api/projects/${encodeURIComponent(resolvedProjectId)}/build-state`,
         {
-          method: 'PATCH',
+          method: 'PUT',
           headers: authHeaders,
           body: JSON.stringify({
             expectedVersion: Number(row.blueprintVersion || 1),
-            cause: 'Blueprint installed on-chain',
-            authorKind: 'system',
-            blueprint: {
-              ...existingBlueprint,
+            chainDeployment: {
               status: 'active',
               rpcUrl,
               deploymentId: parsed.deploymentId,
               txHash: parsed.txHash,
-              collections: parsed.collections || [],
-              actions: parsed.actions || [],
             },
           }),
         }
       );
+      if (!saved.ok) {
+        return NextResponse.json(
+          {
+            ok: false,
+            error: 'The transaction was finalized, but the deployment reference could not be saved to project build state.',
+            deploymentId: parsed.deploymentId,
+            txHash: parsed.txHash,
+            projectId: resolvedProjectId,
+          },
+          { status: saved.status === 409 ? 409 : 502 }
+        );
+      }
     }
 
     return NextResponse.json({

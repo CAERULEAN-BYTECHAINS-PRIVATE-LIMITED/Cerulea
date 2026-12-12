@@ -1,7 +1,7 @@
 'use client';
 
 import React, { Component, ErrorInfo, useEffect, useMemo, useState, useCallback, Suspense } from 'react';
-import { Box, Container, Stack, Typography, Paper, Button, Fab, List, ListItemButton, ListItemText, Divider, Select, MenuItem, Chip, Avatar, Menu } from '@mui/material';
+import { Alert, Box, Container, Stack, Typography, Paper, Button, Fab, List, ListItemButton, ListItemText, Divider, Select, MenuItem, Chip, Avatar, Menu } from '@mui/material';
 import HexagonOutlinedIcon from '@mui/icons-material/HexagonOutlined';
 import FolderOpenIcon from '@mui/icons-material/FolderOpen';
 import CheckCircleIcon from '@mui/icons-material/CheckCircle';
@@ -757,6 +757,12 @@ export default function StudioShell({
               {step.label}
             </Typography>
           </Stack>
+
+          {studio.draftSaveError && (
+            <Alert severity="error" sx={{ mb: 2 }}>
+              {studio.draftSaveError}
+            </Alert>
+          )}
 
           <Box sx={{ flex: 1, display: 'flex', flexDirection: 'column', width: '100%' }}>
             {blueprintDocOpen && disclosureLevel === 'blueprint' ? (

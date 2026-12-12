@@ -66,12 +66,359 @@ fn derive_blueprint_manifest_for_extrinsic(
     }
 }
 
+fn storage_item_prefix(pallet: &[u8], item: &[u8]) -> [u8; 32] {
+    let p = sp_io::hashing::twox_128(pallet);
+    let i = sp_io::hashing::twox_128(item);
+    let mut out = [0u8; 32];
+    out[..16].copy_from_slice(&p);
+    out[16..].copy_from_slice(&i);
+    out
+}
+
+fn collect_prefix_entries(
+    prefix: &[u8],
+    skip_exact_keys: &[[u8; 32]],
+    out: &mut alloc::collections::BTreeMap<Vec<u8>, Vec<u8>>,
+) {
+    if let Some(val) = sp_io::storage::get(prefix) {
+        if !skip_exact_keys.iter().any(|skip| prefix == skip.as_slice()) {
+            out.insert(prefix.to_vec(), val.to_vec());
+        }
+    }
+    let mut cursor = sp_io::storage::next_key(prefix);
+    while let Some(key) = cursor {
+        if !key.starts_with(prefix) {
+            break;
+        }
+        if !skip_exact_keys.iter().any(|skip| key.as_slice() == skip.as_slice()) {
+            if let Some(val) = sp_io::storage::get(&key) {
+                out.insert(key.clone(), val.to_vec());
+            }
+        }
+        cursor = sp_io::storage::next_key(&key);
+    }
+}
+
+fn snapshot_domain_storage() -> alloc::collections::BTreeMap<Vec<u8>, Vec<u8>> {
+    let mut out = alloc::collections::BTreeMap::new();
+    let skip_keys = [
+        storage_item_prefix(b"Custody", b"PendingLeaves"),
+        storage_item_prefix(b"Logic", b"GuardBreachLatch"),
+    ];
+    let system_account = storage_item_prefix(b"System", b"Account");
+    collect_prefix_entries(&system_account, &skip_keys, &mut out);
+
+    const PALLET_NAMES: [&[u8]; 22] = [
+        b"Timestamp",
+        b"TransactionPayment",
+        b"Dcf",
+        b"Registry",
+        b"Schema",
+        b"State",
+        b"Collections",
+        b"Identity",
+        b"Permission",
+        b"Logic",
+        b"Workflow",
+        b"Rules",
+        b"Governance",
+        b"Evolution",
+        b"Bridge",
+        b"Oracle",
+        b"Relayer",
+        b"Tier",
+        b"Audit",
+        b"Operator",
+        b"Custody",
+        b"Contracts",
+    ];
+    for name in PALLET_NAMES {
+        let prefix = sp_io::hashing::twox_128(name);
+        collect_prefix_entries(&prefix, &skip_keys, &mut out);
+    }
+    out
+}
+
+fn diff_domain_snapshots(
+    pre: &alloc::collections::BTreeMap<Vec<u8>, Vec<u8>>,
+    post: &alloc::collections::BTreeMap<Vec<u8>, Vec<u8>>,
+) -> Vec<(Vec<u8>, Option<Vec<u8>>)> {
+    let mut changes = Vec::new();
+    for (k, post_val) in post {
+        if pre.get(k) != Some(post_val) {
+            changes.push((k.clone(), Some(post_val.clone())));
+        }
+    }
+    for k in pre.keys() {
+        if !post.contains_key(k) {
+            changes.push((k.clone(), None));
+        }
+    }
+    changes
+}
+
+/// Permitted storage pallet prefixes for every `RuntimeCall` in `cerulea-runtime` (`AMF-004`).
+fn permitted_write_prefixes_for_call(call: &RuntimeCall) -> Vec<[u8; 16]> {
+    use sp_io::hashing::twox_128;
+    let mut prefixes = alloc::vec![
+        twox_128(b"System"),
+        twox_128(b"TransactionPayment"),
+        twox_128(b"Custody"),
+        twox_128(b"Dcf"),
+    ];
+    let mut allow = |name: &[u8]| {
+        let p = twox_128(name);
+        if !prefixes.contains(&p) {
+            prefixes.push(p);
+        }
+    };
+    match call {
+        RuntimeCall::System(_) => {}
+        RuntimeCall::Timestamp(_) => allow(b"Timestamp"),
+        RuntimeCall::Dcf(_) => {
+            allow(b"Registry");
+            allow(b"Audit");
+        }
+        RuntimeCall::Registry(_) => {
+            allow(b"Registry");
+            allow(b"Audit");
+        }
+        RuntimeCall::Schema(_) => {
+            allow(b"Schema");
+            allow(b"Audit");
+        }
+        RuntimeCall::State(_) => {
+            allow(b"State");
+            allow(b"Schema");
+            allow(b"Collections");
+            allow(b"Permission");
+            allow(b"Audit");
+        }
+        RuntimeCall::Collections(_) => {
+            allow(b"Collections");
+            allow(b"Permission");
+            allow(b"Audit");
+        }
+        RuntimeCall::Identity(_) => {
+            allow(b"Identity");
+            allow(b"Audit");
+        }
+        RuntimeCall::Permission(_) => {
+            allow(b"Permission");
+            allow(b"Identity");
+            allow(b"Operator");
+            allow(b"Audit");
+        }
+        RuntimeCall::Logic(_) => {
+            allow(b"Logic");
+            allow(b"State");
+            allow(b"Schema");
+            allow(b"Collections");
+            allow(b"Workflow");
+            allow(b"Rules");
+            allow(b"Identity");
+            allow(b"Permission");
+            allow(b"Audit");
+            allow(b"Contracts");
+        }
+        RuntimeCall::Workflow(_) => {
+            allow(b"Workflow");
+            allow(b"State");
+            allow(b"Rules");
+            allow(b"Permission");
+            allow(b"Audit");
+        }
+        RuntimeCall::Rules(_) => {
+            allow(b"Rules");
+            allow(b"State");
+            allow(b"Workflow");
+            allow(b"Audit");
+        }
+        RuntimeCall::Governance(_) => {
+            allow(b"Governance");
+            allow(b"Schema");
+            allow(b"Evolution");
+            allow(b"Permission");
+            allow(b"Audit");
+        }
+        RuntimeCall::Evolution(_) => {
+            allow(b"Evolution");
+            allow(b"Schema");
+            allow(b"State");
+            allow(b"Logic");
+            allow(b"Audit");
+        }
+        RuntimeCall::Bridge(_) => {
+            allow(b"Bridge");
+            allow(b"Relayer");
+            allow(b"Audit");
+        }
+        RuntimeCall::Oracle(_) => {
+            allow(b"Oracle");
+            allow(b"Audit");
+        }
+        RuntimeCall::Relayer(_) => {
+            allow(b"Relayer");
+            allow(b"Tier");
+            allow(b"Logic");
+            allow(b"State");
+            allow(b"Schema");
+            allow(b"Collections");
+            allow(b"Workflow");
+            allow(b"Rules");
+            allow(b"Identity");
+            allow(b"Permission");
+            allow(b"Bridge");
+            allow(b"Audit");
+            allow(b"Contracts");
+        }
+        RuntimeCall::Tier(_) => {
+            allow(b"Tier");
+            allow(b"Operator");
+            allow(b"Audit");
+        }
+        RuntimeCall::Audit(_) => {
+            allow(b"Audit");
+        }
+        RuntimeCall::Operator(_) => {
+            allow(b"Operator");
+            allow(b"Tier");
+            allow(b"Permission");
+            allow(b"Audit");
+        }
+        RuntimeCall::Custody(_) => {
+            allow(b"Custody");
+            allow(b"Audit");
+        }
+        RuntimeCall::Contracts(_) => {
+            allow(b"Contracts");
+            allow(b"Audit");
+        }
+    }
+    prefixes
+}
+
+/// Enforce that every storage key mutated by `call` falls within its permitted manifest prefixes (`AMF-004`).
+fn enforce_call_manifest_on_diff(
+    call: &RuntimeCall,
+    tx_changes: &[(Vec<u8>, Option<Vec<u8>>)],
+) -> Result<(), &'static str> {
+    let allowed = permitted_write_prefixes_for_call(call);
+    for (key, _) in tx_changes {
+        if key.len() < 16 {
+            return Err("Storage key outside declared manifest (short key)");
+        }
+        let prefix: [u8; 16] = key[..16]
+            .try_into()
+            .map_err(|_| "Invalid storage key prefix")?;
+        if !allowed.contains(&prefix) {
+            return Err("Runtime storage mutation outside call AccessManifest");
+        }
+    }
+    Ok(())
+}
+
+fn is_inherent_call(extrinsic: &<Block as BlockT>::Extrinsic) -> bool {
+    matches!(
+        &extrinsic.preamble,
+        sp_runtime::generic::Preamble::Bare(_)
+    ) && matches!(&extrinsic.function, RuntimeCall::Timestamp(_))
+}
+
+fn signer_partition_key_for_tx(extrinsic: &<Block as BlockT>::Extrinsic) -> Option<[u8; 16]> {
+    if let sp_runtime::generic::Preamble::Signed(address, _, _) = &extrinsic.preamble {
+        let mut signer_tag = b"cerulea.signer:".to_vec();
+        address.encode_to(&mut signer_tag);
+        Some(sp_io::hashing::blake2_128(&signer_tag))
+    } else {
+        None
+    }
+}
+
+/// Partition and canonically order non-inherent runtime extrinsics using the shared
+/// `no_std` union-find partitioner (`CHN-001`, `CHN-002`).
+fn partition_runtime_txs(
+    extrinsics: &[<Block as BlockT>::Extrinsic],
+) -> Result<Vec<Vec<usize>>, Vec<u8>> {
+    use cerulea_blueprint::actions::AccessManifest;
+    use cerulea_blueprint::collections::KeyRange;
+    use cerulea_primitives::domain_execution::{
+        partition_and_order_domains, DomainPartitionAccess, DomainPartitionSpan, DomainPartitionTx,
+        WILDCARD_PARTITION_COLLECTION,
+    };
+    use codec::Decode;
+
+    let to_span = |range: &KeyRange| -> DomainPartitionSpan {
+        match range {
+            KeyRange::Exact(k) => DomainPartitionSpan::Exact(k.clone()),
+            KeyRange::Prefix(p) => DomainPartitionSpan::Prefix(p.clone()),
+            KeyRange::Full => DomainPartitionSpan::Full,
+        }
+    };
+
+    let mut txs = Vec::with_capacity(extrinsics.len());
+    for (arrival, ext) in extrinsics.iter().enumerate() {
+        let encoded = ext.encode();
+        let hash = sp_core::hashing::blake2_256(&encoded);
+        let mut reads = Vec::new();
+        let mut writes = Vec::new();
+        let class: u8;
+
+        match derive_blueprint_manifest_for_extrinsic(ext) {
+            Some(Ok((_, raw_manifest))) => {
+                let manifest = AccessManifest::decode(&mut &raw_manifest[..])
+                    .map_err(|_| b"Failed to decode Blueprint AccessManifest".to_vec())?;
+                class = manifest.class as u8;
+                for r in &manifest.reads {
+                    reads.push(DomainPartitionAccess {
+                        collection: sp_io::hashing::blake2_128(r.collection.as_str().as_bytes()),
+                        span: to_span(&r.range),
+                    });
+                }
+                for w in &manifest.writes {
+                    writes.push(DomainPartitionAccess {
+                        collection: sp_io::hashing::blake2_128(w.collection.as_str().as_bytes()),
+                        span: to_span(&w.range),
+                    });
+                }
+            }
+            Some(Err(reason)) => return Err(reason),
+            None => {
+                class = 0;
+                let full = DomainPartitionAccess {
+                    collection: WILDCARD_PARTITION_COLLECTION,
+                    span: DomainPartitionSpan::Full,
+                };
+                reads.push(full.clone());
+                writes.push(full);
+            }
+        }
+
+        // Preserve per-signer nonce & balance ordering by adding an exclusive signer access edge.
+        if let Some(signer_col) = signer_partition_key_for_tx(ext) {
+            writes.push(DomainPartitionAccess {
+                collection: signer_col,
+                span: DomainPartitionSpan::Exact(Vec::new()),
+            });
+        }
+
+        txs.push(DomainPartitionTx {
+            class,
+            arrival: arrival as u64,
+            hash,
+            reads,
+            writes,
+        });
+    }
+
+    Ok(partition_and_order_domains(&txs))
+}
+
 /// Execute one conflict domain's ordered extrinsics under [`DomainResourceLimits`] (`CHN-003`, `CHN-004`).
 ///
-/// Enforces explicit bounds on domain transaction count (`MAX_DOMAIN_TXS`), compute weight
-/// (pre-dispatch and post-dispatch `actual_weight`), working-set memory (`2 * encoded_size + event_bytes`),
-/// and storage mutation bytes (changed keys + values/deletions). Rejects overflow deterministically
-/// without silent truncation, and returns a canonical [`DomainExecutionResult`].
+/// Captures the full non-bookkeeping runtime storage diff, appended custody leaves, emitted events,
+/// and metered compute/memory/storage usage; enforces `GuardBreachLatch` (`AMF-005`) and call-level
+/// storage-prefix manifests (`AMF-004`) inside isolated per-transaction storage layers.
 fn execute_domain_bounded(
     domain_index: u32,
     header: <Block as BlockT>::Header,
@@ -119,8 +466,11 @@ fn execute_domain_bounded(
                 let mut tx_outcomes: Vec<TxExecutionRecord> = Vec::with_capacity(extrinsics.len());
                 let mut domain_changes: alloc::collections::BTreeMap<Vec<u8>, Option<Vec<u8>>> =
                     alloc::collections::BTreeMap::new();
+                let mut appended_custody_leaves: Vec<[u8; 32]> = Vec::new();
+                let mut domain_events: Vec<(u32, Vec<u8>)> = Vec::new();
+                let mut domain_ref_time: u64 = 0;
 
-                for extrinsic in extrinsics {
+                for (local_offset, extrinsic) in extrinsics.into_iter().enumerate() {
                     let encoded = extrinsic.encode();
                     let tx_hash = sp_core::hashing::blake2_256(&encoded);
                     let mem_estimate = (encoded.len() as u32).saturating_mul(2);
@@ -148,7 +498,8 @@ fn execute_domain_bounded(
                     }
 
                     let pre_leaves = pallet_cerulea_custody::PendingLeaves::<Runtime>::get().len();
-                    let pre_events = frame_system::Pallet::<Runtime>::event_count();
+                    let pre_events = frame_system::Pallet::<Runtime>::event_count() as usize;
+                    let pre_snapshot = snapshot_domain_storage();
                     let actual_compute = pre_weight;
                     let mut actual_mem = mem_estimate;
                     let mut actual_storage: u32 = 0;
@@ -157,16 +508,39 @@ fn execute_domain_bounded(
 
                     let _ = frame_support::storage::with_storage_layer(
                         || -> Result<(), sp_runtime::DispatchError> {
+                            pallet_cerulea_logic::GuardBreachLatch::<Runtime>::kill();
+                            let call_ref = extrinsic.function.clone();
                             match Executive::apply_extrinsic(extrinsic) {
                                 Ok(Ok(())) => {
+                                    // AMF-005: Even if action code returned Ok, abort on sticky guard breach.
+                                    if pallet_cerulea_logic::GuardBreachLatch::<Runtime>::get() {
+                                        failure_reason = Some(
+                                            b"AccessManifest breach recorded by sticky GuardBreachLatch"
+                                                .to_vec(),
+                                        );
+                                        return Err(sp_runtime::DispatchError::Other(
+                                            "AccessManifest breach recorded by GuardBreachLatch",
+                                        ));
+                                    }
+
+                                    let post_snapshot = snapshot_domain_storage();
+                                    let tx_changes = diff_domain_snapshots(&pre_snapshot, &post_snapshot);
+
+                                    // AMF-004: Enforce declared call manifest prefixes across all runtime pallets.
+                                    if let Err(reason) = enforce_call_manifest_on_diff(&call_ref, &tx_changes) {
+                                        failure_reason = Some(reason.as_bytes().to_vec());
+                                        return Err(sp_runtime::DispatchError::Other(reason));
+                                    }
+
                                     let post_leaves =
                                         pallet_cerulea_custody::PendingLeaves::<Runtime>::get();
                                     let new_leaves =
                                         &post_leaves[pre_leaves.min(post_leaves.len())..];
-                                    let post_events = frame_system::Pallet::<Runtime>::event_count();
-                                    let delta_events = post_events.saturating_sub(pre_events);
+                                    let post_events =
+                                        frame_system::Pallet::<Runtime>::event_count() as usize;
+                                    let delta_events =
+                                        post_events.saturating_sub(pre_events) as u32;
 
-                                    // Compute actual working-set memory (encoded + decoded + event buffer)
                                     actual_mem = mem_estimate
                                         .saturating_add(delta_events.saturating_mul(128));
                                     if actual_mem > limits.max_memory_bytes {
@@ -176,19 +550,13 @@ fn execute_domain_bounded(
                                         ));
                                     }
 
-                                    // Measure storage mutation bytes across new custody/domain records
-                                    let mut tx_changes: Vec<(Vec<u8>, Option<Vec<u8>>)> =
-                                        Vec::new();
-                                    for (idx, leaf) in new_leaves.iter().enumerate() {
-                                        let mut key = b"custody.leaf:".to_vec();
-                                        key.extend_from_slice(&((pre_leaves + idx) as u32).to_be_bytes());
-                                        let val = leaf.encode();
-                                        let delta_bytes = (key.len() + val.len()) as u32;
-                                        actual_storage = actual_storage.saturating_add(delta_bytes);
-                                        tx_changes.push((key, Some(val)));
+                                    for (k, v) in &tx_changes {
+                                        let v_len = v.as_ref().map(|b| b.len()).unwrap_or(0);
+                                        actual_storage = actual_storage
+                                            .saturating_add((k.len() + v_len) as u32);
                                     }
-                                    // Include event-log storage footprint
                                     actual_storage = actual_storage
+                                        .saturating_add((new_leaves.len() as u32).saturating_mul(32))
                                         .saturating_add(delta_events.saturating_mul(64));
 
                                     if actual_storage > limits.max_storage_bytes {
@@ -207,6 +575,15 @@ fn execute_domain_bounded(
                                     for (k, v) in tx_changes {
                                         domain_changes.insert(k, v);
                                     }
+                                    for leaf in new_leaves {
+                                        appended_custody_leaves.push((*leaf).into());
+                                    }
+                                    for record in frame_system::Pallet::<Runtime>::read_events_no_consensus()
+                                        .skip(pre_events)
+                                    {
+                                        domain_events.push((local_offset as u32, record.event.encode()));
+                                    }
+                                    domain_ref_time = domain_ref_time.saturating_add(actual_compute);
                                     Ok(())
                                 }
                                 Ok(Err(err)) => {
@@ -258,7 +635,15 @@ fn execute_domain_bounded(
                     .map(|(key, value)| DomainStorageChange { key, value })
                     .collect();
 
-                match DomainExecutionResult::build(domain_index, tx_outcomes, changes, state_root) {
+                match DomainExecutionResult::build_full(
+                    domain_index,
+                    tx_outcomes,
+                    changes,
+                    appended_custody_leaves,
+                    domain_events,
+                    domain_ref_time,
+                    state_root,
+                ) {
                     Ok(built) => TransactionOutcome::Rollback(Ok(Ok(built))),
                     Err(err) => TransactionOutcome::Rollback(Ok(Err(
                         alloc::format!("DomainExecutionResult bound error: {:?}", err).into_bytes(),
@@ -270,6 +655,108 @@ fn execute_domain_bounded(
         Ok(inner) => inner,
         Err(err) => Err(alloc::format!("Runtime storage transaction failed: {:?}", err).into_bytes()),
     }
+}
+
+/// Merge validated parallel domain execution results directly into the active block state
+/// and finalize the block header (`CHN-003`, `AMF-004`, `AMF-005`).
+fn merge_domain_results_into_block(
+    header: <Block as BlockT>::Header,
+    inherents: Vec<<Block as BlockT>::Extrinsic>,
+    ordered_extrinsics: Vec<<Block as BlockT>::Extrinsic>,
+    domain_results: Vec<cerulea_primitives::domain_execution::DomainExecutionResult>,
+) -> Result<<Block as BlockT>::Header, Vec<u8>> {
+    use cerulea_primitives::domain_execution::TxExecutionStatus;
+    use codec::Decode;
+
+    let mut seen_keys = alloc::collections::BTreeSet::new();
+    let mut total_applied = 0usize;
+    for res in &domain_results {
+        res.validate()
+            .map_err(|e| alloc::format!("Invalid DomainExecutionResult: {:?}", e).into_bytes())?;
+        for outcome in &res.tx_outcomes {
+            if !matches!(outcome.status, TxExecutionStatus::Applied) {
+                return Err(b"Cannot merge domain result containing unapplied transaction".to_vec());
+            }
+            total_applied += 1;
+        }
+        for ch in &res.changes {
+            if !seen_keys.insert(ch.key.clone()) {
+                return Err(b"Cross-domain raw storage key conflict detected during merge".to_vec());
+            }
+        }
+    }
+    if total_applied != ordered_extrinsics.len() {
+        return Err(
+            b"Domain execution result transaction count does not match ordered block extrinsics"
+                .to_vec(),
+        );
+    }
+
+    Executive::initialize_block(&header);
+    for inherent in &inherents {
+        match Executive::apply_extrinsic(inherent.clone()) {
+            Ok(Ok(())) => {}
+            Ok(Err(err)) => {
+                return Err(
+                    alloc::format!("Inherent dispatch failed during merge: {:?}", err).into_bytes(),
+                );
+            }
+            Err(err) => {
+                return Err(
+                    alloc::format!("Inherent validity failed during merge: {:?}", err).into_bytes(),
+                );
+            }
+        }
+    }
+
+    let exec_phase_key = storage_item_prefix(b"System", b"ExecutionPhase");
+    let mut domain_base_idx = inherents.len() as u32;
+    for res in &domain_results {
+        for ch in &res.changes {
+            match &ch.value {
+                Some(val) => sp_io::storage::set(&ch.key, val),
+                None => sp_io::storage::clear(&ch.key),
+            }
+        }
+        for leaf in &res.appended_custody_leaves {
+            pallet_cerulea_custody::Pallet::<Runtime>::append_merged_leaf(*leaf)
+                .map_err(|_| b"Custody PendingLeaves overflow during domain merge".to_vec())?;
+        }
+        for (local_offset, raw_ev) in &res.domain_events {
+            let phase = frame_system::Phase::ApplyExtrinsic(domain_base_idx + *local_offset);
+            sp_io::storage::set(&exec_phase_key, &phase.encode());
+            let ev = super::RuntimeEvent::decode(&mut &raw_ev[..])
+                .map_err(|_| b"Failed to decode domain RuntimeEvent during merge".to_vec())?;
+            frame_system::Pallet::<Runtime>::deposit_event(ev);
+        }
+        domain_base_idx = domain_base_idx.saturating_add(res.tx_outcomes.len() as u32);
+    }
+
+    // Record ordered extrinsics into frame_system::ExtrinsicData / ExtrinsicCount / AllExtrinsicsLen
+    // so Executive::finalize_block() computes the exact extrinsics_root and DCF sampling hooks read them.
+    let base_count = inherents.len() as u32;
+    let ext_count_key = storage_item_prefix(b"System", b"ExtrinsicCount");
+    let all_len_key = storage_item_prefix(b"System", b"AllExtrinsicsLen");
+    let ext_data_prefix = storage_item_prefix(b"System", b"ExtrinsicData");
+    let mut all_len: u32 = sp_io::storage::get(&all_len_key)
+        .and_then(|v| u32::decode(&mut &v[..]).ok())
+        .unwrap_or_else(|| inherents.iter().map(|e| e.encode().len() as u32).sum());
+    for (offset, ext) in ordered_extrinsics.iter().enumerate() {
+        let idx = base_count + offset as u32;
+        let encoded_ext = ext.encode();
+        all_len = all_len.saturating_add(encoded_ext.len() as u32);
+        let idx_bytes = idx.encode();
+        let mut key = Vec::with_capacity(32 + 8 + idx_bytes.len());
+        key.extend_from_slice(&ext_data_prefix);
+        key.extend_from_slice(&sp_io::hashing::twox_64(&idx_bytes));
+        key.extend_from_slice(&idx_bytes);
+        sp_io::storage::set(&key, &encoded_ext.encode());
+    }
+    let total_count = base_count.saturating_add(ordered_extrinsics.len() as u32);
+    sp_io::storage::set(&ext_count_key, &total_count.encode());
+    sp_io::storage::set(&all_len_key, &all_len.encode());
+
+    Ok(Executive::finalize_block())
 }
 
 /// Execute one conflict domain's ordered extrinsics under explicit per-transaction
@@ -379,7 +866,58 @@ impl_runtime_apis! {
             VERSION
         }
         fn execute_block(block: Block) {
-            Executive::execute_block(block);
+            use sp_runtime::traits::Header as HeaderT;
+
+            let (header, extrinsics) = block.deconstruct();
+            let mut inherent_end = 0usize;
+            for (idx, ext) in extrinsics.iter().enumerate() {
+                if !is_inherent_call(ext) {
+                    break;
+                }
+                inherent_end = idx + 1;
+            }
+            let inherents = extrinsics[..inherent_end].to_vec();
+            let txs = extrinsics[inherent_end..].to_vec();
+            let init_header = <Block as BlockT>::Header::new(
+                *header.number(),
+                Default::default(),
+                Default::default(),
+                *header.parent_hash(),
+                header.digest().clone(),
+            );
+            let domains = partition_runtime_txs(&txs)
+                .expect("Block domain partitioning failed during Core::execute_block");
+            let ordered_indices: Vec<usize> = domains.iter().flatten().copied().collect();
+            assert!(
+                ordered_indices.iter().copied().eq(0..txs.len()),
+                "Block extrinsics violate canonical domain ordering (CHN-002)"
+            );
+            let mut domain_results = Vec::with_capacity(domains.len());
+            for (domain_idx, members) in domains.iter().enumerate() {
+                let domain_txs: Vec<_> = members.iter().map(|&m| txs[m].clone()).collect();
+                let res = execute_domain_bounded(
+                    domain_idx as u32,
+                    init_header.clone(),
+                    inherents.clone(),
+                    domain_txs,
+                    cerulea_primitives::domain_execution::DomainResourceLimits::default(),
+                )
+                .expect("Domain execution failed during Core::execute_block");
+                domain_results.push(res);
+            }
+            let computed_header =
+                merge_domain_results_into_block(init_header, inherents, txs, domain_results)
+                    .expect("Domain merge failed during Core::execute_block");
+            assert_eq!(
+                computed_header.extrinsics_root(),
+                header.extrinsics_root(),
+                "Extrinsics root must equal the merged domain execution extrinsics root"
+            );
+            assert_eq!(
+                computed_header.state_root(),
+                header.state_root(),
+                "State root must equal the merged domain execution state root"
+            );
         }
         fn initialize_block(header: &<Block as BlockT>::Header) -> sp_runtime::ExtrinsicInclusionMode {
             Executive::initialize_block(header)
@@ -799,6 +1337,27 @@ impl_runtime_apis! {
             limits: cerulea_primitives::domain_execution::DomainResourceLimits,
         ) -> Result<cerulea_primitives::domain_execution::DomainExecutionResult, Vec<u8>> {
             execute_domain_bounded(domain_index, header, inherents, extrinsics, limits)
+        }
+
+        fn is_inherent_extrinsic(
+            extrinsic: <Block as BlockT>::Extrinsic,
+        ) -> bool {
+            is_inherent_call(&extrinsic)
+        }
+
+        fn signer_partition_key(
+            extrinsic: <Block as BlockT>::Extrinsic,
+        ) -> Option<[u8; 16]> {
+            signer_partition_key_for_tx(&extrinsic)
+        }
+
+        fn finalize_block_with_domain_results(
+            header: <Block as BlockT>::Header,
+            inherents: Vec<<Block as BlockT>::Extrinsic>,
+            extrinsics: Vec<<Block as BlockT>::Extrinsic>,
+            domain_results: Vec<cerulea_primitives::domain_execution::DomainExecutionResult>,
+        ) -> Result<<Block as BlockT>::Header, Vec<u8>> {
+            merge_domain_results_into_block(header, inherents, extrinsics, domain_results)
         }
 
         fn get_assurance_thresholds() -> (u8, u8, u8, u8) {

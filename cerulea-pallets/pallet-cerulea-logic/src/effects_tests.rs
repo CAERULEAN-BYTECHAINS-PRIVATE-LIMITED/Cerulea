@@ -434,6 +434,30 @@ fn positive_area_precondition() -> Precondition {
 }
 
 #[test]
+fn an_external_substrate_cannot_skip_a_blueprint_precondition() {
+    new_test_ext().execute_with(|| {
+        let mut record = action("record_parcel", vec![insert_effect()]);
+        record.params = vec![record_param()];
+        record.preconditions = vec![RuleId::new("positive_area")];
+        let mut blueprint = base_blueprint();
+        blueprint.rules.preconditions.push(positive_area_precondition());
+        blueprint.actions = vec![record];
+        let deployment = stage(blueprint);
+        grant_everything(deployment);
+
+        assert_noop!(
+            Pallet::<Test>::action_manifest(
+                &deployment,
+                &ACTOR,
+                "record_parcel",
+                &arguments(&parcel("12/3", "Anitha", 0)),
+            ),
+            Error::<Test>::PreconditionFailed
+        );
+    });
+}
+
+#[test]
 fn a_precondition_declining_the_arguments_stops_the_action() {
     new_test_ext().execute_with(|| {
         let mut record = action("record_parcel", vec![insert_effect()]);

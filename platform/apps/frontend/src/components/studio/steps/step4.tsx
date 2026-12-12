@@ -6,7 +6,7 @@ import { useStudio } from '@/context/StudioContext';
 import {
   Box, Button, Divider, IconButton, Stack, Typography, Paper, TextField, 
   Switch, FormControlLabel, Chip, Fade, InputAdornment, 
-  CircularProgress, Tooltip, Link
+  CircularProgress, Tooltip, Link, Alert
 } from "@mui/material";
 import { useTheme, styled, alpha } from "@mui/material/styles";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -651,27 +651,34 @@ async function apiGetProject(projectId: string) {
   return await res.json();
 }
 
-async function apiSaveIntegrations(projectId: string, configs: Record<string, IntegrationConfig>) {
+async function apiSaveIntegrations(projectId: string, configs: Record<string, IntegrationConfig>, expectedVersion: number): Promise<{ version: number; stepMarked: boolean }> {
   // STU-086: Send provider enable/environment + credentials to Cerulea APIs;
   // Cerulea APIs withholds credentials from the Blueprint document.
   const integrations = Object.entries(configs).map(([providerId, cfg]) => ({
     providerId,
+    category: CATALOG.find((item) => item.id === providerId)?.category ?? 'Data',
     enabled: Boolean(cfg.enabled),
     environment: cfg.environment === 'prod' ? 'live' : 'test',
-    credentials: cfg.credentials || {},
+    ...(Object.keys(cfg.credentials || {}).length > 0 ? { credentials: cfg.credentials } : {}),
   }));
-  await fetch(`/api/projects/${encodeURIComponent(projectId)}/integrations`, {
+  const saved = await fetch(`/api/projects/${encodeURIComponent(projectId)}/integrations`, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ integrations, configs }),
+    body: JSON.stringify({ expectedVersion, integrations }),
   });
-  await fetch(`/api/projects/${encodeURIComponent(projectId)}/build-state`, {
+  if (!saved.ok) {
+    const error = await saved.json().catch(() => null);
+    throw new Error(error?.error?.fix ?? error?.error?.message ?? `Integration save failed (HTTP ${saved.status})`);
+  }
+  const result = await saved.json() as { version: number };
+  const stateSaved = await fetch(`/api/projects/${encodeURIComponent(projectId)}/build-state`, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       stepFlags: { integrations: true },
     }),
-  }).catch(() => {});
+  }).catch(() => null);
+  return { version: result.version, stepMarked: Boolean(stateSaved?.ok) };
 }
 
 // Extracted to safe hook usage
@@ -733,7 +740,7 @@ export default function Step4({ goPrev, goNext, projectId }: { goPrev?: () => vo
   const router = useRouter();
   const sp = useSearchParams();
 
-  const { projectId: ctxProjectId } = useStudio();
+  const { projectId: ctxProjectId, setStudioState } = useStudio();
   const [resolvedId, setResolvedId] = useState<string | null>(projectId || ctxProjectId || null);
   useEffect(() => {
     if (!resolvedId) {
@@ -748,6 +755,8 @@ export default function Step4({ goPrev, goNext, projectId }: { goPrev?: () => vo
   const [loading, setLoading] = useState(true);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<'success'|'error'|null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [loadedVersion, setLoadedVersion] = useState<number | null>(null);
 
   const visibleCatalog = useMemo(() => CATALOG.filter(c => !WALLET_CENTRIC_IDS.has(c.id)), []);
   const providers = useMemo(() => visibleCatalog.filter(c => c.category === activeCat), [visibleCatalog, activeCat]);
@@ -763,9 +772,18 @@ export default function Step4({ goPrev, goNext, projectId }: { goPrev?: () => vo
     (async () => {
       if (!resolvedId) { setLoading(false); return; }
       try {
-        const p = await apiGetProject(resolvedId);
-        if (p.integrations?.configs) setConfigs(p.integrations.configs);
-      } catch (e) { console.warn(e); }
+        const response = await apiGetProject(resolvedId);
+        const project = response.project;
+        setLoadedVersion(Number(project?.blueprintVersion ?? 0));
+        const blueprint = JSON.parse(project?.blueprintJson || '{}') as { integrations?: Array<{ providerId: string; enabled?: boolean; environment?: string }> };
+        if (Array.isArray(blueprint.integrations)) {
+          const restored: Record<string, IntegrationConfig> = {};
+          for (const item of blueprint.integrations) {
+            restored[item.providerId] = { enabled: item.enabled === true, environment: item.environment === 'live' ? 'prod' : 'dev', credentials: {} };
+          }
+          setConfigs(restored);
+        }
+      } catch (e) { setSaveError(e instanceof Error ? e.message : String(e)); }
       finally { setLoading(false); }
     })();
   }, [resolvedId]);
@@ -827,8 +845,17 @@ export default function Step4({ goPrev, goNext, projectId }: { goPrev?: () => vo
   };
 
   const handleSave = async () => {
-    if (resolvedId) await apiSaveIntegrations(resolvedId, configs);
-    if (goNext) goNext();
+    if (!resolvedId || !loadedVersion) { setSaveError('Load the project before saving integrations.'); return; }
+    try {
+      const result = await apiSaveIntegrations(resolvedId, configs, loadedVersion);
+      setLoadedVersion(result.version);
+      setStudioState({ blueprintVersion: result.version, draftSaveError: undefined });
+      if (!result.stepMarked) throw new Error('Integrations were saved, but the step marker failed. Try saving again.');
+      setSaveError(null);
+      if (goNext) goNext();
+    } catch (error) {
+      setSaveError(error instanceof Error ? error.message : String(error));
+    }
   };
 
   return (
@@ -845,6 +872,7 @@ export default function Step4({ goPrev, goNext, projectId }: { goPrev?: () => vo
         ]}
         tip="Only enable integrations your app actually uses. Each enabled integration adds to your deployment footprint and monthly costs."
       />
+      {saveError && <Alert severity="error" sx={{ mx: 3, mt: 2 }}>{saveError}</Alert>}
 
        <Box sx={{ position: 'absolute', inset: 0, opacity: 0.3, zIndex: -1,
           backgroundImage: theme.palette.mode === 'light' ? 'radial-gradient(#ccc 1px, transparent 1px)' : 'radial-gradient(#333 1px, transparent 1px)',

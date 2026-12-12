@@ -157,11 +157,16 @@ export interface ApisStore {
   listProjectsForUser(userId: string, division?: Division): Promise<ProjectRow[]>;
   findProjectById(id: string): Promise<ProjectRow | null>;
   createProject(project: Omit<ProjectRow, 'createdAt' | 'updatedAt' | 'rowVersion'>): Promise<ProjectRow>;
-  updateProjectBlueprint(
+  createProjectWithCheckpoint(
+    project: Omit<ProjectRow, 'createdAt' | 'updatedAt' | 'rowVersion'>,
+    checkpoint: Omit<CheckpointRow, 'createdAt' | 'updatedAt' | 'rowVersion'>
+  ): Promise<ProjectRow>;
+  saveBlueprintVersion(
     projectId: string,
     expectedVersion: number,
     blueprintJson: string,
-    blueprintHash: string
+    blueprintHash: string,
+    checkpoint: Omit<CheckpointRow, 'createdAt' | 'updatedAt' | 'rowVersion'>
   ): Promise<{ updated: boolean; currentVersion: number; project: ProjectRow | null }>;
   updateProjectBuildState(
     projectId: string,
@@ -1375,21 +1380,43 @@ export class PgApisStore implements ApisStore {
     return { ...r, division: r.division as Division, projectType: r.projectType as 'dapp' | 'blockchain', createdAt: r.createdAt.toISOString(), updatedAt: r.updatedAt.toISOString() };
   }
 
-  async updateProjectBlueprint(
+  async createProjectWithCheckpoint(
+    p: Omit<ProjectRow, 'createdAt' | 'updatedAt' | 'rowVersion'>,
+    checkpoint: Omit<CheckpointRow, 'createdAt' | 'updatedAt' | 'rowVersion'>
+  ): Promise<ProjectRow> {
+    if (checkpoint.projectId !== p.id || checkpoint.contentAddress !== p.blueprintHash || checkpoint.blueprintJson !== p.blueprintJson) {
+      throw new Error('Initial Blueprint checkpoint does not match the project.');
+    }
+    const r = await this.orm.transaction(async (tx) => {
+      const rows = await tx.insert(pgSchema.projects).values(p).returning();
+      await tx.insert(pgSchema.checkpoints).values(checkpoint);
+      return rows[0];
+    });
+    return { ...r, division: r.division as Division, projectType: r.projectType as 'dapp' | 'blockchain', createdAt: r.createdAt.toISOString(), updatedAt: r.updatedAt.toISOString() };
+  }
+
+  async saveBlueprintVersion(
     projectId: string,
     expectedVersion: number,
     blueprintJson: string,
-    blueprintHash: string
+    blueprintHash: string,
+    checkpoint: Omit<CheckpointRow, 'createdAt' | 'updatedAt' | 'rowVersion'>
   ): Promise<{ updated: boolean; currentVersion: number; project: ProjectRow | null }> {
-    const rows = await this.orm
-      .update(pgSchema.projects)
-      .set({ blueprintJson, blueprintHash, blueprintVersion: sql`${pgSchema.projects.blueprintVersion} + 1`, updatedAt: new Date(), rowVersion: sql`${pgSchema.projects.rowVersion} + 1` })
-      .where(and(eq(pgSchema.projects.id, projectId), eq(pgSchema.projects.blueprintVersion, expectedVersion)))
-      .returning();
-    if (rows[0]) {
-      const r = rows[0];
-      const p: ProjectRow = { ...r, division: r.division as Division, projectType: r.projectType as 'dapp' | 'blockchain', createdAt: r.createdAt.toISOString(), updatedAt: r.updatedAt.toISOString() };
-      return { updated: true, currentVersion: p.blueprintVersion, project: p };
+    if (checkpoint.projectId !== projectId || checkpoint.contentAddress !== blueprintHash || checkpoint.blueprintJson !== blueprintJson) {
+      throw new Error('Blueprint checkpoint does not match the version being saved.');
+    }
+    const saved = await this.orm.transaction(async (tx) => {
+      const rows = await tx.update(pgSchema.projects)
+        .set({ blueprintJson, blueprintHash, blueprintVersion: sql`${pgSchema.projects.blueprintVersion} + 1`, updatedAt: new Date(), rowVersion: sql`${pgSchema.projects.rowVersion} + 1` })
+        .where(and(eq(pgSchema.projects.id, projectId), eq(pgSchema.projects.blueprintVersion, expectedVersion)))
+        .returning();
+      if (!rows[0]) return null;
+      await tx.insert(pgSchema.checkpoints).values(checkpoint);
+      return rows[0];
+    });
+    if (saved) {
+      const project: ProjectRow = { ...saved, division: saved.division as Division, projectType: saved.projectType as 'dapp' | 'blockchain', createdAt: saved.createdAt.toISOString(), updatedAt: saved.updatedAt.toISOString() };
+      return { updated: true, currentVersion: project.blueprintVersion, project };
     }
     const current = await this.findProjectById(projectId);
     return { updated: false, currentVersion: current?.blueprintVersion ?? 0, project: current };
@@ -2209,25 +2236,46 @@ export class SqliteApisStore implements ApisStore {
     return (await this.findProjectById(p.id))!;
   }
 
-  async updateProjectBlueprint(
+  async createProjectWithCheckpoint(
+    p: Omit<ProjectRow, 'createdAt' | 'updatedAt' | 'rowVersion'>,
+    checkpoint: Omit<CheckpointRow, 'createdAt' | 'updatedAt' | 'rowVersion'>
+  ): Promise<ProjectRow> {
+    if (checkpoint.projectId !== p.id || checkpoint.contentAddress !== p.blueprintHash || checkpoint.blueprintJson !== p.blueprintJson) {
+      throw new Error('Initial Blueprint checkpoint does not match the project.');
+    }
+    this.db.transaction(() => {
+      this.db.prepare(
+        `INSERT INTO projects (id, workspace_id, user_id, division, name, slug, description, project_type, status, blueprint_json, blueprint_hash, blueprint_version, build_state_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ).run(p.id, p.workspaceId, p.userId, p.division, p.name, p.slug, p.description, p.projectType, p.status, p.blueprintJson, p.blueprintHash, p.blueprintVersion, p.buildStateJson);
+      this.db.prepare(
+        `INSERT INTO checkpoints (id, project_id, content_address, blueprint_json, patch_json, cause, author_id, author_kind, label) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ).run(checkpoint.id, checkpoint.projectId, checkpoint.contentAddress, checkpoint.blueprintJson, checkpoint.patchJson, checkpoint.cause, checkpoint.authorId, checkpoint.authorKind, checkpoint.label);
+    })();
+    return (await this.findProjectById(p.id))!;
+  }
+
+  async saveBlueprintVersion(
     projectId: string,
     expectedVersion: number,
     blueprintJson: string,
-    blueprintHash: string
+    blueprintHash: string,
+    checkpoint: Omit<CheckpointRow, 'createdAt' | 'updatedAt' | 'rowVersion'>
   ): Promise<{ updated: boolean; currentVersion: number; project: ProjectRow | null }> {
-    const info = this.db
-      .prepare(
-        `UPDATE projects
-         SET blueprint_json = ?, blueprint_hash = ?, blueprint_version = blueprint_version + 1, updated_at = datetime('now'), row_version = row_version + 1
-         WHERE id = ? AND blueprint_version = ?`
-      )
-      .run(blueprintJson, blueprintHash, projectId, expectedVersion);
+    if (checkpoint.projectId !== projectId || checkpoint.contentAddress !== blueprintHash || checkpoint.blueprintJson !== blueprintJson) {
+      throw new Error('Blueprint checkpoint does not match the version being saved.');
+    }
+    const updated = this.db.transaction(() => {
+      const info = this.db.prepare(
+        `UPDATE projects SET blueprint_json = ?, blueprint_hash = ?, blueprint_version = blueprint_version + 1, updated_at = datetime('now'), row_version = row_version + 1 WHERE id = ? AND blueprint_version = ?`
+      ).run(blueprintJson, blueprintHash, projectId, expectedVersion);
+      if (info.changes === 0) return false;
+      this.db.prepare(
+        `INSERT INTO checkpoints (id, project_id, content_address, blueprint_json, patch_json, cause, author_id, author_kind, label) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ).run(checkpoint.id, checkpoint.projectId, checkpoint.contentAddress, checkpoint.blueprintJson, checkpoint.patchJson, checkpoint.cause, checkpoint.authorId, checkpoint.authorKind, checkpoint.label);
+      return true;
+    })();
     const current = await this.findProjectById(projectId);
-    return {
-      updated: info.changes > 0,
-      currentVersion: current?.blueprintVersion ?? 0,
-      project: current,
-    };
+    return { updated, currentVersion: current?.blueprintVersion ?? 0, project: current };
   }
 
   async updateProjectBuildState(projectId: string, buildStateJson: string, status?: string): Promise<ProjectRow | null> {

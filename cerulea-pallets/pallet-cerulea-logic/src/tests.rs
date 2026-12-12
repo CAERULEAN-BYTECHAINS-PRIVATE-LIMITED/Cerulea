@@ -1,6 +1,6 @@
 //! The tests of the logic module.
 
-use crate::{mock::*, Bindings, Error, Installed, LogicInterpreter, Pallet, StateView};
+use crate::{mock::*, Bindings, Error, Installed, LogicInterpreter, Pallet, StateView, SubstrateArtifact};
 use cerulea_blueprint::{
     collections::{Collection, PurposeDeclaration},
     expression::{BinaryOp, Expr},
@@ -8,7 +8,7 @@ use cerulea_blueprint::{
     types::{
         CollectionId, FieldDef, FieldName, ParamName, RecordDef, TypeDef, TypeExpr, TypeId, Value,
     },
-    Blueprint, BlueprintMeta,
+    Blueprint, BlueprintMeta, SubstrateTarget,
 };
 use codec::Encode;
 use frame_support::{assert_noop, assert_ok, BoundedVec};
@@ -126,6 +126,60 @@ fn an_installed_blueprint_registers_its_types_and_collections() {
         let held = <Pallet<Test> as LogicInterpreter>::blueprint(&deployment)
             .expect("the deployment runs a Blueprint");
         assert_eq!(held, blueprint);
+    });
+}
+
+#[test]
+fn installation_applies_only_declared_roles_and_grants() {
+    use cerulea_blueprint::permissions::{Capability, CapabilityEntry};
+    new_test_ext().execute_with(|| {
+        let mut blueprint = base_blueprint();
+        blueprint.permissions.entries.push(
+            CapabilityEntry::grant("registrar", "parcel", Capability::Read)
+                .only_fields(&["holder"]),
+        );
+        let deployment = install(&blueprint);
+        let role = BoundedVec::try_from(b"registrar".to_vec()).unwrap();
+        let collection = BoundedVec::try_from(b"parcel".to_vec()).unwrap();
+        assert!(pallet_cerulea_identity::Roles::<Test>::contains_key(deployment, &role));
+        let grant = pallet_cerulea_permission::Matrix::<Test>::get((
+            deployment,
+            role.clone(),
+            collection,
+            pallet_cerulea_permission::CapabilityKey::Read,
+        )).expect("the declared read grant is installed");
+        assert_eq!(grant.fields, blueprint.permissions.entries[0].fields);
+        assert!(!pallet_cerulea_permission::Matrix::<Test>::contains_key((
+            deployment,
+            role.clone(),
+            BoundedVec::try_from(b"parcel".to_vec()).unwrap(),
+            pallet_cerulea_permission::CapabilityKey::Delete,
+        )));
+        assert!(!pallet_cerulea_identity::Assignments::<Test>::contains_key((
+            deployment, STEWARD, role,
+        )));
+    });
+}
+
+#[test]
+fn failed_security_setup_rolls_back_schema_and_blueprint() {
+    use cerulea_blueprint::identities::OrganisationUnit;
+    new_test_ext().execute_with(|| {
+        let mut blueprint = base_blueprint();
+        for index in 0..33 {
+            blueprint.identities.units.push(OrganisationUnit::top(
+                &format!("unit_{index}"), "Unit", "A valid organisation unit.",
+            ));
+        }
+        assert!(blueprint.validate().is_ok());
+        let deployment = blueprint.id().0;
+        assert_noop!(
+            Logic::install_blueprint(RuntimeOrigin::signed(STEWARD), bounded(blueprint.encode())),
+            pallet_cerulea_identity::Error::<Test>::UnitLimitReached,
+        );
+        assert!(!Installed::<Test>::contains_key(deployment));
+        assert!(<Schema as SchemaRegistry>::collection(&deployment, &CollectionId::new("parcel")).is_none());
+        assert!(pallet_cerulea_identity::UnitNames::<Test>::get(deployment).is_empty());
     });
 }
 
@@ -364,6 +418,108 @@ fn an_action_call_writes_the_execution_event() {
             .last()
             .expect("the call wrote an event");
         assert_eq!(found, 1);
+    });
+}
+
+#[test]
+fn an_evm_blueprint_rejects_native_and_unbound_artifact_calls() {
+    new_test_ext().execute_with(|| {
+        let mut blueprint = action_blueprint();
+        blueprint.meta.substrate = SubstrateTarget::Evm;
+        let deployment = install(&blueprint);
+        let action = crate::tests_support::name("record_transfer");
+        let arguments = bounded(arguments(&parcel("12/3", "Anitha", 400)).encode());
+        assert_noop!(
+            Logic::execute_action(
+                RuntimeOrigin::signed(STEWARD),
+                deployment,
+                action.clone(),
+                arguments.clone(),
+            ),
+            Error::<Test>::ManifestBreach
+        );
+
+        let code = vec![0u8];
+        let hash = sp_crypto_hashing::blake2_256(&code);
+        let mut address = [0u8; 20];
+        address.copy_from_slice(&hash[..20]);
+        assert_ok!(Logic::deploy_evm_contract(
+            RuntimeOrigin::signed(STEWARD),
+            bounded(code.clone()),
+        ));
+        assert_noop!(
+            Logic::deploy_evm_contract(RuntimeOrigin::signed(STEWARD), bounded(code)),
+            Error::<Test>::BlueprintPresent
+        );
+        assert_noop!(
+            Logic::call_evm_action(
+                RuntimeOrigin::signed(STEWARD),
+                deployment,
+                action.clone(),
+                arguments.clone(),
+                address,
+                bounded(Vec::new()),
+                100,
+            ),
+            Error::<Test>::ManifestBreach
+        );
+        assert_noop!(
+            Logic::bind_action_artifact(
+                RuntimeOrigin::signed(2),
+                deployment,
+                action.clone(),
+                SubstrateArtifact::Evm(address),
+            ),
+            Error::<Test>::PermissionDenied
+        );
+        assert_ok!(Logic::bind_action_artifact(
+            RuntimeOrigin::signed(STEWARD),
+            deployment,
+            action.clone(),
+            SubstrateArtifact::Evm(address),
+        ));
+        assert_noop!(
+            Logic::call_evm_action(
+                RuntimeOrigin::signed(STEWARD),
+                deployment,
+                action.clone(),
+                arguments.clone(),
+                address,
+                bounded(Vec::new()),
+                100,
+            ),
+            Error::<Test>::PermissionDenied
+        );
+        crate::tests_support::grant_over(deployment, &["parcel"], &["record_transfer"]);
+        assert_noop!(
+            Logic::call_evm_action(
+                RuntimeOrigin::signed(STEWARD),
+                deployment,
+                action,
+                arguments,
+                address,
+                bounded(Vec::new()),
+                100,
+            ),
+            Error::<Test>::ManifestBreach
+        );
+    });
+}
+
+#[test]
+fn an_external_action_manifest_requires_the_blueprint_role() {
+    new_test_ext().execute_with(|| {
+        let deployment = install(&action_blueprint());
+        let record = parcel("12/3", "Anitha", 400);
+        assert_noop!(
+            Pallet::<Test>::action_manifest(
+                &deployment,
+                &2,
+                "record_transfer",
+                &arguments(&record),
+            ),
+            Error::<Test>::PermissionDenied
+        );
     });
 }
 

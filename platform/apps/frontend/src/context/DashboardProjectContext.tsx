@@ -9,6 +9,8 @@ export type DashboardProject = {
   status: string;
   projectType: string;
   blueprint?: any;
+  blueprintJson?: string;
+  buildStateJson?: string;
 };
 
 type DashboardProjectContextValue = {
@@ -65,14 +67,27 @@ export function DashboardProjectProvider({ children }: { children: React.ReactNo
 
   let selectedDeploymentId: string | null = null;
   let selectedRpcUrl: string | null = null;
-  if (selectedProject?.blueprint) {
+  let hasChainState = false;
+  if (selectedProject?.buildStateJson) {
+    try {
+      const state = JSON.parse(selectedProject.buildStateJson) as { chainDeployment?: { status?: string; deploymentId?: string; rpcUrl?: string } };
+      hasChainState = Boolean(state.chainDeployment);
+      if (state.chainDeployment?.status === 'active') {
+        selectedDeploymentId = state.chainDeployment.deploymentId || null;
+        selectedRpcUrl = state.chainDeployment.rpcUrl || null;
+      }
+    } catch {}
+  }
+  if (selectedProject?.blueprintJson || selectedProject?.blueprint) {
     try {
       const bp =
-        typeof selectedProject.blueprint === 'string'
-          ? JSON.parse(selectedProject.blueprint)
-          : selectedProject.blueprint;
-      if (bp?.deploymentId) selectedDeploymentId = String(bp.deploymentId);
-      if (bp?.rpcUrl) selectedRpcUrl = String(bp.rpcUrl);
+        selectedProject.blueprintJson
+          ? JSON.parse(selectedProject.blueprintJson)
+          : typeof selectedProject.blueprint === 'string'
+            ? JSON.parse(selectedProject.blueprint)
+            : selectedProject.blueprint;
+      if (!hasChainState && bp?.deploymentId) selectedDeploymentId = String(bp.deploymentId);
+      if (!hasChainState && bp?.rpcUrl) selectedRpcUrl = String(bp.rpcUrl);
     } catch {}
   }
 

@@ -15,6 +15,7 @@ import SaveIcon from '@mui/icons-material/Save';
 import CheckCircleIcon from '@mui/icons-material/CheckCircle';
 import CloseIcon from '@mui/icons-material/Close';
 import { useStudio } from '@/context/StudioContext';
+import { saveBlueprintWithVersion } from '@/lib/project-state';
 
 interface FaultItem {
   stage?: number;
@@ -38,6 +39,7 @@ export default function BlueprintDocumentEditor({
   const [statusMsg, setStatusMsg] = useState<{ kind: 'success' | 'error' | 'info'; text: string } | null>(null);
   const [saving, setSaving] = useState(false);
   const [blueprintHash, setBlueprintHash] = useState<string | null>(null);
+  const [loadedVersion, setLoadedVersion] = useState<number>(studio.blueprintVersion);
 
   useEffect(() => {
     let active = true;
@@ -47,16 +49,23 @@ export default function BlueprintDocumentEditor({
           const r = await fetch(`/api/projects/${projectId}`, { cache: 'no-store' });
           if (r.ok) {
             const data = await r.json();
-            const rawBp = data?.project?.blueprint ?? data?.blueprint;
+            const rawBp = data?.project?.blueprintJson ?? data?.project?.blueprint ?? data?.blueprint;
             if (active && rawBp) {
               const obj = typeof rawBp === 'string' ? JSON.parse(rawBp) : rawBp;
               setText(JSON.stringify(obj, null, 2));
+              if (typeof data?.project?.blueprintVersion === 'number') {
+                setLoadedVersion(data.project.blueprintVersion);
+              }
               return;
             }
           }
         } catch {
-          // fallback below
+          // Report the load fault below.
         }
+        if (active) {
+          setStatusMsg({ kind: 'error', text: 'The saved Blueprint could not be loaded. Retry before editing this project.' });
+        }
+        return;
       }
       if (active) {
         setText(
@@ -131,20 +140,31 @@ export default function BlueprintDocumentEditor({
       }
 
       if (projectId) {
-        const saveRes = await fetch(`/api/projects/${projectId}/blueprint`, {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(parsed),
+        const saved = await saveBlueprintWithVersion({
+          projectId,
+          blueprint: parsed,
+          expectedVersion: loadedVersion,
         });
-        if (!saveRes.ok) {
-          setStatusMsg({ kind: 'error', text: `Save failed (HTTP ${saveRes.status}).` });
+        if (!saved.ok) {
+          setStatusMsg({ kind: 'error', text: saved.error ?? 'The Blueprint could not be saved.' });
           return;
         }
+        const version = saved.version ?? loadedVersion;
+        setLoadedVersion(version);
+        studio.setStudioState({ blueprintVersion: version });
       }
 
       // STU-129: Sync Blueprint changes back into StudioContext so every level reflects the same Blueprint
       studio.setStudioState({
-        selectedModules: Array.isArray(parsed.modules) ? parsed.modules : studio.selectedModules,
+        selectedModules: Array.isArray(parsed.modules)
+          ? parsed.modules.map((module: { id?: string }) => module.id).filter((id: unknown): id is string => typeof id === 'string')
+          : studio.selectedModules,
+        selectedOutcomes: Array.isArray(parsed.outcomes)
+          ? parsed.outcomes.map((outcome: { id?: string }) => outcome.id).filter((id: unknown): id is string => typeof id === 'string')
+          : studio.selectedOutcomes,
+        step1Graph: Array.isArray(parsed.graph?.nodes)
+          ? { nodes: parsed.graph.nodes, edges: Array.isArray(parsed.graph.edges) ? parsed.graph.edges : [] }
+          : studio.step1Graph,
         step2Data: {
           ...(studio.step2Data || {}),
           entities: Array.isArray(parsed.collections) ? parsed.collections : studio.step2Data?.entities,
@@ -154,11 +174,16 @@ export default function BlueprintDocumentEditor({
         appMetadata: {
           ...studio.appMetadata,
           appName: parsed.meta?.name ?? studio.appMetadata?.appName,
-          appDescription: parsed.meta?.description ?? studio.appMetadata?.appDescription,
+          appDescription: parsed.meta?.summary ?? parsed.meta?.description ?? studio.appMetadata?.appDescription,
         },
       });
 
-      setStatusMsg({ kind: 'success', text: 'Blueprint Document validated and saved to Cerulea APIs.' });
+      setStatusMsg({
+        kind: 'success',
+        text: projectId ? 'Blueprint Document validated and saved to Cerulea APIs.' : 'Blueprint Document validated locally. Open a project to save it.',
+      });
+    } catch (err) {
+      setStatusMsg({ kind: 'error', text: err instanceof Error ? err.message : 'The Blueprint could not be saved.' });
     } finally {
       setSaving(false);
     }

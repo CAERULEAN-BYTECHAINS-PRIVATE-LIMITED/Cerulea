@@ -606,3 +606,161 @@ fn every_declared_class_maps_to_its_stored_class() {
     assert!(!PrivacyLevel::Open.is_commitment());
     assert!(!PrivacyLevel::Encrypted.is_plain());
 }
+
+#[test]
+fn per_field_privacy_seals_and_rotates_independently_of_collection_class() {
+    new_test_ext().execute_with(|| {
+        install();
+        let col_id = CollectionId::new("parcel");
+        let ssn_field = name("ssn");
+        let email_field = name("email");
+        let rec_key = RecordKey::from(b"row-1".to_vec());
+
+        // Collection defaults to Open; email inherits Open, while ssn is set Encrypted.
+        assert_eq!(
+            Collections::field_level(&DEPLOYMENT, &col_id, &email_field),
+            PrivacyLevel::Open
+        );
+        assert_ok!(Collections::set_field_class(
+            RuntimeOrigin::signed(STEWARD),
+            DEPLOYMENT,
+            name("parcel"),
+            ssn_field.clone(),
+            PrivacyLevel::Encrypted,
+            holders(&["auditor"]),
+            Some(CONTENT_KEY),
+        ));
+        assert_eq!(
+            <Collections as PrivacyRegistry>::field_class(&DEPLOYMENT, &col_id, &ssn_field),
+            PrivacyLevel::Encrypted
+        );
+        assert_eq!(
+            <Collections as PrivacyRegistry>::field_class(&DEPLOYMENT, &col_id, &email_field),
+            PrivacyLevel::Open
+        );
+
+        assert_ok!(Collections::distribute_field_key(
+            RuntimeOrigin::signed(STEWARD),
+            DEPLOYMENT,
+            name("parcel"),
+            ssn_field.clone(),
+            name("auditor"),
+            REGISTRAR_KEY,
+            CONTENT_KEY,
+        ));
+
+        let sealed = Collections::seal_field_value(
+            &DEPLOYMENT,
+            &col_id,
+            &ssn_field,
+            &rec_key,
+            b"123-45-6789",
+            Some(CONTENT_KEY),
+        )
+        .expect("sealing field succeeds");
+        assert_ne!(sealed.as_slice(), b"123-45-6789");
+
+        let opened = Collections::open_field_value(
+            &DEPLOYMENT,
+            &col_id,
+            &ssn_field,
+            &rec_key,
+            &name("auditor"),
+            &REGISTRAR_KEY,
+            &sealed,
+        )
+        .expect("authorized role opens field");
+        assert_eq!(opened.as_slice(), b"123-45-6789");
+
+        // Role without key or wrong role key cannot read the encrypted field.
+        assert_noop!(
+            Collections::open_field_value(
+                &DEPLOYMENT,
+                &col_id,
+                &ssn_field,
+                &rec_key,
+                &name("clerk"),
+                &CLERK_KEY,
+                &sealed,
+            ),
+            Error::<Test>::RoleWithoutKey
+        );
+        assert_noop!(
+            Collections::open_field_value(
+                &DEPLOYMENT,
+                &col_id,
+                &ssn_field,
+                &rec_key,
+                &name("auditor"),
+                &CLERK_KEY,
+                &sealed,
+            ),
+            Error::<Test>::RoleKeyMismatch
+        );
+
+        // Rotate field key without clerk; revoked/omitted role cannot open new ciphertext.
+        assert_ok!(Collections::rotate_field_key(
+            RuntimeOrigin::signed(STEWARD),
+            DEPLOYMENT,
+            name("parcel"),
+            ssn_field.clone(),
+            CONTENT_KEY,
+            NEXT_KEY,
+            BoundedVec::try_from(vec![(name("auditor"), REGISTRAR_KEY)]).expect("fits"),
+        ));
+        let re_sealed = Collections::seal_field_value(
+            &DEPLOYMENT,
+            &col_id,
+            &ssn_field,
+            &rec_key,
+            b"999-00-1111",
+            Some(NEXT_KEY),
+        )
+        .expect("re-sealing succeeds");
+        let re_opened = Collections::open_field_value(
+            &DEPLOYMENT,
+            &col_id,
+            &ssn_field,
+            &rec_key,
+            &name("auditor"),
+            &REGISTRAR_KEY,
+            &re_sealed,
+        )
+        .expect("auditor opens rotated field");
+        assert_eq!(re_opened.as_slice(), b"999-00-1111");
+
+        // HashOnly field records and verifies per-field commitments.
+        assert_ok!(Collections::set_field_class(
+            RuntimeOrigin::signed(STEWARD),
+            DEPLOYMENT,
+            name("parcel"),
+            email_field.clone(),
+            PrivacyLevel::HashOnly,
+            holders(&[]),
+            None,
+        ));
+        assert_ok!(Collections::seal_field_value(
+            &DEPLOYMENT,
+            &col_id,
+            &email_field,
+            &rec_key,
+            b"alice@cerulea.io",
+            None,
+        ));
+        assert!(<Collections as PrivacyRegistry>::verify_field_commitment(
+            &DEPLOYMENT,
+            &col_id,
+            &email_field,
+            &rec_key,
+            b"alice@cerulea.io",
+        ));
+        assert_ok!(Collections::verify_field_commitment(
+            RuntimeOrigin::signed(STEWARD),
+            DEPLOYMENT,
+            name("parcel"),
+            email_field,
+            rec_key,
+            bounded(b"alice@cerulea.io".to_vec()),
+        ));
+    });
+}

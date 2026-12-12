@@ -46,6 +46,8 @@ type ProjectRecord = {
   description?: string;
   status?: string;
   schemaJson?: string | { entities?: any[] };
+  blueprintJson?: string;
+  buildStateJson?: string;
   blueprint?:
     | string
     | {
@@ -62,6 +64,7 @@ export default function DeployedAppPage() {
 
   const [project, setProject] = useState<ProjectRecord | null>(null);
   const [deploymentId, setDeploymentId] = useState<string | null>(null);
+  const [rpcUrl, setRpcUrl] = useState<string | undefined>();
   const [collections, setCollections] = useState<any[]>([]);
   const [selectedCollection, setSelectedCollection] = useState<string>('');
   const [actions, setActions] = useState<ActionMeta[]>([]);
@@ -72,23 +75,23 @@ export default function DeployedAppPage() {
   const [submitting, setSubmitting] = useState(false);
   const [statusMsg, setStatusMsg] = useState<{ type: 'success' | 'error' | 'info'; text: string } | null>(null);
 
-  const loadRecords = useCallback(async (depId: string, collectionName: string) => {
+  const loadRecords = useCallback(async (depId: string, collectionName: string, targetRpc?: string) => {
     if (!collectionName) return;
-    const recRes = await fetchNodeRpc<any[]>('cerulea_getRecords', [collectionName, null, 25, depId]);
+    const recRes = await fetchNodeRpc<any[]>('cerulea_getRecords', [collectionName, null, 25, depId], targetRpc);
     if (recRes.ok && Array.isArray(recRes.result)) {
       setRecords(recRes.result);
     }
   }, []);
 
   const loadChainState = useCallback(
-    async (depId: string, preferredCol?: string) => {
-      const colRes = await fetchNodeRpc<any[]>('cerulea_getCollections', [depId]);
+    async (depId: string, preferredCol?: string, targetRpc?: string) => {
+      const colRes = await fetchNodeRpc<any[]>('cerulea_getCollections', [depId], targetRpc);
       if (colRes.ok && Array.isArray(colRes.result)) {
         setCollections(colRes.result);
         const firstCol = preferredCol || decodeChainBytes(colRes.result[0]?.name ?? colRes.result[0]) || '';
         if (firstCol) {
           setSelectedCollection(firstCol);
-          await loadRecords(depId, firstCol);
+          await loadRecords(depId, firstCol, targetRpc);
         }
       }
     },
@@ -126,43 +129,36 @@ export default function DeployedAppPage() {
         let depId: string | null = null;
         let storedActions: ActionMeta[] = [];
         let firstCol: string | undefined;
-
-        if (found.blueprint) {
-          const bp = typeof found.blueprint === 'string' ? JSON.parse(found.blueprint) : found.blueprint;
-          if (bp?.deploymentId) depId = String(bp.deploymentId);
-          if (Array.isArray(bp?.actions)) storedActions = bp.actions;
-          if (Array.isArray(bp?.collections) && bp.collections.length > 0) firstCol = bp.collections[0];
+        let chainRpcUrl: string | undefined;
+        let hasChainState = false;
+        if (found.buildStateJson) {
+          const buildState = JSON.parse(found.buildStateJson) as { chainDeployment?: { deploymentId?: string; status?: string; rpcUrl?: string } };
+          hasChainState = Boolean(buildState.chainDeployment);
+          if (buildState.chainDeployment?.status === 'active' && buildState.chainDeployment.deploymentId) {
+            depId = buildState.chainDeployment.deploymentId;
+            chainRpcUrl = buildState.chainDeployment.rpcUrl;
+          }
         }
 
-        if (storedActions.length === 0 && found.schemaJson) {
-          try {
-            const parsedSchema =
-              typeof found.schemaJson === 'string' ? JSON.parse(found.schemaJson) : found.schemaJson;
-            if (Array.isArray(parsedSchema?.entities)) {
-              storedActions = parsedSchema.entities.map((ent: any) => {
-                const colIdent = String(ent?.name || 'record')
-                  .toLowerCase()
-                  .replace(/[^a-z0-9_]/g, '_');
-                const fields = Array.isArray(ent?.fields) ? ent.fields : [];
-                return {
-                  id: `create_${colIdent}`,
-                  summary: `Create a record in ${colIdent}.`,
-                  parameters:
-                    fields.length > 0
-                      ? fields.map((f: any) => ({
-                          name: String(f?.name || 'value').replace(/[^a-zA-Z0-9_]/g, '_'),
-                          kind: String(f?.type || 'Text'),
-                        }))
-                      : [{ name: 'id', kind: 'Text' }],
-                };
-              });
-              if (!firstCol && parsedSchema.entities[0]?.name) {
-                firstCol = String(parsedSchema.entities[0].name)
-                  .toLowerCase()
-                  .replace(/[^a-z0-9_]/g, '_');
-              }
-            }
-          } catch {}
+        if (found.blueprintJson || found.blueprint) {
+          const source = found.blueprintJson || found.blueprint;
+          const bp = typeof source === 'string' ? JSON.parse(source) : source;
+          if (!hasChainState && bp?.deploymentId) depId = String(bp.deploymentId);
+          if (!hasChainState && typeof bp?.rpcUrl === 'string') chainRpcUrl = bp.rpcUrl;
+          if (Array.isArray(bp?.actions)) {
+            storedActions = bp.actions.map((entry: any) => ({
+              id: String(entry?.id ?? entry?.name ?? ''),
+              summary: String(entry?.summary ?? ''),
+              parameters: Array.isArray(entry?.parameters)
+                ? entry.parameters.map((param: any) => ({ name: String(param?.name ?? ''), kind: String(param?.kind ?? 'Text') }))
+                : Array.isArray(entry?.params)
+                  ? entry.params.map((param: any) => ({ name: String(param?.name ?? ''), kind: String(param?.ty ?? 'Text') }))
+                  : [],
+            })).filter((entry: ActionMeta) => entry.id && entry.parameters.every((param) => param.name));
+          }
+          if (Array.isArray(bp?.collections) && bp.collections.length > 0) {
+            firstCol = String(bp.collections[0]?.name ?? bp.collections[0]?.id ?? bp.collections[0]);
+          }
         }
 
         if (!depId) {
@@ -173,13 +169,14 @@ export default function DeployedAppPage() {
         }
 
         setDeploymentId(depId);
+        setRpcUrl(chainRpcUrl);
         setActions(storedActions);
         if (storedActions.length > 0) {
           setSelectedActionId(storedActions[0].id);
         }
 
         if (depId) {
-          await loadChainState(depId, firstCol);
+          await loadChainState(depId, firstCol, chainRpcUrl);
         }
       } catch (err: any) {
         setStatusMsg({ type: 'error', text: err?.message || 'Failed to load dApp' });
@@ -199,13 +196,15 @@ export default function DeployedAppPage() {
     setStatusMsg(null);
     try {
       const argsPayload: Record<string, unknown> = {};
-      const paramTypes: Record<string, string> = {};
       for (const param of activeAction.parameters) {
         const raw = formValues[param.name] ?? '';
-        paramTypes[param.name] = param.kind;
         if (param.kind.toLowerCase().includes('int')) {
-          argsPayload[param.name] = Number(raw || 0);
+          argsPayload[param.name] = raw;
         } else if (param.kind.toLowerCase().includes('bool')) {
+          if (raw !== 'true' && raw !== 'false') {
+            setStatusMsg({ type: 'error', text: `${param.name} must be true or false.` });
+            return;
+          }
           argsPayload[param.name] = raw === 'true';
         } else {
           argsPayload[param.name] = raw;
@@ -216,10 +215,10 @@ export default function DeployedAppPage() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          projectId: project?.id,
           deploymentId,
           action: activeAction.id,
           args: argsPayload,
-          paramTypes,
         }),
       });
       const json = await res.json();
@@ -227,10 +226,10 @@ export default function DeployedAppPage() {
         setStatusMsg({ type: 'error', text: json.error || 'Failed to submit action to Cerulea node' });
         return;
       }
-      setStatusMsg({ type: 'success', text: `Submitted "${activeAction.id}" on-chain! txHash: ${json.txHash}` });
+      setStatusMsg({ type: 'success', text: `Finalized "${activeAction.id}" on-chain. txHash: ${json.txHash}` });
       setFormValues({});
       if (selectedCollection) {
-        setTimeout(() => loadRecords(deploymentId, selectedCollection), 2000);
+        setTimeout(() => loadRecords(deploymentId, selectedCollection, rpcUrl), 2000);
       }
     } catch (err: any) {
       setStatusMsg({ type: 'error', text: err?.message || 'Submission failed' });
@@ -265,7 +264,7 @@ export default function DeployedAppPage() {
               size="small"
               variant="outlined"
               startIcon={<RefreshIcon />}
-              onClick={() => loadRecords(deploymentId, selectedCollection)}
+              onClick={() => loadRecords(deploymentId, selectedCollection, rpcUrl)}
             >
               Refresh
             </Button>
@@ -311,7 +310,7 @@ export default function DeployedAppPage() {
 
         {!activeAction ? (
           <Typography variant="body2" color="text.secondary">
-            No Blueprint actions found yet. Build your entities in Studio Step 3 and deploy in Step 6.
+            No actions are declared in this Blueprint. Define an action in Studio before deploying it.
           </Typography>
         ) : (
           <Box component="form" onSubmit={handleSubmitAction}>
@@ -364,7 +363,7 @@ export default function DeployedAppPage() {
                 onChange={(e) => {
                   const col = String(e.target.value);
                   setSelectedCollection(col);
-                  if (deploymentId) loadRecords(deploymentId, col);
+                  if (deploymentId) loadRecords(deploymentId, col, rpcUrl);
                 }}
               >
                 {collections.map((c) => {
@@ -422,12 +421,12 @@ export default function DeployedAppPage() {
         <Paper variant="outlined" sx={{ p: 3, borderRadius: 3, mt: 4 }}>
           <Stack direction="row" alignItems="center" justifyContent="space-between" mb={1.5}>
             <Typography variant="h6" fontWeight={800}>
-              External Frontend API
+              Chain RPC
             </Typography>
-            <Chip label="REST + CORS" size="small" color="primary" variant="outlined" />
+            <Chip label="JSON-RPC" size="small" color="primary" variant="outlined" />
           </Stack>
           <Typography variant="body2" color="text.secondary" mb={2}>
-            Use your API key from <strong>Dashboard → Keys &amp; Access</strong> to call this deployment from any external website or backend.
+            Read committed records through your Cerulea node. Actions require a signed chain transaction.
           </Typography>
           <Box
             component="pre"
@@ -440,20 +439,16 @@ export default function DeployedAppPage() {
               overflowX: 'auto',
               m: 0,
             }}
-          >{`// 1. Discover schema & actions
-GET /api/v1/deployments/${deploymentId}/schema
-
-// 2. Read on-chain records
-GET /api/v1/deployments/${deploymentId}/records?collection=${selectedCollection || 'user'}
-
-// 3. Execute "${activeAction?.id || 'create_user'}" from your own site
-await fetch("${typeof window !== 'undefined' ? window.location.origin : 'http://localhost:3000'}/api/v1/deployments/${deploymentId}/actions/${activeAction?.id || 'create_user'}", {
+          >{`// Read the chain's committed records from your node RPC endpoint.
+await fetch("YOUR_CERULEA_NODE_RPC_URL", {
   method: "POST",
-  headers: {
-    "Content-Type": "application/json",
-    "Authorization": "Bearer YOUR_CERULEA_API_KEY"
-  },
-  body: JSON.stringify({ args: { ${activeAction?.parameters?.map((p) => `${p.name}: "..."`).join(', ') || 'id: "1"'} } })
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({
+    jsonrpc: "2.0",
+    id: 1,
+    method: "cerulea_getRecords",
+    params: ["${selectedCollection || 'collection_name'}", null, 25, "${deploymentId}"]
+  })
 });`}</Box>
         </Paper>
       )}

@@ -414,6 +414,9 @@ pub mod pallet {
         /// The record rewrite ran past its step budget. Simplify the
         /// conversion, or raise the budget in the runtime.
         MigrationBudgetSpent,
+        /// A breaking migration needs the structural vote in the evolution
+        /// module. Apply it through that governed path.
+        BreakingMigrationRequiresApproval,
     }
 
     #[pallet::call]
@@ -588,6 +591,12 @@ pub mod pallet {
         ) -> DispatchResult {
             let who = ensure_signed(origin)?;
             Self::ensure_steward(&who, &deployment)?;
+            let migration = Migrations::<T>::get((deployment, collection.clone(), from_version))
+                .ok_or(Error::<T>::MigrationUnknown)?;
+            ensure!(
+                !migration.plan.breaks_integrations(),
+                Error::<T>::BreakingMigrationRequiresApproval
+            );
             Self::run_migration(deployment, collection, from_version)
         }
 
@@ -795,6 +804,19 @@ impl<T: Config> Pallet<T> {
     ) -> Option<MigrationEntry<T::AccountId, BlockNumberFor<T>>> {
         let name = name_of(id.as_str()).ok()?;
         Migrations::<T>::get((*deployment, name, from_version))
+    }
+
+    /// Apply a migration after the evolution module has verified its
+    /// structural approval. This is a pallet-to-pallet entry point, not a
+    /// dispatchable call.
+    pub fn apply_approved_migration(
+        steward: &T::AccountId,
+        deployment: DeploymentId,
+        collection: BoundedName,
+        from_version: u32,
+    ) -> DispatchResult {
+        Self::ensure_steward(steward, &deployment)?;
+        Self::run_migration(deployment, collection, from_version)
     }
 
     fn run_migration(

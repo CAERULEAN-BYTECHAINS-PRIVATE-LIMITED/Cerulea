@@ -6,10 +6,11 @@ import {
   Divider, Select, MenuItem, Tooltip, Fade, Chip, Switch, FormControl,
   Table, TableBody, TableCell, TableContainer, TableHead, TableRow,
   Dialog, DialogTitle, DialogContent, DialogActions, InputAdornment,
-  Accordion, AccordionSummary, AccordionDetails,
+  Accordion, AccordionSummary, AccordionDetails, FormControlLabel,
 } from "@mui/material";
 import { useTheme, styled, alpha } from "@mui/material/styles";
 import { useStudio } from "@/context/StudioContext";
+import { saveBlueprintWithVersion } from '@/lib/project-state';
 import { useRouter } from "next/navigation";
 
 // Icons
@@ -69,6 +70,7 @@ type Field = {
   unit?: string;
   optionList?: string;
   type: DataType;
+  scale?: number;
   storage: StorageStrategy;
   required: boolean;
   unique: boolean;
@@ -87,6 +89,9 @@ type Entity = {
   privacyClass?: PrivacyClass;
   retentionDays?: number;
   purpose?: string;
+  personalData?: boolean;
+  consentTracking?: boolean;
+  erasureRule?: string;
 };
 
 type ModuleInfo = { id: string; label: string; category?: string };
@@ -129,6 +134,7 @@ function presetToEntity(preset: any): Entity {
       id: uid(),
       name: f.name,
       type: mapFieldType(f),
+      scale: mapFieldType(f) === 'decimal' ? (Number.isInteger(f.scale) ? f.scale : 2) : undefined,
       storage: mapStorage(f),
       required: f.nullable === false || f.name === "id",
       unique: f.name === "id" || !!f.unique,
@@ -319,7 +325,7 @@ function generateFallbackEntities(mod: ModuleInfo): Entity[] {
 
 export default function Step2({ goPrev, goNext }: { goPrev?: () => void; goNext?: () => void }) {
   const theme = useTheme();
-  const { setStudioState, selectedModules: ctxModules, projectId: ctxProjectId, step1Graph: ctxStep1Graph, step2Data: ctxStep2Data, saveDraftToApi } = useStudio();
+  const { setStudioState, selectedModules: ctxModules, projectId: ctxProjectId, blueprintVersion: ctxBlueprintVersion, step1Graph: ctxStep1Graph, step2Data: ctxStep2Data, saveDraftToApi } = useStudio();
   const router = useRouter();
 
   /* ---------- phase navigation ---------- */
@@ -550,7 +556,7 @@ export default function Step2({ goPrev, goNext }: { goPrev?: () => void; goNext?
       }
 
       // Seed entities: use saved edits if present for this module, else presets, else fallback
-      const seeded: Record<string, Entity[]> = {};
+      const seeded: Record<string, Entity[]> = { ...savedEntities };
       mods.forEach((mod) => {
         if (savedEntities[mod.id]?.length > 0) {
           seeded[mod.id] = savedEntities[mod.id];
@@ -574,11 +580,14 @@ export default function Step2({ goPrev, goNext }: { goPrev?: () => void; goNext?
   const [customRoles, setCustomRoles] = useState<string[]>(['public', 'auth', 'owner', 'admin']);
   const [newRoleName, setNewRoleName] = useState('');
   const [customEntityDialogOpen, setCustomEntityDialogOpen] = useState(false);
-  const [customEntityForm, setCustomEntityForm] = useState<{ name: string; privacyClass: PrivacyClass; retentionDays: number; purpose: string }>({
+  const [customEntityForm, setCustomEntityForm] = useState<{ name: string; privacyClass: PrivacyClass; retentionDays: number; purpose: string; personalData: boolean; consentTracking: boolean; erasureRule: string }>({
     name: '',
     privacyClass: 'open',
     retentionDays: 365,
     purpose: 'Operational record storage',
+    personalData: false,
+    consentTracking: false,
+    erasureRule: '',
   });
   const [customRules, setCustomRules] = useState<Array<{ id: string; modId: string; when: string; then: string; why: string }>>([]);
   const [ruleDialogOpen, setRuleDialogOpen] = useState(false);
@@ -596,28 +605,100 @@ export default function Step2({ goPrev, goNext }: { goPrev?: () => void; goNext?
     const snapshot = { moduleEntities, entities: flatEntities, relationships, accessManifests, workflows, customRules, logicGraph };
     setStudioState({ step2Data: snapshot as any });
     if (ctxProjectId) {
-      await fetch(`/api/projects/${ctxProjectId}/schema`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ entities: flatEntities, relationships, workflows, customRules, track: 'dapp' }),
-      }).catch(() => {});
-      const hasCollection = flatEntities.length > 0;
-      const hasPermission = Boolean(ctxStep2Data?.permissions && Object.keys(ctxStep2Data.permissions).length > 0) || flatEntities.some((e: any) => e.permissions);
-      await fetch(`/api/projects/${ctxProjectId}/build-state`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          stepFlags: { schema: hasCollection && hasPermission },
-        }),
-      }).catch(() => {});
-      await saveDraftToApi(2, { step2Data: snapshot }, ctxProjectId);
+      try {
+        const currentResponse = await fetch(`/api/projects/${encodeURIComponent(ctxProjectId)}/blueprint`, { cache: 'no-store' });
+        if (!currentResponse.ok) throw new Error('The current Blueprint could not be loaded.');
+        const current = await currentResponse.json() as { version: number; blueprint: Record<string, any> };
+        if (ctxBlueprintVersion > 0 && current.version !== ctxBlueprintVersion) {
+          setStudioState({ draftSaveError: `A newer Blueprint version (${current.version}) exists. Reload the project and reapply your changes.` });
+          return;
+        }
+        const existingCollections = new Map((Array.isArray(current.blueprint.collections) ? current.blueprint.collections : []).map((collection: any) => [collection.name, collection]));
+        const existingTypes = new Map((Array.isArray(current.blueprint.types) ? current.blueprint.types : []).map((type: any) => [type.name, type]));
+        const kindOf = (field: Field) => field.type === 'string' ? 'text' : field.type === 'int' ? 'integer' : field.type;
+        const generated = Object.entries(moduleEntities).flatMap(([moduleId, entities]) => entities.map((entity) => ({ moduleId, entity })));
+        const generatedNames = new Set(generated.map(({ entity }) => entity.name));
+        if (generatedNames.size !== generated.length) {
+          throw new Error('Two collections share a name. Rename one before saving the Blueprint.');
+        }
+        for (const { entity } of generated) {
+          if (new Set(entity.fields.map((field) => field.name)).size !== entity.fields.length) {
+            throw new Error(`Collection "${entity.name}" has duplicate field names. Rename the duplicate before saving.`);
+          }
+        }
+        const untouchedCollections = (Array.isArray(current.blueprint.collections) ? current.blueprint.collections : [])
+          .filter((collection: { name?: string; moduleId?: string }) => !collection.moduleId && !generatedNames.has(collection.name ?? ''));
+        const collections = [...untouchedCollections, ...generated.map(({ moduleId, entity }) => {
+          const previous = (existingCollections.get(entity.name) ?? {}) as Record<string, unknown>;
+          return {
+            ...previous,
+            name: entity.name,
+            recordType: entity.name,
+            primaryKey: entity.fields.find((field) => field.unique)?.name ?? entity.fields[0]?.name,
+            secondaryIndexes: entity.fields.filter((field) => field.indexed).map((field) => field.name),
+            fields: entity.fields.map((field) => ({
+              name: field.name,
+              kind: kindOf(field),
+              required: field.required,
+              private: field.encrypted,
+              unique: field.unique,
+              ...(field.type === 'decimal' ? { scale: field.scale ?? 2 } : {}),
+            })),
+            privacyClass: entity.privacyClass ?? 'open',
+            purpose: entity.purpose,
+            retention: entity.retentionDays ? `${entity.retentionDays} days` : undefined,
+            personalData: entity.personalData === true,
+            consentTracking: entity.consentTracking === true,
+            erasureRule: entity.erasureRule,
+            moduleId,
+          };
+        })];
+        const untouchedTypes = (Array.isArray(current.blueprint.types) ? current.blueprint.types : [])
+          .filter((type: { name?: string; moduleId?: string }) => !type.moduleId && !generatedNames.has(type.name ?? ''));
+        const types = [...untouchedTypes, ...generated.map(({ moduleId, entity }) => ({
+          ...((existingTypes.get(entity.name) ?? {}) as Record<string, unknown>),
+          name: entity.name,
+          kind: 'record',
+          fields: entity.fields.map((field) => ({
+            name: field.name,
+            kind: kindOf(field),
+            ...(field.type === 'decimal' ? { scale: field.scale ?? 2 } : {}),
+          })),
+          moduleId,
+        }))];
+        const saved = await saveBlueprintWithVersion({
+          projectId: ctxProjectId,
+          blueprint: { ...current.blueprint, collections, types },
+          expectedVersion: current.version,
+        });
+        if (!saved.ok) {
+          setStudioState({ draftSaveError: saved.error ?? 'The Blueprint schema could not be saved.' });
+          return;
+        }
+        const savedVersion = saved.version ?? current.version;
+        setStudioState({ blueprintVersion: savedVersion, draftSaveError: undefined });
+        const hasCollection = flatEntities.length > 0;
+        const hasPermission = Boolean(ctxStep2Data?.permissions && Object.keys(ctxStep2Data.permissions).length > 0) || flatEntities.some((e: any) => e.permissions);
+        const stateResponse = await fetch(`/api/projects/${encodeURIComponent(ctxProjectId)}/build-state`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            stepFlags: { schema: hasCollection && hasPermission },
+          }),
+        });
+        if (!stateResponse.ok) throw new Error(`The Blueprint was saved, but the step marker failed (HTTP ${stateResponse.status}).`);
+        if (!await saveDraftToApi(2, { step2Data: snapshot }, ctxProjectId, savedVersion)) return;
+      } catch (err) {
+        setStudioState({ draftSaveError: err instanceof Error ? err.message : 'The Blueprint schema could not be saved.' });
+        return;
+      }
     }
     if (goNext) goNext();
   };
 
   /* ---------- entity actions (STU-059) ---------- */
   const addBlankEntity = () => {
-    setCustomEntityForm({ name: '', privacyClass: 'open', retentionDays: 365, purpose: 'Operational record storage' });
+    setCustomEntityForm({ name: '', privacyClass: 'open', retentionDays: 365, purpose: 'Operational record storage', personalData: false, consentTracking: false, erasureRule: '' });
     setCustomEntityDialogOpen(true);
   };
 
@@ -632,6 +713,9 @@ export default function Step2({ goPrev, goNext }: { goPrev?: () => void; goNext?
       privacyClass: customEntityForm.privacyClass,
       retentionDays: Number(customEntityForm.retentionDays) || 365,
       purpose: customEntityForm.purpose.trim() || 'Operational record storage',
+      personalData: customEntityForm.personalData,
+      consentTracking: customEntityForm.consentTracking,
+      erasureRule: customEntityForm.erasureRule.trim(),
       fields: [{ id: uid(), name: 'id', type: 'string', storage: 'database', required: true, unique: true, indexed: true, encrypted: false }],
     };
     setModuleEntities((prev) => ({
@@ -1068,7 +1152,10 @@ export default function Step2({ goPrev, goNext }: { goPrev?: () => void; goNext?
                       <TableCell>
                         <Select
                           size="small" fullWidth value={f.type} variant="standard" disableUnderline
-                          onChange={(e) => updateField(f.id, { type: e.target.value as DataType })}
+                          onChange={(e) => updateField(f.id, {
+                            type: e.target.value as DataType,
+                            ...(e.target.value === 'decimal' ? { scale: f.scale ?? 2 } : {}),
+                          })}
                           MenuProps={OPAQUE_MENU_PROPS as any}
                         >
                           <MenuItem value="string">String</MenuItem>
@@ -1135,16 +1222,25 @@ export default function Step2({ goPrev, goNext }: { goPrev?: () => void; goNext?
                         />
                       </TableCell>
                       <TableCell>
-                        <TextField
-                          size="small" fullWidth placeholder={f.type === 'enum' ? 'A, B, C' : 'Unit'}
-                          value={f.type === 'enum' ? (f.optionList || '') : (f.unit || '')}
-                          onChange={(e) =>
-                            updateField(
-                              f.id,
-                              f.type === 'enum' ? { optionList: e.target.value } : { unit: e.target.value },
-                            )
-                          }
-                        />
+                        {f.type === 'decimal' ? (
+                          <TextField
+                            size="small" fullWidth type="number" label="Scale"
+                            inputProps={{ min: 0, max: 30, step: 1 }}
+                            value={f.scale ?? 2}
+                            onChange={(e) => updateField(f.id, { scale: Math.max(0, Math.min(30, Math.trunc(Number(e.target.value) || 0))) })}
+                          />
+                        ) : (
+                          <TextField
+                            size="small" fullWidth placeholder={f.type === 'enum' ? 'A, B, C' : 'Unit'}
+                            value={f.type === 'enum' ? (f.optionList || '') : (f.unit || '')}
+                            onChange={(e) =>
+                              updateField(
+                                f.id,
+                                f.type === 'enum' ? { optionList: e.target.value } : { unit: e.target.value },
+                              )
+                            }
+                          />
+                        )}
                       </TableCell>
                       <TableCell>
                         <IconButton size="small" color="error" onClick={() => deleteField(f.id)}>
@@ -1682,6 +1778,18 @@ export default function Step2({ goPrev, goNext }: { goPrev?: () => void; goNext?
                                 <Typography variant="caption" color="text.secondary" display="block">
                                   {PRIVACY_CLASS_INFO[pClass].description}
                                 </Typography>
+                                <FormControlLabel
+                                  control={<Switch size="small" checked={ent.personalData === true} onChange={(event) => updateEntity(mod.id, ent.id, { personalData: event.target.checked })} />}
+                                  label="Personal data"
+                                />
+                                {ent.personalData && (
+                                  <Stack spacing={1} sx={{ mt: 1, minWidth: 220 }}>
+                                    <TextField size="small" label="Processing purpose" value={ent.purpose ?? ''} onChange={(event) => updateEntity(mod.id, ent.id, { purpose: event.target.value })} />
+                                    <TextField size="small" type="number" label="Retention days" value={ent.retentionDays ?? ''} onChange={(event) => updateEntity(mod.id, ent.id, { retentionDays: Number(event.target.value) })} />
+                                    <FormControlLabel control={<Switch size="small" checked={ent.consentTracking === true} onChange={(event) => updateEntity(mod.id, ent.id, { consentTracking: event.target.checked })} />} label="Track consent" />
+                                    <TextField size="small" label="Erasure rule" value={ent.erasureRule ?? ''} onChange={(event) => updateEntity(mod.id, ent.id, { erasureRule: event.target.value })} />
+                                  </Stack>
+                                )}
                               </TableCell>
                               <TableCell align="center">
                                 <Select
@@ -1959,11 +2067,24 @@ export default function Step2({ goPrev, goNext }: { goPrev?: () => void; goNext?
               value={customEntityForm.purpose}
               onChange={(e) => setCustomEntityForm((p) => ({ ...p, purpose: e.target.value }))}
             />
+            <FormControlLabel
+              control={<Switch checked={customEntityForm.personalData} onChange={(e) => setCustomEntityForm((p) => ({ ...p, personalData: e.target.checked }))} />}
+              label="Contains personal data"
+            />
+            {customEntityForm.personalData && (
+              <>
+                <FormControlLabel
+                  control={<Switch checked={customEntityForm.consentTracking} onChange={(e) => setCustomEntityForm((p) => ({ ...p, consentTracking: e.target.checked }))} />}
+                  label="Track consent"
+                />
+                <TextField label="Erasure rule" fullWidth value={customEntityForm.erasureRule} onChange={(e) => setCustomEntityForm((p) => ({ ...p, erasureRule: e.target.value }))} />
+              </>
+            )}
           </Stack>
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setCustomEntityDialogOpen(false)}>Cancel</Button>
-          <Button variant="contained" disabled={!customEntityForm.name.trim()} onClick={confirmCreateCustomEntity}>
+          <Button variant="contained" disabled={!customEntityForm.name.trim() || (customEntityForm.personalData && (!customEntityForm.purpose.trim() || customEntityForm.retentionDays <= 0 || !customEntityForm.consentTracking || !customEntityForm.erasureRule.trim()))} onClick={confirmCreateCustomEntity}>
             Create Collection
           </Button>
         </DialogActions>

@@ -63,11 +63,14 @@ export interface StudioState {
 
   // Step 1/2
   selectedModules: string[];
+  selectedOutcomes: string[];
 
   // API-backed Blueprint & step drafts with optimistic concurrency (STU-163..164)
   blueprintVersion: number;
+  draftSaveError?: string;
   step1Graph?: { nodes: any[]; edges: any[] } | null;
   step2Data?: {
+    moduleEntities?: Record<string, any[]>;
     entities?: any[];
     accessManifests?: Record<string, { reads: string[]; writes: string[]; txClass: string }>;
     permissions?: Record<string, any>;
@@ -83,7 +86,7 @@ export interface StudioState {
 
 export interface StudioContextType extends StudioState {
   setStudioState: (newState: Partial<StudioState>) => void;
-  saveDraftToApi: (step: number, payload: unknown, overrideProjectId?: string) => Promise<void>;
+  saveDraftToApi: (step: number, payload: unknown, overrideProjectId?: string, expectedVersionOverride?: number) => Promise<boolean>;
   loadProjectFromApi: (projectId: string) => Promise<void>;
 }
 
@@ -118,6 +121,7 @@ const initialState: StudioState = {
     upgradeMechanism: '',
   },
   selectedModules: [],
+  selectedOutcomes: [],
   blueprintVersion: 0,
   step1Graph: null,
   step2Data: {},
@@ -159,42 +163,38 @@ export const StudioProvider = ({ children }: { children: ReactNode }) => {
   }, []);
 
   const saveDraftToApi = useCallback(
-    async (step: number, payload: unknown, overrideProjectId?: string) => {
+    async (step: number, payload: unknown, overrideProjectId?: string, expectedVersionOverride?: number) => {
       const pid = overrideProjectId || state.projectId;
-      if (!pid || pid === 'local') return;
+      if (!pid || pid === 'local') return false;
       try {
         const res = await fetch(`/api/projects/${encodeURIComponent(pid)}/draft`, {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ step, payload, expectedVersion: versionRef.current }),
+          body: JSON.stringify({ step, payload, expectedVersion: expectedVersionOverride ?? versionRef.current }),
         });
         if (res.status === 409) {
-          const conflict = (await res.json().catch(() => ({}))) as { currentVersion?: number };
+          const conflict = (await res.json().catch(() => ({}))) as { currentVersion?: number; error?: { fix?: string } };
           const latest = typeof conflict.currentVersion === 'number' ? conflict.currentVersion : versionRef.current + 1;
-          versionRef.current = latest;
-          const retry = await fetch(`/api/projects/${encodeURIComponent(pid)}/draft`, {
-            method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ step, payload, expectedVersion: latest }),
-          });
-          if (retry.ok) {
-            const retryJson = (await retry.json().catch(() => ({}))) as { version?: number };
-            if (typeof retryJson.version === 'number') {
-              versionRef.current = retryJson.version;
-              setStateValue((prev) => ({ ...prev, blueprintVersion: retryJson.version! }));
-            }
-          }
-          return;
+          setStateValue((prev) => ({
+            ...prev,
+            draftSaveError: conflict.error?.fix ?? `A newer project version (${latest}) exists. Reload the project and reapply your changes.`,
+          }));
+          return false;
         }
         if (res.ok) {
           const json = (await res.json().catch(() => ({}))) as { version?: number };
           if (typeof json.version === 'number') {
             versionRef.current = json.version;
-            setStateValue((prev) => ({ ...prev, blueprintVersion: json.version! }));
+            setStateValue((prev) => ({ ...prev, blueprintVersion: json.version!, draftSaveError: undefined }));
           }
+          return true;
+        } else {
+          setStateValue((prev) => ({ ...prev, draftSaveError: 'The project draft could not be saved. Retry after checking the connection.' }));
+          return false;
         }
       } catch {
-        // Network failure leaves in-memory state intact
+        setStateValue((prev) => ({ ...prev, draftSaveError: 'The project draft could not be saved. Retry after checking the connection.' }));
+        return false;
       }
     },
     [state.projectId]
@@ -207,8 +207,9 @@ export const StudioProvider = ({ children }: { children: ReactNode }) => {
         loadUnifiedProjectState(pid),
         fetch(`/api/projects/${encodeURIComponent(pid)}/draft`),
       ]);
-      const patch: Partial<StudioState> = { projectId: pid };
+      const patch: Partial<StudioState> = { projectId: pid, draftSaveError: undefined };
       const proj = unified.project;
+      if (!proj || !unified.blueprint) throw new Error('The saved project or Blueprint could not be loaded.');
       if (proj?.projectType === 'dapp' || proj?.projectType === 'blockchain') {
         patch.projectType = proj.projectType;
       }
@@ -236,9 +237,97 @@ export const StudioProvider = ({ children }: { children: ReactNode }) => {
           if (typeof payload.targetRpcUrl === 'string') patch.targetRpcUrl = payload.targetRpcUrl;
         }
       }
+      if (unified.blueprint) {
+        if (Array.isArray(unified.blueprint.modules) && (unified.blueprint.modules.length > 0 || !patch.selectedModules?.length)) {
+          patch.selectedModules = unified.blueprint.modules
+            .map((module: { id?: unknown }) => module.id)
+            .filter((id: unknown): id is string => typeof id === 'string');
+        }
+        if (Array.isArray(unified.blueprint.outcomes)) {
+          patch.selectedOutcomes = unified.blueprint.outcomes
+            .map((outcome: { id?: unknown }) => outcome.id)
+            .filter((id: unknown): id is string => typeof id === 'string');
+        }
+        if (Array.isArray(unified.blueprint.graph?.nodes)) {
+          patch.step1Graph = {
+            nodes: unified.blueprint.graph.nodes,
+            edges: Array.isArray(unified.blueprint.graph.edges) ? unified.blueprint.graph.edges : [],
+          };
+        }
+        if (Array.isArray(unified.blueprint.modules) && unified.blueprint.modules.length > 0) {
+          const nodes = unified.blueprint.modules.map((module: { id: string; name?: string; params?: Record<string, unknown> }, index: number) => ({
+            id: typeof module.params?.nodeId === 'string' ? module.params.nodeId : `n_${module.id}`,
+            type: 'module',
+            position: {
+              x: typeof module.params?.x === 'number' ? module.params.x : 120 + (index % 3) * 300,
+              y: typeof module.params?.y === 'number' ? module.params.y : 120 + Math.floor(index / 3) * 190,
+            },
+            data: { moduleId: module.id, title: module.name ?? module.id },
+          }));
+          const nodeByModule = new Map(nodes.map((node: { id: string; data: { moduleId: string } }) => [node.data.moduleId, node.id]));
+          const edges = (Array.isArray(unified.blueprint.links) ? unified.blueprint.links : [])
+            .filter((link: { source?: string; target?: string }) => nodeByModule.has(link.source ?? '') && nodeByModule.has(link.target ?? ''))
+            .map((link: { source: string; target: string; kind?: string }, index: number) => ({
+              id: `e_${index}_${link.source}_${link.target}`,
+              source: nodeByModule.get(link.source),
+              target: nodeByModule.get(link.target),
+              data: { rel: link.kind ?? 'requires' },
+            }));
+          patch.step1Graph = { nodes, edges };
+        }
+        if (Array.isArray(unified.blueprint.collections) && unified.blueprint.collections.length > 0) {
+          const moduleEntities: Record<string, any[]> = {};
+          for (const collection of unified.blueprint.collections) {
+            if (typeof collection.name !== 'string') continue;
+            const moduleId = typeof collection.moduleId === 'string' ? collection.moduleId : '_custom';
+            const fields = (Array.isArray(collection.fields) ? collection.fields : []).map((field: any) => ({
+              id: `${collection.name}.${field.name}`,
+              name: field.name,
+              type: field.kind === 'text' ? 'string' : field.kind === 'integer' ? 'int' : field.kind,
+              scale: field.kind === 'decimal' && Number.isInteger(field.scale) ? field.scale : undefined,
+              storage: 'database',
+              required: field.required === true,
+              unique: field.unique === true,
+              indexed: Array.isArray(collection.secondaryIndexes) && collection.secondaryIndexes.includes(field.name),
+              encrypted: field.private === true,
+            }));
+            (moduleEntities[moduleId] ??= []).push({
+              id: collection.name,
+              name: collection.name,
+              fields,
+              privacyClass: collection.privacyClass ?? 'open',
+              purpose: collection.purpose,
+              retentionDays: typeof collection.retention === 'string' ? Number.parseInt(collection.retention, 10) || undefined : undefined,
+              personalData: collection.personalData === true,
+              consentTracking: collection.consentTracking === true,
+              erasureRule: collection.erasureRule,
+            });
+          }
+          patch.step2Data = { ...patch.step2Data, moduleEntities, entities: Object.values(moduleEntities).flat() };
+        }
+        if (unified.blueprint.economics && typeof unified.blueprint.economics === 'object') {
+          const economics = unified.blueprint.economics as Record<string, any>;
+          const storedRevenue = economics.revenue && typeof economics.revenue === 'object' ? economics.revenue : {};
+          const revenue = { ...storedRevenue };
+          if (typeof revenue.meteredRateMinorUnits === 'number' && typeof revenue.meteredRateScale === 'number') {
+            revenue.meteredRate = revenue.meteredRateMinorUnits / (10 ** revenue.meteredRateScale);
+          }
+          patch.step3Economics = {
+            ...patch.step3Economics,
+            revenue,
+            payments: economics.payments ?? {},
+            compliance: unified.blueprint.governance?.compliance ?? {},
+            selectedProfileId: unified.blueprint.governance?.profileId,
+            dcfDeclarations: unified.blueprint.governance?.dcfDeclarations ?? patch.dcfAnswers,
+          };
+        }
+        if (unified.blueprint.governance?.dcfDeclarations) {
+          patch.dcfAnswers = unified.blueprint.governance.dcfDeclarations;
+        }
+      }
       setStudioState(patch);
-    } catch {
-      // Ignore network load errors
+    } catch (error) {
+      setStudioState({ draftSaveError: error instanceof Error ? error.message : 'The saved project could not be loaded.' });
     }
   }, [setStudioState]);
 

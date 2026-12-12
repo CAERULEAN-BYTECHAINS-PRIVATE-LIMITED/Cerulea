@@ -181,17 +181,12 @@ pub trait PlatformVersions {
 /// the shape an existing reader expects. Every other step leaves an
 /// existing reader working.
 pub fn step_breaks(step: &MigrationStep) -> bool {
-    matches!(
-        step,
-        MigrationStep::RemoveField { .. }
-            | MigrationStep::RenameField { .. }
-            | MigrationStep::RetypeField { .. }
-    )
+    step.breaks_integrations()
 }
 
 /// Report whether one plan breaks an existing integration.
 pub fn plan_breaks(plan: &MigrationPlan) -> bool {
-    plan.steps.iter().any(step_breaks)
+    plan.breaks_integrations()
 }
 
 /// The content hash of one plan.

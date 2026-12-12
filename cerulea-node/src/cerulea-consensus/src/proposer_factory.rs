@@ -11,7 +11,7 @@ use cerulea_runtime::AccountId;
 use log::{debug, error, warn};
 use pallet_cerulea_dcf::DcfApi as RuntimeDcfApi;
 use sc_transaction_pool_api::{InPoolTransaction, TransactionPool};
-use sp_api::{ApiExt, Core, ProvideRuntimeApi, TransactionOutcome};
+use sp_api::ProvideRuntimeApi;
 use sp_block_builder::BlockBuilder as BlockBuilderApi;
 use sp_blockchain::HeaderBackend;
 use sp_core::ed25519::Public;
@@ -543,29 +543,33 @@ where
                 &current_extrinsics[..inherent_count],
                 &current_extrinsics[inherent_count..],
             )?;
-            // CHN-004: Exclude any transaction rejected by a resource limit before
-            // building the final block body, and recompute domain roots if any were dropped.
+            // CHN-004 / AMF-004 / AMF-005: Exclude any transaction rejected by a resource limit
+            // or aborted by execution/manifest guard (`Failed`) in the parallel domain runner
+            // before building the final block body, and recompute domain roots if any were dropped.
             let rejected_hashes: std::collections::BTreeSet<[u8; 32]> = domain_results
                 .iter()
                 .flat_map(|r| r.tx_outcomes.iter())
-                .filter(|o| matches!(o.status, cerulea_primitives::domain_execution::TxExecutionStatus::RejectedByLimit(_)))
+                .filter(|o| {
+                    matches!(
+                        o.status,
+                        cerulea_primitives::domain_execution::TxExecutionStatus::RejectedByLimit(_)
+                            | cerulea_primitives::domain_execution::TxExecutionStatus::Failed(_)
+                    )
+                })
                 .map(|o| o.tx_hash)
                 .collect();
             if !ordered_indices.is_empty() {
                 use codec::Encode;
                 let mut reordered = Vec::with_capacity(current_extrinsics.len());
                 reordered.extend_from_slice(&current_extrinsics[..inherent_count]);
-                let mut dropped_for_limit = false;
                 for idx in ordered_indices {
                     let ext = &current_extrinsics[inherent_count + idx];
                     let tx_hash = sp_core::hashing::blake2_256(&ext.encode());
-                    if rejected_hashes.contains(&tx_hash) {
-                        dropped_for_limit = true;
-                    } else {
+                    if !rejected_hashes.contains(&tx_hash) {
                         reordered.push(ext.clone());
                     }
                 }
-                if dropped_for_limit {
+                if !rejected_hashes.is_empty() {
                     current_extrinsics = reordered;
                     continue;
                 }
@@ -573,61 +577,43 @@ where
             }
             pass_digest.push(domain_roots.digest_item());
 
-            // Step 1: Create a temporary header for block initialization
+            // Step 1: Create the block initialization header with committed domain roots.
             let temp_header = B::Header::new(
                 block_number,
-                Default::default(), // extrinsics_root - will be calculated by finalize_block
-                Default::default(), // state_root - will be calculated by finalize_block
+                Default::default(), // extrinsics_root - calculated by finalize_block_with_domain_results
+                Default::default(), // state_root - calculated by finalize_block_with_domain_results
                 parent_hash,
                 pass_digest.clone(),
             );
 
-            // Step 2: Initialize the block in the runtime state
-            let _inclusion_mode = api
-                .initialize_block(parent_hash, &temp_header)
+            // Step 2: Merge the parallel domain execution results directly into the block state
+            // and finalize the block header without re-executing domain transactions sequentially.
+            let inherents = current_extrinsics[..inherent_count].to_vec();
+            let non_inherents = current_extrinsics[inherent_count..].to_vec();
+            let final_header = api
+                .finalize_block_with_domain_results(
+                    parent_hash,
+                    temp_header,
+                    inherents,
+                    non_inherents,
+                    domain_results,
+                )
                 .map_err(|e| {
-                    error!("ProposerFactory: Failed to initialize block: {:?}", e);
-                    ConsensusError::Proposer(format!("Failed to initialize block: {:?}", e))
+                    error!(
+                        "ProposerFactory: Failed to merge parallel domain results: {:?}",
+                        e
+                    );
+                    ConsensusError::Proposer(format!(
+                        "Failed to merge parallel domain results: {:?}",
+                        e
+                    ))
+                })?
+                .map_err(|reason| {
+                    let msg = String::from_utf8_lossy(&reason);
+                    error!("ProposerFactory: Domain merge rejected block: {}", msg);
+                    ConsensusError::Proposer(format!("Domain merge rejected block: {}", msg))
                 })?;
-
-            // Step 3: Apply all extrinsics to the runtime state
-            let total_before = current_extrinsics.len();
-            let mut included = Vec::with_capacity(total_before);
-            for (index, extrinsic) in current_extrinsics.into_iter().enumerate() {
-                let result = api.execute_in_transaction(|api| {
-                    let result = api.apply_extrinsic(parent_hash, extrinsic.clone());
-                    match result {
-                        Ok(Ok(_)) => TransactionOutcome::Commit(result),
-                        _ => TransactionOutcome::Rollback(result),
-                    }
-                });
-
-                match result {
-                    Ok(Ok(_)) => included.push(extrinsic),
-                    Ok(Err(reason)) if index >= inherent_count => {
-                        warn!("ProposerFactory: Skipping invalid pool extrinsic {index}: {reason:?}");
-                    }
-                    failure => {
-                        return Err(ConsensusError::Proposer(format!(
-                            "Failed to apply extrinsic {index}: {failure:?}"
-                        )));
-                    }
-                }
-            }
-
-            // If any pool transaction was dropped, recompute domain roots over
-            // the exact included set so header roots match the final block body.
-            if included.len() != total_before {
-                current_extrinsics = included;
-                continue;
-            }
-
-            // Step 4: Finalize the block to calculate the correct state root and extrinsics root
-            let final_header = api.finalize_block(parent_hash).map_err(|e| {
-                error!("ProposerFactory: Failed to finalize block: {:?}", e);
-                ConsensusError::Proposer(format!("Failed to finalize block: {:?}", e))
-            })?;
-            break (final_header, included);
+            break (final_header, current_extrinsics);
         };
 
         // STEP 50: State root computed for block N

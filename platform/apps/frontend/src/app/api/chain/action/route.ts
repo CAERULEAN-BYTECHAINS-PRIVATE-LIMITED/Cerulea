@@ -1,27 +1,56 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSession } from '@/lib/auth';
 import { runCeruleaBridge } from '@/lib/chain-bridge';
+import { proxyToCeruleaApis } from '@/lib/cerulea-apis';
 
 export const dynamic = 'force-dynamic';
 
 export async function POST(req: NextRequest) {
   const session = await getSession();
-  if (!session?.user?.id) {
+  if (!session?.user?.id || !session.accessToken) {
     return NextResponse.json({ ok: false, error: 'Unauthorized' }, { status: 401 });
   }
 
   try {
     const body = await req.json();
     const deploymentId = String(body?.deploymentId || '').trim();
+    const projectId = String(body?.projectId || '').trim();
     const action = String(body?.action || '').trim();
     const argsObj = body?.args && typeof body.args === 'object' ? body.args : {};
-    const typesObj = body?.paramTypes && typeof body.paramTypes === 'object' ? body.paramTypes : {};
 
-    if (!deploymentId || !action) {
-      return NextResponse.json({ ok: false, error: 'deploymentId and action are required' }, { status: 400 });
+    if (!projectId || !deploymentId || !action) {
+      return NextResponse.json({ ok: false, error: 'projectId, deploymentId, and action are required' }, { status: 400 });
     }
 
-    const requestedRpc = typeof body?.targetRpcUrl === 'string' ? body.targetRpcUrl.trim() : '';
+    const projectRes = await proxyToCeruleaApis<{ project?: { blueprintJson?: string | Record<string, unknown>; buildStateJson?: string } }>(
+      `/api/projects/${encodeURIComponent(projectId)}`,
+      {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${session.accessToken}`,
+          'x-cerulea-device': session.deviceId || 'web-browser',
+        },
+      }
+    );
+    if (!projectRes.ok || !projectRes.data?.project) {
+      return NextResponse.json({ ok: false, error: 'Project access was refused.' }, { status: projectRes.status === 403 ? 403 : 404 });
+    }
+    const rawBlueprint = projectRes.data.project.blueprintJson;
+    const blueprint = typeof rawBlueprint === 'string' ? JSON.parse(rawBlueprint) : rawBlueprint;
+    const buildState = projectRes.data.project.buildStateJson
+      ? JSON.parse(projectRes.data.project.buildStateJson) as { chainDeployment?: { deploymentId?: string; rpcUrl?: string; status?: string } }
+      : {};
+    const chainDeployment = buildState.chainDeployment;
+    const savedDeploymentId = chainDeployment
+      ? chainDeployment.status === 'active' ? chainDeployment.deploymentId : null
+      : blueprint?.deploymentId;
+    if (!savedDeploymentId || String(savedDeploymentId).toLowerCase() !== deploymentId.toLowerCase()) {
+      return NextResponse.json({ ok: false, error: 'Deployment does not belong to the selected project.' }, { status: 403 });
+    }
+
+    const requestedRpc = typeof chainDeployment?.rpcUrl === 'string'
+      ? chainDeployment.rpcUrl.trim()
+      : typeof blueprint?.rpcUrl === 'string' ? blueprint.rpcUrl.trim() : '';
     const rpcUrl =
       /^http:\/\/(127\.0\.0\.1|localhost):\d{2,5}$/.test(requestedRpc)
         ? requestedRpc
@@ -37,10 +66,8 @@ export async function POST(req: NextRequest) {
         action,
         '--args',
         JSON.stringify(argsObj),
-        '--types',
-        JSON.stringify(typesObj),
       ],
-      60_000
+      120_000
     );
     return NextResponse.json({ ok: true, ...parsed });
   } catch (err: any) {

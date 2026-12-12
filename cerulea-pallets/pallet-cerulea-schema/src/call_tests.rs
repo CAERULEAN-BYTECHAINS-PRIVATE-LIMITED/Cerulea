@@ -265,6 +265,29 @@ fn an_apply_or_a_revert_of_an_absent_plan_is_declined() {
 }
 
 #[test]
+fn a_breaking_plan_cannot_bypass_governance_through_the_schema_call() {
+    new_test_ext().execute_with(|| {
+        register();
+        let plan = MigrationPlan::new("deed", 1, "Remove the holder field.").with(
+            MigrationStep::RemoveField {
+                field: FieldName::new("holder"),
+            },
+        );
+        assert_ok!(propose(&plan));
+        assert_noop!(
+            apply(1),
+            Error::<Test>::BreakingMigrationRequiresApproval
+        );
+        assert_eq!(
+            Pallet::<Test>::migration_entry(&DEPLOYMENT, &CollectionId::new("deed"), 1)
+                .expect("the plan remains stored")
+                .state,
+            MigrationState::Proposed
+        );
+    });
+}
+
+#[test]
 fn a_revert_of_a_plan_that_has_yet_to_run_is_declined() {
     new_test_ext().execute_with(|| {
         register();

@@ -161,6 +161,54 @@ pub trait PrivacyRegistry {
 
     /// Report whether a class change is part way through its pages.
     fn change_pending(deployment: &DeploymentId, collection: &CollectionId) -> bool;
+
+    /// The privacy class one field carries, falling back to the collection class (`BLP-030`).
+    fn field_class(
+        deployment: &DeploymentId,
+        collection: &CollectionId,
+        _field: &BoundedName,
+    ) -> PrivacyLevel {
+        Self::class(deployment, collection)
+    }
+
+    /// The key epoch one field sits at (`BLP-030`).
+    fn field_key_epoch(
+        deployment: &DeploymentId,
+        collection: &CollectionId,
+        _field: &BoundedName,
+    ) -> u32 {
+        Self::key_epoch(deployment, collection)
+    }
+
+    /// The roles that hold the content key of one field (`BLP-030`).
+    fn field_key_holders(
+        deployment: &DeploymentId,
+        collection: &CollectionId,
+        _field: &BoundedName,
+    ) -> Vec<BoundedName> {
+        Self::key_holders(deployment, collection)
+    }
+
+    /// The commitment one field carries under a commitment class (`BLP-030`).
+    fn field_commitment(
+        _deployment: &DeploymentId,
+        _collection: &CollectionId,
+        _field: &BoundedName,
+        _key: &RecordKey,
+    ) -> Option<[u8; 32]> {
+        None
+    }
+
+    /// Report whether one field payload matches its stored commitment (`BLP-030`).
+    fn verify_field_commitment(
+        _deployment: &DeploymentId,
+        _collection: &CollectionId,
+        _field: &BoundedName,
+        _key: &RecordKey,
+        _payload: &[u8],
+    ) -> bool {
+        false
+    }
 }
 
 #[frame_support::pallet]
@@ -286,6 +334,96 @@ pub mod pallet {
         OptionQuery,
     >;
 
+    /// Per-field privacy class overrides (`BLP-030`).
+    #[pallet::storage]
+    pub type FieldClasses<T: Config> = StorageDoubleMap<
+        _,
+        Blake2_128Concat,
+        CollectionKey,
+        Blake2_128Concat,
+        BoundedName,
+        PrivacyLevel,
+        OptionQuery,
+    >;
+
+    /// The key epoch every field sits at (`BLP-030`).
+    #[pallet::storage]
+    pub type FieldKeyEpochs<T: Config> = StorageDoubleMap<
+        _,
+        Blake2_128Concat,
+        CollectionKey,
+        Blake2_128Concat,
+        BoundedName,
+        u32,
+        ValueQuery,
+    >;
+
+    /// The hash of the content key of every field at every key epoch (`BLP-030`).
+    #[pallet::storage]
+    pub type FieldContentKeyHashes<T: Config> = StorageNMap<
+        _,
+        (
+            NMapKey<Blake2_128Concat, CollectionKey>,
+            NMapKey<Blake2_128Concat, BoundedName>,
+            NMapKey<Twox64Concat, u32>,
+        ),
+        [u8; 32],
+        OptionQuery,
+    >;
+
+    /// The roles that hold the content key of each field (`BLP-030`).
+    #[pallet::storage]
+    pub type FieldKeyHolders<T: Config> = StorageDoubleMap<
+        _,
+        Blake2_128Concat,
+        CollectionKey,
+        Blake2_128Concat,
+        BoundedName,
+        BoundedVec<BoundedName, T::MaxKeyHolders>,
+        ValueQuery,
+    >;
+
+    /// The wrapped content key of every role for a field at every key epoch (`BLP-030`).
+    #[pallet::storage]
+    pub type FieldWrappedKeys<T: Config> = StorageNMap<
+        _,
+        (
+            NMapKey<Blake2_128Concat, CollectionKey>,
+            NMapKey<Blake2_128Concat, BoundedName>,
+            NMapKey<Blake2_128Concat, BoundedName>,
+            NMapKey<Twox64Concat, u32>,
+        ),
+        BoundedVec<u8, T::MaxWrappedKeyBytes>,
+        OptionQuery,
+    >;
+
+    /// The hash of the role key registered for a field at each key epoch (`BLP-030`).
+    #[pallet::storage]
+    pub type FieldRoleKeyHashes<T: Config> = StorageNMap<
+        _,
+        (
+            NMapKey<Blake2_128Concat, CollectionKey>,
+            NMapKey<Blake2_128Concat, BoundedName>,
+            NMapKey<Blake2_128Concat, BoundedName>,
+            NMapKey<Twox64Concat, u32>,
+        ),
+        [u8; 32],
+        OptionQuery,
+    >;
+
+    /// Per-field commitments for `HashOnly` or `External` fields (`BLP-030`).
+    #[pallet::storage]
+    pub type FieldCommitments<T: Config> = StorageNMap<
+        _,
+        (
+            NMapKey<Blake2_128Concat, CollectionKey>,
+            NMapKey<Blake2_128Concat, BoundedName>,
+            NMapKey<Blake2_128Concat, RecordKey>,
+        ),
+        [u8; 32],
+        OptionQuery,
+    >;
+
     #[pallet::event]
     #[pallet::generate_deposit(pub(super) fn deposit_event)]
     pub enum Event<T: Config> {
@@ -373,6 +511,71 @@ pub mod pallet {
             /// The record key.
             key: RecordKey,
         },
+        /// A per-field privacy class was set or updated (`BLP-030`).
+        FieldClassChanged {
+            /// The deployment.
+            deployment: DeploymentId,
+            /// The collection.
+            collection: BoundedName,
+            /// The field name.
+            field: BoundedName,
+            /// The previous field class.
+            from: PrivacyLevel,
+            /// The new field class.
+            to: PrivacyLevel,
+            /// The key epoch for the field.
+            epoch: u32,
+        },
+        /// A role gained the content key of one field (`BLP-030`).
+        FieldKeyDistributed {
+            /// The deployment.
+            deployment: DeploymentId,
+            /// The collection.
+            collection: BoundedName,
+            /// The field name.
+            field: BoundedName,
+            /// The role.
+            role: BoundedName,
+            /// The key epoch.
+            epoch: u32,
+        },
+        /// A role lost the content key of one field (`BLP-030`).
+        FieldAccessRevoked {
+            /// The deployment.
+            deployment: DeploymentId,
+            /// The collection.
+            collection: BoundedName,
+            /// The field name.
+            field: BoundedName,
+            /// The role.
+            role: BoundedName,
+            /// The key epoch.
+            epoch: u32,
+        },
+        /// A field moved to a fresh content key (`BLP-030`).
+        FieldKeyRotated {
+            /// The deployment.
+            deployment: DeploymentId,
+            /// The collection.
+            collection: BoundedName,
+            /// The field name.
+            field: BoundedName,
+            /// The previous key epoch.
+            from_epoch: u32,
+            /// The new key epoch.
+            to_epoch: u32,
+        },
+        /// A field payload matched the commitment the Blockchain holds (`BLP-030`).
+        FieldCommitmentVerified {
+            /// The deployment.
+            deployment: DeploymentId,
+            /// The collection.
+            collection: BoundedName,
+            /// The field name.
+            field: BoundedName,
+            /// The record key.
+            key: RecordKey,
+        },
     }
 
     #[pallet::error]
@@ -429,6 +632,8 @@ pub mod pallet {
         /// The rotation names the same key twice. Supply a content key the
         /// collection has yet to hold.
         KeyUnchanged,
+        /// The field name is empty. Supply the Blueprint field name.
+        FieldNameEmpty,
     }
 
     #[pallet::call]
@@ -717,6 +922,265 @@ pub mod pallet {
             });
             Ok(())
         }
+
+        /// Set or update the privacy class for a single field (`BLP-030`).
+        ///
+        /// A sealed field class supplies the initial content key for that field.
+        #[pallet::call_index(6)]
+        #[pallet::weight(T::WeightInfo::set_field_class())]
+        pub fn set_field_class(
+            origin: OriginFor<T>,
+            deployment: DeploymentId,
+            collection: BoundedName,
+            field: BoundedName,
+            class: PrivacyLevel,
+            holders: BoundedVec<BoundedName, T::MaxKeyHolders>,
+            next_key: Option<[u8; 32]>,
+        ) -> DispatchResult {
+            let _ = ensure_signed(origin)?;
+            ensure!(!field.is_empty(), Error::<T>::FieldNameEmpty);
+            let id = Self::collection_id(&collection)?;
+            let slot = CollectionKey::new(deployment, collection.clone());
+            ensure!(
+                T::Schema::collection(&deployment, &id).is_some(),
+                Error::<T>::CollectionUnknown
+            );
+            let from = Self::field_level(&deployment, &id, &field);
+            if class.is_sealed() {
+                ensure!(next_key.is_some(), Error::<T>::ContentKeyMissing);
+            }
+            let epoch = FieldKeyEpochs::<T>::get(&slot, &field).saturating_add(1);
+            FieldKeyHolders::<T>::insert(&slot, &field, holders);
+            if let Some(held) = next_key {
+                FieldContentKeyHashes::<T>::insert(
+                    (slot.clone(), field.clone(), epoch),
+                    keys::key_commitment(&held),
+                );
+            }
+            FieldClasses::<T>::insert(&slot, &field, class);
+            FieldKeyEpochs::<T>::insert(&slot, &field, epoch);
+            Self::deposit_event(Event::FieldClassChanged {
+                deployment,
+                collection,
+                field,
+                from,
+                to: class,
+                epoch,
+            });
+            Ok(())
+        }
+
+        /// Give one role the content key of a single field (`BLP-030`).
+        #[pallet::call_index(7)]
+        #[pallet::weight(T::WeightInfo::distribute_field_key())]
+        pub fn distribute_field_key(
+            origin: OriginFor<T>,
+            deployment: DeploymentId,
+            collection: BoundedName,
+            field: BoundedName,
+            role: BoundedName,
+            role_key: [u8; 32],
+            content_key: [u8; 32],
+        ) -> DispatchResult {
+            let _ = ensure_signed(origin)?;
+            ensure!(!field.is_empty(), Error::<T>::FieldNameEmpty);
+            let slot = CollectionKey::new(deployment, collection.clone());
+            let epoch = FieldKeyEpochs::<T>::get(&slot, &field);
+            Self::check_field_content_key(&slot, &field, epoch, Some(content_key))?;
+            if let Some(held) = FieldRoleKeyHashes::<T>::get((
+                slot.clone(),
+                field.clone(),
+                role.clone(),
+                epoch,
+            )) {
+                ensure!(
+                    held == keys::key_commitment(&role_key),
+                    Error::<T>::RoleKeyMismatch
+                );
+            }
+
+            let wrapped = keys::wrap_field(
+                &role_key,
+                &slot,
+                field.as_slice(),
+                epoch,
+                role.as_slice(),
+                &content_key,
+            );
+            let bounded: BoundedVec<u8, T::MaxWrappedKeyBytes> =
+                BoundedVec::try_from(wrapped).map_err(|_| Error::<T>::WrappedKeyTooLarge)?;
+            FieldWrappedKeys::<T>::insert(
+                (slot.clone(), field.clone(), role.clone(), epoch),
+                bounded,
+            );
+            FieldRoleKeyHashes::<T>::insert(
+                (slot.clone(), field.clone(), role.clone(), epoch),
+                keys::key_commitment(&role_key),
+            );
+            FieldKeyHolders::<T>::try_mutate(&slot, &field, |held| -> DispatchResult {
+                if !held.contains(&role) {
+                    held.try_push(role.clone())
+                        .map_err(|_| Error::<T>::HolderLimitReached)?;
+                }
+                Ok(())
+            })?;
+
+            Self::deposit_event(Event::FieldKeyDistributed {
+                deployment,
+                collection,
+                field,
+                role,
+                epoch,
+            });
+            Ok(())
+        }
+
+        /// Take the content key of one field away from one role (`BLP-030`).
+        #[pallet::call_index(8)]
+        #[pallet::weight(T::WeightInfo::revoke_field_access())]
+        pub fn revoke_field_access(
+            origin: OriginFor<T>,
+            deployment: DeploymentId,
+            collection: BoundedName,
+            field: BoundedName,
+            role: BoundedName,
+        ) -> DispatchResult {
+            let _ = ensure_signed(origin)?;
+            ensure!(!field.is_empty(), Error::<T>::FieldNameEmpty);
+            let slot = CollectionKey::new(deployment, collection.clone());
+            let epoch = FieldKeyEpochs::<T>::get(&slot, &field);
+            ensure!(
+                FieldWrappedKeys::<T>::contains_key((
+                    slot.clone(),
+                    field.clone(),
+                    role.clone(),
+                    epoch,
+                )),
+                Error::<T>::RoleWithoutKey
+            );
+            FieldWrappedKeys::<T>::remove((slot.clone(), field.clone(), role.clone(), epoch));
+            FieldRoleKeyHashes::<T>::remove((slot.clone(), field.clone(), role.clone(), epoch));
+            FieldKeyHolders::<T>::mutate(&slot, &field, |held| {
+                held.retain(|present| present != &role);
+            });
+            Self::deposit_event(Event::FieldAccessRevoked {
+                deployment,
+                collection,
+                field,
+                role,
+                epoch,
+            });
+            Ok(())
+        }
+
+        /// Rotate the content key of one sealed field (`BLP-030`).
+        #[pallet::call_index(9)]
+        #[pallet::weight(T::WeightInfo::rotate_field_key())]
+        pub fn rotate_field_key(
+            origin: OriginFor<T>,
+            deployment: DeploymentId,
+            collection: BoundedName,
+            field: BoundedName,
+            present_key: [u8; 32],
+            next_key: [u8; 32],
+            holders: BoundedVec<(BoundedName, [u8; 32]), T::MaxKeyHolders>,
+        ) -> DispatchResult {
+            let _ = ensure_signed(origin)?;
+            ensure!(!field.is_empty(), Error::<T>::FieldNameEmpty);
+            let id = Self::collection_id(&collection)?;
+            let slot = CollectionKey::new(deployment, collection.clone());
+            ensure!(
+                T::Schema::collection(&deployment, &id).is_some(),
+                Error::<T>::CollectionUnknown
+            );
+            ensure!(
+                Self::field_level(&deployment, &id, &field).is_sealed(),
+                Error::<T>::ClassNotSealed
+            );
+            ensure!(present_key != next_key, Error::<T>::KeyUnchanged);
+
+            let present_epoch = FieldKeyEpochs::<T>::get(&slot, &field);
+            Self::check_field_content_key(&slot, &field, present_epoch, Some(present_key))?;
+            let epoch = present_epoch.saturating_add(1);
+            FieldContentKeyHashes::<T>::insert(
+                (slot.clone(), field.clone(), epoch),
+                keys::key_commitment(&next_key),
+            );
+
+            let mut names: BoundedVec<BoundedName, T::MaxKeyHolders> = BoundedVec::default();
+            for (role, role_key) in holders.iter() {
+                let wrapped = keys::wrap_field(
+                    role_key,
+                    &slot,
+                    field.as_slice(),
+                    epoch,
+                    role.as_slice(),
+                    &next_key,
+                );
+                let bounded: BoundedVec<u8, T::MaxWrappedKeyBytes> =
+                    BoundedVec::try_from(wrapped).map_err(|_| Error::<T>::WrappedKeyTooLarge)?;
+                FieldWrappedKeys::<T>::insert(
+                    (slot.clone(), field.clone(), role.clone(), epoch),
+                    bounded,
+                );
+                FieldRoleKeyHashes::<T>::insert(
+                    (slot.clone(), field.clone(), role.clone(), epoch),
+                    keys::key_commitment(role_key),
+                );
+                if !names.contains(role) {
+                    names
+                        .try_push(role.clone())
+                        .map_err(|_| Error::<T>::HolderLimitReached)?;
+                }
+                Self::deposit_event(Event::FieldKeyDistributed {
+                    deployment,
+                    collection: collection.clone(),
+                    field: field.clone(),
+                    role: role.clone(),
+                    epoch,
+                });
+            }
+            FieldKeyHolders::<T>::insert(&slot, &field, names);
+            FieldKeyEpochs::<T>::insert(&slot, &field, epoch);
+            Self::retire_field_epoch(&slot, &field, epoch);
+            Self::deposit_event(Event::FieldKeyRotated {
+                deployment,
+                collection,
+                field,
+                from_epoch: present_epoch,
+                to_epoch: epoch,
+            });
+            Ok(())
+        }
+
+        /// Verify one field payload against its stored commitment (`BLP-030`).
+        #[pallet::call_index(10)]
+        #[pallet::weight(T::WeightInfo::verify_field_commitment())]
+        pub fn verify_field_commitment(
+            origin: OriginFor<T>,
+            deployment: DeploymentId,
+            collection: BoundedName,
+            field: BoundedName,
+            key: RecordKey,
+            payload: BoundedVec<u8, T::MaxPayloadBytes>,
+        ) -> DispatchResult {
+            let _ = ensure_signed(origin)?;
+            ensure!(!field.is_empty(), Error::<T>::FieldNameEmpty);
+            let slot = CollectionKey::new(deployment, collection.clone());
+            let held = FieldCommitments::<T>::get((slot, field.clone(), key.clone()))
+                .ok_or(Error::<T>::CommitmentAbsent)?;
+            ensure!(
+                held == keys::commitment(payload.as_slice()),
+                Error::<T>::CommitmentMismatch
+            );
+            Self::deposit_event(Event::FieldCommitmentVerified {
+                deployment,
+                collection,
+                field,
+                key,
+            });
+            Ok(())
+        }
     }
 }
 
@@ -743,6 +1207,141 @@ impl<T: Config> Pallet<T> {
                 .map(|held| PrivacyLevel::of(&held.privacy))
                 .unwrap_or(PrivacyLevel::Open),
         }
+    }
+
+    /// The privacy class one field carries, falling back to the collection class (`BLP-030`).
+    pub fn field_level(
+        deployment: &DeploymentId,
+        collection: &CollectionId,
+        field: &BoundedName,
+    ) -> PrivacyLevel {
+        let name = match name_of(collection.as_str()) {
+            Ok(held) => held,
+            Err(_) => return PrivacyLevel::Open,
+        };
+        let slot = CollectionKey::new(*deployment, name);
+        match FieldClasses::<T>::get(&slot, field) {
+            Some(held) => held,
+            None => Self::level(deployment, collection),
+        }
+    }
+
+    fn check_field_content_key(
+        slot: &CollectionKey,
+        field: &BoundedName,
+        epoch: u32,
+        supplied: Option<[u8; 32]>,
+    ) -> DispatchResult {
+        let held = match FieldContentKeyHashes::<T>::get((slot.clone(), field.clone(), epoch)) {
+            Some(found) => found,
+            None => return Ok(()),
+        };
+        let supplied = supplied.ok_or(Error::<T>::ContentKeyMissing)?;
+        ensure!(
+            held == keys::key_commitment(&supplied),
+            Error::<T>::ContentKeyMismatch
+        );
+        Ok(())
+    }
+
+    fn retire_field_epoch(slot: &CollectionKey, field: &BoundedName, live: u32) {
+        let depth = T::KeyHistoryDepth::get();
+        if live <= depth {
+            return;
+        }
+        let stale = live.saturating_sub(depth).saturating_sub(1);
+        if stale == 0 {
+            return;
+        }
+        let holders: Vec<BoundedName> = FieldKeyHolders::<T>::get(slot, field).into_inner();
+        for role in holders.iter() {
+            FieldWrappedKeys::<T>::remove((slot.clone(), field.clone(), role.clone(), stale));
+            FieldRoleKeyHashes::<T>::remove((slot.clone(), field.clone(), role.clone(), stale));
+        }
+        FieldContentKeyHashes::<T>::remove((slot.clone(), field.clone(), stale));
+    }
+
+    /// Seal or commit a single field value according to its effective privacy class (`BLP-030`).
+    pub fn seal_field_value(
+        deployment: &DeploymentId,
+        collection: &CollectionId,
+        field: &BoundedName,
+        key: &RecordKey,
+        plain: &[u8],
+        content_key: Option<[u8; 32]>,
+    ) -> Result<Vec<u8>, DispatchError> {
+        ensure!(!field.is_empty(), Error::<T>::FieldNameEmpty);
+        let name = name_of(collection.as_str()).map_err(|_| Error::<T>::NameTooLong)?;
+        let slot = CollectionKey::new(*deployment, name);
+        let class = Self::field_level(deployment, collection, field);
+        match class {
+            PrivacyLevel::Open => {
+                FieldCommitments::<T>::remove((slot, field.clone(), key.clone()));
+                Ok(plain.to_vec())
+            }
+            PrivacyLevel::HashOnly | PrivacyLevel::External => {
+                let commit = keys::commitment(plain);
+                FieldCommitments::<T>::insert((slot, field.clone(), key.clone()), commit);
+                Ok(commit.to_vec())
+            }
+            PrivacyLevel::Encrypted => {
+                let epoch = FieldKeyEpochs::<T>::get(&slot, field);
+                Self::check_field_content_key(&slot, field, epoch, content_key)?;
+                let content = content_key.ok_or(Error::<T>::ContentKeyMissing)?;
+                let nonce = keys::field_nonce_for(&slot, field.as_slice(), epoch, key);
+                FieldCommitments::<T>::remove((slot, field.clone(), key.clone()));
+                Ok(keys::seal(&content, &nonce, plain))
+            }
+        }
+    }
+
+    /// Open one sealed field value using a role key (`BLP-030`).
+    ///
+    /// A caller without the role's wrapped field key fails with `RoleWithoutKey` or `RoleKeyMismatch`.
+    pub fn open_field_value(
+        deployment: &DeploymentId,
+        collection: &CollectionId,
+        field: &BoundedName,
+        key: &RecordKey,
+        role: &BoundedName,
+        role_key: &[u8; 32],
+        stored: &[u8],
+    ) -> Result<Vec<u8>, DispatchError> {
+        ensure!(!field.is_empty(), Error::<T>::FieldNameEmpty);
+        let name = name_of(collection.as_str()).map_err(|_| Error::<T>::NameTooLong)?;
+        let slot = CollectionKey::new(*deployment, name);
+        if !Self::field_level(deployment, collection, field).is_sealed() {
+            return Ok(stored.to_vec());
+        }
+        let epoch = FieldKeyEpochs::<T>::get(&slot, field);
+        let wrapped =
+            FieldWrappedKeys::<T>::get((slot.clone(), field.clone(), role.clone(), epoch))
+                .ok_or(Error::<T>::RoleWithoutKey)?;
+        let content = keys::unwrap_field(
+            role_key,
+            &slot,
+            field.as_slice(),
+            epoch,
+            role.as_slice(),
+            wrapped.as_slice(),
+        )
+        .ok_or(Error::<T>::RoleKeyMismatch)?;
+        let nonce = keys::field_nonce_for(&slot, field.as_slice(), epoch, key);
+        keys::open(&content, &nonce, stored).ok_or_else(|| Error::<T>::SealUnreadable.into())
+    }
+
+    /// The wrapped content key one role holds for a field at the live key epoch (`BLP-030`).
+    pub fn field_wrapped_key(
+        deployment: &DeploymentId,
+        collection: &CollectionId,
+        field: &BoundedName,
+        role: &BoundedName,
+    ) -> Option<Vec<u8>> {
+        let name = name_of(collection.as_str()).ok()?;
+        let slot = CollectionKey::new(*deployment, name);
+        let epoch = FieldKeyEpochs::<T>::get(&slot, field);
+        FieldWrappedKeys::<T>::get((slot, field.clone(), role.clone(), epoch))
+            .map(|held| held.into_inner())
     }
 
     fn check_content_key(
@@ -991,6 +1590,61 @@ impl<T: Config> PrivacyRegistry for Pallet<T> {
         match name_of(collection.as_str()) {
             Ok(name) => Changes::<T>::contains_key(CollectionKey::new(*deployment, name)),
             Err(_) => false,
+        }
+    }
+
+    fn field_class(
+        deployment: &DeploymentId,
+        collection: &CollectionId,
+        field: &BoundedName,
+    ) -> PrivacyLevel {
+        Pallet::<T>::field_level(deployment, collection, field)
+    }
+
+    fn field_key_epoch(
+        deployment: &DeploymentId,
+        collection: &CollectionId,
+        field: &BoundedName,
+    ) -> u32 {
+        match name_of(collection.as_str()) {
+            Ok(name) => FieldKeyEpochs::<T>::get(CollectionKey::new(*deployment, name), field),
+            Err(_) => 0,
+        }
+    }
+
+    fn field_key_holders(
+        deployment: &DeploymentId,
+        collection: &CollectionId,
+        field: &BoundedName,
+    ) -> Vec<BoundedName> {
+        match name_of(collection.as_str()) {
+            Ok(name) => {
+                FieldKeyHolders::<T>::get(CollectionKey::new(*deployment, name), field).into_inner()
+            }
+            Err(_) => Vec::new(),
+        }
+    }
+
+    fn field_commitment(
+        deployment: &DeploymentId,
+        collection: &CollectionId,
+        field: &BoundedName,
+        key: &RecordKey,
+    ) -> Option<[u8; 32]> {
+        let name = name_of(collection.as_str()).ok()?;
+        FieldCommitments::<T>::get((CollectionKey::new(*deployment, name), field.clone(), key.clone()))
+    }
+
+    fn verify_field_commitment(
+        deployment: &DeploymentId,
+        collection: &CollectionId,
+        field: &BoundedName,
+        key: &RecordKey,
+        payload: &[u8],
+    ) -> bool {
+        match <Pallet<T> as PrivacyRegistry>::field_commitment(deployment, collection, field, key) {
+            Some(held) => held == keys::commitment(payload),
+            None => false,
         }
     }
 }

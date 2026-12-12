@@ -2,17 +2,72 @@ import crypto from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { nanoid } from 'nanoid';
 import { z } from 'zod';
+import { validateBlueprintDocument } from '../schema/blueprint-schema.js';
 import { CATALOGUE_ADDONS, CATALOGUE_TIERS } from '../drivers/payments.js';
 import { CeruleaNodeRpcClient, computeChainMetrics, type RecentBlockSummary } from '../drivers/chain-rpc.js';
 import { ApiError } from '../errors.js';
 import {
   generateBase32Secret,
   generateRecoveryCodes,
+  canonicalHash,
   hashPasswordScrypt,
   isStrongPassword,
   sha256Hex,
   verifyPasswordWithMigration,
 } from '../security/crypto.js';
+
+async function saveProjectMutation(
+  ctx: ApisContext,
+  project: { id: string; blueprintVersion: number; blueprintHash: string },
+  blueprintJson: string,
+  authorId: string,
+  cause: string,
+  expectedVersion: number
+): Promise<void> {
+  if (expectedVersion !== project.blueprintVersion) {
+    throw new ApiError(409, 'STALE_BLUEPRINT_VERSION', `The Blueprint changed to version ${project.blueprintVersion}.`, `Reload version ${project.blueprintVersion} and reapply your change.`);
+  }
+  const blueprint = JSON.parse(blueprintJson);
+  const faults = validateBlueprintDocument(blueprint);
+  if (faults.length > 0) {
+    throw new ApiError(400, 'BLUEPRINT_SCHEMA_INVALID', `${faults[0].path}: ${faults[0].message}`, faults[0].fix, { faults });
+  }
+  const contentAddress = canonicalHash(blueprint);
+  if (contentAddress === project.blueprintHash) return;
+  const result = await ctx.store.saveBlueprintVersion(project.id, project.blueprintVersion, blueprintJson, contentAddress, {
+    id: `chk_${nanoid(12)}`,
+    projectId: project.id,
+    contentAddress,
+    blueprintJson,
+    patchJson: '{}',
+    cause,
+    authorId,
+    authorKind: 'user',
+    label: `Blueprint v${project.blueprintVersion + 1}`,
+  });
+  if (!result.updated) {
+    throw new ApiError(409, 'STALE_BLUEPRINT_VERSION', `The Blueprint changed to version ${result.currentVersion}.`, `Reload version ${result.currentVersion} and reapply your change.`);
+  }
+}
+
+async function createProjectVersion(
+  ctx: ApisContext,
+  project: Parameters<ApisContext['store']['createProject']>[0],
+  authorId: string,
+  cause: string
+) {
+  return ctx.store.createProjectWithCheckpoint(project, {
+    id: `chk_${nanoid(12)}`,
+    projectId: project.id,
+    contentAddress: project.blueprintHash,
+    blueprintJson: project.blueprintJson,
+    patchJson: '{}',
+    cause,
+    authorId,
+    authorKind: 'user',
+    label: 'Initial Blueprint v1',
+  });
+}
 import { enforceSurfaceAccessKey } from '../security/surface-auth.js';
 import { runAccessibilityGate } from '../services/app-engine.js';
 import { compileBlueprint } from '../services/compiler.js';
@@ -467,8 +522,18 @@ export async function handlePlatformRoutes(
     const claims = await requireSession(req, ctx, networkGroup);
     const body = parseBody(z.object({ name: z.string().min(1), division: z.enum(['dapps', 'enterprise', 'govt']).default('dapps'), blueprint: z.record(z.string(), z.unknown()) }), await readJsonBody(req));
     const ws = (await ctx.store.listWorkspacesForUser(claims.sub))[0];
-    const bpJson = JSON.stringify(body.blueprint);
-    const proj = await ctx.store.createProject({
+    const importedBlueprint = {
+      schemaVersion: '1.0.0',
+      types: [], collections: [], identities: [], permissions: [], rules: [],
+      actions: [], workflows: [], events: [], views: [], integrations: [], governance: {},
+      ...body.blueprint,
+    };
+    const faults = validateBlueprintDocument(importedBlueprint);
+    if (faults.length > 0) {
+      throw new ApiError(400, 'BLUEPRINT_SCHEMA_INVALID', `${faults[0].path}: ${faults[0].message}`, faults[0].fix, { faults });
+    }
+    const bpJson = JSON.stringify(importedBlueprint);
+    const proj = await createProjectVersion(ctx, {
       id: `prj_${nanoid(10)}`,
       workspaceId: ws?.id ?? `ws_${claims.sub}`,
       userId: claims.sub,
@@ -479,10 +544,10 @@ export async function handlePlatformRoutes(
       description: '',
       projectType: 'dapp',
       blueprintJson: bpJson,
-      blueprintHash: sha256Hex(bpJson),
+      blueprintHash: canonicalHash(importedBlueprint),
       blueprintVersion: 1,
       buildStateJson: '{}',
-    });
+    }, claims.sub, 'Project imported');
     return sendJson(res, 201, { ok: true, project: proj }), true;
   }
   const projItem = pathname.match(/^\/api\/projects\/([^/]+)$/);
@@ -504,7 +569,7 @@ export async function handlePlatformRoutes(
     const proj = await getProjectOwned(ctx, projId, claims.sub);
     const bp = JSON.parse(proj.blueprintJson || '{}') as Record<string, unknown>;
     if (sub === 'duplicate' && method === 'POST') {
-      const copy = await ctx.store.createProject({
+      const copy = await createProjectVersion(ctx, {
         id: `prj_${nanoid(10)}`,
         workspaceId: proj.workspaceId,
         userId: claims.sub,
@@ -518,7 +583,7 @@ export async function handlePlatformRoutes(
         blueprintHash: proj.blueprintHash,
         blueprintVersion: 1,
         buildStateJson: proj.buildStateJson,
-      });
+      }, claims.sub, 'Project duplicated');
       return sendJson(res, 201, { ok: true, project: copy }), true;
     }
     if (sub === 'reopen' && method === 'POST') {
@@ -529,28 +594,30 @@ export async function handlePlatformRoutes(
       const cols = Array.isArray(bp.collections) ? bp.collections : [];
       if (method === 'GET') return sendJson(res, 200, { ok: true, collections: cols }), true;
       if (method === 'POST') {
-        const body = parseBody(z.object({ name: z.string().min(1), personalData: z.boolean().default(false) }), await readJsonBody(req));
-        const nextJson = JSON.stringify({ ...bp, collections: [...cols, body] });
-        await ctx.store.updateProjectBlueprint(proj.id, proj.blueprintVersion, nextJson, sha256Hex(nextJson));
-        return sendJson(res, 201, { ok: true, collection: body }), true;
+        const body = parseBody(z.object({ expectedVersion: z.number().int().min(1), name: z.string().min(1), personalData: z.boolean().default(false) }), await readJsonBody(req));
+        const { expectedVersion, ...collection } = body;
+        const nextJson = JSON.stringify({ ...bp, collections: [...cols, collection] });
+        await saveProjectMutation(ctx, proj, nextJson, claims.sub, 'Collection added', expectedVersion);
+        return sendJson(res, 201, { ok: true, collection }), true;
       }
     }
     if (sub === 'actions') {
       const acts = Array.isArray(bp.actions) ? bp.actions : [];
       if (method === 'GET') return sendJson(res, 200, { ok: true, actions: acts }), true;
       if (method === 'POST') {
-        const body = parseBody(z.object({ name: z.string().min(1), writes: z.array(z.string()).default([]), transactionClass: z.string().default('routine') }), await readJsonBody(req));
-        const nextJson = JSON.stringify({ ...bp, actions: [...acts, body] });
-        await ctx.store.updateProjectBlueprint(proj.id, proj.blueprintVersion, nextJson, sha256Hex(nextJson));
-        return sendJson(res, 201, { ok: true, action: body }), true;
+        const body = parseBody(z.object({ expectedVersion: z.number().int().min(1), name: z.string().min(1), writes: z.array(z.string()).default([]), transactionClass: z.string().default('routine') }), await readJsonBody(req));
+        const { expectedVersion, ...action } = body;
+        const nextJson = JSON.stringify({ ...bp, actions: [...acts, action] });
+        await saveProjectMutation(ctx, proj, nextJson, claims.sub, 'Action added', expectedVersion);
+        return sendJson(res, 201, { ok: true, action }), true;
       }
     }
     if (sub === 'permissions') {
       if (method === 'GET') return sendJson(res, 200, { ok: true, permissions: bp.permissions ?? [] }), true;
       if (method === 'PUT') {
-        const body = parseBody(z.object({ permissions: z.array(z.unknown()) }), await readJsonBody(req));
+        const body = parseBody(z.object({ expectedVersion: z.number().int().min(1), permissions: z.array(z.unknown()) }), await readJsonBody(req));
         const nextJson = JSON.stringify({ ...bp, permissions: body.permissions });
-        await ctx.store.updateProjectBlueprint(proj.id, proj.blueprintVersion, nextJson, sha256Hex(nextJson));
+        await saveProjectMutation(ctx, proj, nextJson, claims.sub, 'Permissions changed', body.expectedVersion);
         return sendJson(res, 200, { ok: true, permissions: body.permissions }), true;
       }
     }
@@ -563,11 +630,19 @@ export async function handlePlatformRoutes(
       }
     }
     if (sub === 'draft') {
-      if (method === 'GET') return sendJson(res, 200, { ok: true, draft: await ctx.store.getProjectDraft(proj.id) }), true;
+      if (method === 'GET') return sendJson(res, 200, { ok: true, draft: await ctx.store.getProjectDraft(proj.id), version: proj.blueprintVersion }), true;
       if (method === 'PUT') {
-        const body = parseBody(z.record(z.string(), z.unknown()), await readJsonBody(req));
+        const body = parseBody(z.object({ step: z.number().int().nonnegative(), payload: z.unknown(), expectedVersion: z.number().int().nonnegative() }), await readJsonBody(req));
+        if (body.expectedVersion !== proj.blueprintVersion) {
+          throw new ApiError(
+            409,
+            'STALE_BLUEPRINT_VERSION',
+            `The Blueprint changed to version ${proj.blueprintVersion} while you were editing version ${body.expectedVersion}.`,
+            `Reload version ${proj.blueprintVersion} and reapply your change.`
+          );
+        }
         await ctx.store.upsertProjectDraft(proj.id, body);
-        return sendJson(res, 200, { ok: true, draft: body }), true;
+        return sendJson(res, 200, { ok: true, draft: body, version: proj.blueprintVersion }), true;
       }
       if (method === 'DELETE') {
         await ctx.store.upsertProjectDraft(proj.id, null);
@@ -581,7 +656,7 @@ export async function handlePlatformRoutes(
         id: cpId,
         projectId: proj.id,
         label: body.label,
-        contentAddress: sha256Hex(proj.blueprintJson),
+        contentAddress: proj.blueprintHash,
         blueprintJson: proj.blueprintJson,
         patchJson: '{}',
         cause: 'manual',
@@ -605,14 +680,16 @@ export async function handlePlatformRoutes(
     const bp = JSON.parse(proj.blueprintJson || '{}') as Record<string, Array<Record<string, unknown>>>;
     const arr = Array.isArray(bp[kind]) ? bp[kind] : [];
     if (method === 'DELETE') {
+      const { expectedVersion } = parseBody(z.object({ expectedVersion: z.number().int().min(1) }), await readJsonBody(req));
       const nextJson = JSON.stringify({ ...bp, [kind]: arr.filter((x) => x.name !== itemName) });
-      await ctx.store.updateProjectBlueprint(proj.id, proj.blueprintVersion, nextJson, sha256Hex(nextJson));
+      await saveProjectMutation(ctx, proj, nextJson, claims.sub, `${kind} removed`, expectedVersion);
       return sendJson(res, 200, { ok: true }), true;
     }
-    const body = parseBody(z.record(z.string(), z.unknown()), await readJsonBody(req));
-    const next = arr.map((x) => (x.name === itemName ? { ...x, ...body } : x));
+    const body = parseBody(z.object({ expectedVersion: z.number().int().min(1) }).catchall(z.unknown()), await readJsonBody(req));
+    const { expectedVersion, ...changes } = body;
+    const next = arr.map((x) => (x.name === itemName ? { ...x, ...changes } : x));
     const nextJson = JSON.stringify({ ...bp, [kind]: next });
-    await ctx.store.updateProjectBlueprint(proj.id, proj.blueprintVersion, nextJson, sha256Hex(nextJson));
+    await saveProjectMutation(ctx, proj, nextJson, claims.sub, `${kind} changed`, expectedVersion);
     return sendJson(res, 200, { ok: true }), true;
   }
   const cpItem = pathname.match(/^\/api\/projects\/([^/]+)\/checkpoints\/([^/]+)(\/diff)?$/);
@@ -642,8 +719,20 @@ export async function handlePlatformRoutes(
     if (method === 'POST' && inst) {
       const claims = await requireSession(req, ctx, networkGroup);
       const ws = (await ctx.store.listWorkspacesForUser(claims.sub))[0];
-      const bpJson = JSON.stringify({ collections: tpl.collections.map((c) => ({ name: c })), actions: tpl.actions.map((a) => ({ name: a })) });
-      const proj = await ctx.store.createProject({
+      const templateBlueprint = {
+        schemaVersion: '1.0.0',
+        types: [],
+        collections: tpl.collections.map((name) => ({ name })),
+        identities: [], permissions: [], rules: [],
+        actions: tpl.actions.map((name) => ({ name })),
+        workflows: [], events: [], views: [], integrations: [], governance: {},
+      };
+      const templateFaults = validateBlueprintDocument(templateBlueprint);
+      if (templateFaults.length > 0) {
+        throw new ApiError(400, 'BLUEPRINT_SCHEMA_INVALID', `${templateFaults[0].path}: ${templateFaults[0].message}`, templateFaults[0].fix, { faults: templateFaults });
+      }
+      const bpJson = JSON.stringify(templateBlueprint);
+      const proj = await createProjectVersion(ctx, {
         id: `prj_${nanoid(10)}`,
         workspaceId: ws?.id ?? `ws_${claims.sub}`,
         userId: claims.sub,
@@ -652,12 +741,12 @@ export async function handlePlatformRoutes(
         slug: `${tpl.id}-${nanoid(4)}`,
         status: 'active',
         description: '',
-        projectType: 'dapp',
+        projectType: tpl.division === 'dapps' ? 'dapp' : 'blockchain',
         blueprintJson: bpJson,
-        blueprintHash: sha256Hex(bpJson),
+        blueprintHash: canonicalHash(JSON.parse(bpJson)),
         blueprintVersion: 1,
         buildStateJson: '{}',
-      });
+      }, claims.sub, 'Template instantiated');
       return sendJson(res, 201, { ok: true, project: proj }), true;
     }
   }

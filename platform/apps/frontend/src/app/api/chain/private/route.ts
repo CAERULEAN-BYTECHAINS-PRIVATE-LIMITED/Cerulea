@@ -5,8 +5,9 @@ import path from 'path';
 import { spawn } from 'child_process';
 import { getSession } from '@/lib/auth';
 import { proxyToCeruleaApis } from '@/lib/cerulea-apis';
-import { generateStandaloneChainProject } from '@/lib/pallet-generator';
+import { generateChainDeploymentBundle } from '@/lib/pallet-generator';
 import { runCeruleaBridge, toBridgePosixPath } from '@/lib/chain-bridge';
+import { validateBlueprintDocument } from '@/lib/blueprint-schema';
 
 export const dynamic = 'force-dynamic';
 
@@ -108,20 +109,22 @@ export async function POST(req: NextRequest) {
             ? row.blueprintJson
             : {};
     } catch {}
+    const blueprintFaults = validateBlueprintDocument(existingBlueprint);
+    if (blueprintFaults.length > 0) {
+      return NextResponse.json({ ok: false, error: 'Saved Blueprint has validation faults.', faults: blueprintFaults }, { status: 422 });
+    }
 
     const projectName = String(row.name || body?.projectName || 'Cerulea Private Chain');
-    const summary = String(existingBlueprint?.summary || body?.summary || '');
-    const selectedModules = Array.isArray(body?.selectedModules) ? body.selectedModules : [];
-    let entities: any[] = Array.isArray(body?.entities) ? body.entities : [];
-    if (entities.length === 0 && Array.isArray(existingBlueprint?.entities)) {
-      entities = existingBlueprint.entities;
-    }
+    const selectedModules = Array.isArray(existingBlueprint.modules) ? existingBlueprint.modules : [];
     const chainConfig = body?.chainConfig && typeof body.chainConfig === 'object' ? body.chainConfig : {
       blockIntervalMs: 6000,
       historyRetentionBlocks: 256,
       initialValidators: 4,
       region: 'us-east-1',
     };
+    if (chainConfig.chainSpec === 'private' && !process.env.CERULEA_CONTROL_PLANE_KEY) {
+      return NextResponse.json({ ok: false, error: 'CERULEA_CONTROL_PLANE_KEY is required for a private chain specification.' }, { status: 400 });
+    }
 
     const privateTrustProfile = {
       mode: 'private-chain',
@@ -134,26 +137,11 @@ export async function POST(req: NextRequest) {
       },
     };
 
-    const blueprint = {
-      meta: { name: projectName, substrate: 'native', version: 1, mode: 'private-chain' },
-      name: projectName,
-      summary,
-      entities,
-      collections: entities.map((e: any) => ({
-        name: String(e.name || e.id || 'record').toLowerCase().replace(/[^a-z0-9_]+/g, '_'),
-        fields: Array.isArray(e.fields) ? e.fields : [],
-      })),
-      actions: [],
-      workflows: [],
-      chainConfig,
-      privateTrustProfile,
-    };
-
-    const generated = generateStandaloneChainProject({
+    const generated = generateChainDeploymentBundle({
       projectName,
       slug: (row as any).slug || undefined,
       selectedModules,
-      blueprint,
+      blueprint: existingBlueprint,
     });
 
     const dataDir = path.join(process.cwd(), '.data', 'private-chains', generated.projectSlug);
@@ -181,7 +169,7 @@ export async function POST(req: NextRequest) {
 
     await fs.writeFile(
       path.join(dataDir, 'blueprint.json'),
-      JSON.stringify(blueprint, null, 2),
+      JSON.stringify(existingBlueprint, null, 2),
       'utf8'
     );
     await fs.writeFile(
@@ -205,8 +193,11 @@ export async function POST(req: NextRequest) {
       'utf8'
     );
 
-    const usePrivateSpec = chainConfig?.chainSpec === 'private' && Boolean(process.env.CERULEA_CONTROL_PLANE_KEY);
+    const usePrivateSpec = chainConfig?.chainSpec === 'private';
     const chainFlag = usePrivateSpec ? '--chain=private' : '--dev';
+    const keyGuard = usePrivateSpec
+      ? ': "${CERULEA_CONTROL_PLANE_KEY:?Set CERULEA_CONTROL_PLANE_KEY before starting this private chain}"'
+      : '';
     const validatorCount = Math.max(1, Math.min(16, Number(chainConfig?.initialValidators || 1)));
     const wellKnownKeys = ['--alice', '--bob', '--charlie', '--dave', '--eve', '--ferdie'];
 
@@ -216,10 +207,9 @@ NODE_BIN="${posixRoot}/target/release/cerulea-node"
 if [ ! -x "$NODE_BIN" ]; then
   NODE_BIN="${posixRoot}/target/debug/cerulea-node"
 fi
-export CERULEA_CONTROL_PLANE_KEY="\${CERULEA_CONTROL_PLANE_KEY:-0x0000000000000000000000000000000000000000000000000000000000000001}"
+${keyGuard}
 exec "$NODE_BIN" \\
-  ${chainFlag} \\
-  --alice \\
+  ${chainFlag} ${usePrivateSpec ? '' : '--alice'} \\
   --enable-cerulea-extensions \\
   --base-path="${posixDataDir}/node-data" \\
   --name="${generated.projectSlug}" \\
@@ -234,18 +224,19 @@ exec "$NODE_BIN" \\
     await fs.writeFile(path.join(dataDir, 'start-private-chain.sh'), startSh, { mode: 0o755 });
 
     for (let i = 0; i < validatorCount; i++) {
-      const keyFlag = wellKnownKeys[i] || '';
+      const keyFlag = usePrivateSpec ? '' : (wellKnownKeys[i] || '');
       const vScript = `#!/usr/bin/env bash
 set -euo pipefail
 NODE_BIN="${posixRoot}/target/release/cerulea-node"
 [ -x "$NODE_BIN" ] || NODE_BIN="${posixRoot}/target/debug/cerulea-node"
-export CERULEA_CONTROL_PLANE_KEY="\${CERULEA_CONTROL_PLANE_KEY:-0x0000000000000000000000000000000000000000000000000000000000000001}"
+${keyGuard}
 exec "$NODE_BIN" ${usePrivateSpec ? '--chain=private' : '--chain=local'} ${keyFlag} --enable-cerulea-extensions --base-path="${posixDataDir}/validator-${i + 1}" --name="${generated.projectSlug}-val-${i + 1}" --validator --listen-addr=/ip4/127.0.0.1/tcp/${p2pPort + i} --rpc-port=${rpcPort + i} --prometheus-port=${prometheusPort + i} --rpc-cors=all --rpc-methods=unsafe
 `;
       await fs.writeFile(path.join(dataDir, `start-validator-${i + 1}.sh`), vScript, { mode: 0o755 });
     }
 
-    const startPs1 = `$script = "${posixDataDir}/start-private-chain.sh"
+    const startPs1 = `${usePrivateSpec ? '$env:WSLENV = (($env:WSLENV, "CERULEA_CONTROL_PLANE_KEY/u") | Where-Object { $_ }) -join ":"' : ''}
+$script = "${posixDataDir}/start-private-chain.sh"
 wsl -e bash -lc "chmod +x '$script' && '$script'"
 `;
     await fs.writeFile(path.join(dataDir, 'start-private-chain.ps1'), startPs1, 'utf8');
@@ -257,10 +248,18 @@ wsl -e bash -lc "chmod +x '$script' && '$script'"
       const logPath = `${posixDataDir}/node.log`;
       const launchCmd = `chmod +x '${posixDataDir}/start-private-chain.sh' && exec '${posixDataDir}/start-private-chain.sh' > '${logPath}' 2>&1`;
       try {
+        const nodeEnv = { ...process.env };
+        if (process.platform === 'win32' && usePrivateSpec) {
+          const entries = (nodeEnv.WSLENV || '').split(':').filter(Boolean);
+          if (!entries.some((entry) => entry.split('/')[0] === 'CERULEA_CONTROL_PLANE_KEY')) {
+            entries.push('CERULEA_CONTROL_PLANE_KEY/u');
+          }
+          nodeEnv.WSLENV = entries.join(':');
+        }
         const child =
           process.platform === 'win32'
-            ? spawn('wsl', ['-e', 'bash', '-lc', launchCmd], { detached: true, stdio: 'ignore', windowsHide: true })
-            : spawn('bash', ['-lc', launchCmd], { detached: true, stdio: 'ignore' });
+            ? spawn('wsl', ['-e', 'bash', '-lc', launchCmd], { detached: true, stdio: 'ignore', windowsHide: true, env: nodeEnv })
+            : spawn('bash', ['-lc', launchCmd], { detached: true, stdio: 'ignore', env: nodeEnv });
         child.unref();
 
         for (let i = 0; i < 12; i++) {
@@ -276,13 +275,11 @@ wsl -e bash -lc "chmod +x '$script' && '$script'"
       }
     }
 
-    let deploymentId: string | null = existingBlueprint?.deploymentId || null;
-    let txHash: string | null = existingBlueprint?.txHash || null;
-    let installedCollections: any[] = existingBlueprint?.collections || [];
-    let installedActions: any[] = existingBlueprint?.actions || [];
+    let deploymentId: string | null = null;
+    let txHash: string | null = null;
     let installError: string | null = null;
 
-    if (health.online && entities.length > 0) {
+    if (health.online && Array.isArray(existingBlueprint.collections) && existingBlueprint.collections.length > 0) {
       try {
         const bpInput = toBridgePosixPath(path.join(dataDir, 'blueprint.json'));
         const { parsed } = await runCeruleaBridge([
@@ -295,26 +292,21 @@ wsl -e bash -lc "chmod +x '$script' && '$script'"
         if (parsed?.deploymentId) {
           deploymentId = String(parsed.deploymentId);
           txHash = parsed.txHash ? String(parsed.txHash) : null;
-          installedCollections = Array.isArray(parsed.collections) ? parsed.collections : [];
-          installedActions = Array.isArray(parsed.actions) ? parsed.actions : [];
         }
       } catch (e: any) {
         installError = e?.message || String(e);
       }
     }
 
-    await proxyToCeruleaApis(
-      `/api/projects/${encodeURIComponent(activeProjectId)}/blueprint`,
+    const saved = await proxyToCeruleaApis(
+      `/api/projects/${encodeURIComponent(activeProjectId)}/build-state`,
       {
-        method: 'PATCH',
+        method: 'PUT',
         headers: authHeaders,
         body: JSON.stringify({
           expectedVersion: Number(row.blueprintVersion || 1),
-          cause: 'Private chain provisioned',
-          authorKind: 'system',
-          blueprint: {
-            ...existingBlueprint,
-            status: 'active',
+          chainDeployment: {
+            status: deploymentId ? 'active' : 'draft',
             mode: 'private-chain',
             chainSlug: generated.projectSlug,
             chainDir: dataDir,
@@ -323,16 +315,37 @@ wsl -e bash -lc "chmod +x '$script' && '$script'"
             p2pPort,
             chainConfig,
             privateTrustProfile,
-            ...(deploymentId ? { deploymentId } : {}),
-            ...(txHash ? { txHash } : {}),
-            collections: installedCollections,
-            actions: installedActions,
+            deploymentId,
+            txHash,
             corePallets: generated.corePallets.map((p) => p.crateName),
             optionalPallets: generated.optionalPallets.map((p) => p.crateName),
           },
         }),
       }
     );
+    if (!saved.ok) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error: 'Private-chain artifacts were generated, but the project version changed before the chain reference could be saved.',
+          chainDir: dataDir,
+          deploymentId,
+          txHash,
+        },
+        { status: saved.status === 409 ? 409 : 502 }
+      );
+    }
+
+    if (installError) {
+      return NextResponse.json({
+        ok: false,
+        error: installError,
+        chainDir: dataDir,
+        rpcUrl,
+        nodeOnline: health.online,
+        deploymentId: null,
+      }, { status: 422 });
+    }
 
     return NextResponse.json({
       ok: true,
@@ -353,7 +366,7 @@ wsl -e bash -lc "chmod +x '$script' && '$script'"
       corePallets: generated.corePallets,
       optionalPallets: generated.optionalPallets,
       excludedPallets: generated.excludedPallets,
-      filesCount: generated.files.length + 4,
+      filesCount: generated.files.length + validatorCount + 3,
     });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : String(err);

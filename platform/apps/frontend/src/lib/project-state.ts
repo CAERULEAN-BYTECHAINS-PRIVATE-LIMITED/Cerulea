@@ -51,8 +51,13 @@ export async function loadUnifiedProjectState(projectId: string): Promise<Loaded
   ]);
 
   const project = projRes?.project ?? projRes ?? null;
-  const rawBp = project?.blueprint ?? null;
-  const blueprint = typeof rawBp === 'string' ? JSON.parse(rawBp) : rawBp;
+  const rawBp = project?.blueprintJson ?? project?.blueprint ?? null;
+  let blueprint: Record<string, any> | null = null;
+  try {
+    blueprint = typeof rawBp === 'string' ? JSON.parse(rawBp) : rawBp;
+  } catch {
+    blueprint = null;
+  }
   const blueprintVersion = Number(project?.blueprintVersion ?? blueprint?.meta?.version ?? 1);
 
   const rawBs = bsRes?.buildState ?? project?.buildState ?? {};
@@ -81,16 +86,19 @@ export async function saveBlueprintWithVersion(params: {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      ...params.blueprint,
       expectedVersion: params.expectedVersion,
+      blueprint: params.blueprint,
     }),
   });
 
   if (res.status === 409) {
-    return { ok: false, conflict: true, error: 'Blueprint version conflict; reload before saving.' };
+    const data = await res.json().catch(() => null);
+    return { ok: false, conflict: true, error: data?.error?.fix ?? 'Blueprint version conflict; reload before saving.' };
   }
   if (!res.ok) {
-    return { ok: false, error: `Blueprint save failed (HTTP ${res.status})` };
+    const data = await res.json().catch(() => null);
+    const error = data?.error;
+    return { ok: false, error: error?.message ? `${error.message} ${error.fix ?? ''}`.trim() : `Blueprint save failed (HTTP ${res.status})` };
   }
   const data = await res.json().catch(() => null);
   return { ok: true, version: Number(data?.version ?? params.expectedVersion + 1) };
@@ -101,7 +109,7 @@ export async function saveBuildStatePatch(
   patch: Partial<BuildStateDocument>,
 ): Promise<boolean> {
   const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/build-state`, {
-    method: 'PATCH',
+    method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(patch),
   }).catch(() => null);

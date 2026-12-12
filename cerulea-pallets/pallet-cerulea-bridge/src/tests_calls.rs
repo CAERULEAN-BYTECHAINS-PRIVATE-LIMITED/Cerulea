@@ -146,14 +146,7 @@ fn install() -> DeploymentId {
         ACTOR,
         [7u8; 32]
     ));
-    assert_ok!(Identity::define_role(
-        RuntimeOrigin::signed(ACTOR),
-        deployment,
-        name("registrar"),
-        None,
-        BoundedVec::default(),
-        BoundedVec::truncate_from(b"Registrar".to_vec())
-    ));
+    assert!(pallet_cerulea_identity::Roles::<Test>::contains_key(deployment, name("registrar")));
     assert_ok!(Identity::assign_role(
         RuntimeOrigin::signed(ACTOR),
         deployment,

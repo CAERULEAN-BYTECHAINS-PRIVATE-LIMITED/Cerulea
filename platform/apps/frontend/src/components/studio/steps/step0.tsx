@@ -207,6 +207,7 @@ function getClientActiveDivision(): Division | null {
 export default function Step0({ goNext }: { goNext: () => void }) {
   const theme = useTheme();
   const { projectType, templateId, appMetadata, workspaceId, dcfAnswers, disclosureLevel, setStudioState, saveDraftToApi } = useStudio();
+  const createdProjectRef = React.useRef<{ id: string; slug: string; blueprintVersion: number } | null>(null);
   const { data: session } = useSession();
 
   // State
@@ -455,6 +456,12 @@ export default function Step0({ goNext }: { goNext: () => void }) {
   const onInitialize = async () => {
     if (!dType || !name || name.trim().length < 3 || !slug) return;
 
+    let modulesToLoad: string[] = [];
+    if (selectedTemplate && selectedTemplate !== 'scratch') {
+      const template = templates.find((item) => item.id === selectedTemplate);
+      if (template) modulesToLoad = template.preinstalledModules || [];
+    }
+
     const payload: any = {
       name,
       slug,
@@ -468,16 +475,31 @@ export default function Step0({ goNext }: { goNext: () => void }) {
         dType === 'dapp'
           ? { dapp: { ...dappDetails, network: dappPrivateOption ? 'cerulea-private' : 'cerulea-public' } }
           : { blockchain: chainDetails },
+      blueprint: {
+        schemaVersion: '1.0.0',
+        meta: {
+          name,
+          summary: description,
+          owner: name,
+          version: { schema: { major: 1, minor: 0, patch: 0 }, revision: 1 },
+          substrate: 'native',
+        },
+        types: [], collections: [], identities: [], permissions: [], rules: [], actions: [],
+        workflows: [], events: [], views: [], integrations: [], governance: {},
+        outcomes: [], modules: modulesToLoad.map((id) => ({ id })), links: [],
+      },
     };
 
     try {
-      const res = await fetch('/api/projects', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) });
-      if (!res.ok) { alert('Failed to create project'); return; }
-      const proj = await res.json();
-      let modulesToLoad: string[] = [];
-      if (selectedTemplate && selectedTemplate !== 'scratch') {
-        const tpl = templates.find(t => t.id === selectedTemplate);
-        if (tpl) modulesToLoad = tpl.preinstalledModules || [];
+      let project = createdProjectRef.current;
+      if (!project) {
+        const res = await fetch('/api/projects', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) });
+        if (!res.ok) {
+          const failure = await res.json().catch(() => null);
+          throw new Error(failure?.error?.fix ?? failure?.error?.message ?? `Project creation failed (HTTP ${res.status}).`);
+        }
+        project = (await res.json() as { project: { id: string; slug: string; blueprintVersion: number } }).project;
+        createdProjectRef.current = project;
       }
       const targetRpcUrl =
         dType === 'dapp' && typeof dappDetails.network === 'string' && dappDetails.network.startsWith('http')
@@ -486,8 +508,9 @@ export default function Step0({ goNext }: { goNext: () => void }) {
       const chainConfig = dType === 'blockchain' ? chainDetails : undefined;
 
       setStudioState({
-        projectId: proj.id,
-        slug: proj.slug,
+        projectId: project.id,
+        slug: project.slug,
+        blueprintVersion: project.blueprintVersion,
         projectType: dType,
         templateId: selectedTemplate ?? null,
         selectedModules: modulesToLoad,
@@ -498,7 +521,7 @@ export default function Step0({ goNext }: { goNext: () => void }) {
       });
 
       // STU-042: Write foundation into buildState, write Blueprint name/summary, and mark step done
-      await fetch(`/api/projects/${encodeURIComponent(proj.id)}/build-state`, {
+      const stateSave = await fetch(`/api/projects/${encodeURIComponent(project.id)}/build-state`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -513,19 +536,10 @@ export default function Step0({ goNext }: { goNext: () => void }) {
           },
           stepFlags: { foundation: true },
         }),
-      }).catch(() => {});
+      });
+      if (!stateSave.ok) throw new Error('The project foundation could not be saved.');
 
-      await fetch(`/api/projects/${encodeURIComponent(proj.id)}/blueprint`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          expectedVersion: 1,
-          name,
-          summary: description,
-        }),
-      }).catch(() => {});
-
-      await saveDraftToApi(
+      if (!await saveDraftToApi(
         0,
         {
           selectedModules: modulesToLoad,
@@ -533,12 +547,14 @@ export default function Step0({ goNext }: { goNext: () => void }) {
           chainConfig,
           dcfAnswers,
         },
-        proj.id
-      );
+        project.id,
+        project.blueprintVersion,
+      )) throw new Error('The project draft could not be saved.');
 
       goNext();
     } catch (e) {
       console.error(e);
+      setStudioState({ draftSaveError: e instanceof Error ? e.message : 'The project could not be saved.' });
     }
   };
 
@@ -1386,8 +1402,17 @@ function DappDetails({ value, onChange }: { value: any, onChange: (v: any) => vo
             const list = Array.isArray(data?.projects) ? data.projects : [];
             const found: Array<{ id: string; name: string; rpcUrl: string }> = [];
             for (const p of list) {
-               if (p.projectType === 'blockchain' && p.blueprint?.rpcUrl) {
-                  found.push({ id: p.id, name: p.name, rpcUrl: String(p.blueprint.rpcUrl) });
+               if (p.projectType === 'blockchain') {
+                  let state: any = {};
+                  let blueprint: any = p.blueprint || {};
+                  try { if (p.buildStateJson) state = JSON.parse(p.buildStateJson); } catch {}
+                  try { if (p.blueprintJson) blueprint = JSON.parse(p.blueprintJson); } catch {}
+                  const rpcUrl = state.chainDeployment
+                     ? state.chainDeployment.status === 'active' ? state.chainDeployment.rpcUrl : null
+                     : blueprint.rpcUrl;
+                  if (typeof rpcUrl === 'string' && rpcUrl) {
+                     found.push({ id: p.id, name: p.name, rpcUrl });
+                  }
                }
             }
             setPrivateChains(found);

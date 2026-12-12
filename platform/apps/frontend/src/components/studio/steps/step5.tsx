@@ -3,6 +3,7 @@
 import React, { useEffect, useMemo, useState, useCallback } from "react";
 import StepGuidance from '@/components/studio/StepGuidance';
 import { useStudio } from '@/context/StudioContext';
+import { saveBlueprintWithVersion } from '@/lib/project-state';
 import {
   Alert,
   Box,
@@ -493,9 +494,8 @@ export default function Step5({
   );
 
   const schemaInfo = useMemo(() => {
-    const schema = project?.schema ?? null;
-    return countEntities(schema);
-  }, [project]);
+    return countEntities({ entities: modelEntities });
+  }, [modelEntities]);
 
   const allBindingOptions = useMemo(() => {
     const out: { label: string; value: string }[] = [];
@@ -531,12 +531,13 @@ export default function Step5({
         const data = await r.json();
         if (!alive) return;
 
-        setProject(data);
+        setProject(data.project ?? data);
 
-        const pt = (data?.projectType as ProjectType | undefined) ?? projectType;
+        const pt = (data?.project?.projectType as ProjectType | undefined) ?? projectType;
         if (pt === "dapp" || pt === "blockchain") setProjectType(pt);
 
-        const stored = data?.ui ?? null;
+        const blueprint = JSON.parse(data?.project?.blueprintJson || '{}') as { views?: Array<{ name?: string; studioUi?: UiState }> };
+        const stored = blueprint.views?.find((view) => view.name === 'Studio Interface')?.studioUi ?? null;
         if (stored?.pages && stored?.activePageId && stored?.elementsByPage && stored?.layoutByPage) {
           setUi((prev) => ({ ...prev, ...stored }));
         } else if (modelEntities.length > 0) {
@@ -900,28 +901,29 @@ export default function Step5({
         conflictRulesByPage,
         accessibilityPassed: a11yReport.passed,
       };
-      const r = await fetch(`/api/projects/${projectId}/ui`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ui: viewsPayload }),
-      });
-      if (!r.ok) throw new Error(`Save failed: ${r.status}`);
+      const currentResponse = await fetch(`/api/projects/${encodeURIComponent(projectId)}/blueprint`, { cache: 'no-store' });
+      if (!currentResponse.ok) throw new Error(`Blueprint load failed (HTTP ${currentResponse.status})`);
+      const current = await currentResponse.json() as { blueprint: Record<string, unknown>; version: number };
+      const previousViews = Array.isArray(current.blueprint.views) ? current.blueprint.views as Array<{ name?: string }> : [];
+      const blueprint = {
+        ...current.blueprint,
+        views: [
+          ...previousViews.filter((view) => view.name !== 'Studio Interface'),
+          { name: 'Studio Interface', studioUi: viewsPayload },
+        ],
+      };
+      const saved = await saveBlueprintWithVersion({ projectId, blueprint, expectedVersion: current.version });
+      if (!saved.ok) throw new Error(saved.error ?? 'Views save failed');
 
-      // STU-097: Persist Views section into Blueprint and mark interface authored
-      await fetch(`/api/projects/${projectId}/blueprint`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ views: viewsPayload }),
-      }).catch(() => {});
-
-      await fetch(`/api/projects/${projectId}/build-state`, {
+      const stateResponse = await fetch(`/api/projects/${encodeURIComponent(projectId)}/build-state`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           stepFlags: { interface: true },
           accessibilityPassed: a11yReport.passed,
         }),
-      }).catch(() => {});
+      });
+      if (!stateResponse.ok) throw new Error(`Views saved, but the step marker failed (HTTP ${stateResponse.status})`);
 
       setToast({ open: true, msg: "Views saved to Blueprint", kind: "success" });
     } catch (e: any) {

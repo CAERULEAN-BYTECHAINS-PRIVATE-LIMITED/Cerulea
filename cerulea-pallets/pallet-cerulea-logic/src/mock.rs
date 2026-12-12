@@ -97,6 +97,7 @@ impl pallet_cerulea_logic::Config for Test {
     type Records = State;
     type Permissions = Permission;
     type Identity = Identity;
+    type Setup = pallet_cerulea_logic::OnChainSetup<Test>;
     type MaxBlueprintBytes = ConstU32<262_144>;
     type MaxPayloadBytes = ConstU32<16_384>;
     type StepLimit = ConstU64<200_000>;

@@ -766,6 +766,7 @@ impl pallet_cerulea_logic::Config for Runtime {
     type Records = crate::State;
     type Permissions = crate::Permission;
     type Identity = crate::Identity;
+    type Setup = pallet_cerulea_logic::OnChainSetup<Runtime>;
     type MaxBlueprintBytes = ConstU32<4194304>;
     type MaxPayloadBytes = ConstU32<262144>;
     type StepLimit = ConstU64<2000000>;

@@ -239,19 +239,25 @@ describe('Cerulea APIs 246-route gate and coverage suite', () => {
     expect((await ctx.call('PATCH', `/api/projects/${project.id}`, { headers: user.headers, body: { name: 'Cov Proj 2' } })).status).toBe(200);
     expect((await ctx.call('POST', `/api/projects/${project.id}/duplicate`, { headers: user.headers })).status).toBe(201);
     expect((await ctx.call('POST', `/api/projects/${project.id}/reopen`, { headers: user.headers })).status).toBe(200);
+    const blueprintVersion = async () => (await ctx.store.findProjectById(project.id))!.blueprintVersion;
     expect((await ctx.call('GET', `/api/projects/${project.id}/collections`, { headers: user.headers })).status).toBe(200);
-    expect((await ctx.call('POST', `/api/projects/${project.id}/collections`, { headers: user.headers, body: { name: 'orders', personalData: false } })).status).toBe(201);
-    expect((await ctx.call('PATCH', `/api/projects/${project.id}/collections/orders`, { headers: user.headers, body: { personalData: true } })).status).toBe(200);
-    expect((await ctx.call('DELETE', `/api/projects/${project.id}/collections/orders`, { headers: user.headers })).status).toBe(200);
+    expect((await ctx.call('POST', `/api/projects/${project.id}/collections`, { headers: user.headers, body: { expectedVersion: await blueprintVersion(), name: 'orders', personalData: false } })).status).toBe(201);
+    expect((await ctx.call('POST', `/api/projects/${project.id}/collections`, { headers: user.headers, body: { expectedVersion: 1, name: 'stale', personalData: false } })).status).toBe(409);
+    expect((await ctx.call('PATCH', `/api/projects/${project.id}/collections/orders`, { headers: user.headers, body: { expectedVersion: await blueprintVersion(), personalData: true, purpose: 'orders', retention: '365d', consentTracking: true, erasureRule: 'delete' } })).status).toBe(200);
+    expect((await ctx.call('DELETE', `/api/projects/${project.id}/collections/orders`, { headers: user.headers, body: { expectedVersion: await blueprintVersion() } })).status).toBe(200);
     expect((await ctx.call('GET', `/api/projects/${project.id}/actions`, { headers: user.headers })).status).toBe(200);
-    expect((await ctx.call('POST', `/api/projects/${project.id}/actions`, { headers: user.headers, body: { name: 'ship', writes: ['items'] } })).status).toBe(201);
-    expect((await ctx.call('PATCH', `/api/projects/${project.id}/actions/ship`, { headers: user.headers, body: { transactionClass: 'financial' } })).status).toBe(200);
-    expect((await ctx.call('DELETE', `/api/projects/${project.id}/actions/ship`, { headers: user.headers })).status).toBe(200);
+    expect((await ctx.call('POST', `/api/projects/${project.id}/actions`, { headers: user.headers, body: { expectedVersion: await blueprintVersion(), name: 'ship', writes: ['items'] } })).status).toBe(201);
+    expect((await ctx.call('PATCH', `/api/projects/${project.id}/actions/ship`, { headers: user.headers, body: { expectedVersion: await blueprintVersion(), transactionClass: 'financial' } })).status).toBe(200);
+    expect((await ctx.call('DELETE', `/api/projects/${project.id}/actions/ship`, { headers: user.headers, body: { expectedVersion: await blueprintVersion() } })).status).toBe(200);
     expect((await ctx.call('GET', `/api/projects/${project.id}/permissions`, { headers: user.headers })).status).toBe(200);
-    expect((await ctx.call('PUT', `/api/projects/${project.id}/permissions`, { headers: user.headers, body: { permissions: [] } })).status).toBe(200);
+    expect((await ctx.call('PUT', `/api/projects/${project.id}/permissions`, { headers: user.headers, body: { expectedVersion: await blueprintVersion(), permissions: [] } })).status).toBe(200);
     expect((await ctx.call('PUT', `/api/projects/${project.id}/logic`, { headers: user.headers, body: { flows: [{ id: 'f1' }] } })).status).toBe(200);
     expect((await ctx.call('GET', `/api/projects/${project.id}/logic`, { headers: user.headers })).status).toBe(200);
-    expect((await ctx.call('PUT', `/api/projects/${project.id}/draft`, { headers: user.headers, body: { step: 3 } })).status).toBe(200);
+    const currentProject = await ctx.store.findProjectById(project.id);
+    expect((await ctx.call('PUT', `/api/projects/${project.id}/draft`, {
+      headers: user.headers,
+      body: { step: 3, payload: {}, expectedVersion: currentProject!.blueprintVersion },
+    })).status).toBe(200);
     expect((await ctx.call('GET', `/api/projects/${project.id}/draft`, { headers: user.headers })).status).toBe(200);
     expect((await ctx.call('DELETE', `/api/projects/${project.id}/draft`, { headers: user.headers })).status).toBe(200);
     const cpRes = await ctx.call('POST', `/api/projects/${project.id}/checkpoints`, { headers: user.headers, body: { label: 'v1' } });
@@ -261,6 +267,7 @@ describe('Cerulea APIs 246-route gate and coverage suite', () => {
     expect((await ctx.call('DELETE', `/api/projects/${project.id}/checkpoints/${checkpoint.id}`, { headers: user.headers })).status).toBe(200);
     expect((await ctx.call('GET', `/api/projects/${project.id}/export`, { headers: user.headers })).status).toBe(200);
     expect((await ctx.call('POST', '/api/projects/import', { headers: user.headers, body: { name: 'Imported', blueprint: { collections: [] } } })).status).toBe(201);
+    expect((await ctx.call('POST', '/api/projects/import', { headers: user.headers, body: { name: 'Invalid Import', blueprint: { schemaVersion: '9.0.0' } } })).status).toBe(400);
     expect((await ctx.call('GET', `/api/projects/${project.id}/validation`, { headers: user.headers })).status).toBe(200);
     expect((await ctx.call('GET', `/api/projects/${project.id}/history`, { headers: user.headers })).status).toBe(200);
     expect((await ctx.call('DELETE', `/api/projects/${project.id}`, { headers: user.headers })).status).toBe(200);
@@ -268,7 +275,10 @@ describe('Cerulea APIs 246-route gate and coverage suite', () => {
     // 5. Templates & Presets
     expect((await ctx.call('GET', '/api/templates')).status).toBe(200);
     expect((await ctx.call('GET', '/api/templates/supply-chain')).status).toBe(200);
-    expect((await ctx.call('POST', '/api/templates/supply-chain/instantiate', { headers: user.headers })).status).toBe(201);
+    const instantiated = await ctx.call('POST', '/api/templates/supply-chain/instantiate', { headers: user.headers });
+    expect(instantiated.status).toBe(201);
+    const instantiatedProject = (await instantiated.json()).project as { blueprintJson: string };
+    expect(JSON.parse(instantiatedProject.blueprintJson).schemaVersion).toBe('1.0.0');
     expect((await ctx.call('GET', '/api/presets/modules')).status).toBe(200);
     expect((await ctx.call('GET', '/api/presets/modules/kyc-gate')).status).toBe(200);
     expect((await ctx.call('GET', '/api/presets/dcf-profiles')).status).toBe(200);
@@ -389,18 +399,21 @@ describe('Cerulea APIs 246-route gate and coverage suite', () => {
     expect((await ctx.call('GET', '/api/workspaces', { headers: user.headers })).status).toBe(200);
     expect((await ctx.call('GET', '/api/projects', { headers: user.headers })).status).toBe(200);
     expect((await ctx.call('GET', `/api/projects/${project.id}`, { headers: user.headers })).status).toBe(200);
-    const bpCur = (await ctx.call('GET', `/api/projects/${project.id}/blueprint`, { headers: user.headers })).json() as { version: number };
+    const bpCur = await (await ctx.call('GET', `/api/projects/${project.id}/blueprint`, { headers: user.headers })).json() as { version: number };
     expect((await ctx.call('GET', `/api/projects/${project.id}/build-state`, { headers: user.headers })).status).toBe(200);
     expect((await ctx.call('PUT', `/api/projects/${project.id}/build-state`, { headers: user.headers, body: { expectedVersion: bpCur.version, step: 2 } })).status).toBe(200);
     expect((await ctx.call('GET', `/api/projects/${project.id}/integrations`, { headers: user.headers })).status).toBe(200);
-    expect((await ctx.call('PUT', `/api/projects/${project.id}/integrations`, { headers: user.headers, body: { integrations: [{ providerId: 'stripe', category: 'Payments' }] } })).status).toBe(200);
+    expect((await ctx.call('PUT', `/api/projects/${project.id}/integrations`, { headers: user.headers, body: { expectedVersion: bpCur.version, integrations: [{ providerId: 'stripe', category: 'Payments' }] } })).status).toBe(200);
     expect((await ctx.call('GET', `/api/projects/${project.id}/ui`, { headers: user.headers })).status).toBe(200);
-    expect((await ctx.call('PUT', `/api/projects/${project.id}/ui`, { headers: user.headers, body: { views: [{ id: 'v1', name: 'Home' }] } })).status).toBe(200);
+    expect((await ctx.call('PUT', `/api/projects/${project.id}/ui`, { headers: user.headers, body: { expectedVersion: bpCur.version + 1, views: [{ id: 'v1', name: 'Home' }] } })).status).toBe(200);
     expect((await ctx.call('GET', `/api/projects/${project.id}/checkpoints`, { headers: user.headers })).status).toBe(200);
     expect((await ctx.call('PATCH', `/api/projects/${project.id}/checkpoints/${checkpoint.id}`, { headers: user.headers, body: { label: 'renamed' } })).status).toBe(200);
-    expect((await ctx.call('POST', `/api/projects/${project.id}/checkpoints/${checkpoint.id}/restore`, { headers: user.headers })).status).toBe(200);
+    expect((await ctx.call('POST', `/api/projects/${project.id}/checkpoints/${checkpoint.id}/restore`, { headers: user.headers, body: { expectedVersion: 1 } })).status).toBe(409);
+    expect((await ctx.call('POST', `/api/projects/${project.id}/checkpoints/${checkpoint.id}/restore`, { headers: user.headers, body: { expectedVersion: await blueprintVersion() } })).status).toBe(200);
     expect((await ctx.call('POST', `/api/projects/${project.id}/close`, { headers: user.headers })).status).toBe(200);
-    expect((await ctx.call('POST', '/api/compiler/compile', { headers: user.headers, body: { blueprint: { collections: [{ name: 'items' }] } } })).status).toBe(200);
+    const incompleteCompile = await ctx.call('POST', '/api/compiler/compile', { headers: user.headers, body: { blueprint: { collections: [{ name: 'items' }] } } });
+    expect(incompleteCompile.status).toBe(422);
+    expect((await incompleteCompile.json()).diagnostics.some((diagnostic: { path: string }) => diagnostic.path === '$.schemaVersion')).toBe(true);
     expect((await ctx.call('GET', '/api/deployments', { headers: user.headers })).status).toBe(200);
     expect((await ctx.call('GET', `/api/deployments/${deployment.id}`, { headers: user.headers })).status).toBe(200);
     expect((await ctx.call('GET', '/api/drivers/verify', { headers: user.headers })).status).toBe(200);
@@ -424,7 +437,9 @@ describe('Cerulea APIs 246-route gate and coverage suite', () => {
     expect((await ctx.call('GET', `/api/v1/deployments/${deployment.id}/console`)).status).toBe(200);
     expect((await ctx.call('GET', `/api/v1/deployments/${deployment.id}/sw.js`)).status).toBe(200);
     expect((await ctx.call('GET', `/api/v1/deployments/${deployment.id}/webhooks/deliveries`)).status).toBe(200);
-    expect((await ctx.call('POST', `/api/v1/deployments/${deployment.id}/proofs/verify`, { body: { recordHash: '0'.repeat(64), stateRoot: '0'.repeat(64), siblings: [] } })).status).toBe(200);
+    const forgedProof = await ctx.call('POST', `/api/v1/deployments/${deployment.id}/proofs/verify`, { body: { recordHash: '0'.repeat(64), stateRoot: '0'.repeat(64), siblings: [] } });
+    expect(forgedProof.status).toBe(400);
+    expect(((await forgedProof.json()) as { error?: { code?: string } }).error?.code).toBe('PROOF_VERIFICATION_FAILED');
     for (const p of ['/api/operator/summary', '/api/operator/limits', '/api/operator/networks', '/api/operator/billing', '/api/operator/support', '/api/operator/audit', '/api/operator/security']) {
       expect((await ctx.call('GET', p, { headers: op.headers })).status).toBe(200);
     }

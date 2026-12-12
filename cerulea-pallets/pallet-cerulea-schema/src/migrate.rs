@@ -132,6 +132,16 @@ impl MigrationStep {
             MigrationStep::AddIndex { .. } | MigrationStep::RemoveIndex { .. }
         )
     }
+
+    /// Report whether an existing integration reading this shape can break.
+    pub fn breaks_integrations(&self) -> bool {
+        matches!(
+            self,
+            MigrationStep::RemoveField { .. }
+                | MigrationStep::RenameField { .. }
+                | MigrationStep::RetypeField { .. }
+        )
+    }
 }
 
 /// One migration plan.
@@ -179,6 +189,11 @@ impl MigrationPlan {
     /// Report whether any step rewrites stored records.
     pub fn touches_records(&self) -> bool {
         self.steps.iter().any(MigrationStep::touches_records)
+    }
+
+    /// Report whether applying this plan requires structural approval.
+    pub fn breaks_integrations(&self) -> bool {
+        self.steps.iter().any(MigrationStep::breaks_integrations)
     }
 
     /// Report whether any step changes the declared indexes.

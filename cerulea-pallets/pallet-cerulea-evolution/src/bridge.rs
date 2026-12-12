@@ -125,8 +125,8 @@ impl<T: pallet_cerulea_schema::Config> SchemaMigrations for SchemaBridge<T> {
                 bytes,
             )?;
         }
-        pallet_cerulea_schema::Pallet::<T>::apply_migration(
-            RawOrigin::Signed(steward.clone()).into(),
+        pallet_cerulea_schema::Pallet::<T>::apply_approved_migration(
+            steward,
             *deployment,
             name,
             plan.from_version,

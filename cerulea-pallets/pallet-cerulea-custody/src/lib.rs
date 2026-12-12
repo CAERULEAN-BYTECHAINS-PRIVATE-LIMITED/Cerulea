@@ -457,6 +457,16 @@ pub mod pallet {
     }
 
     impl<T: Config> Pallet<T> {
+        /// Append a precomputed custody record leaf produced by parallel domain execution (`CHN-003`).
+        pub fn append_merged_leaf(leaf: [u8; 32]) -> DispatchResult {
+            PendingLeaves::<T>::try_mutate(|leaves| {
+                leaves
+                    .try_push(sp_core::H256(leaf))
+                    .map_err(|_| Error::<T>::BlockRecordsFull)?;
+                Ok(())
+            })
+        }
+
         /// Add one record to the block under construction.
         ///
         /// The block finalisation hook folds the records into a root.

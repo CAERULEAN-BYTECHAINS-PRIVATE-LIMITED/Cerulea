@@ -353,14 +353,24 @@ impl Blueprint {
             ));
         }
         let mut cursor = bytes;
-        Blueprint::decode(&mut cursor).map_err(|err| {
+        let decoded = Blueprint::decode(&mut cursor).map_err(|err| {
             Diagnostic::at(
                 DiagnosticCode::BoundExceeded,
                 Location("blueprint".to_string()),
                 format!("The Blueprint encoding could not be decoded: {err}."),
                 "Supply a valid SCALE-encoded Blueprint within structural limits.".to_string(),
             )
-        })
+        })?;
+        if !cursor.is_empty() {
+            return Err(Diagnostic::at(
+                DiagnosticCode::ValueOutOfRange,
+                Location("blueprint".to_string()),
+                "The Blueprint encoding contains trailing bytes.".to_string(),
+                "Remove data after the final Blueprint field and submit the canonical encoding."
+                    .to_string(),
+            ));
+        }
+        Ok(decoded)
     }
 
     /// Build an empty Blueprint carrying the given header.
@@ -667,11 +677,11 @@ impl Blueprint {
                 "Set the revision to 1 for a first publication.",
             ));
         }
-        if self.meta.version.schema.major != BLUEPRINT_SCHEMA_VERSION.major {
+        if !self.meta.version.schema.readable_by(&BLUEPRINT_SCHEMA_VERSION) {
             report.push(Diagnostic::new(
                 DiagnosticCode::SchemaVersionMismatch,
                 path.field("version").field("schema"),
-                "The Blueprint was written for a different major schema version.",
+                "The Blueprint was written for a schema version this runtime cannot read.",
                 "Run the Studio migration for this Blueprint before deployment.",
             ));
         }
@@ -1140,11 +1150,33 @@ mod tests {
     }
 
     #[test]
+    fn a_newer_minor_version_reports_a_mismatch() {
+        let mut blueprint = sample();
+        blueprint.meta.version.schema.minor = BLUEPRINT_SCHEMA_VERSION.minor + 1;
+        let report = blueprint
+            .validate()
+            .expect_err("a newer minor schema needs migration");
+        assert_eq!(
+            report.find("meta.version.schema").expect("the schema diagnostic").code,
+            DiagnosticCode::SchemaVersionMismatch
+        );
+    }
+
+    #[test]
     fn the_header_round_trips_through_scale() {
         let blueprint = sample();
         let bytes = blueprint.encode();
         let back = Blueprint::decode(&mut &bytes[..]).expect("the encoding decodes");
         assert_eq!(blueprint, back);
+    }
+
+    #[test]
+    fn bounded_decode_rejects_trailing_blueprint_bytes() {
+        let mut bytes = sample().encode();
+        bytes.push(0);
+        let fault = Blueprint::decode_bounded(&bytes).expect_err("trailing bytes are refused");
+        assert_eq!(fault.code, DiagnosticCode::ValueOutOfRange);
+        assert_eq!(fault.location.0, "blueprint");
     }
 
     #[test]

@@ -20,7 +20,7 @@ export interface PalletSelectionItem {
   reasons: string[];
 }
 
-export interface GeneratedChainProject {
+export interface GeneratedChainBundle {
   projectSlug: string;
   projectName: string;
   corePallets: PalletSelectionItem[];
@@ -219,152 +219,34 @@ export function resolvePalletsForBlueprint(
   return { corePallets, optionalPallets, excludedPallets };
 }
 
-export function generateStandaloneChainProject(input: {
+export function generateChainDeploymentBundle(input: {
   projectName?: string;
   slug?: string;
   selectedModules?: SelectedModuleInput[];
-  blueprint?: Record<string, any> | null;
-}): GeneratedChainProject {
+  blueprint: Record<string, any>;
+}): GeneratedChainBundle {
   const projectName = input.projectName?.trim() || 'Cerulea Custom Chain';
   const projectSlug = sanitizeSlug(input.slug || projectName);
   const selectedModules = Array.isArray(input.selectedModules) ? input.selectedModules : [];
-  const blueprint = input.blueprint ?? {
-    meta: { name: projectName, substrate: 'native', version: 1 },
-    collections: [],
-    actions: [],
-    workflows: [],
-  };
+  const blueprint = input.blueprint;
 
   const diagnostics = validateBlueprintContract(blueprint);
   const { corePallets, optionalPallets, excludedPallets } = resolvePalletsForBlueprint(selectedModules, blueprint);
-  const allPallets = [...corePallets, ...optionalPallets];
+  const selectionManifest = {
+    projectSlug,
+    projectName,
+    moduleIds: selectedModules.map((module) => String(module.id ?? module.moduleId ?? '')).filter(Boolean),
+    corePallets: corePallets.map((pallet) => pallet.crateName),
+    requestedOptionalPallets: optionalPallets.map((pallet) => pallet.crateName),
+    excludedOptionalPallets: excludedPallets,
+    runtime: 'cerulea-runtime',
+  };
+  const readme = `# ${projectName}
 
-  const workspaceCargo = `[workspace]
-resolver = "2"
-members = [
-    "node",
-    "runtime",
-]
+This is a Cerulea Blueprint deployment bundle. The saved Blueprint is the source of truth for the deployment. Provisioning runs the Cerulea node built from the project root; this bundle does not contain a separate compiled runtime or node.
 
-[workspace.package]
-edition = "2021"
-license = "Unlicense"
+The pallet selection manifest records the modules requested by the Blueprint. The running node's runtime is the project's release binary. Use the private-chain provisioning flow to create the chain configuration and start scripts.
 `;
-
-  const palletDeps = allPallets
-    .map((p) => `${p.crateName} = { path = "../../cerulea-pallets/${p.crateName}", default-features = false }`)
-    .join('\n');
-
-  const palletStdFeatures = allPallets
-    .map((p) => `    "${p.crateName}/std",`)
-    .join('\n');
-
-  const runtimeCargo = `[package]
-name = "${projectSlug}-runtime"
-version = "0.1.0"
-edition.workspace = true
-
-[dependencies]
-codec = { package = "parity-scale-codec", version = "3.6.12", default-features = false, features = ["derive"] }
-scale-info = { version = "2.11.1", default-features = false, features = ["derive"] }
-frame-support = { version = "39.0.0", default-features = false }
-frame-system = { version = "39.0.0", default-features = false }
-frame-executive = { version = "39.0.0", default-features = false }
-sp-runtime = { version = "40.0.0", default-features = false }
-pallet-timestamp = { version = "38.0.0", default-features = false }
-pallet-balances = { version = "40.0.0", default-features = false }
-
-# Blueprint-selected Cerulea pallets (${allPallets.length} total: ${corePallets.length} core + ${optionalPallets.length} blueprint)
-${palletDeps}
-
-[features]
-default = ["std"]
-std = [
-    "codec/std",
-    "scale-info/std",
-    "frame-support/std",
-    "frame-system/std",
-    "frame-executive/std",
-    "sp-runtime/std",
-    "pallet-timestamp/std",
-    "pallet-balances/std",
-${palletStdFeatures}
-]
-`;
-
-  const constructEntries = allPallets
-    .map((p) => `        ${p.runtimeType}: ${p.palletName},`)
-    .join('\n');
-
-  const runtimeLib = `#![cfg_attr(not(feature = "std"), no_std)]
-
-//! Standalone Cerulea Runtime generated from Blueprint "${projectName}".
-//! Included pallets (${allPallets.length}): ${allPallets.map((p) => p.crateName).join(', ')}
-//! Excluded unused pallets (${excludedPallets.length}): ${excludedPallets.join(', ') || 'none'}
-
-pub const BLUEPRINT_JSON: &str = include_str!("../../blueprint.json");
-
-#[frame_support::runtime]
-mod runtime {
-    #[runtime::runtime]
-    #[runtime::derive(
-        RuntimeCall,
-        RuntimeEvent,
-        RuntimeError,
-        RuntimeOrigin,
-        RuntimeFreezeReason,
-        RuntimeHoldReason,
-        RuntimeSlashReason,
-        RuntimeLockId,
-        RuntimeTask
-    )]
-    pub struct Runtime;
-
-    #[runtime::pallet_index(0)]
-    pub type System = frame_system;
-    #[runtime::pallet_index(1)]
-    pub type Timestamp = pallet_timestamp;
-    #[runtime::pallet_index(2)]
-    pub type Balances = pallet_balances;
-
-    // Cerulea Pallets selected from Blueprint
-${constructEntries}
-}
-`;
-
-  const nodeCargo = `[package]
-name = "${projectSlug}-node"
-version = "0.1.0"
-edition.workspace = true
-
-[dependencies]
-${projectSlug}-runtime = { path = "../runtime" }
-`;
-
-  const nodeMain = `//! Standalone node launcher for ${projectName} (${projectSlug}).
-
-fn main() {
-    println!("Starting ${projectName} (${projectSlug}-node) with ${allPallets.length} blueprint pallets...");
-}
-`;
-
-  const readme = `# ${projectName} (${projectSlug})
-
-Generated from your Cerulea Studio Blueprint.
-
-## Included Pallets (${allPallets.length})
-${allPallets.map((p) => `- \`${p.crateName}\` (${p.core ? 'core' : 'blueprint'}): ${p.reasons.join('; ')}`).join('\n')}
-
-## Excluded Pallets (${excludedPallets.length})
-${excludedPallets.length ? excludedPallets.map((p) => `- \`${p}\``).join('\n') : '- None (all optional pallets included)'}
-
-## Build & Run
-\`\`\`bash
-cargo build --release
-./target/release/${projectSlug}-node --dev --cerulea-extensions
-\`\`\`
-`;
-
   return {
     projectSlug,
     projectName,
@@ -373,12 +255,8 @@ cargo build --release
     excludedPallets,
     diagnosticsCount: diagnostics.length,
     files: [
-      { path: 'Cargo.toml', content: workspaceCargo },
-      { path: 'runtime/Cargo.toml', content: runtimeCargo },
-      { path: 'runtime/src/lib.rs', content: runtimeLib },
-      { path: 'node/Cargo.toml', content: nodeCargo },
-      { path: 'node/src/main.rs', content: nodeMain },
       { path: 'blueprint.json', content: JSON.stringify(blueprint, null, 2) },
+      { path: 'selection-manifest.json', content: JSON.stringify(selectionManifest, null, 2) },
       { path: 'README.md', content: readme },
     ],
   };

@@ -27,6 +27,7 @@ extern crate alloc;
 pub mod evm_substrate;
 pub mod execute;
 pub mod manifest_guard;
+pub mod setup;
 pub mod view;
 pub mod wasm_substrate;
 pub mod weights;
@@ -44,6 +45,7 @@ mod tests;
 mod tests_support;
 
 pub use execute::{ExecutionOutcome, NoWorkflows, TransitionSink};
+pub use setup::{BlueprintSetup, OnChainSetup};
 pub use pallet::*;
 pub use view::Row;
 pub use weights::WeightInfo;
@@ -208,6 +210,9 @@ pub mod pallet {
         /// The registry that answers which roles an actor holds.
         type Identity: IdentityRegistry<AccountId = Self::AccountId>;
 
+        /// Apply the Blueprint's declared units, roles and grants during installation.
+        type Setup: BlueprintSetup<Self::AccountId>;
+
         /// The place a transition effect sends its request.
         type Workflows: crate::execute::TransitionSink<AccountId = Self::AccountId>;
 
@@ -311,6 +316,10 @@ pub mod pallet {
         OptionQuery,
     >;
 
+    /// Sticky per-extrinsic breach latch inspected by the runtime domain runner (`AMF-005`).
+    #[pallet::storage]
+    pub type GuardBreachLatch<T: Config> = StorageValue<_, bool, ValueQuery>;
+
     /// The Blueprints a chain specification installs at genesis.
     ///
     /// Each entry is the canonical encoding of one Blueprint. The build
@@ -330,7 +339,7 @@ pub mod pallet {
     impl<T: Config> BuildGenesisConfig for GenesisConfig<T> {
         fn build(&self) {
             for bytes in self.blueprints.iter() {
-                let parsed = Blueprint::decode(&mut bytes.as_slice()).expect(
+                let parsed = Blueprint::decode_bounded(bytes.as_slice()).expect(
                     "A genesis Blueprint fails to decode. Supply the canonical encoding the Studio produces.",
                 );
                 parsed.validate().expect(
@@ -516,7 +525,8 @@ pub mod pallet {
         /// Blueprint. Installation validates the whole Blueprint and then
         /// registers every type and every collection it declares.
         #[pallet::call_index(0)]
-        #[pallet::weight(T::WeightInfo::install_blueprint())]
+        #[pallet::weight(T::WeightInfo::install_blueprint().saturating_add(T::Setup::weight(blueprint.as_slice())))]
+        #[frame_support::transactional]
         pub fn install_blueprint(
             origin: OriginFor<T>,
             blueprint: BoundedVec<u8, T::MaxBlueprintBytes>,
@@ -529,7 +539,7 @@ pub mod pallet {
                 blueprint.len(),
             )
             .map_err(|_| Error::<T>::BlueprintAboveBound)?;
-            let parsed = Blueprint::decode(&mut blueprint.as_slice())
+            let parsed = Blueprint::decode_bounded(blueprint.as_slice())
                 .map_err(|_| Error::<T>::PayloadUnreadable)?;
             parsed
                 .validate()
@@ -541,6 +551,7 @@ pub mod pallet {
                 Error::<T>::BlueprintPresent
             );
             T::Schema::register_blueprint(&deployment, &parsed)?;
+            T::Setup::install(&deployment, &installer, &parsed)?;
 
             let collections = u32::try_from(parsed.collections.len()).unwrap_or(u32::MAX);
             let actions = u32::try_from(parsed.actions.len()).unwrap_or(u32::MAX);
@@ -575,6 +586,10 @@ pub mod pallet {
                 .map_err(|_| Error::<T>::PayloadUnreadable)?;
             let text = alloc::string::String::from_utf8(action.to_vec())
                 .map_err(|_| Error::<T>::ActionUnknown)?;
+            ensure!(
+                Self::installed(&deployment)?.meta.substrate == cerulea_blueprint::SubstrateTarget::Native,
+                Error::<T>::ManifestBreach
+            );
             Self::run_action(&deployment, &who, &text, &parsed).map(|_| ())
         }
 
@@ -642,6 +657,10 @@ pub mod pallet {
             let code_hash = sp_crypto_hashing::blake2_256(&code);
             let mut address = [0u8; 20];
             address.copy_from_slice(&code_hash[..20]);
+            ensure!(
+                !EvmContracts::<T>::contains_key(address),
+                Error::<T>::BlueprintPresent
+            );
             EvmContracts::<T>::insert(address, code.into_inner());
             EvmContractDeployers::<T>::insert(address, who.clone());
             Self::deposit_event(Event::EvmContractDeployed {
@@ -679,7 +698,10 @@ pub mod pallet {
                 manifest,
             )
             .map_err(|err| match err {
-                evm_substrate::EvmSubstrateError::ManifestViolation => Error::<T>::ManifestBreach,
+                evm_substrate::EvmSubstrateError::ManifestViolation => {
+                    GuardBreachLatch::<T>::put(true);
+                    Error::<T>::ManifestBreach
+                }
                 _ => Error::<T>::BudgetSpent,
             })?;
 
@@ -711,17 +733,36 @@ pub mod pallet {
                 .map_err(|_| Error::<T>::PayloadUnreadable)?;
             let text = alloc::string::String::from_utf8(action.to_vec())
                 .map_err(|_| Error::<T>::ActionUnknown)?;
-            if let Some(bound_artifact) = BlueprintActionArtifacts::<T>::get(deployment, &action) {
-                ensure!(
-                    bound_artifact == SubstrateArtifact::Evm(address),
-                    Error::<T>::ManifestBreach
-                );
-            }
+            ensure!(
+                Self::installed(&deployment)?.meta.substrate == cerulea_blueprint::SubstrateTarget::Evm,
+                Error::<T>::ManifestBreach
+            );
+            ensure!(
+                BlueprintActionArtifacts::<T>::get(deployment, &action)
+                    == Some(SubstrateArtifact::Evm(address)),
+                Error::<T>::ManifestBreach
+            );
             let access_manifest = Self::action_manifest(&deployment, &who, &text, &parsed)?;
-            let bound_col = EvmContractCollections::<T>::get(address);
+            let bound_col = EvmContractCollections::<T>::get(address)
+                .ok_or(Error::<T>::ManifestBreach)?;
+            ensure!(
+                Self::installed(&deployment)?
+                    .collections
+                    .iter()
+                    .any(|collection| collection.id == bound_col),
+                Error::<T>::ManifestBreach
+            );
+            ensure!(
+                access_manifest
+                    .reads
+                    .iter()
+                    .chain(access_manifest.writes.iter())
+                    .any(|entry| entry.collection == bound_col),
+                Error::<T>::ManifestBreach
+            );
             let evm_manifest = evm_substrate::EvmAccessManifest::from_access_manifest_with_binding(
                 &access_manifest,
-                bound_col.as_ref().map(|col| (col, address)),
+                Some((&bound_col, address)),
             );
 
             let code = EvmContracts::<T>::get(address).ok_or(Error::<T>::BlueprintAbsent)?;
@@ -742,7 +783,10 @@ pub mod pallet {
                 evm_manifest,
             )
             .map_err(|err| match err {
-                evm_substrate::EvmSubstrateError::ManifestViolation => Error::<T>::ManifestBreach,
+                evm_substrate::EvmSubstrateError::ManifestViolation => {
+                    GuardBreachLatch::<T>::put(true);
+                    Error::<T>::ManifestBreach
+                }
                 _ => Error::<T>::BudgetSpent,
             })?;
 
@@ -767,6 +811,10 @@ pub mod pallet {
             let who = ensure_signed(origin)?;
             ensure!(!code.is_empty(), Error::<T>::PayloadUnreadable);
             let code_hash = sp_crypto_hashing::blake2_256(&code);
+            ensure!(
+                !WasmContracts::<T>::contains_key(code_hash),
+                Error::<T>::BlueprintPresent
+            );
             WasmContracts::<T>::insert(code_hash, code.into_inner());
             WasmContractDeployers::<T>::insert(code_hash, who.clone());
             Self::deposit_event(Event::WasmContractDeployed {
@@ -794,12 +842,15 @@ pub mod pallet {
                 .map_err(|_| Error::<T>::PayloadUnreadable)?;
             let text = alloc::string::String::from_utf8(action.to_vec())
                 .map_err(|_| Error::<T>::ActionUnknown)?;
-            if let Some(bound_artifact) = BlueprintActionArtifacts::<T>::get(deployment, &action) {
-                ensure!(
-                    bound_artifact == SubstrateArtifact::Wasm(code_hash),
-                    Error::<T>::ManifestBreach
-                );
-            }
+            ensure!(
+                Self::installed(&deployment)?.meta.substrate == cerulea_blueprint::SubstrateTarget::Wasm,
+                Error::<T>::ManifestBreach
+            );
+            ensure!(
+                BlueprintActionArtifacts::<T>::get(deployment, &action)
+                    == Some(SubstrateArtifact::Wasm(code_hash)),
+                Error::<T>::ManifestBreach
+            );
             let access_manifest = Self::action_manifest(&deployment, &who, &text, &parsed)?;
             let exit_code = wasm_substrate::execute_wasm_bytecode_guarded::<T>(
                 deployment,
@@ -807,7 +858,13 @@ pub mod pallet {
                 &access_manifest,
                 &code,
                 fuel_limit,
-            )?;
+            )
+            .map_err(|err| {
+                if err == sp_runtime::DispatchError::from(Error::<T>::ManifestBreach) {
+                    GuardBreachLatch::<T>::put(true);
+                }
+                err
+            })?;
             Self::deposit_event(Event::WasmActionExecuted {
                 deployment,
                 code_hash,
@@ -833,6 +890,10 @@ pub mod pallet {
             );
             ensure!(
                 EvmContractDeployers::<T>::get(address).as_ref() == Some(&who),
+                Error::<T>::PermissionDenied
+            );
+            ensure!(
+                InstalledBy::<T>::get(deployment).as_ref() == Some(&who),
                 Error::<T>::PermissionDenied
             );
             let bp = Self::installed(&deployment)?;
@@ -864,14 +925,26 @@ pub mod pallet {
                 bp.actions.iter().any(|a| a.id.as_str() == action_str),
                 Error::<T>::ActionUnknown
             );
+            ensure!(
+                InstalledBy::<T>::get(deployment).as_ref() == Some(&who),
+                Error::<T>::PermissionDenied
+            );
             match artifact {
                 SubstrateArtifact::Evm(addr) => {
+                    ensure!(
+                        bp.meta.substrate == cerulea_blueprint::SubstrateTarget::Evm,
+                        Error::<T>::ManifestBreach
+                    );
                     ensure!(
                         EvmContractDeployers::<T>::get(addr).as_ref() == Some(&who),
                         Error::<T>::PermissionDenied
                     );
                 }
                 SubstrateArtifact::Wasm(hash) => {
+                    ensure!(
+                        bp.meta.substrate == cerulea_blueprint::SubstrateTarget::Wasm,
+                        Error::<T>::ManifestBreach
+                    );
                     ensure!(
                         WasmContractDeployers::<T>::get(hash).as_ref() == Some(&who),
                         Error::<T>::PermissionDenied

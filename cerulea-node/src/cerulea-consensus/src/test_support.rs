@@ -437,6 +437,23 @@ sp_api::mock_impl_runtime_apis! {
                 .map_err(|e| format!("{e:?}").into_bytes())
         }
 
+        fn is_inherent_extrinsic(_extrinsic: <Block as sp_runtime::traits::Block>::Extrinsic) -> bool {
+            false
+        }
+
+        fn signer_partition_key(_extrinsic: <Block as sp_runtime::traits::Block>::Extrinsic) -> Option<[u8; 16]> {
+            None
+        }
+
+        fn finalize_block_with_domain_results(
+            header: <Block as sp_runtime::traits::Block>::Header,
+            _inherents: Vec<<Block as sp_runtime::traits::Block>::Extrinsic>,
+            _extrinsics: Vec<<Block as sp_runtime::traits::Block>::Extrinsic>,
+            _domain_results: Vec<cerulea_primitives::domain_execution::DomainExecutionResult>,
+        ) -> Result<<Block as sp_runtime::traits::Block>::Header, Vec<u8>> {
+            Ok(header)
+        }
+
         #[advanced]
         fn get_assurance_thresholds(&self, at: H256) -> Result<(u8, u8, u8, u8), ApiError> {
             self.ask("DcfApi_get_assurance_thresholds", at, ())

@@ -36,6 +36,7 @@ import ReactFlow, {
 import 'reactflow/dist/style.css';
 
 import { useStudio } from '@/context/StudioContext';
+import { saveBlueprintWithVersion } from '@/lib/project-state';
 import {
   OUTCOME_CATALOGUE,
   resolveDependencyClosure,
@@ -438,7 +439,9 @@ function Step1Inner({ goPrev, goNext }: { goPrev?: () => void; goNext?: () => vo
     projectType: ctxProjectType,
     projectId: ctxProjectId,
     selectedModules: ctxSelectedModules,
+    selectedOutcomes: ctxSelectedOutcomes,
     step1Graph: ctxStep1Graph,
+    blueprintVersion: ctxBlueprintVersion,
     setStudioState,
     saveDraftToApi,
   } = useStudio();
@@ -457,7 +460,7 @@ function Step1Inner({ goPrev, goNext }: { goPrev?: () => void; goNext?: () => vo
   const [isSpotlightOpen, setIsSpotlightOpen] = React.useState(false);
   const [isHelpOpen, setIsHelpOpen] = React.useState(false);
   const [q, setQ] = React.useState('');
-  const [selectedOutcomeIds, setSelectedOutcomeIds] = React.useState<string[]>([]);
+  const [selectedOutcomeIds, setSelectedOutcomeIds] = React.useState<string[]>(ctxSelectedOutcomes);
   const [outcomeSearch, setOutcomeSearch] = React.useState('');
   const [outcomeArea, setOutcomeArea] = React.useState('All');
   const [outcomesOpen, setOutcomesOpen] = React.useState(true);
@@ -573,27 +576,53 @@ function Step1Inner({ goPrev, goNext }: { goPrev?: () => void; goNext?: () => vo
   const libById = React.useMemo(() => new Map(library.map((m) => [m.moduleId, m] as const)), [library]);
 
   /* ------ Persistence (STU-055, STU-057) ------ */
-  async function persistBlueprintNow() {
-    if (!ctxProjectId) return;
-    const mods = nodes.map((n) => ({
-      moduleId: (n.data as any)?.moduleId,
-      label: (n.data as any)?.label,
-      group: (n.data as any)?.group,
-      config: (n.data as any)?.config,
-      outcomeStatement: (n.data as any)?.outcomeStatement,
-    }));
+  async function persistBlueprintNow(): Promise<boolean> {
+    if (!ctxProjectId || !seededRef.current) return false;
     const moduleIds = nodes.map((n) => n.data?.moduleId).filter(Boolean) as string[];
     try {
-      await fetch(`/api/projects/${encodeURIComponent(ctxProjectId)}/blueprint`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          modules: mods,
-          outcomes: selectedOutcomeIds,
-          graph: { nodes, edges },
+      const currentResponse = await fetch(`/api/projects/${encodeURIComponent(ctxProjectId)}/blueprint`, { cache: 'no-store' });
+      if (!currentResponse.ok) throw new Error('The current Blueprint could not be loaded.');
+      const current = await currentResponse.json() as { version: number; blueprint: Record<string, unknown> };
+      if (ctxBlueprintVersion > 0 && current.version !== ctxBlueprintVersion) {
+        setStudioState({ draftSaveError: `A newer Blueprint version (${current.version}) exists. Reload the project and reapply your changes.` });
+        return false;
+      }
+      const existingOutcomes = new Map((Array.isArray(current.blueprint.outcomes) ? current.blueprint.outcomes : []).map((entry: any) => [entry.id, entry]));
+      const existingModules = new Map((Array.isArray(current.blueprint.modules) ? current.blueprint.modules : []).map((entry: any) => [entry.id, entry]));
+      const nodeModules = new Map(nodes.map((node) => [node.id, String(node.data?.moduleId ?? '')]));
+      const { graph: _legacyGraph, ...document } = current.blueprint;
+      const blueprint = {
+        ...document,
+        outcomes: selectedOutcomeIds.map((id) => existingOutcomes.get(id) ?? { id }),
+        modules: nodes.filter((node) => node.data?.moduleId).map((node) => {
+          const id = String(node.data.moduleId);
+          const previous = (existingModules.get(id) ?? {}) as { params?: Record<string, unknown>; name?: string };
+          return {
+            ...previous,
+            id,
+            name: previous.name ?? String(node.data.title ?? id),
+            params: {
+              ...previous.params,
+              nodeId: node.id,
+              x: Math.round(node.position.x),
+              y: Math.round(node.position.y),
+            },
+          };
         }),
-      });
-      await fetch(`/api/projects/${encodeURIComponent(ctxProjectId)}/build-state`, {
+        links: edges.filter((edge) => nodeModules.get(edge.source) && nodeModules.get(edge.target)).map((edge) => ({
+          source: nodeModules.get(edge.source)!,
+          target: nodeModules.get(edge.target)!,
+          kind: edge.data?.rel ?? 'requires',
+        })),
+      };
+      const saved = await saveBlueprintWithVersion({ projectId: ctxProjectId, blueprint, expectedVersion: current.version });
+      if (!saved.ok) {
+        setStudioState({ draftSaveError: saved.error ?? 'The Blueprint could not be saved.' });
+        return false;
+      }
+      const savedVersion = saved.version ?? current.version;
+      setStudioState({ blueprintVersion: savedVersion, draftSaveError: undefined });
+      const stateResponse = await fetch(`/api/projects/${encodeURIComponent(ctxProjectId)}/build-state`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -601,18 +630,23 @@ function Step1Inner({ goPrev, goNext }: { goPrev?: () => void; goNext?: () => vo
           stepFlags: { blueprint: moduleIds.length > 0 },
         }),
       });
-      await saveDraftToApi(
+      if (!stateResponse.ok) throw new Error(`The Blueprint was saved, but the step marker failed (HTTP ${stateResponse.status}).`);
+      return await saveDraftToApi(
         1,
         { step1Graph: { nodes, edges }, selectedModules: moduleIds, outcomes: selectedOutcomeIds },
         ctxProjectId,
+        savedVersion,
       );
-    } catch (err) { console.warn(err); }
+    } catch (err) {
+      setStudioState({ draftSaveError: err instanceof Error ? err.message : 'The Blueprint could not be saved.' });
+      return false;
+    }
   }
 
   React.useEffect(() => {
     if (nodes.length > 0) {
        const moduleIds = nodes.map(n => n.data?.moduleId).filter(Boolean) as string[];
-       setStudioState({ selectedModules: moduleIds, step1Graph: { nodes, edges } });
+       setStudioState({ selectedModules: moduleIds, selectedOutcomes: selectedOutcomeIds, step1Graph: { nodes, edges } });
     }
     const timer = setTimeout(persistBlueprintNow, 600);
     return () => clearTimeout(timer);
@@ -629,6 +663,7 @@ function Step1Inner({ goPrev, goNext }: { goPrev?: () => void; goNext?: () => vo
        if (ctxStep1Graph?.nodes?.length) {
           setNodes(ctxStep1Graph.nodes);
           setEdges(ctxStep1Graph.edges || []);
+          setSelectedOutcomeIds(ctxSelectedOutcomes);
           seededRef.current = true;
           return;
        }
@@ -643,6 +678,7 @@ function Step1Inner({ goPrev, goNext }: { goPrev?: () => void; goNext?: () => vo
               if (bp?.graph?.nodes?.length) {
                 setNodes(bp.graph.nodes);
                 setEdges(bp.graph.edges || []);
+                setSelectedOutcomeIds(Array.isArray(bp.outcomes) ? bp.outcomes.map((outcome: { id?: string }) => outcome.id).filter(Boolean) : []);
                 seededRef.current = true;
                 return;
               }
@@ -828,15 +864,16 @@ function Step1Inner({ goPrev, goNext }: { goPrev?: () => void; goNext?: () => vo
   const handleSaveNow = async () => {
     setSaving(true);
     try {
-      await persistBlueprintNow();
-      setSavedNotice(true);
-      setTimeout(() => setSavedNotice(false), 2000);
+      if (await persistBlueprintNow()) {
+        setSavedNotice(true);
+        setTimeout(() => setSavedNotice(false), 2000);
+      }
     } finally {
       setSaving(false);
     }
   };
 
-  const handleNext = async () => { await persistBlueprintNow(); if (goNext) goNext(); };
+  const handleNext = async () => { if (await persistBlueprintNow()) goNext?.(); };
 
   // Filter Spotlight
   const filteredLib = React.useMemo(() => {

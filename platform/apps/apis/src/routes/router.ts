@@ -29,6 +29,11 @@ import {
 import { enforceSurfaceAccessKey } from '../security/surface-auth.js';
 import { compileBlueprint } from '../services/compiler.js';
 import { executeAtomicDeployment } from '../services/deployment.js';
+import {
+  buildRecordInclusionProof,
+  computeDeploymentStateRoot,
+  verifyRecordInclusionProof,
+} from '../services/inclusion-proof.js';
 import { LicensingService } from '../services/licensing.js';
 import { RelayerService } from '../services/relayer.js';
 import { deliverSignedWebhooks, ensureExplorerChainWatcher, publishDeploymentEvent, subscribeDeploymentStream } from '../services/surface-events.js';
@@ -812,6 +817,16 @@ export function createRequestHandler(ctx: ApisContext) {
           throw new ApiError(400, 'DIVISION_TRACK_FORBIDDEN', 'A Government project never carries a decentralised application track.', 'Use the private Blockchain track inside Government.');
         }
         const projectType: 'dapp' | 'blockchain' = body.division === 'dapps' ? body.projectType ?? 'dapp' : 'blockchain';
+        const blueprintObj = {
+          schemaVersion: '1.0.0',
+          types: [], collections: [], identities: [], permissions: [], rules: [],
+          actions: [], workflows: [], events: [], views: [], integrations: [], governance: {},
+          ...body.blueprint,
+        };
+        const createFaults = validateBlueprintDocument(blueprintObj);
+        if (createFaults.length > 0) {
+          throw new ApiError(400, 'BLUEPRINT_SCHEMA_INVALID', `${createFaults[0].path}: ${createFaults[0].message}`, createFaults[0].fix, { faults: createFaults });
+        }
 
         let workspace = body.workspaceId ? await ctx.store.findWorkspaceById(body.workspaceId) : null;
         if (workspace && (workspace.ownerId !== claims.sub || workspace.division !== body.division)) {
@@ -832,24 +847,11 @@ export function createRequestHandler(ctx: ApisContext) {
           }
         }
 
-        const blueprintObj = body.blueprint ?? {
-          schemaVersion: '1.0.0',
-          types: [],
-          collections: [],
-          identities: [],
-          permissions: [],
-          rules: [],
-          actions: [],
-          workflows: [],
-          events: [],
-          views: [],
-          integrations: [],
-          governance: {},
-        };
         const blueprintJson = JSON.stringify(blueprintObj);
         const blueprintHash = canonicalHash(blueprintObj);
-        const project = await ctx.store.createProject({
-          id: `prj_${nanoid(12)}`,
+        const projectId = `prj_${nanoid(12)}`;
+        const project = await ctx.store.createProjectWithCheckpoint({
+          id: projectId,
           workspaceId: workspace.id,
           userId: claims.sub,
           division: body.division,
@@ -862,11 +864,9 @@ export function createRequestHandler(ctx: ApisContext) {
           blueprintHash,
           blueprintVersion: 1,
           buildStateJson: JSON.stringify(body.buildState ?? { disclosureLevel: body.division === 'dapps' ? 'outcomes' : 'designer', stepsDone: [] }),
-        });
-
-        await ctx.store.createCheckpoint({
+        }, {
           id: `chk_${nanoid(12)}`,
-          projectId: project.id,
+          projectId,
           contentAddress: blueprintHash,
           blueprintJson,
           patchJson: '{}',
@@ -880,7 +880,7 @@ export function createRequestHandler(ctx: ApisContext) {
       }
 
       const projectMatch = pathname.match(
-        /^\/api\/projects\/([^/]+)(?:\/(blueprint|build-state|integrations|ui|close|checkpoints))?(?:\/([^/]+))?(?:\/(restore))?$/
+        /^\/api\/projects\/([^/]+)(?:\/(blueprint|build-state|integrations|ui|close|checkpoints)(?:\/([^/]+)(?:\/(restore))?)?)?$/
       );
       if (projectMatch && pathname !== '/api/projects/import') {
         const claims = await requireSession(req, ctx, networkGroup);
@@ -938,16 +938,7 @@ export function createRequestHandler(ctx: ApisContext) {
             });
           }
           const nextJson = JSON.stringify(body.blueprint);
-          const result = await ctx.store.updateProjectBlueprint(project.id, body.expectedVersion, nextJson, nextHash);
-          if (!result.updated) {
-            throw new ApiError(
-              409,
-              'STALE_BLUEPRINT_VERSION',
-              `The Blueprint changed to version ${result.currentVersion} while you were editing version ${body.expectedVersion}.`,
-              `Reload version ${result.currentVersion} and reapply your change.`
-            );
-          }
-          await ctx.store.createCheckpoint({
+          const result = await ctx.store.saveBlueprintVersion(project.id, body.expectedVersion, nextJson, nextHash, {
             id: `chk_${nanoid(12)}`,
             projectId: project.id,
             contentAddress: nextHash,
@@ -956,8 +947,16 @@ export function createRequestHandler(ctx: ApisContext) {
             cause: body.cause ?? 'Blueprint saved',
             authorId: claims.sub,
             authorKind: body.authorKind ?? 'user',
-            label: `Blueprint v${result.currentVersion}`,
+            label: `Blueprint v${body.expectedVersion + 1}`,
           });
+          if (!result.updated) {
+            throw new ApiError(
+              409,
+              'STALE_BLUEPRINT_VERSION',
+              `The Blueprint changed to version ${result.currentVersion} while you were editing version ${body.expectedVersion}.`,
+              `Reload version ${result.currentVersion} and reapply your change.`
+            );
+          }
           return sendJson(res, 200, { ok: true, version: result.currentVersion, contentAddress: nextHash, project: result.project });
         }
 
@@ -975,35 +974,117 @@ export function createRequestHandler(ctx: ApisContext) {
               `Reload version ${project.blueprintVersion} and apply your change again.`
             );
           }
-          const updated = await ctx.store.updateProjectBuildState(project.id, JSON.stringify(raw ?? {}));
-          return sendJson(res, 200, { ok: true, buildState: updated ? JSON.parse(updated.buildStateJson) : raw });
+          const current = JSON.parse(project.buildStateJson) as Record<string, unknown>;
+          const { expectedVersion: _expectedVersion, ...patch } = raw ?? {};
+          const next: Record<string, unknown> = { ...current, ...patch };
+          for (const section of ['foundation', 'compose', 'policies', 'substrate', 'stepFlags', 'drafts']) {
+            const oldValue = current[section];
+            const newValue = patch[section];
+            if (oldValue && newValue && typeof oldValue === 'object' && typeof newValue === 'object' && !Array.isArray(oldValue) && !Array.isArray(newValue)) {
+              next[section] = { ...oldValue, ...newValue };
+            }
+          }
+          const updated = await ctx.store.updateProjectBuildState(project.id, JSON.stringify(next));
+          return sendJson(res, 200, { ok: true, buildState: updated ? JSON.parse(updated.buildStateJson) : next });
         }
 
         if (subResource === 'integrations') {
           const bp = JSON.parse(project.blueprintJson) as Record<string, unknown>;
           if (method === 'GET') {
-            return sendJson(res, 200, { ok: true, integrations: bp.integrations ?? [] });
+            const integrations = Array.isArray(bp.integrations) ? bp.integrations as Array<{ providerId?: string; credentialRef?: string }> : [];
+            const configuredProviders: string[] = [];
+            for (const integration of integrations) {
+              if (!integration.providerId || !integration.credentialRef) continue;
+              const sealed = await ctx.store.getStateJson<{ ciphertext?: string }>(`integration_credentials:${project.id}:${integration.credentialRef}`);
+              if (sealed?.ciphertext) configuredProviders.push(integration.providerId);
+            }
+            return sendJson(res, 200, { ok: true, version: project.blueprintVersion, integrations, configuredProviders });
           }
           if (method === 'PUT' || method === 'PATCH') {
             const body = parseBody(
               z.object({
+                expectedVersion: z.number().int().min(1),
                 integrations: z.array(
                   z.object({
                     providerId: z.string().min(1),
                     category: z.string().min(1),
                     environment: z.enum(['test', 'live']).default('test'),
                     enabled: z.boolean().default(true),
+                    credentials: z.record(z.string(), z.string().max(4096)).optional(),
                   })
-                ),
+                ).max(100),
               }),
               await readJsonBody(req)
             );
-            // Credentials are withheld from the Blueprint (BLP-014, STU-086)
-            const nextBp = { ...bp, integrations: body.integrations };
+            if (body.expectedVersion !== project.blueprintVersion) {
+              throw new ApiError(409, 'STALE_BLUEPRINT_VERSION', `The Blueprint changed to version ${project.blueprintVersion}.`, `Reload version ${project.blueprintVersion} and reapply your change.`);
+            }
+            if (new Set(body.integrations.map((item) => item.providerId)).size !== body.integrations.length) {
+              throw new ApiError(400, 'DUPLICATE_INTEGRATION', 'Each provider may appear once.', 'Remove duplicate provider entries.');
+            }
+            if (body.integrations.some((item) => Object.keys(item.credentials ?? {}).length > 32)) {
+              throw new ApiError(400, 'TOO_MANY_CREDENTIAL_FIELDS', 'An integration has too many credential fields.', 'Keep at most 32 credential fields per provider.');
+            }
+            // Store immutable encrypted credential versions before publishing their opaque references.
+            // A failed Blueprint version check can leave an unreachable sealed value, never a live mismatch.
+            const vaultKey = crypto.createHash('sha256').update(ctx.config.keyEncryptionKey).digest();
+            const previousIntegrations = Array.isArray(bp.integrations)
+              ? bp.integrations as Array<{ providerId?: string; credentialRef?: string }>
+              : [];
+            const selectedIntegrations: Array<{ providerId: string; category: string; environment: 'test' | 'live'; enabled: boolean; credentialRef?: string }> = [];
+            for (const { credentials, ...selection } of body.integrations) {
+              const previous = previousIntegrations.find((item) => item.providerId === selection.providerId);
+              let credentialRef = previous?.credentialRef;
+              if (credentials && Object.keys(credentials).length > 0) {
+                let sameCredentials = false;
+                if (credentialRef) {
+                  const sealed = await ctx.store.getStateJson<{ iv: string; tag: string; ciphertext: string }>(`integration_credentials:${project.id}:${credentialRef}`);
+                  if (!sealed) throw new ApiError(500, 'INTEGRATION_VAULT_MISSING', 'A saved integration credential is unavailable.', 'Contact the project administrator.');
+                  try {
+                    const decipher = crypto.createDecipheriv('aes-256-gcm', vaultKey, Buffer.from(sealed.iv, 'hex'));
+                    decipher.setAAD(Buffer.from(`${project.id}:${selection.providerId}`, 'utf8'));
+                    decipher.setAuthTag(Buffer.from(sealed.tag, 'hex'));
+                    const previousCredentials = JSON.parse(Buffer.concat([decipher.update(Buffer.from(sealed.ciphertext, 'hex')), decipher.final()]).toString('utf8'));
+                    sameCredentials = canonicalHash(previousCredentials) === canonicalHash(credentials);
+                  } catch {
+                    throw new ApiError(500, 'INTEGRATION_VAULT_UNREADABLE', 'A saved integration credential could not be opened.', 'Contact the project administrator.');
+                  }
+                }
+                if (!sameCredentials) {
+                  credentialRef = `crd_${nanoid(20)}`;
+                  const iv = crypto.randomBytes(12);
+                  const cipher = crypto.createCipheriv('aes-256-gcm', vaultKey, iv);
+                  cipher.setAAD(Buffer.from(`${project.id}:${selection.providerId}`, 'utf8'));
+                  const ciphertext = Buffer.concat([cipher.update(JSON.stringify(credentials), 'utf8'), cipher.final()]);
+                  await ctx.store.setStateJson(`integration_credentials:${project.id}:${credentialRef}`, {
+                    version: 1,
+                    iv: iv.toString('hex'),
+                    tag: cipher.getAuthTag().toString('hex'),
+                    ciphertext: ciphertext.toString('hex'),
+                  });
+                }
+              }
+              selectedIntegrations.push({ ...selection, ...(credentialRef ? { credentialRef } : {}) });
+            }
+            const nextBp = { ...bp, integrations: selectedIntegrations };
+            const integrationFaults = validateBlueprintDocument(nextBp);
+            if (integrationFaults.length > 0) {
+              throw new ApiError(400, 'BLUEPRINT_SCHEMA_INVALID', `${integrationFaults[0].path}: ${integrationFaults[0].message}`, integrationFaults[0].fix, { faults: integrationFaults });
+            }
             const nextJson = JSON.stringify(nextBp);
             const nextHash = canonicalHash(nextBp);
-            const saved = await ctx.store.updateProjectBlueprint(project.id, project.blueprintVersion, nextJson, nextHash);
-            return sendJson(res, 200, { ok: true, version: saved.currentVersion, integrations: body.integrations });
+            if (nextHash === project.blueprintHash) {
+              return sendJson(res, 200, { ok: true, unchanged: true, version: project.blueprintVersion, integrations: selectedIntegrations });
+            }
+            const saved = await ctx.store.saveBlueprintVersion(project.id, project.blueprintVersion, nextJson, nextHash, {
+              id: `chk_${nanoid(12)}`, projectId: project.id, contentAddress: nextHash,
+              blueprintJson: nextJson, patchJson: '{}', cause: 'Integrations changed',
+              authorId: claims.sub, authorKind: 'user', label: `Blueprint v${project.blueprintVersion + 1}`,
+            });
+            if (!saved.updated) {
+              throw new ApiError(409, 'STALE_BLUEPRINT_VERSION', `The Blueprint changed to version ${saved.currentVersion}.`, `Reload version ${saved.currentVersion} and reapply your change.`);
+            }
+            return sendJson(res, 200, { ok: true, version: saved.currentVersion, integrations: selectedIntegrations });
           }
         }
 
@@ -1013,14 +1094,34 @@ export function createRequestHandler(ctx: ApisContext) {
             return sendJson(res, 200, { ok: true, views: bp.views ?? [] });
           }
           if (method === 'PUT') {
-            const body = parseBody(z.object({ views: z.array(z.unknown()) }), await readJsonBody(req));
+            const body = parseBody(z.object({ expectedVersion: z.number().int().min(1), views: z.array(z.unknown()) }), await readJsonBody(req));
+            if (body.expectedVersion !== project.blueprintVersion) {
+              throw new ApiError(409, 'STALE_BLUEPRINT_VERSION', `The Blueprint changed to version ${project.blueprintVersion}.`, `Reload version ${project.blueprintVersion} and reapply your change.`);
+            }
             const nextBp = { ...bp, views: body.views };
-            const saved = await ctx.store.updateProjectBlueprint(
+            const viewFaults = validateBlueprintDocument(nextBp);
+            if (viewFaults.length > 0) {
+              throw new ApiError(400, 'BLUEPRINT_SCHEMA_INVALID', `${viewFaults[0].path}: ${viewFaults[0].message}`, viewFaults[0].fix, { faults: viewFaults });
+            }
+            const uiJson = JSON.stringify(nextBp);
+            const uiHash = canonicalHash(nextBp);
+            if (uiHash === project.blueprintHash) {
+              return sendJson(res, 200, { ok: true, unchanged: true, version: project.blueprintVersion, views: body.views });
+            }
+            const saved = await ctx.store.saveBlueprintVersion(
               project.id,
               project.blueprintVersion,
-              JSON.stringify(nextBp),
-              canonicalHash(nextBp)
+              uiJson,
+              uiHash,
+              {
+                id: `chk_${nanoid(12)}`, projectId: project.id, contentAddress: uiHash,
+                blueprintJson: uiJson, patchJson: '{}', cause: 'Views changed',
+                authorId: claims.sub, authorKind: 'user', label: `Blueprint v${project.blueprintVersion + 1}`,
+              }
             );
+            if (!saved.updated) {
+              throw new ApiError(409, 'STALE_BLUEPRINT_VERSION', `The Blueprint changed to version ${saved.currentVersion}.`, `Reload version ${saved.currentVersion} and reapply your change.`);
+            }
             return sendJson(res, 200, { ok: true, version: saved.currentVersion, views: body.views });
           }
         }
@@ -1031,12 +1132,23 @@ export function createRequestHandler(ctx: ApisContext) {
         }
 
         if (subResource === 'checkpoints' && cpId && restoreAction === 'restore' && method === 'POST') {
+          const { expectedVersion } = parseBody(z.object({ expectedVersion: z.number().int().min(1) }), await readJsonBody(req));
+          if (expectedVersion !== project.blueprintVersion) {
+            throw new ApiError(409, 'STALE_BLUEPRINT_VERSION', `The Blueprint changed to version ${project.blueprintVersion}.`, `Reload version ${project.blueprintVersion} and restore the checkpoint again.`);
+          }
           const cp = await ctx.store.findCheckpointById(cpId);
           if (!cp || cp.projectId !== project.id) {
             throw new ApiError(404, 'CHECKPOINT_NOT_FOUND', 'Checkpoint not found.', 'Select a checkpoint from the project timeline.');
           }
-          const result = await ctx.store.updateProjectBlueprint(project.id, project.blueprintVersion, cp.blueprintJson, cp.contentAddress);
-          const restoreCp = await ctx.store.createCheckpoint({
+          const restoredBlueprint = JSON.parse(cp.blueprintJson);
+          const restoreFaults = validateBlueprintDocument(restoredBlueprint);
+          if (restoreFaults.length > 0) {
+            throw new ApiError(400, 'BLUEPRINT_SCHEMA_INVALID', `${restoreFaults[0].path}: ${restoreFaults[0].message}`, restoreFaults[0].fix, { faults: restoreFaults });
+          }
+          if (cp.contentAddress === project.blueprintHash) {
+            return sendJson(res, 200, { ok: true, unchanged: true, version: project.blueprintVersion, checkpoint: cp });
+          }
+          const restoreCp = {
             id: `chk_${nanoid(12)}`,
             projectId: project.id,
             contentAddress: cp.contentAddress,
@@ -1044,10 +1156,15 @@ export function createRequestHandler(ctx: ApisContext) {
             patchJson: JSON.stringify({ restoredFrom: cp.id }),
             cause: `Restored ${cp.label}`,
             authorId: claims.sub,
-            authorKind: 'user',
+            authorKind: 'user' as const,
             label: `Restored to ${cp.label}`,
-          });
-          return sendJson(res, 200, { ok: true, version: result.currentVersion, checkpoint: restoreCp });
+          };
+          const result = await ctx.store.saveBlueprintVersion(project.id, project.blueprintVersion, cp.blueprintJson, cp.contentAddress, restoreCp);
+          if (!result.updated) {
+            throw new ApiError(409, 'STALE_BLUEPRINT_VERSION', `The Blueprint changed to version ${result.currentVersion}.`, `Reload version ${result.currentVersion} and restore the checkpoint again.`);
+          }
+          const savedCheckpoint = await ctx.store.findCheckpointById(restoreCp.id);
+          return sendJson(res, 200, { ok: true, version: result.currentVersion, checkpoint: savedCheckpoint });
         }
 
         if (subResource === 'checkpoints' && cpId && !restoreAction && method === 'PATCH') {
@@ -1066,6 +1183,16 @@ export function createRequestHandler(ctx: ApisContext) {
         await requireSession(req, ctx, networkGroup);
         const body = parseBody(z.object({ blueprint: z.record(z.string(), z.unknown()) }), await readJsonBody(req));
         const compiled = compileBlueprint(body.blueprint);
+        const schemaFaults = validateBlueprintDocument(body.blueprint);
+        compiled.diagnostics.unshift(...schemaFaults.map((fault) => ({
+          stage: 1,
+          path: fault.path,
+          severity: 'error' as const,
+          code: fault.code,
+          message: fault.message,
+          fix: fault.fix,
+        })));
+        if (schemaFaults.length > 0) compiled.ok = false;
         return sendJson(res, compiled.ok ? 200 : 422, compiled);
       }
 
@@ -1436,14 +1563,16 @@ export function createRequestHandler(ctx: ApisContext) {
               const name = c.name ?? 'records';
               if (!collectionMap.has(name)) collectionMap.set(name, { name, privacyClass: c.privacyClass ?? 'open', count: 0 });
             }
-            const recs = await ctx.store.listDeploymentRecords(d.id, collectionFilter || undefined, 25, 0);
+            const allDepRecs = await ctx.store.listDeploymentRecords(d.id, undefined, 1000, 0);
+            const recs = collectionFilter ? allDepRecs.filter((r) => r.collection === collectionFilter).slice(0, 25) : allDepRecs.slice(0, 25);
             for (const r of recs) {
               const pClass = privacyMap.get(r.collection) ?? 'open';
               const entry = collectionMap.get(r.collection) ?? { name: r.collection, privacyClass: pClass, count: 0 };
               entry.count += 1;
               collectionMap.set(r.collection, entry);
               const isEncrypted = pClass === 'encrypted' || pClass === 'encrypted_payload' || pClass === 'hash_only';
-              const commitment = `0x${sha256Hex(r.dataJson)}`;
+              const proof = buildRecordInclusionProof(allDepRecs, r.id);
+              const commitment = proof?.recordHash ?? `0x${sha256Hex(r.dataJson)}`;
               allRecs.push({
                 deploymentId: d.id,
                 collection: r.collection,
@@ -1452,7 +1581,10 @@ export function createRequestHandler(ctx: ApisContext) {
                 commitment,
                 value: isEncrypted ? null : JSON.parse(r.dataJson || '{}'),
                 versionHistory: [{ version: 1, commitment, updatedAt: r.createdAt, actorId: r.actorId }],
-                inclusionProof: { stateRoot: commitment, siblings: [] },
+                inclusionProof: {
+                  stateRoot: proof?.stateRoot ?? commitment,
+                  siblings: (proof?.siblings ?? []).map((s) => s.hash),
+                },
                 updatedAt: r.createdAt,
               });
             }
@@ -1635,13 +1767,16 @@ export function createRequestHandler(ctx: ApisContext) {
           const contracts: Array<Record<string, unknown>> = [];
           for (const d of deps.slice(0, 10)) {
             const proj = await ctx.store.findProjectById(d.projectId);
-            const bs = proj ? (JSON.parse(proj.buildStateJson || '{}') as { substrate?: string }) : {};
+            const bs = proj ? (JSON.parse(proj.buildStateJson || '{}') as { substrate?: { target?: string } | string }) : {};
+            const selectedSubstrate = typeof bs.substrate === 'string'
+              ? bs.substrate
+              : bs.substrate?.target;
             const bp = proj ? (JSON.parse(proj.blueprintJson) as { collections?: Array<{ name?: string }>; actions?: Array<{ name?: string }> }) : {};
             contracts.push({
               id: `ctr_${d.id}`,
               deploymentId: d.id,
               name: proj?.name ?? d.id,
-              substrate: bs.substrate || 'native',
+              substrate: selectedSubstrate === 'evm' || selectedSubstrate === 'wasm' ? selectedSubstrate : 'native',
               blueprintHash: d.blueprintHash,
               status: d.status,
               artefacts: {
@@ -1749,6 +1884,8 @@ export function createRequestHandler(ctx: ApisContext) {
           const limit = Math.min(Number(url.searchParams.get('limit') || 50), 200);
           const offset = Math.max(Number(url.searchParams.get('offset') || 0), 0);
           const rawRecords = await ctx.store.listDeploymentRecords(dep.id, col, limit, offset);
+          const allDeploymentRecords = await ctx.store.listDeploymentRecords(dep.id, undefined, 10_000, 0);
+          const stateRoot = computeDeploymentStateRoot(allDeploymentRecords);
           const bpCols = Array.isArray(bp.collections) ? (bp.collections as Array<{ name?: string; privacyClass?: string }>) : [];
           const privacyByCol = new Map(bpCols.map((c) => [String(c.name ?? 'records'), String(c.privacyClass ?? 'open')]));
           const presentedRoleKey = String(req.headers['x-cerulea-role-key'] ?? '');
@@ -1756,7 +1893,7 @@ export function createRequestHandler(ctx: ApisContext) {
           const records = rawRecords.map((r) => {
             const pClass = privacyByCol.get(r.collection) ?? 'open';
             const expectedRoleKey = sha256Hex(`${ctx.config.keyEncryptionKey}:${dep.id}:${r.collection}`);
-            const inclusionProof = { recordHash: sha256Hex(r.dataJson), stateRoot: dep.blueprintHash, siblings: [] as string[] };
+            const inclusionProof = buildRecordInclusionProof(allDeploymentRecords, r.id);
             let parsed: Record<string, unknown> = {};
             try {
               parsed = JSON.parse(r.dataJson) as Record<string, unknown>;
@@ -1765,20 +1902,20 @@ export function createRequestHandler(ctx: ApisContext) {
               return {
                 ...r,
                 privacyClass: 'hash_only',
-                inclusionProof,
                 dataJson: JSON.stringify({ commitment: parsed.commitment ?? `0x${sha256Hex(r.dataJson)}`, redacted: true }),
+                inclusionProof,
               };
             }
             if (pClass === 'encrypted_payload' || parsed.__ceruleaEncrypted) {
               if (presentedRoleKey && presentedRoleKey === expectedRoleKey) {
                 const plain = openPayload(expectedRoleKey, parsed);
-                if (plain !== null) return { ...r, privacyClass: 'encrypted_payload', inclusionProof, dataJson: plain };
+                if (plain !== null) return { ...r, privacyClass: 'encrypted_payload', dataJson: plain, inclusionProof };
               }
               return {
                 ...r,
                 privacyClass: 'encrypted_payload',
-                inclusionProof,
                 dataJson: JSON.stringify({ encrypted: true, commitment: parsed.commitment ?? `0x${sha256Hex(r.dataJson)}` }),
+                inclusionProof,
               };
             }
             // Per-field encryption/redaction (BLP-030)
@@ -1800,11 +1937,11 @@ export function createRequestHandler(ctx: ApisContext) {
             }
             return {
               ...r,
-              inclusionProof,
               dataJson: fieldModified ? JSON.stringify(resolvedObj) : r.dataJson,
+              inclusionProof,
             };
           });
-          return sendJson(res, 200, { ok: true, deploymentId: dep.id, records });
+          return sendJson(res, 200, { ok: true, deploymentId: dep.id, stateRoot, records });
         }
         if (resource === 'actions' && subName && method === 'POST') {
           if (ctx.licensing.isSuspended(dep.id)) {
@@ -1910,24 +2047,40 @@ export function createRequestHandler(ctx: ApisContext) {
           return sendJson(res, 200, { ok: true, deploymentId: dep.id, action: subName, recordId: recId, status: 'accepted' });
         }
         if (resource === 'proofs' && subName === 'verify' && method === 'POST') {
+          ctx.licensing.recordUsage(dep.workspaceId, { requests: 1 });
+          const proofShape = z.object({
+            recordHash: z.string().min(1),
+            stateRoot: z.string().min(1),
+            siblings: z.array(
+              z.object({
+                position: z.enum(['left', 'right']),
+                hash: z.string().min(1),
+              })
+            ),
+          });
           const body = parseBody(
-            z.object({
-              recordHash: z.string().regex(/^[0-9a-fA-F]{64}$/),
-              stateRoot: z.string().regex(/^[0-9a-fA-F]{64}$/),
-              siblings: z.array(z.string().regex(/^[0-9a-fA-F]{64}$/)),
-            }),
+            z.union([z.object({ inclusionProof: proofShape }), proofShape]),
             await readJsonBody(req)
           );
-          let current = body.recordHash.toLowerCase();
-          for (const sib of body.siblings) {
-            const pair = [current, sib.toLowerCase()].sort().join('');
-            current = crypto.createHash('sha256').update(Buffer.from(pair, 'hex')).digest('hex');
+          const inclusionProof = 'inclusionProof' in body ? body.inclusionProof : body;
+          const allDeploymentRecords = await ctx.store.listDeploymentRecords(dep.id, undefined, 10_000, 0);
+          const expectedStateRoot = computeDeploymentStateRoot(allDeploymentRecords);
+          const check = verifyRecordInclusionProof(inclusionProof, expectedStateRoot);
+          if (!check.valid) {
+            throw new ApiError(
+              400,
+              'PROOF_VERIFICATION_FAILED',
+              'The supplied inclusion proof does not match the deployment state root.',
+              'Fetch a fresh inclusion proof from the records endpoint and submit it unmodified.'
+            );
           }
-          const verified = current === body.stateRoot.toLowerCase();
-          if (!verified) {
-            throw new ApiError(400, 'PROOF_INVALID', 'The inclusion proof does not match the block state root.', 'Provide a valid inclusion proof from the committed block.');
-          }
-          return sendJson(res, 200, { ok: true, verified: true, stateRoot: body.stateRoot.toLowerCase() });
+          return sendJson(res, 200, {
+            ok: true,
+            valid: true,
+            deploymentId: dep.id,
+            recordHash: inclusionProof.recordHash,
+            stateRoot: expectedStateRoot,
+          });
         }
         if (resource === 'webhooks' && method === 'POST') {
           const body = parseBody(

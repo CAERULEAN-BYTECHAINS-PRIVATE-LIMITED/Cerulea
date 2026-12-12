@@ -259,7 +259,8 @@ impl<T: Config> Pallet<T> {
             Ok(outcome)
         })
         .map_err(|err| {
-            if breached {
+            if breached || err == sp_runtime::DispatchError::from(Error::<T>::ManifestBreach) {
+                crate::GuardBreachLatch::<T>::put(true);
                 Error::<T>::ManifestBreach.into()
             } else {
                 err
@@ -346,7 +347,21 @@ impl<T: Config> Pallet<T> {
     ) -> Result<AccessManifest, DispatchError> {
         let blueprint = Self::installed(deployment)?;
         let (action, bound) = Self::bind_action(&blueprint, action_name, arguments)?;
-        Self::derive_manifest(deployment, actor, &action, &bound, &blueprint)
+        Self::check_roles(deployment, actor, &action)?;
+        let manifest = Self::derive_manifest(deployment, actor, &action, &bound, &blueprint)?;
+        let mut meter = Self::meter();
+        crate::manifest_guard::run_guarded_in_domain(&manifest, |guard| {
+            Self::check_preconditions(
+                deployment,
+                actor,
+                &action,
+                &bound,
+                &blueprint,
+                guard,
+                &mut meter,
+            )
+        })?;
+        Ok(manifest)
     }
 
     fn bind_action(

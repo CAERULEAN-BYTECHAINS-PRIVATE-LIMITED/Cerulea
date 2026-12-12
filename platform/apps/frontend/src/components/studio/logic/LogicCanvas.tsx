@@ -295,6 +295,7 @@ function LogicCanvasInner({ initialNodes = [], initialEdges = [], onChange }: Lo
               />
               <FormulaBar
                 label="Condition"
+                expectedType="bool"
                 value={selectedEdge.data?.condition || ''}
                 onChange={(val) =>
                   setEdges((eds) => eds.map((ed) => (ed.id === selectedEdge.id ? { ...ed, data: { ...ed.data, condition: val } } : ed)))

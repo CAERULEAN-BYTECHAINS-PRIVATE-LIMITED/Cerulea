@@ -182,6 +182,82 @@ pub fn unwrap(
     Some(held)
 }
 
+/// The nonce one field value takes (`BLP-030`).
+pub fn field_nonce_for(
+    collection: &CollectionKey,
+    field: &[u8],
+    epoch: u32,
+    record: &RecordKey,
+) -> [u8; NONCE_BYTES] {
+    let mut held: Vec<u8> = Vec::new();
+    held.extend_from_slice(NONCE_DOMAIN);
+    held.extend_from_slice(b":field:");
+    held.extend_from_slice(&collection.deployment);
+    held.extend_from_slice(collection.name.as_slice());
+    held.push(0);
+    held.extend_from_slice(field);
+    held.extend_from_slice(&epoch.to_be_bytes());
+    held.extend_from_slice(record.as_slice());
+    let digest = sp_crypto_hashing::blake2_256(&held);
+    let mut nonce = [0u8; NONCE_BYTES];
+    nonce.copy_from_slice(&digest[..NONCE_BYTES]);
+    nonce
+}
+
+/// The nonce a wrapped per-field content key takes (`BLP-030`).
+pub fn field_wrap_nonce(
+    collection: &CollectionKey,
+    field: &[u8],
+    epoch: u32,
+    role: &[u8],
+) -> [u8; NONCE_BYTES] {
+    let mut held: Vec<u8> = Vec::new();
+    held.extend_from_slice(WRAP_DOMAIN);
+    held.extend_from_slice(b":field:");
+    held.extend_from_slice(&collection.deployment);
+    held.extend_from_slice(collection.name.as_slice());
+    held.push(0);
+    held.extend_from_slice(field);
+    held.extend_from_slice(&epoch.to_be_bytes());
+    held.extend_from_slice(role);
+    let digest = sp_crypto_hashing::blake2_256(&held);
+    let mut nonce = [0u8; NONCE_BYTES];
+    nonce.copy_from_slice(&digest[..NONCE_BYTES]);
+    nonce
+}
+
+/// Wrap one per-field content key under one role key (`BLP-030`).
+pub fn wrap_field(
+    role_key: &[u8; 32],
+    collection: &CollectionKey,
+    field: &[u8],
+    epoch: u32,
+    role: &[u8],
+    content_key: &[u8; 32],
+) -> Vec<u8> {
+    let nonce = field_wrap_nonce(collection, field, epoch, role);
+    seal(role_key, &nonce, content_key)
+}
+
+/// Unwrap one per-field content key with one role key (`BLP-030`).
+pub fn unwrap_field(
+    role_key: &[u8; 32],
+    collection: &CollectionKey,
+    field: &[u8],
+    epoch: u32,
+    role: &[u8],
+    wrapped: &[u8],
+) -> Option<[u8; 32]> {
+    let nonce = field_wrap_nonce(collection, field, epoch, role);
+    let opened = open(role_key, &nonce, wrapped)?;
+    if opened.len() != 32 {
+        return None;
+    }
+    let mut held = [0u8; 32];
+    held.copy_from_slice(&opened);
+    Some(held)
+}
+
 /// The commitment one payload carries.
 ///
 /// A hash only collection and an external collection both hold this

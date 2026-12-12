@@ -452,19 +452,42 @@ pub const EXECUTION_COMMITMENT_ACTIVATION_BLOCK: u32 = 1;
             let api = self.client.runtime_api();
             let mut inherent_end = 0usize;
             for (idx, tx) in extrinsics.iter().enumerate() {
-                if crate::classify_extrinsic_manifest_checked(&*api, parent_hash, idx, tx)?
-                    .is_some()
-                {
+                let is_inherent = api
+                    .is_inherent_extrinsic(parent_hash, tx.clone())
+                    .map_err(|reason| {
+                        format!(
+                            "Failed to check inherent extrinsic {} at block {:?}: {:?}",
+                            idx,
+                            header.number(),
+                            reason
+                        )
+                    })?;
+                if !is_inherent {
                     break;
                 }
                 inherent_end = idx + 1;
             }
+            let pre_execution_digest = sp_runtime::generic::Digest {
+                logs: strip_seal(header)
+                    .digest()
+                    .logs()
+                    .iter()
+                    .filter(|item| {
+                        !matches!(
+                            item,
+                            sp_runtime::generic::DigestItem::Consensus(id, _)
+                                if *id == crate::CERULEA_ENGINE_ID
+                        )
+                    })
+                    .cloned()
+                    .collect(),
+            };
             let context_header = B::Header::new(
                 *header.number(),
                 Default::default(),
                 Default::default(),
                 parent_hash,
-                strip_seal(header).digest().clone(),
+                pre_execution_digest,
             );
             let txs = &extrinsics[inherent_end..];
             let (manifest_count, ordered_indices, expected, domain_results) =
@@ -487,17 +510,19 @@ pub const EXECUTION_COMMITMENT_ACTIVATION_BLOCK: u32 = 1;
                     ordered_indices
                 ));
             }
-            // CHN-004: Import must reject any block containing a limit-rejected transaction.
+            // CHN-004 / AMF-004 / AMF-005: Import must reject any block containing a
+            // limit-rejected or manifest/dispatch-failed transaction.
             if domain_results.iter().any(|r| {
                 r.tx_outcomes.iter().any(|o| {
                     matches!(
                         o.status,
                         cerulea_primitives::domain_execution::TxExecutionStatus::RejectedByLimit(_)
+                            | cerulea_primitives::domain_execution::TxExecutionStatus::Failed(_)
                     )
                 })
             }) {
                 return Err(format!(
-                    "Block {:?} contains a transaction that exceeded CHN-004 resource limits.",
+                    "Block {:?} contains a transaction that exceeded CHN-004 resource limits or failed execution/manifest checks.",
                     header.number()
                 ));
             }
@@ -628,16 +653,23 @@ pub const EXECUTION_COMMITMENT_ACTIVATION_BLOCK: u32 = 1;
             )
         })?;
         let api = self.client.runtime_api();
-        let mut pending = Vec::new();
+        let mut inherent_end = 0usize;
         for (idx, tx) in extrinsics.iter().enumerate() {
-            if let Some(item) = crate::classify_extrinsic_manifest_checked(&*api, state, idx, tx)?
-            {
-                pending.push(item);
+            let is_inherent = api.is_inherent_extrinsic(state, tx.clone()).map_err(|reason| {
+                format!(
+                    "Failed to check inherent extrinsic {} at block {:?}: {:?}",
+                    idx,
+                    header.number(),
+                    reason
+                )
+            })?;
+            if !is_inherent {
+                break;
             }
+            inherent_end = idx + 1;
         }
-        let mut domains =
-            crate::engines::execution::DomainPartitioner::new().partition_domains(&pending);
-        crate::engines::execution::order_domains(&pending, &mut domains);
+        let (_manifest_count, pending, domains) =
+            crate::partition_extrinsics_with_api(&*api, state, &extrinsics[inherent_end..])?;
 
         // Verify 1-to-1 correspondence between partitioned conflict domains and committed StateRoots.
         if let Some(committed_roots) = crate::engines::StateRoots::from_digest(header.digest()) {

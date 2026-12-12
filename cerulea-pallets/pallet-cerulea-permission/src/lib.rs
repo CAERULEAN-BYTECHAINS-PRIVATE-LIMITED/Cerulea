@@ -57,7 +57,7 @@ use cerulea_blueprint::{
 use codec::{Decode, DecodeWithMemTracking, Encode, MaxEncodedLen};
 use frame_support::pallet_prelude::*;
 use frame_system::pallet_prelude::*;
-use pallet_cerulea_identity::IdentityRegistry;
+use pallet_cerulea_identity::{DeploymentManager, IdentityRegistry};
 use pallet_cerulea_schema::{
     access::{AccessAction, AccessDenial, AccessGrant, AccessRequest, PermissionGate},
     primitives::{name_of, name_text, BoundedName, DeploymentId},
@@ -334,6 +334,9 @@ pub mod pallet {
         /// The event type of the runtime.
         type RuntimeEvent: From<Event<Self>> + IsType<<Self as frame_system::Config>::RuntimeEvent>;
 
+        /// Resolves the account permitted to change a deployment's grants.
+        type Manager: DeploymentManager<Self::AccountId>;
+
         /// The weight figures of the calls.
         type WeightInfo: WeightInfo;
 
@@ -468,6 +471,8 @@ pub mod pallet {
         /// The sample record failed to decode. Submit the canonical
         /// encoding the Studio produces.
         RecordUnreadable,
+        /// Only the deployment manager may change a grant.
+        NotDeploymentManager,
     }
 
     #[pallet::call]
@@ -487,6 +492,7 @@ pub mod pallet {
             payload: BoundedVec<u8, T::MaxEntryBytes>,
         ) -> DispatchResult {
             let granter = ensure_signed(origin)?;
+            ensure!(T::Manager::may_manage(&deployment, &granter), Error::<T>::NotDeploymentManager);
             let id = Self::collection_id(&collection)?;
             ensure!(
                 T::Schema::collection(&deployment, &id).is_some(),
@@ -543,7 +549,8 @@ pub mod pallet {
             collection: BoundedName,
             capability: CapabilityKey,
         ) -> DispatchResult {
-            let _ = ensure_signed(origin)?;
+            let manager = ensure_signed(origin)?;
+            ensure!(T::Manager::may_manage(&deployment, &manager), Error::<T>::NotDeploymentManager);
             let slot = (
                 deployment,
                 role.clone(),

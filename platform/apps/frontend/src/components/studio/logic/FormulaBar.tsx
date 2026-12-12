@@ -1,55 +1,86 @@
 'use client';
 
 import React, { useMemo } from 'react';
-import { Autocomplete, Box, TextField, Typography } from '@mui/material';
+import { Autocomplete, Box, Chip, Stack, TextField, Typography } from '@mui/material';
+import { useStudio } from '@/context/StudioContext';
+import {
+  buildFormulaSuggestions,
+  checkAndEvaluateFormula,
+  type FormulaCollectionDef,
+  type FormulaType,
+} from '@/lib/blueprint-formula';
 
-const FORMULA_SUGGESTIONS = [
-  'record.status == "approved"',
-  'actor.role == "auditor"',
-  'amount > 0 && amount <= limit',
-  'fold(items, 0, (acc, item) => acc + item.value)',
-  'now() <= deadline',
-  'hasConsent(subject, purpose)',
-  'len(entries) > 0',
-];
-
-export function validateFormula(expr: string): { valid: boolean; error?: string } {
-  const trimmed = expr.trim();
-  if (!trimmed) return { valid: true };
-  let depth = 0;
-  for (const ch of trimmed) {
-    if (ch === '(') depth++;
-    if (ch === ')') depth--;
-    if (depth < 0) return { valid: false, error: 'Unexpected closing parenthesis ")".' };
-  }
-  if (depth !== 0) return { valid: false, error: 'Unclosed parenthesis "(".' };
-  if (/\b(eval|Function|window|process|require|import)\b/.test(trimmed)) {
-    return { valid: false, error: 'Imperative runtime keywords are not allowed in Blueprint formulas.' };
-  }
-  return { valid: true };
+export function validateFormula(
+  expr: string,
+  collections: FormulaCollectionDef[] = [],
+  expectedType?: FormulaType
+): { valid: boolean; error?: string; inferredType?: FormulaType } {
+  const res = checkAndEvaluateFormula(expr, { collections, expectedType });
+  return {
+    valid: res.valid,
+    error: res.error,
+    inferredType: res.inferredType,
+  };
 }
 
 /**
- * STU-071: Typed formula bar with live checking and completion.
+ * STU-071 / BLP-019: Typed formula bar with AST type-checking against Blueprint
+ * collections/fields, live evaluation, autocomplete, and inline fault reporting.
  */
 export default function FormulaBar({
   label = 'Formula',
   value,
   onChange,
-  suggestions = FORMULA_SUGGESTIONS,
+  suggestions,
+  collections,
+  expectedType,
 }: {
   label?: string;
   value: string;
   onChange: (next: string) => void;
   suggestions?: string[];
+  collections?: FormulaCollectionDef[];
+  expectedType?: FormulaType;
 }) {
-  const check = useMemo(() => validateFormula(value), [value]);
+  const { step2Data } = useStudio();
+
+  const schemaCollections = useMemo<FormulaCollectionDef[]>(() => {
+    if (collections && collections.length > 0) return collections;
+    const rawEntities = Array.isArray(step2Data?.entities)
+      ? step2Data.entities
+      : Object.values(step2Data?.moduleEntities ?? {}).flat();
+    return rawEntities
+      .filter((e): e is { name: string; fields?: Array<{ name?: string; type?: string; kind?: string }> } =>
+        Boolean(e && typeof e.name === 'string')
+      )
+      .map((e) => ({
+        name: e.name,
+        fields: Array.isArray(e.fields)
+          ? e.fields
+              .filter((f): f is { name: string; type?: string; kind?: string } => Boolean(f?.name))
+              .map((f) => ({ name: f.name, type: String(f.type ?? f.kind ?? 'unknown') }))
+          : [],
+      }));
+  }, [collections, step2Data]);
+
+  const computedSuggestions = useMemo(
+    () => suggestions ?? buildFormulaSuggestions({ collections: schemaCollections, expectedType }),
+    [suggestions, schemaCollections, expectedType]
+  );
+
+  const result = useMemo(
+    () => checkAndEvaluateFormula(value, { collections: schemaCollections, expectedType }),
+    [value, schemaCollections, expectedType]
+  );
+
+  const primaryFault = result.faults[0];
+  const trimmed = value.trim();
 
   return (
     <Box>
       <Autocomplete
         freeSolo
-        options={suggestions}
+        options={computedSuggestions}
         inputValue={value}
         onInputChange={(_, val) => onChange(val)}
         renderInput={(params) => (
@@ -57,11 +88,13 @@ export default function FormulaBar({
             {...params}
             size="small"
             label={label}
-            error={!check.valid}
+            error={!result.valid}
             helperText={
-              check.valid
-                ? 'Typed declarative formula checked live.'
-                : check.error
+              result.valid
+                ? trimmed
+                  ? 'Typed declarative formula checked live.'
+                  : 'Enter a declarative Blueprint formula.'
+                : primaryFault?.fix ?? result.error
             }
             InputProps={{
               ...params.InputProps,
@@ -70,10 +103,44 @@ export default function FormulaBar({
           />
         )}
       />
-      {!check.valid && (
-        <Typography variant="caption" color="error">
-          {check.error}
-        </Typography>
+
+      {!result.valid && primaryFault && (
+        <Box sx={{ mt: 0.75, p: 0.75, borderRadius: 1, bgcolor: 'error.lighter', border: '1px solid', borderColor: 'error.light' }}>
+          <Typography variant="caption" color="error" display="block" fontWeight={700}>
+            {primaryFault.message}
+          </Typography>
+          <Typography
+            variant="caption"
+            component="pre"
+            sx={{ m: 0, mt: 0.25, fontFamily: 'monospace', fontSize: '0.72rem', whiteSpace: 'pre-wrap', color: 'text.secondary' }}
+          >
+            {trimmed.slice(0, primaryFault.start)}
+            <Box component="span" sx={{ textDecoration: 'underline wavy', color: 'error.main', fontWeight: 700 }}>
+              {trimmed.slice(primaryFault.start, Math.max(primaryFault.end, primaryFault.start + 1)) || ' '}
+            </Box>
+            {trimmed.slice(Math.max(primaryFault.end, primaryFault.start + 1))}
+          </Typography>
+        </Box>
+      )}
+
+      {result.valid && trimmed.length > 0 && (
+        <Stack direction="row" spacing={0.75} alignItems="center" sx={{ mt: 0.75, flexWrap: 'wrap', gap: 0.5 }}>
+          {result.inferredType && (
+            <Chip size="small" label={`type: ${result.inferredType}`} variant="outlined" sx={{ height: 20, fontSize: '0.68rem' }} />
+          )}
+          {result.evaluated && (
+            <Chip
+              size="small"
+              color={result.evaluated.ok ? 'success' : 'warning'}
+              label={
+                result.evaluated.ok
+                  ? `eval: ${JSON.stringify(result.evaluated.value)}`
+                  : `eval error: ${result.evaluated.error}`
+              }
+              sx={{ height: 20, fontSize: '0.68rem', fontFamily: 'monospace' }}
+            />
+          )}
+        </Stack>
       )}
     </Box>
   );

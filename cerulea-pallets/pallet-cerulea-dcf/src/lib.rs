@@ -433,6 +433,26 @@ sp_api::decl_runtime_apis! {
             extrinsics: sp_std::vec::Vec<<Block as sp_runtime::traits::Block>::Extrinsic>,
             limits: cerulea_primitives::domain_execution::DomainResourceLimits,
         ) -> Result<cerulea_primitives::domain_execution::DomainExecutionResult, sp_std::vec::Vec<u8>>;
+
+        /// Returns `true` when `extrinsic` is a block inherent (e.g. `Timestamp::set`).
+        fn is_inherent_extrinsic(
+            extrinsic: <Block as sp_runtime::traits::Block>::Extrinsic,
+        ) -> bool;
+
+        /// Returns a deterministic 16-byte signer conflict key when `extrinsic` is signed,
+        /// preserving per-signer nonce/fee sequential ordering within one domain (`CHN-001`, `CHN-003`).
+        fn signer_partition_key(
+            extrinsic: <Block as sp_runtime::traits::Block>::Extrinsic,
+        ) -> Option<[u8; 16]>;
+
+        /// Merge validated parallel domain execution results into the block state and
+        /// finalize the block header (`CHN-003`, `AMF-004`, `AMF-005`).
+        fn finalize_block_with_domain_results(
+            header: <Block as sp_runtime::traits::Block>::Header,
+            inherents: sp_std::vec::Vec<<Block as sp_runtime::traits::Block>::Extrinsic>,
+            extrinsics: sp_std::vec::Vec<<Block as sp_runtime::traits::Block>::Extrinsic>,
+            domain_results: sp_std::vec::Vec<cerulea_primitives::domain_execution::DomainExecutionResult>,
+        ) -> Result<<Block as sp_runtime::traits::Block>::Header, sp_std::vec::Vec<u8>>;
     }
 }
 

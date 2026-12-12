@@ -25,8 +25,8 @@ export interface BlueprintTypeDef {
   kind: BlueprintTypeKind;
   scale?: number;
   target?: string;
-  variants?: Array<{ name: string; fields?: Array<{ name: string; kind: string }> }>;
-  fields?: Array<{ name: string; kind: string }>;
+  variants?: Array<{ name: string; fields?: Array<{ name: string; kind: string; scale?: number }> }>;
+  fields?: Array<{ name: string; kind: string; scale?: number }>;
 }
 
 export interface BlueprintCollectionField {
@@ -161,6 +161,7 @@ const REQUIRED_SECTIONS = [
   'integrations',
   'governance',
 ] as const;
+const ARRAY_SECTIONS = REQUIRED_SECTIONS.filter((section) => section !== 'governance');
 
 const VALID_TYPE_KINDS = new Set([
   'record',
@@ -180,7 +181,10 @@ const VALID_TYPE_KINDS = new Set([
 ]);
 
 const VALID_TX_CLASSES = new Set(['routine', 'financial', 'structural', 'constitutional']);
-const FORBIDDEN_CREDENTIAL_KEYS = new Set(['apiKey', 'secret', 'secretKey', 'password', 'privateKey', 'credentials', 'token']);
+const FORBIDDEN_CREDENTIAL_KEYS = new Set([
+  'apikey', 'secret', 'secretkey', 'clientsecret', 'password', 'privatekey',
+  'credentials', 'token', 'accesstoken', 'refreshtoken', 'bearertoken', 'authorization',
+]);
 
 /**
  * Validates a Blueprint document against the 12-section schema (BLP-001..024).
@@ -199,12 +203,31 @@ export function validateBlueprintDocument(input: unknown): BlueprintValidationFa
   }
 
   const doc = input as Record<string, unknown>;
+  const checkDecimalScale = (field: unknown, path: string) => {
+    if (!field || typeof field !== 'object') return;
+    const value = field as Record<string, unknown>;
+    if (value.kind === 'decimal' && (typeof value.scale !== 'number' || !Number.isInteger(value.scale) || value.scale < 0 || value.scale > 30)) {
+      faults.push({
+        path: `${path}.scale`,
+        code: 'BLUEPRINT_DECIMAL_MISSING_SCALE',
+        message: 'Fixed-point decimal field must declare an integer scale from 0 to 30.',
+        fix: 'Set an explicit scale on the decimal field (for example, 2 for currency).',
+      });
+    }
+  };
   if (typeof doc.schemaVersion !== 'string' || !doc.schemaVersion.trim()) {
     faults.push({
       path: '$.schemaVersion',
       code: 'BLUEPRINT_MISSING_VERSION',
       message: 'Every Blueprint must carry a schemaVersion.',
       fix: 'Set schemaVersion to "1.0.0".',
+    });
+  } else if (!SUPPORTED_BLUEPRINT_SCHEMA_VERSIONS.includes(doc.schemaVersion.trim() as BlueprintSchemaVersion)) {
+    faults.push({
+      path: '$.schemaVersion',
+      code: 'BLUEPRINT_UNSUPPORTED_SCHEMA_VERSION',
+      message: `Unsupported Blueprint schemaVersion "${doc.schemaVersion}".`,
+      fix: `Migrate to one of: ${SUPPORTED_BLUEPRINT_SCHEMA_VERSIONS.join(', ')}.`,
     });
   }
 
@@ -217,6 +240,60 @@ export function validateBlueprintDocument(input: unknown): BlueprintValidationFa
         fix: `Add the "${section}" section to the Blueprint.`,
       });
     }
+  }
+  for (const section of ARRAY_SECTIONS) {
+    if (section in doc && !Array.isArray(doc[section])) {
+      faults.push({
+        path: `$.${section}`,
+        code: 'BLUEPRINT_INVALID_SECTION',
+        message: `Blueprint section "${section}" must be an array.`,
+        fix: `Provide an array for "${section}".`,
+      });
+    }
+  }
+  if (doc.governance !== undefined && (!doc.governance || typeof doc.governance !== 'object' || Array.isArray(doc.governance))) {
+    faults.push({
+      path: '$.governance',
+      code: 'BLUEPRINT_INVALID_SECTION',
+      message: 'Blueprint section "governance" must be an object.',
+      fix: 'Provide an object for "governance".',
+    });
+  }
+  if (doc.economics !== undefined && (!doc.economics || typeof doc.economics !== 'object' || Array.isArray(doc.economics))) {
+    faults.push({
+      path: '$.economics',
+      code: 'BLUEPRINT_INVALID_SECTION',
+      message: 'Blueprint section "economics" must be an object when present.',
+      fix: 'Provide an economics object or omit the section.',
+    });
+  }
+  const requiredElementFields: Partial<Record<(typeof ARRAY_SECTIONS)[number], readonly string[]>> = {
+    types: ['name', 'kind'],
+    collections: ['name'],
+    identities: ['name'],
+    permissions: ['role', 'collection'],
+    rules: ['name', 'plainSentence'],
+    actions: ['name'],
+    workflows: ['name'],
+    events: ['name'],
+    views: ['name'],
+    integrations: ['providerId'],
+  };
+  for (const section of ARRAY_SECTIONS) {
+    if (!Array.isArray(doc[section])) continue;
+    doc[section].forEach((element, index) => {
+      const path = `$.${section}[${index}]`;
+      if (!element || typeof element !== 'object' || Array.isArray(element)) {
+        faults.push({ path, code: 'BLUEPRINT_INVALID_ELEMENT', message: `Every ${section} entry must be an object.`, fix: `Replace this ${section} entry with a typed object.` });
+        return;
+      }
+      const item = element as Record<string, unknown>;
+      for (const field of requiredElementFields[section] ?? []) {
+        if (typeof item[field] !== 'string' || !item[field].trim()) {
+          faults.push({ path: `${path}.${field}`, code: 'BLUEPRINT_ELEMENT_FIELD_REQUIRED', message: `The ${section} entry requires a non-empty ${field}.`, fix: `Set ${field} on this ${section} entry.` });
+        }
+      }
+    });
   }
 
   // Types validation (BLP-005)
@@ -240,7 +317,7 @@ export function validateBlueprintDocument(input: unknown): BlueprintValidationFa
           fix: 'Use one of the supported Blueprint type kinds.',
         });
       }
-      if (kind === 'decimal' && (typeof td.scale !== 'number' || !Number.isInteger(td.scale) || td.scale < 0)) {
+      if (kind === 'decimal' && (typeof td.scale !== 'number' || !Number.isInteger(td.scale) || td.scale < 0 || td.scale > 30)) {
         faults.push({
           path: `$.types[${idx}].scale`,
           code: 'BLUEPRINT_DECIMAL_MISSING_SCALE',
@@ -248,6 +325,11 @@ export function validateBlueprintDocument(input: unknown): BlueprintValidationFa
           fix: 'Set an integer scale (e.g. 2 for currency) on the decimal type.',
         });
       }
+      if (Array.isArray(td.fields)) td.fields.forEach((field, fieldIndex) => checkDecimalScale(field, `$.types[${idx}].fields[${fieldIndex}]`));
+      if (Array.isArray(td.variants)) td.variants.forEach((variant: any, variantIndex: number) => {
+        if (Array.isArray(variant?.fields)) variant.fields.forEach((field: unknown, fieldIndex: number) =>
+          checkDecimalScale(field, `$.types[${idx}].variants[${variantIndex}].fields[${fieldIndex}]`));
+      });
     });
   }
 
@@ -256,6 +338,7 @@ export function validateBlueprintDocument(input: unknown): BlueprintValidationFa
     doc.collections.forEach((col, idx) => {
       if (!col || typeof col !== 'object') return;
       const c = col as Record<string, unknown>;
+      if (Array.isArray(c.fields)) c.fields.forEach((field, fieldIndex) => checkDecimalScale(field, `$.collections[${idx}].fields[${fieldIndex}]`));
       if (c.secondaryIndexes !== undefined && !Array.isArray(c.secondaryIndexes)) {
         faults.push({
           path: `$.collections[${idx}].secondaryIndexes`,
@@ -341,19 +424,26 @@ export function validateBlueprintDocument(input: unknown): BlueprintValidationFa
 
   // Integrations must withhold credentials from the Blueprint (BLP-014)
   if (Array.isArray(doc.integrations)) {
-    doc.integrations.forEach((integ, idx) => {
-      if (!integ || typeof integ !== 'object') return;
-      for (const k of Object.keys(integ as Record<string, unknown>)) {
-        if (FORBIDDEN_CREDENTIAL_KEYS.has(k)) {
+    const checkCredentialKeys = (value: unknown, path: string) => {
+      if (Array.isArray(value)) {
+        value.forEach((item, index) => checkCredentialKeys(item, `${path}[${index}]`));
+      } else if (value && typeof value === 'object') {
+        for (const [key, nested] of Object.entries(value as Record<string, unknown>)) {
+          const fieldPath = `${path}.${key}`;
+          if (FORBIDDEN_CREDENTIAL_KEYS.has(key.replace(/[_-]/g, '').toLowerCase())) {
           faults.push({
-            path: `$.integrations[${idx}].${k}`,
+            path: fieldPath,
             code: 'BLUEPRINT_CREDENTIALS_FORBIDDEN',
-            message: `Credentials field "${k}" must be withheld from the Blueprint.`,
+            message: `Credentials field "${key}" must be withheld from the Blueprint.`,
             fix: 'Store integration credentials in Cerulea APIs rather than the Blueprint.',
           });
+          } else {
+            checkCredentialKeys(nested, fieldPath);
+          }
         }
       }
-    });
+    };
+    doc.integrations.forEach((integration, index) => checkCredentialKeys(integration, `$.integrations[${index}]`));
   }
 
   // Government governance must name participating organisations (BLP-015)
