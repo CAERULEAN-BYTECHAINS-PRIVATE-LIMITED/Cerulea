@@ -1491,6 +1491,10 @@ impl_runtime_apis! {
         fn published_epoch_draw(validator: AccountId, epoch: u32) -> Option<pallet_cerulea_registry::keys::PublishedDraw> {
             pallet_cerulea_registry::EpochDraws::<Runtime>::get(epoch, &validator)
         }
+
+        fn active_validator_bls_keys() -> Vec<(AccountId, [u8; 48])> {
+            pallet_cerulea_registry::Pallet::<Runtime>::active_validator_bls_keys()
+        }
     }
 
     // The platform interfaces. Cerulea Explorer, Cerulea Dashboard and the

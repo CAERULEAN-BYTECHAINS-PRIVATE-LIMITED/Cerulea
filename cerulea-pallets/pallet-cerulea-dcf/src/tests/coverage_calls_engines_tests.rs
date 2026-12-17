@@ -2112,6 +2112,28 @@ fn the_sample_draw_reads_the_parent_hash() {
     });
 }
 
+#[test]
+fn standing_decay_below_floor_ejects_validator() {
+    new_test_ext().execute_with(|| {
+        let validator = 1u64;
+        // Record a validator with 70 epochs served (70/180 ≈ 38.8% standing) at epoch 10.
+        let record = crate::engines::standing::ServiceRecord {
+            joined_epoch: 1,
+            epochs_served: 70,
+            last_served_epoch: 10,
+        };
+        crate::ServiceRecords::<Test>::insert(validator, record);
+        // At epoch 12 (2 idle epochs = grace), no decay or ejection occurs.
+        assert_eq!(DcfPallet::apply_standing_decay(12), 0);
+        // After sustained idleness (epoch 20: 10 idle epochs -> 8 decay steps of 5%),
+        // standing drops below the 33% standing_floor and eject_validator is called.
+        let moved = DcfPallet::apply_standing_decay(20);
+        assert_eq!(moved, 1);
+        let held = crate::StandingShares::<Test>::get(validator).expect("standing recorded");
+        assert!(held < crate::Policies::<Test>::get().eligibility.standing_floor);
+    });
+}
+
 // ---------------------------------------------------------------------------
 // Assurance Engine helpers
 // ---------------------------------------------------------------------------

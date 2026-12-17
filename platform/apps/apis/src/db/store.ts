@@ -15,12 +15,14 @@ export interface UserRow {
   name: string;
   company: string | null;
   role: string | null;
+  avatar: string | null;
   totpSecret: string;
   totpEnabled: boolean;
   totpLastStep: number;
   recoveryCodesJson: string;
   failedAttempts: number;
   lockedUntil: string | null;
+  lastSignInAt: string | null;
   createdAt: string;
   updatedAt: string;
   rowVersion: number;
@@ -132,7 +134,7 @@ export interface ApisStore {
   activateUserTotp(userId: string, step: number): Promise<void>;
   recordFailedLogin(userId: string, maxAttempts: number, lockMinutes: number): Promise<void>;
   resetFailedLogin(userId: string, step?: number): Promise<void>;
-  updateUserProfile(userId: string, patch: { name?: string; company?: string | null; role?: string | null }): Promise<UserRow | null>;
+  updateUserProfile(userId: string, patch: { name?: string; company?: string | null; role?: string | null; avatar?: string | null }): Promise<UserRow | null>;
   updateUserPassword(userId: string, newPasswordHash: string): Promise<void>;
   updateUserTotpSecret(userId: string, totpSecret: string): Promise<void>;
   updateUserRecoveryCodes(userId: string, recoveryCodesJson: string): Promise<void>;
@@ -323,12 +325,14 @@ CREATE TABLE IF NOT EXISTS users (
   name TEXT NOT NULL,
   company TEXT,
   role TEXT,
+  avatar TEXT,
   totp_secret TEXT NOT NULL,
   totp_enabled BOOLEAN NOT NULL DEFAULT FALSE,
   totp_last_step INTEGER NOT NULL DEFAULT 0,
   recovery_codes_json TEXT NOT NULL,
   failed_attempts INTEGER NOT NULL DEFAULT 0,
   locked_until TIMESTAMPTZ,
+  last_sign_in_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   row_version INTEGER NOT NULL DEFAULT 1
@@ -666,12 +670,14 @@ CREATE TABLE IF NOT EXISTS users (
   name TEXT NOT NULL,
   company TEXT,
   role TEXT,
+  avatar TEXT,
   totp_secret TEXT NOT NULL,
   totp_enabled INTEGER NOT NULL DEFAULT 0,
   totp_last_step INTEGER NOT NULL DEFAULT 0,
   recovery_codes_json TEXT NOT NULL,
   failed_attempts INTEGER NOT NULL DEFAULT 0,
   locked_until TEXT,
+  last_sign_in_at TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   updated_at TEXT NOT NULL DEFAULT (datetime('now')),
   row_version INTEGER NOT NULL DEFAULT 1
@@ -1041,12 +1047,14 @@ function mapUser(r: Record<string, unknown>): UserRow {
     name: String(r.name),
     company: r.company != null ? String(r.company) : null,
     role: r.role != null ? String(r.role) : null,
+    avatar: r.avatar != null ? String(r.avatar) : null,
     totpSecret: String(r.totp_secret),
     totpEnabled: Boolean(r.totp_enabled),
     totpLastStep: Number(r.totp_last_step ?? 0),
     recoveryCodesJson: String(r.recovery_codes_json),
     failedAttempts: Number(r.failed_attempts ?? 0),
     lockedUntil: r.locked_until ? new Date(String(r.locked_until)).toISOString() : null,
+    lastSignInAt: r.last_sign_in_at ? new Date(String(r.last_sign_in_at)).toISOString() : null,
     createdAt: new Date(String(r.created_at)).toISOString(),
     updatedAt: new Date(String(r.updated_at)).toISOString(),
     rowVersion: Number(r.row_version ?? 1),
@@ -1184,22 +1192,22 @@ export class PgApisStore implements ApisStore {
   async findUserByEmail(email: string): Promise<UserRow | null> {
     const rows = await this.orm.select().from(pgSchema.users).where(eq(pgSchema.users.email, email.toLowerCase())).limit(1);
     const r = rows[0];
-    return r ? { ...r, lockedUntil: r.lockedUntil ? r.lockedUntil.toISOString() : null, createdAt: r.createdAt.toISOString(), updatedAt: r.updatedAt.toISOString() } : null;
+    return r ? { ...r, lockedUntil: r.lockedUntil ? r.lockedUntil.toISOString() : null, lastSignInAt: r.lastSignInAt ? r.lastSignInAt.toISOString() : null, createdAt: r.createdAt.toISOString(), updatedAt: r.updatedAt.toISOString() } : null;
   }
 
   async findUserById(id: string): Promise<UserRow | null> {
     const rows = await this.orm.select().from(pgSchema.users).where(eq(pgSchema.users.id, id)).limit(1);
     const r = rows[0];
-    return r ? { ...r, lockedUntil: r.lockedUntil ? r.lockedUntil.toISOString() : null, createdAt: r.createdAt.toISOString(), updatedAt: r.updatedAt.toISOString() } : null;
+    return r ? { ...r, lockedUntil: r.lockedUntil ? r.lockedUntil.toISOString() : null, lastSignInAt: r.lastSignInAt ? r.lastSignInAt.toISOString() : null, createdAt: r.createdAt.toISOString(), updatedAt: r.updatedAt.toISOString() } : null;
   }
 
   async createUser(user: Omit<UserRow, 'createdAt' | 'updatedAt' | 'rowVersion'>): Promise<UserRow> {
     const rows = await this.orm
       .insert(pgSchema.users)
-      .values({ ...user, email: user.email.toLowerCase(), lockedUntil: user.lockedUntil ? new Date(user.lockedUntil) : null })
+      .values({ ...user, email: user.email.toLowerCase(), lockedUntil: user.lockedUntil ? new Date(user.lockedUntil) : null, lastSignInAt: user.lastSignInAt ? new Date(user.lastSignInAt) : null })
       .returning();
     const r = rows[0];
-    return { ...r, lockedUntil: r.lockedUntil ? r.lockedUntil.toISOString() : null, createdAt: r.createdAt.toISOString(), updatedAt: r.updatedAt.toISOString() };
+    return { ...r, lockedUntil: r.lockedUntil ? r.lockedUntil.toISOString() : null, lastSignInAt: r.lastSignInAt ? r.lastSignInAt.toISOString() : null, createdAt: r.createdAt.toISOString(), updatedAt: r.updatedAt.toISOString() };
   }
 
   async activateUserTotp(userId: string, step: number): Promise<void> {
@@ -1227,6 +1235,7 @@ export class PgApisStore implements ApisStore {
       .set({
         failedAttempts: 0,
         lockedUntil: null,
+        lastSignInAt: new Date(),
         ...(step !== undefined ? { totpLastStep: step } : {}),
         updatedAt: new Date(),
         rowVersion: sql`${pgSchema.users.rowVersion} + 1`,
@@ -1234,20 +1243,21 @@ export class PgApisStore implements ApisStore {
       .where(eq(pgSchema.users.id, userId));
   }
 
-  async updateUserProfile(userId: string, patch: { name?: string; company?: string | null; role?: string | null }): Promise<UserRow | null> {
+  async updateUserProfile(userId: string, patch: { name?: string; company?: string | null; role?: string | null; avatar?: string | null }): Promise<UserRow | null> {
     const rows = await this.orm
       .update(pgSchema.users)
       .set({
         ...(patch.name !== undefined ? { name: patch.name } : {}),
         ...(patch.company !== undefined ? { company: patch.company } : {}),
         ...(patch.role !== undefined ? { role: patch.role } : {}),
+        ...(patch.avatar !== undefined ? { avatar: patch.avatar } : {}),
         updatedAt: new Date(),
         rowVersion: sql`${pgSchema.users.rowVersion} + 1`,
       })
       .where(eq(pgSchema.users.id, userId))
       .returning();
     const r = rows[0];
-    return r ? { ...r, lockedUntil: r.lockedUntil ? r.lockedUntil.toISOString() : null, createdAt: r.createdAt.toISOString(), updatedAt: r.updatedAt.toISOString() } : null;
+    return r ? { ...r, lockedUntil: r.lockedUntil ? r.lockedUntil.toISOString() : null, lastSignInAt: r.lastSignInAt ? r.lastSignInAt.toISOString() : null, createdAt: r.createdAt.toISOString(), updatedAt: r.updatedAt.toISOString() } : null;
   }
 
   async updateUserPassword(userId: string, newPasswordHash: string): Promise<void> {
@@ -2055,8 +2065,8 @@ export class SqliteApisStore implements ApisStore {
   async createUser(user: Omit<UserRow, 'createdAt' | 'updatedAt' | 'rowVersion'>): Promise<UserRow> {
     this.db
       .prepare(
-        `INSERT INTO users (id, email, password_hash, name, company, role, totp_secret, totp_enabled, totp_last_step, recovery_codes_json, failed_attempts, locked_until)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO users (id, email, password_hash, name, company, role, avatar, totp_secret, totp_enabled, totp_last_step, recovery_codes_json, failed_attempts, locked_until, last_sign_in_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         user.id,
@@ -2065,12 +2075,14 @@ export class SqliteApisStore implements ApisStore {
         user.name,
         user.company,
         user.role,
+        user.avatar ?? null,
         user.totpSecret,
         user.totpEnabled ? 1 : 0,
         user.totpLastStep,
         user.recoveryCodesJson,
         user.failedAttempts,
-        user.lockedUntil
+        user.lockedUntil,
+        user.lastSignInAt ?? null
       );
     return (await this.findUserById(user.id))!;
   }
@@ -2095,24 +2107,25 @@ export class SqliteApisStore implements ApisStore {
   async resetFailedLogin(userId: string, step?: number): Promise<void> {
     if (step !== undefined) {
       this.db
-        .prepare("UPDATE users SET failed_attempts = 0, locked_until = NULL, totp_last_step = ?, updated_at = datetime('now'), row_version = row_version + 1 WHERE id = ?")
+        .prepare("UPDATE users SET failed_attempts = 0, locked_until = NULL, totp_last_step = ?, last_sign_in_at = datetime('now'), updated_at = datetime('now'), row_version = row_version + 1 WHERE id = ?")
         .run(step, userId);
     } else {
       this.db
-        .prepare("UPDATE users SET failed_attempts = 0, locked_until = NULL, updated_at = datetime('now'), row_version = row_version + 1 WHERE id = ?")
+        .prepare("UPDATE users SET failed_attempts = 0, locked_until = NULL, last_sign_in_at = datetime('now'), updated_at = datetime('now'), row_version = row_version + 1 WHERE id = ?")
         .run(userId);
     }
   }
 
-  async updateUserProfile(userId: string, patch: { name?: string; company?: string | null; role?: string | null }): Promise<UserRow | null> {
+  async updateUserProfile(userId: string, patch: { name?: string; company?: string | null; role?: string | null; avatar?: string | null }): Promise<UserRow | null> {
     const u = await this.findUserById(userId);
     if (!u) return null;
     this.db
-      .prepare("UPDATE users SET name = ?, company = ?, role = ?, updated_at = datetime('now'), row_version = row_version + 1 WHERE id = ?")
+      .prepare("UPDATE users SET name = ?, company = ?, role = ?, avatar = ?, updated_at = datetime('now'), row_version = row_version + 1 WHERE id = ?")
       .run(
         patch.name ?? u.name,
         patch.company !== undefined ? patch.company : u.company,
         patch.role !== undefined ? patch.role : u.role,
+        patch.avatar !== undefined ? patch.avatar : u.avatar,
         userId
       );
     return this.findUserById(userId);
@@ -2477,7 +2490,13 @@ export class SqliteApisStore implements ApisStore {
     return r ? { id: String(r.id), workspaceId: String(r.workspace_id), division: String(r.division), tierId: String(r.tier_id), status: String(r.status), cancelAtPeriodEnd: Boolean(r.cancel_at_period_end), addOnsJson: String(r.add_ons_json), dunningNoticesJson: String(r.dunning_notices_json), updatedAt: String(r.updated_at) } : null;
   }
   async insertInvoice(inv: { id: string; workspaceId: string; tierId: string; status: string; totalUsd: number; linesJson: string; viewAddress: string; documentAddress: string }): Promise<void> {
-    this.db.prepare('INSERT INTO invoices (id, workspace_id, tier_id, status, total_usd, lines_json, view_address, document_address) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(inv.id, inv.workspaceId, inv.tierId, inv.status, inv.totalUsd, inv.linesJson, inv.viewAddress, inv.documentAddress);
+    this.db
+      .prepare(
+        `INSERT INTO invoices (id, workspace_id, tier_id, status, total_usd, lines_json, view_address, document_address)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET status = excluded.status, updated_at = datetime('now'), row_version = row_version + 1`
+      )
+      .run(inv.id, inv.workspaceId, inv.tierId, inv.status, inv.totalUsd, inv.linesJson, inv.viewAddress, inv.documentAddress);
   }
   async listInvoices(workspaceId: string) {
     const rows = this.db.prepare('SELECT * FROM invoices WHERE workspace_id = ? ORDER BY created_at DESC').all(workspaceId) as Record<string, unknown>[];

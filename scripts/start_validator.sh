@@ -17,6 +17,11 @@ BASE_PATH="${BASE_PATH:-$HOME/.local/share/cerulea-node/$NAME}"
 LOG_FILE="${LOG_FILE:-node_output_$NAME.log}"
 ALICE_BASE_PATH="${ALICE_BASE_PATH:-$HOME/.local/share/cerulea-node/alice}"
 
+# CHN-070: If a multi-host validator placement map is supplied, enforce at most 2 of 9 per machine.
+if [ -n "${VALIDATOR_PLACEMENT:-}" ]; then
+    bash "$(dirname "${BASH_SOURCE[0]}")/validate_placement.sh" "$VALIDATOR_PLACEMENT"
+fi
+
 if [ ! -f "$BINARY" ]; then
     echo "ERROR: Binary not found at $BINARY. Run: cargo build --release"
     exit 1

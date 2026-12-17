@@ -148,6 +148,34 @@ export const CATALOGUE_ADDONS: AddOnDefinition[] = [
   { id: 'dapps_chain_export', name: 'Chain data export', division: 'dapps_pay_per_use', priceUsd: 10, interval: 'per_use', eligibleTiers: ['private_dapps', 'private_dapps_pro'], maxQuantity: 9999, grantKey: 'chainDataExport', unitValue: 1 },
 ];
 
+export const SUPPORTED_TAX_ID_TYPES = [
+  'eu_vat',
+  'in_gst',
+  'gb_vat',
+  'us_ein',
+  'au_abn',
+  'sg_gst',
+  'ca_bn',
+  'jp_cn',
+] as const;
+
+export type TaxIdType = (typeof SUPPORTED_TAX_ID_TYPES)[number];
+
+export interface BillingAddress {
+  line1: string;
+  line2?: string;
+  city: string;
+  state?: string;
+  postalCode: string;
+  country: string;
+}
+
+export interface BillingCustomerProfile {
+  billingName: string;
+  address: BillingAddress;
+  taxIds: Array<{ type: TaxIdType; value: string }>;
+}
+
 export interface InvoiceRecord {
   id: string;
   workspaceId: string;
@@ -195,6 +223,16 @@ export interface PaymentsDriver {
   cancelAtPeriodEnd(workspaceId: string): SubscriptionRecord | null | Promise<SubscriptionRecord | null>;
   resume(workspaceId: string): SubscriptionRecord | null | Promise<SubscriptionRecord | null>;
   runDunningStep(workspaceId: string, overdueDays: number): SubscriptionRecord | null;
+  createInvoiceSubscription?(params: {
+    workspaceId: string;
+    division: Division;
+    tierId: string;
+    daysUntilDue?: number;
+  }): Promise<{ subscriptionId: string; invoiceId: string; daysUntilDue: number }>;
+  markInvoicePaidOutOfBand?(workspaceId: string, invoiceId: string): Promise<InvoiceRecord | null>;
+  listActiveRecurringPrices?(): Promise<Array<{ id: string; product: string; unitAmountUsd: number; interval: string }>>;
+  setBillingProfile?(workspaceId: string, profile: BillingCustomerProfile): Promise<BillingCustomerProfile>;
+  getBillingProfile?(workspaceId: string): Promise<BillingCustomerProfile | null>;
 }
 
 /**
@@ -386,5 +424,84 @@ export class LocalPaymentsDriver implements PaymentsDriver {
     sub.updatedAt = now;
     this.persistSubscription(sub);
     return sub;
+  }
+
+  async createInvoiceSubscription(params: {
+    workspaceId: string;
+    division: Division;
+    tierId: string;
+    daysUntilDue?: number;
+  }): Promise<{ subscriptionId: string; invoiceId: string; daysUntilDue: number }> {
+    const tier = CATALOGUE_TIERS.find((t) => t.id === params.tierId);
+    if (!tier) throw new Error(`Unknown tier "${params.tierId}".`);
+    if (tier.division !== params.division) {
+      throw new Error(`Tier "${tier.name}" belongs to ${tier.division}, not ${params.division}.`);
+    }
+    const daysUntilDue = params.daysUntilDue ?? 30;
+    const subId = `sub_inv_${Math.random().toString(36).slice(2, 10)}`;
+    const invId = `inv_${Math.random().toString(36).slice(2, 10)}`;
+    const now = new Date().toISOString();
+    const sub: SubscriptionRecord = {
+      id: subId,
+      workspaceId: params.workspaceId,
+      division: params.division,
+      tierId: tier.id,
+      status: 'active',
+      cancelAtPeriodEnd: false,
+      addOns: {},
+      dunningNotices: [],
+      updatedAt: now,
+    };
+    this.subscriptions.set(params.workspaceId, sub);
+    this.persistSubscription(sub);
+    const inv: InvoiceRecord = {
+      id: invId,
+      workspaceId: params.workspaceId,
+      tierId: tier.id,
+      status: 'open',
+      totalUsd: tier.priceUsd,
+      lines: [{ itemId: tier.id, name: tier.name, quantity: 1, unitPriceUsd: tier.priceUsd }],
+      viewAddress: `/dashboard/billing/invoices/${invId}`,
+      documentAddress: `/api/billing/invoices/${invId}/pdf`,
+      createdAt: now,
+    };
+    const existing = this.invoices.get(params.workspaceId) ?? [];
+    existing.push(inv);
+    this.invoices.set(params.workspaceId, existing);
+    this.persistInvoice(inv);
+    return { subscriptionId: subId, invoiceId: invId, daysUntilDue };
+  }
+
+  async markInvoicePaidOutOfBand(workspaceId: string, invoiceId: string): Promise<InvoiceRecord | null> {
+    await this.loadWorkspaceBilling(workspaceId);
+    const list = this.invoices.get(workspaceId) ?? [];
+    const inv = list.find((i) => i.id === invoiceId);
+    if (!inv) return null;
+    inv.status = 'paid';
+    this.persistInvoice(inv);
+    return inv;
+  }
+
+  async listActiveRecurringPrices(): Promise<Array<{ id: string; product: string; unitAmountUsd: number; interval: string }>> {
+    return CATALOGUE_TIERS.concat([] as unknown as TierDefinition[])
+      .filter((t) => t.interval === 'month' && t.priceUsd > 0)
+      .map((t) => ({ id: `price_${t.id}`, product: t.name, unitAmountUsd: t.priceUsd, interval: 'month' }));
+  }
+
+  async setBillingProfile(workspaceId: string, profile: BillingCustomerProfile): Promise<BillingCustomerProfile> {
+    for (const tax of profile.taxIds) {
+      if (!SUPPORTED_TAX_ID_TYPES.includes(tax.type)) {
+        throw new Error(`Unsupported tax ID type "${tax.type}".`);
+      }
+    }
+    if (this.store) {
+      await this.store.setStateJson(`billing_profile:${workspaceId}`, profile);
+    }
+    return profile;
+  }
+
+  async getBillingProfile(workspaceId: string): Promise<BillingCustomerProfile | null> {
+    if (!this.store) return null;
+    return this.store.getStateJson<BillingCustomerProfile>(`billing_profile:${workspaceId}`);
   }
 }

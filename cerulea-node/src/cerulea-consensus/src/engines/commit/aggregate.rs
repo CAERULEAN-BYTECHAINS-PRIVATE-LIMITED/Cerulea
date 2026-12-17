@@ -28,12 +28,18 @@ use scale_info::TypeInfo;
 use sp_core::ed25519;
 use sp_runtime::generic::{Digest, DigestItem};
 
-use super::collect::{vote_payload, SignatureCollector};
+use super::collect::{
+    vote_payload, BlsPublicKey, BlsSignatureCollector, SignatureCollector, BLS_SIGNATURE_BYTES,
+    BLS_VOTE_DST,
+};
 use crate::engines::{EngineError, Slot, TrustScore};
 use crate::CERULEA_COMMIT_ENGINE_ID;
 
 /// The scheme number of the compact envelope over the named signature scheme.
 pub const SCHEME_ENVELOPE_V1: u8 = 1;
+
+/// The scheme number of the fixed-size BLS12-381 aggregate signature.
+pub const SCHEME_BLS_V2: u8 = 2;
 
 /// A bitmap naming the signers by position in the validator set.
 ///
@@ -136,12 +142,14 @@ pub struct AggregateSignature {
     pub block_hash: [u8; 32],
     /// The signers, named by position in the validator set.
     pub signers: SignerBitmap,
-    /// The signatures, in signer position order.
+    /// The signatures, in signer position order (used by `SCHEME_ENVELOPE_V1`).
     pub signatures: Vec<ed25519::Signature>,
+    /// The single fixed-size 96-byte BLS12-381 aggregate signature (used by `SCHEME_BLS_V2`).
+    pub bls_aggregate: Option<[u8; BLS_SIGNATURE_BYTES]>,
 }
 
 impl AggregateSignature {
-    /// Combine the signatures one collector gathered.
+    /// Combine the signatures one collector gathered under `SCHEME_ENVELOPE_V1`.
     pub fn assemble(collector: &SignatureCollector) -> Result<Self, EngineError> {
         let mut signers = SignerBitmap::new(collector.member_count());
         let mut signatures = Vec::with_capacity(collector.signer_count());
@@ -159,12 +167,53 @@ impl AggregateSignature {
             block_hash: collector.block_hash(),
             signers,
             signatures,
+            bls_aggregate: None,
         })
     }
 
-    /// The number of signers the envelope carries.
+    /// Combine all BLS12-381 votes gathered by `collector` into a single
+    /// fixed-size 96-byte aggregate signature under `SCHEME_BLS_V2`.
+    pub fn assemble_bls(collector: &BlsSignatureCollector) -> Result<Self, EngineError> {
+        let mut signers = SignerBitmap::new(collector.member_count());
+        let mut parsed_sigs = Vec::with_capacity(collector.signer_count());
+        for (position, vote) in collector
+            .signer_positions()
+            .into_iter()
+            .zip(collector.votes())
+        {
+            signers.set(position)?;
+            let sig = blst::min_pk::Signature::from_bytes(&vote.signature).map_err(|_| {
+                EngineError::AggregateSignatureRejected { position }
+            })?;
+            parsed_sigs.push(sig);
+        }
+        if parsed_sigs.is_empty() {
+            return Err(EngineError::AggregateCountMismatch {
+                named: 0,
+                carried: 0,
+            });
+        }
+        let sig_refs: Vec<&blst::min_pk::Signature> = parsed_sigs.iter().collect();
+        let agg = blst::min_pk::AggregateSignature::aggregate(&sig_refs, true).map_err(|_| {
+            EngineError::AggregateSignatureRejected { position: 0 }
+        })?;
+        Ok(AggregateSignature {
+            scheme: SCHEME_BLS_V2,
+            slot: collector.slot(),
+            block_hash: collector.block_hash(),
+            signers,
+            signatures: Vec::new(),
+            bls_aggregate: Some(agg.to_signature().to_bytes()),
+        })
+    }
+
+    /// The number of signers the aggregate carries.
     pub fn signer_count(&self) -> usize {
-        self.signatures.len()
+        if self.scheme == SCHEME_BLS_V2 {
+            self.signers.count()
+        } else {
+            self.signatures.len()
+        }
     }
 
     /// The bytes the envelope occupies on the wire.
@@ -202,6 +251,63 @@ impl AggregateSignature {
             }
         }
         Ok(())
+    }
+
+    /// Verify a `SCHEME_BLS_V2` fixed-size BLS12-381 aggregate signature against
+    /// the ordered validator BLS public keys.
+    pub fn verify_bls(&self, members: &[BlsPublicKey]) -> Result<(), EngineError> {
+        if self.scheme != SCHEME_BLS_V2 {
+            return Err(EngineError::AggregateSchemeUnknown {
+                scheme: self.scheme,
+            });
+        }
+        if self.signers.len() != members.len() || !self.signers.well_formed() {
+            return Err(EngineError::AggregateBitmapMalformed);
+        }
+        if !self.signatures.is_empty() {
+            return Err(EngineError::AggregateCountMismatch {
+                named: self.signers.count(),
+                carried: self.signatures.len(),
+            });
+        }
+        let raw_sig = self
+            .bls_aggregate
+            .as_ref()
+            .ok_or(EngineError::AggregateSignatureRejected { position: 0 })?;
+        let positions = self.signers.positions();
+        if positions.is_empty() {
+            return Err(EngineError::AggregateCountMismatch {
+                named: 0,
+                carried: 1,
+            });
+        }
+        let agg_sig = blst::min_pk::Signature::from_bytes(raw_sig)
+            .map_err(|_| EngineError::AggregateSignatureRejected { position: 0 })?;
+        let mut pks = Vec::with_capacity(positions.len());
+        for &position in &positions {
+            let pk = blst::min_pk::PublicKey::from_bytes(&members[position][..])
+                .map_err(|_| EngineError::AggregateSignatureRejected { position })?;
+            pks.push(pk);
+        }
+        let pk_refs: Vec<&blst::min_pk::PublicKey> = pks.iter().collect();
+        let agg_pk = blst::min_pk::AggregatePublicKey::aggregate(&pk_refs, true)
+            .map_err(|_| EngineError::AggregateSignatureRejected { position: 0 })?;
+        let payload = vote_payload(self.slot, &self.block_hash);
+        if agg_sig.verify(
+            true,
+            &payload,
+            BLS_VOTE_DST,
+            &[],
+            &agg_pk.to_public_key(),
+            true,
+        ) == blst::BLST_ERROR::BLST_SUCCESS
+        {
+            Ok(())
+        } else {
+            Err(EngineError::AggregateSignatureRejected {
+                position: positions[0],
+            })
+        }
     }
 
     /// The Trust Score weight the signers carry.
@@ -496,5 +602,107 @@ mod tests {
         let back = SignerBitmap::decode(&mut &bytes[..]).expect("the encoding decodes");
         assert_eq!(back, bitmap);
         assert_eq!(back.positions(), vec![3, 10]);
+    }
+
+    fn build_bls_network(count: usize, percent: u8) -> (Vec<crate::engines::commit::collect::BlsSecretKey>, Vec<BlsPublicKey>, BlsSignatureCollector) {
+        use crate::engines::commit::collect::BlsSecretKey;
+        let mut secrets = Vec::with_capacity(count);
+        let mut set = Vec::with_capacity(count);
+        for index in 0..count {
+            let mut seed = [0u8; 32];
+            seed[..8].copy_from_slice(&(index as u64 + 1).to_le_bytes());
+            seed[8..16].copy_from_slice(b"ceru-bls");
+            let (sk, pk) = BlsSecretKey::from_seed(&seed).expect("BLS keygen succeeds");
+            secrets.push(sk);
+            set.push((pk, TrustScore::from_percent(percent)));
+        }
+        let collector = BlsSignatureCollector::open(SLOT, BLOCK, &set, OPENS, WINDOW)
+            .expect("BLS collector opens");
+        let members = collector.members().to_vec();
+        // Reorder secrets to match the collector's canonical sorted member order.
+        let ordered_secrets = members
+            .iter()
+            .map(|pk| {
+                secrets
+                    .iter()
+                    .find(|sk| &sk.public_key() == pk)
+                    .expect("secret exists for member")
+                    .clone()
+            })
+            .collect();
+        (ordered_secrets, members, collector)
+    }
+
+    #[test]
+    fn bls_aggregate_signature_has_constant_96_byte_payload_regardless_of_signers() {
+        use crate::engines::commit::collect::cast_bls_vote;
+        for count in [1usize, 4, 32] {
+            let (secrets, members, mut collector) = build_bls_network(count, 50);
+            for sk in &secrets {
+                let vote = cast_bls_vote(sk, SLOT, BLOCK);
+                collector
+                    .accept(vote, OPENS + 10)
+                    .expect("BLS vote admitted");
+            }
+            let agg = AggregateSignature::assemble_bls(&collector)
+                .expect("BLS aggregate assembles");
+            assert_eq!(agg.scheme, SCHEME_BLS_V2);
+            assert!(agg.signatures.is_empty());
+            assert!(agg.bls_aggregate.is_some());
+            assert_eq!(agg.bls_aggregate.unwrap().len(), BLS_SIGNATURE_BYTES);
+            assert_eq!(agg.signer_count(), count);
+            agg.verify_bls(&members).expect("BLS aggregate verifies");
+            // Fixed 96-byte signature + header + bitmap (~ceil(count/8))
+            assert!(
+                agg.encoded_len() <= 160 + count.div_ceil(8),
+                "encoded len {} exceeded O(1) signature bound for {} signers",
+                agg.encoded_len(),
+                count
+            );
+        }
+    }
+
+    #[test]
+    fn bls_aggregate_rejects_tampered_sig_wrong_slot_and_non_member_bitmap() {
+        use crate::engines::commit::collect::cast_bls_vote;
+        let (secrets, members, mut collector) = build_bls_network(5, 50);
+        for sk in &secrets[..3] {
+            collector
+                .accept(cast_bls_vote(sk, SLOT, BLOCK), OPENS + 5)
+                .expect("vote admitted");
+        }
+        let mut agg = AggregateSignature::assemble_bls(&collector).expect("assembles");
+        assert!(agg.verify_bls(&members).is_ok());
+
+        // Digest & SCALE round-trip
+        let digest = Digest {
+            logs: vec![agg.digest_item()],
+        };
+        let decoded = AggregateSignature::from_digest(&digest).expect("decodes from digest");
+        assert_eq!(decoded, agg);
+        assert!(decoded.verify_bls(&members).is_ok());
+
+        // Tamper signature byte -> rejected
+        let mut tampered = agg.clone();
+        tampered.bls_aggregate.as_mut().unwrap()[0] ^= 0xFF;
+        assert!(matches!(
+            tampered.verify_bls(&members),
+            Err(EngineError::AggregateSignatureRejected { .. })
+        ));
+
+        // Wrong slot -> rejected
+        let mut wrong_slot = agg.clone();
+        wrong_slot.slot = Slot(SLOT.0 + 1);
+        assert!(matches!(
+            wrong_slot.verify_bls(&members),
+            Err(EngineError::AggregateSignatureRejected { .. })
+        ));
+
+        // Bitmap claiming a non-member (wrong length) -> AggregateBitmapMalformed
+        agg.signers = SignerBitmap::new(members.len() + 1);
+        assert_eq!(
+            agg.verify_bls(&members),
+            Err(EngineError::AggregateBitmapMalformed)
+        );
     }
 }

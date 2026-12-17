@@ -43,7 +43,7 @@ pub type DcfPublic = cerulea_key_crypto::Public;
 use sp_version::NativeVersion; // Used for native runtime versioning.
 use sp_version::RuntimeVersion; // Defines the runtime version.
 
-pub use cerulea_blueprint::{actions as blueprint_actions, collections as blueprint_collections};
+pub use cerulea_blueprint::{actions as blueprint_actions, collections as blueprint_collections, types as blueprint_types};
 pub use frame_system::Call as SystemCall; // Expose the `frame_system` pallet's call type.
 pub use pallet_timestamp::Call as TimestampCall; // Expose the `pallet_timestamp` pallet's call type.
 #[cfg(any(feature = "std", test))]

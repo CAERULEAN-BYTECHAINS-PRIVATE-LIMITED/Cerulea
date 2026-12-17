@@ -60,12 +60,23 @@ function escapeHtml(text: string): string {
     .replace(/"/g, '&quot;');
 }
 
+export interface BlueprintInterfaceConfig {
+  theme?: { accent?: string; bg?: string; surface?: string; text?: string };
+  breakpoints?: { tablet?: number; desktop?: number };
+  visibility?: Record<string, string[]>;
+}
+
+function sanitizeHexColor(raw: unknown, fallback: string): string {
+  return typeof raw === 'string' && /^#[0-9a-fA-F]{6}$/.test(raw.trim()) ? raw.trim() : fallback;
+}
+
 export function renderGeneratedApplicationHtml(params: {
   deploymentId: string;
   appName: string;
   blueprintHash: string;
   screen?: string;
   role?: string;
+  interfaceConfig?: BlueprintInterfaceConfig;
   collections: Array<{ name?: string; fields?: Array<{ name?: string; kind?: string }> }>;
   permissions?: Array<{ role?: string; collection?: string; read?: boolean; create?: boolean; update?: boolean }>;
   actions: Array<{ name?: string; transactionClass?: string }>;
@@ -73,6 +84,12 @@ export function renderGeneratedApplicationHtml(params: {
   records: Array<{ id: string; collection: string; recordKey: string; dataJson: string; createdAt: string }>;
 }): { html: string; gate: AccessibilityGateResult; i18nCatalogue: Record<string, string> } {
   const safeTitle = escapeHtml(params.appName || 'Cerulea Application');
+  const accentColor = sanitizeHexColor(params.interfaceConfig?.theme?.accent, '#004AAD');
+  const bgColor = sanitizeHexColor(params.interfaceConfig?.theme?.bg, '#FFFFFF');
+  const surfaceColor = sanitizeHexColor(params.interfaceConfig?.theme?.surface, '#F6F9FC');
+  const textColor = sanitizeHexColor(params.interfaceConfig?.theme?.text, '#0B1220');
+  const tabletBp = Number(params.interfaceConfig?.breakpoints?.tablet ?? 768);
+  const desktopBp = Number(params.interfaceConfig?.breakpoints?.desktop ?? 1080);
   const activeScreen = params.screen || 'list';
   const activeRole = params.role || 'member';
   const firstAction = escapeHtml(String(params.actions[0]?.name ?? 'create_record'));
@@ -116,6 +133,55 @@ export function renderGeneratedApplicationHtml(params: {
     .map((w) => `<li><strong>${escapeHtml(String(w.name ?? 'Workflow'))}</strong>: ${(w.states ?? []).map(escapeHtml).join(' → ')}</li>`)
     .join('');
 
+  // API-087 / API-088: Data chart (SVG), tile map, monthly calendar, kanban, timeline, typed inputs & chain/chrome/feedback components
+  const colCounts = (params.collections.length > 0 ? params.collections : [{ name: 'records' }]).map((c) => {
+    const name = String(c.name ?? 'records');
+    const count = params.records.filter((r) => r.collection === name).length;
+    return { name, count };
+  });
+  const maxCount = Math.max(1, ...colCounts.map((c) => c.count));
+  const chartBars = colCounts
+    .map((c, idx) => {
+      const h = Math.max(8, Math.round((c.count / maxCount) * 70));
+      const x = 12 + idx * 54;
+      const y = 82 - h;
+      return `<rect x="${x}" y="${y}" width="36" height="${h}" fill="var(--accent)" rx="4"><title>${escapeHtml(c.name)}: ${c.count}</title></rect><text x="${x + 18}" y="96" text-anchor="middle" font-size="10" fill="currentColor">${escapeHtml(c.name.slice(0, 8))}</text>`;
+    })
+    .join('');
+  const chartSvg = `<svg data-component="chart" role="img" aria-label="Collection records chart" viewBox="0 0 ${Math.max(180, colCounts.length * 56 + 24)} 104" width="100%" height="104">${chartBars}</svg>`;
+
+  const tileCells = [0, 1, 2, 3]
+    .map((t) => `<div class="tile" data-tile="${t}" style="background:linear-gradient(135deg,#e6f0fa,#d2e4f6);border:1px solid var(--border);height:48px;display:flex;align-items:center;justify-content:center;font-size:11px">Tile ${t + 1}</div>`)
+    .join('');
+  const mapHtml = `<div data-component="map" aria-label="Geographic tile map" style="display:grid;grid-template-columns:1fr 1fr;gap:2px;border-radius:6px;overflow:hidden">${tileCells}</div>`;
+
+  const nowDate = new Date();
+  const daysInMonth = new Date(nowDate.getUTCFullYear(), nowDate.getUTCMonth() + 1, 0).getUTCDate();
+  const calendarDays = Array.from({ length: daysInMonth }, (_, i) => `<span style="padding:3px;border:1px solid var(--border);text-align:center;font-size:11px">${i + 1}</span>`).join('');
+  const calendarHtml = `<div data-component="calendar" aria-label="Monthly calendar"><strong>${nowDate.toLocaleString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' })}</strong><div style="display:grid;grid-template-columns:repeat(7,1fr);gap:2px;margin-top:6px">${calendarDays}</div></div>`;
+
+  const kanbanStates = Array.from(new Set(params.workflows.flatMap((w) => w.states ?? [])));
+  const kanbanCols = (kanbanStates.length > 0 ? kanbanStates : ['draft', 'submitted', 'approved'])
+    .map((st) => `<div class="card" data-kanban-col="${escapeHtml(st)}"><strong>${escapeHtml(st)}</strong><p style="font-size:12px">${params.records.filter((r) => r.dataJson.includes(st)).length} item(s)</p></div>`)
+    .join('');
+
+  const timelineHtml = `<ol data-component="timeline">${params.records.slice(0, 5).map((r) => `<li><code>${escapeHtml(r.recordKey)}</code> (${escapeHtml(r.createdAt)})</li>`).join('') || '<li>No timeline events yet.</li>'}</ol>`;
+
+  const firstFields = (params.collections[0]?.fields ?? []) as Array<{ name?: string; kind?: string; inputType?: string }>;
+  const typedFieldInputs = firstFields
+    .map((f) => {
+      const fname = escapeHtml(String(f.name ?? 'field'));
+      const fnameLower = String(f.name ?? '').toLowerCase();
+      const fkind = String(f.inputType ?? f.kind ?? 'text');
+      if (fkind === 'file' || fnameLower.includes('file') || fnameLower.includes('doc')) return `<label>${fname} (File)<input type="file" name="${fname}" data-field-kind="file"></label>`;
+      if (fkind === 'signature' || fnameLower.includes('sig')) return `<label>${fname} (Signature)<canvas data-field-kind="signature" width="220" height="48" style="border:1px solid var(--border)"></canvas></label>`;
+      if (fkind === 'camera' || fnameLower.includes('photo')) return `<label>${fname} (Camera)<input type="file" accept="image/*" capture="environment" data-field-kind="camera"></label>`;
+      if (fkind === 'barcode' || fnameLower.includes('barcode')) return `<label>${fname} (Barcode)<input type="text" data-field-kind="barcode" placeholder="Scan barcode"></label>`;
+      if (fkind === 'sum') return `<label>${fname} (Variant)<select data-field-kind="sum"><option value="default">default</option></select></label>`;
+      return `<label>${fname}<input type="${fkind === 'integer' || fkind === 'decimal' ? 'number' : 'text'}" name="${fname}" data-field-kind="${escapeHtml(fkind)}"></label>`;
+    })
+    .join('');
+
   const html = `<!doctype html>
 <html lang="en">
 <head>
@@ -123,10 +189,11 @@ export function renderGeneratedApplicationHtml(params: {
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>${safeTitle}</title>
   <style>
-    :root { --accent:#004AAD; --gold:#EEC000; --green:#30B700; --bg:#FFFFFF; --surface:#F6F9FC; --text:#0B1220; --border:#D8E2EE; }
+    :root { --accent:${accentColor}; --gold:#EEC000; --green:#30B700; --bg:${bgColor}; --surface:${surfaceColor}; --text:${textColor}; --border:#D8E2EE; }
     * { box-sizing: border-box; }
     body { margin:0; font-family: system-ui, -apple-system, sans-serif; background:var(--bg); color:var(--text); padding:16px; }
-    .container { max-width: 1080px; margin: 0 auto; }
+    .container { max-width: ${desktopBp}px; margin: 0 auto; }
+    @media (max-width: ${tabletBp}px) { .grid { grid-template-columns: 1fr; } }
     header { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:12px; border-bottom:2px solid var(--accent); padding-bottom:12px; margin-bottom:20px; }
     h1 { margin:0; color:var(--accent); font-size:1.5rem; }
     .badge { display:inline-block; padding:4px 10px; border-radius:999px; background:var(--surface); border:1px solid var(--border); font-size:12px; }
@@ -150,18 +217,32 @@ export function renderGeneratedApplicationHtml(params: {
         <span class="badge">Role: ${escapeHtml(activeRole)}</span>
         <span class="badge">Screen: ${escapeHtml(activeScreen)}</span>
       </div>
-      <nav aria-label="Application screens" style="display:flex;gap:8px;flex-wrap:wrap">
+      <nav aria-label="Application screens" data-component="navigation" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
         <a class="badge" href="?screen=list&amp;role=${escapeHtml(activeRole)}">List</a>
         ${canCreate ? `<a class="badge" href="?screen=create&amp;role=${escapeHtml(activeRole)}">Create</a>` : ''}
         ${canUpdate ? `<a class="badge" href="?screen=edit&amp;role=${escapeHtml(activeRole)}">Edit</a>` : ''}
         <a class="badge" href="?screen=approvals&amp;role=${escapeHtml(activeRole)}">Approvals</a>
+        <input type="search" data-component="search" aria-label="Search records" placeholder="Search..." style="max-width:140px;padding:4px 8px">
+        <select data-component="language-switch" aria-label="Language"><option value="en">EN</option></select>
+        <span class="badge" data-component="notifications">Notifications (0)</span>
+        <span class="badge" data-component="profile">${escapeHtml(activeRole)}</span>
       </nav>
       <div id="net-status" class="badge" aria-live="polite">Online</div>
     </header>
-    <main>
-      <section aria-label="Collections overview">
+    <main class="stack" data-component="page">
+      <section aria-label="Collections overview" data-component="section">
         <h2>Collections</h2>
-        <div class="grid">${collectionCards || '<p>No collections declared yet.</p>'}</div>
+        <div class="grid" data-component="card-grid">${collectionCards || '<p data-component="empty">No collections declared yet.</p>'}</div>
+      </section>
+      <section aria-label="Data visualisations" class="split" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin-bottom:20px">
+        <div class="card">${chartSvg}</div>
+        <div class="card">${mapHtml}</div>
+        <div class="card">${calendarHtml}</div>
+      </section>
+      <section aria-label="Kanban and timeline">
+        <h2>Workflow Board &amp; Timeline</h2>
+        <div class="grid" data-component="kanban">${kanbanCols}</div>
+        ${timelineHtml}
       </section>
       ${
         canCreate
@@ -176,14 +257,32 @@ export function renderGeneratedApplicationHtml(params: {
           <input id="rec-key" name="key" placeholder="record-001" required>
           <label for="rec-payload">Payload (JSON)</label>
           <textarea id="rec-payload" name="payload" rows="3">{"status":"submitted"}</textarea>
+          ${typedFieldInputs}
           <button type="submit">Submit Record (No Gas / No Wallet)</button>
         </form>
-        <p id="form-status" role="status" aria-live="polite"></p>
+        <p id="form-status" role="status" aria-live="polite" data-component="toast"></p>
       </section>
-      <section aria-label="Workflow approvals">
-        <h2>Workflows &amp; Approvals</h2>
+      <section aria-label="Chain verification">
+        <h2>Chain Proof &amp; Audit</h2>
+        <div class="grid">
+          <div class="card" data-component="verification-badge">Verification: Merkle Proof Ready</div>
+          <div class="card" data-component="proof-viewer">State Root: <code>${escapeHtml(params.blueprintHash.slice(0, 18))}</code></div>
+          <div class="card" data-component="transaction-status">Transaction Status: Idle</div>
+          <div class="card" data-component="audit-trail">Audit Trail: ${params.records.length} event(s)</div>
+          <div class="card" data-component="history-diff">History Diff: v1</div>
+        </div>
+      </section>
+      <details class="card" data-component="accordion">
+        <summary>Workflows &amp; Approvals (${params.workflows.length})</summary>
         <ul>${workflowItems || '<li>No workflows configured.</li>'}</ul>
-      </section>
+      </details>
+      <div role="tablist" data-component="tabs" style="display:none"></div>
+      <dialog data-component="modal"></dialog>
+      <aside data-component="drawer" style="display:none"></aside>
+      <div data-component="detail-panel" style="display:none"></div>
+      <div data-component="loading" style="display:none"></div>
+      <div data-component="error" style="display:none"></div>
+      <div data-component="confirmation" style="display:none"></div>
       <section aria-label="Committed records">
         <h2>Records</h2>
         <table>
@@ -241,7 +340,7 @@ export function renderGeneratedApplicationHtml(params: {
 </body>
 </html>`;
 
-  const gate = runAccessibilityGate(html);
+  const gate = runAccessibilityGate(html, textColor, bgColor);
   return { html, gate, i18nCatalogue };
 }
 

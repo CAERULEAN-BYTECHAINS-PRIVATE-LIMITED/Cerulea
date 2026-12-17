@@ -548,6 +548,10 @@ sp_api::mock_impl_runtime_apis! {
         fn published_epoch_draw(&self, at: H256, validator: AccountId, epoch: u32) -> Result<Option<PublishedDraw>, ApiError> {
             self.ask("CeruleaAuthoringApi_published_epoch_draw", at, (validator, epoch))
         }
+        #[advanced]
+        fn active_validator_bls_keys(&self, at: H256) -> Result<Vec<(AccountId, [u8; 48])>, ApiError> {
+            self.ask("CeruleaAuthoringApi_active_validator_bls_keys", at, ())
+        }
     }
 }
 

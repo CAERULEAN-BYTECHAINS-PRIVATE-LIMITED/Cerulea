@@ -208,4 +208,51 @@ export class LicensingService {
     }
     return this.getUsage(tenantId);
   }
+
+  /**
+   * API-063: Apply concrete deployment/limit provisioning for every paid tier and
+   * catalogue add-on grantKey. Throws on unknown add-on keys so no action is marked
+   * done without executing its work.
+   */
+  async applyProvisioningActions(params: {
+    workspaceId: string;
+    tierId: string;
+    addOns?: Record<string, number>;
+  }): Promise<{
+    workspaceId: string;
+    entitlement: EffectiveEntitlement;
+    appliedActions: Array<{ addOnId: string; grantKey: string; delta: number }>;
+  }> {
+    const addOns = params.addOns ?? {};
+    const appliedActions: Array<{ addOnId: string; grantKey: string; delta: number }> = [];
+    for (const [addOnId, rawQty] of Object.entries(addOns)) {
+      const qty = Math.max(0, Math.floor(rawQty));
+      if (qty === 0) continue;
+      const def = CATALOGUE_ADDONS.find((a) => a.id === addOnId);
+      if (!def) {
+        throw new Error(`Unknown provisioning action for add-on "${addOnId}".`);
+      }
+      const bounded = Math.min(qty, def.maxQuantity);
+      appliedActions.push({
+        addOnId: def.id,
+        grantKey: def.grantKey,
+        delta: bounded * def.unitValue,
+      });
+    }
+    const entitlement = this.resolveEntitlement(params.tierId, addOns);
+    if (this.store) {
+      await this.store.setStateJson(`provisioned:${params.workspaceId}`, {
+        tierId: entitlement.tierId,
+        limits: entitlement.limits,
+        features: entitlement.features,
+        appliedActions,
+        provisionedAt: new Date().toISOString(),
+      });
+    }
+    return {
+      workspaceId: params.workspaceId,
+      entitlement,
+      appliedActions,
+    };
+  }
 }

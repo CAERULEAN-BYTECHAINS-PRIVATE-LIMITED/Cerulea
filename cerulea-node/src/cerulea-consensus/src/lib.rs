@@ -702,7 +702,7 @@ mod chn_determinism_tests {
             Default::default(),
         );
         let txs: Vec<OpaqueExtrinsic> = (0u8..=8)
-            .map(|i| OpaqueExtrinsic::from_bytes(&[1u8, 2, 3, i]).expect("opaque"))
+            .map(|i| OpaqueExtrinsic::from_bytes(&vec![1u8, 2, 3, i].encode()).expect("opaque"))
             .collect();
 
         let (count_1, order_1, roots_1) = compute_runtime_domain_roots_ordered(

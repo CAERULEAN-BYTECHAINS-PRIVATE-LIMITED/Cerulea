@@ -22,9 +22,18 @@ export interface TelemetryAlert {
   raisedAt: string;
 }
 
+export interface DeploymentLogEntry {
+  deploymentId: string;
+  level: 'info' | 'warn' | 'error';
+  source: string;
+  message: string;
+  timestamp: string;
+}
+
 export class TelemetryService {
   private samples = new Map<string, HealthSample[]>();
   private alerts: TelemetryAlert[] = [];
+  private logs = new Map<string, DeploymentLogEntry[]>();
 
   constructor(private readonly store?: ApisStore) {}
 
@@ -98,14 +107,41 @@ export class TelemetryService {
     return this.listAlerts(deploymentId);
   }
 
+  recordLog(entry: Omit<DeploymentLogEntry, 'timestamp'> & { timestamp?: string }): DeploymentLogEntry {
+    const full: DeploymentLogEntry = {
+      deploymentId: entry.deploymentId,
+      level: entry.level,
+      source: entry.source,
+      message: entry.message,
+      timestamp: entry.timestamp ?? new Date().toISOString(),
+    };
+    const list = this.logs.get(entry.deploymentId) ?? [];
+    list.unshift(full);
+    if (list.length > 500) list.length = 500;
+    this.logs.set(entry.deploymentId, list);
+    return full;
+  }
+
+  getLogs(deploymentId: string, limit = 100): DeploymentLogEntry[] {
+    return (this.logs.get(deploymentId) ?? []).slice(0, limit);
+  }
+
   buildDiagnosticsBundle(params: {
     deploymentId: string;
     status: string;
     blueprintHash: string;
     target: string;
     mode: string;
-    auditLines: Array<{ action: string; outcome: string; createdAt: string }>;
+    auditLines: Array<{ deploymentId?: string; action: string; outcome: string; createdAt: string }>;
   }) {
+    const deploymentAuditLines = params.auditLines.filter(
+      (line) => !line.deploymentId || line.deploymentId === params.deploymentId
+    );
+    const runtimeLogs = this.getLogs(params.deploymentId).map((l) => ({
+      action: `${l.source}:${l.level}`,
+      outcome: l.message,
+      createdAt: l.timestamp,
+    }));
     return {
       deploymentId: params.deploymentId,
       status: params.status,
@@ -114,7 +150,7 @@ export class TelemetryService {
       mode: params.mode,
       samples: this.getSamples(params.deploymentId).slice(0, 20),
       alerts: this.listAlerts(params.deploymentId),
-      logs: params.auditLines,
+      logs: [...runtimeLogs, ...deploymentAuditLines],
       note: 'Customer records are excluded from all diagnostics bundles.',
     };
   }

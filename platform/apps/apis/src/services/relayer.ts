@@ -21,6 +21,8 @@ export interface RelayerReceipt {
   callHash: string;
   sponsorKeyHex: string;
   sponsorSignatureHex: string;
+  dispatchedToChain?: boolean;
+  chainTxHash?: string;
   submittedAt: string;
 }
 
@@ -75,7 +77,16 @@ export class RelayerService {
 
   async submitOnBehalf(
     input: RelayerSubmissionInput,
-    quotas: { tenantQuota?: number; accountQuota?: number; actionQuota?: number } | number = 10_000
+    quotas: { tenantQuota?: number; accountQuota?: number; actionQuota?: number } | number = 10_000,
+    dispatch?: (payload: {
+      deploymentId: string;
+      authoriser: string;
+      action: string;
+      callHash: string;
+      nonce: string;
+      signatureHex: string;
+      sponsorKeyHex: string;
+    }) => Promise<{ txHash?: string; accepted?: boolean } | null | undefined>
   ): Promise<RelayerReceipt> {
     const resolvedQuotas =
       typeof quotas === 'number'
@@ -165,7 +176,25 @@ export class RelayerService {
       .update(`${input.deploymentId}:${input.callHash}:${sig}`)
       .digest('hex')}`;
 
-    return {
+    let dispatchedToChain = false;
+    let chainTxHash: string | undefined;
+    if (dispatch) {
+      const chainRes = await dispatch({
+        deploymentId: input.deploymentId,
+        authoriser: input.authoriser,
+        action: input.action,
+        callHash: input.callHash,
+        nonce: input.nonce,
+        signatureHex: sig,
+        sponsorKeyHex: publicKeyHex,
+      });
+      if (chainRes && (chainRes.accepted || chainRes.txHash)) {
+        dispatchedToChain = true;
+        chainTxHash = chainRes.txHash;
+      }
+    }
+
+    const receipt: RelayerReceipt = {
       txHash,
       deploymentId: input.deploymentId,
       authoriser: input.authoriser,
@@ -173,7 +202,17 @@ export class RelayerService {
       callHash: input.callHash,
       sponsorKeyHex: publicKeyHex,
       sponsorSignatureHex: sig,
+      dispatchedToChain,
+      ...(chainTxHash ? { chainTxHash } : {}),
       submittedAt: new Date().toISOString(),
     };
+
+    if (this.store) {
+      await this.store.setStateJson(`rel_receipt:${receipt.txHash}`, receipt);
+      const existing = (await this.store.getStateJson<RelayerReceipt[]>(`rel_receipts:${input.authoriser}`)) ?? [];
+      await this.store.setStateJson(`rel_receipts:${input.authoriser}`, [receipt, ...existing].slice(0, 200));
+    }
+
+    return receipt;
   }
 }

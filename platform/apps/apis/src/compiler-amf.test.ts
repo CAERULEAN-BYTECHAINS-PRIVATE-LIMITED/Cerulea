@@ -219,4 +219,35 @@ describe('Access Manifest compiler derivation (AMF-002, AMF-003)', () => {
       { id: 'mod_bridge', name: 'Bridge', substrate: 'evm' },
     ]);
   });
+
+  it('blocks unbounded loops, privilege escalation paths, and unguarded state writes (API-035)', () => {
+    const res = compileBlueprint({
+      identities: [{ name: 'registrar' }],
+      collections: [{ name: 'roles' }, { name: 'orders' }],
+      actions: [
+        {
+          name: 'escalate_self',
+          transactionClass: 'routine',
+          permittedRoles: ['public'],
+          effects: [{ kind: 'insert', collection: 'roles', keySelector: '*' }],
+        },
+        {
+          name: 'unguarded_insert',
+          transactionClass: 'routine',
+          effects: [{ kind: 'insert', collection: 'orders', keySelector: '*' }],
+        },
+        {
+          name: 'infinite_loop',
+          unboundedLoop: true,
+          permittedRoles: ['registrar'],
+          effects: [],
+        },
+      ],
+    });
+
+    expect(res.ok).toBe(false);
+    expect(res.diagnostics.some((d) => d.code === 'PRIVILEGE_ESCALATION_BLOCKED' && d.path === 'actions[0]')).toBe(true);
+    expect(res.diagnostics.some((d) => d.code === 'UNGUARDED_STATE_WRITE_BLOCKED' && d.path === 'actions[1]')).toBe(true);
+    expect(res.diagnostics.some((d) => d.code === 'UNBOUNDED_LOOP_BLOCKED' && d.path === 'actions[2]')).toBe(true);
+  });
 });

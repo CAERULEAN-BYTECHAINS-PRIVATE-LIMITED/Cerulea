@@ -10,7 +10,8 @@
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
     "test:watch": "vitest",
-    "typecheck": "tsc --noEmit -p tsconfig.json"
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "setup:stripe": "tsx src/scripts/setup-stripe-products.ts"
   },
   "dependencies": {
     "better-sqlite3": "^12.4.1",

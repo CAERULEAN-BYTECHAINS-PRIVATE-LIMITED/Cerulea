@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import type http from 'node:http';
 import { nanoid } from 'nanoid';
 import { z } from 'zod';
+import { operatorHasCapability } from '../config.js';
 import { verifyStripeWebhookSignature } from '../drivers/live-drivers.js';
 import { CATALOGUE_ADDONS, CATALOGUE_TIERS } from '../drivers/payments.js';
 import { ApiError } from '../errors.js';
@@ -452,10 +453,20 @@ export async function handleExtendedRoutes(
     if (dep && dep.actorId !== claims.sub && !claims.isOperator) {
       throw new ApiError(403, 'FORBIDDEN', 'Deployment belongs to another workspace.', 'Select your own deployment.');
     }
-    const events = await ctx.store.listAuditEvents(50);
-    const auditLines = events
-      .filter((e) => !dep || e.workspaceId === dep.workspaceId)
-      .map((e) => ({ action: e.action, outcome: e.outcome, createdAt: e.createdAt }));
+    const events = dep ? await ctx.store.listAuditEvents(100) : [];
+    const auditLines = dep
+      ? events
+          .filter((e) => {
+            if (e.workspaceId !== dep.workspaceId) return false;
+            try {
+              const details = JSON.parse(e.detailsJson || '{}') as { deploymentId?: string };
+              return details.deploymentId === dep.id;
+            } catch {
+              return e.detailsJson.includes(dep.id);
+            }
+          })
+          .map((e) => ({ deploymentId: dep.id, action: e.action, outcome: e.outcome, createdAt: e.createdAt }))
+      : [];
     const bundle = dep && ctx.telemetry
       ? ctx.telemetry.buildDiagnosticsBundle({
           deploymentId: dep.id,
@@ -506,6 +517,9 @@ export async function handleExtendedRoutes(
       return true;
     }
     if (method === 'GET' && pathname === '/api/operator/audit') {
+      if (!operatorHasCapability(ctx.config, claims.email, 'platform_health')) {
+        throw new ApiError(403, 'OPERATOR_CAPABILITY_REQUIRED', 'This route requires the platform health capability.', 'Ask an administrator to grant the platform_health capability.');
+      }
       h.sendJson(res, 200, { ok: true, events: await ctx.store.listAuditEvents(100) });
       return true;
     }
@@ -515,6 +529,9 @@ export async function handleExtendedRoutes(
       return true;
     }
     if (method === 'GET' && pathname === '/api/operator/telemetry') {
+      if (!operatorHasCapability(ctx.config, claims.email, 'platform_health')) {
+        throw new ApiError(403, 'OPERATOR_CAPABILITY_REQUIRED', 'This route requires the platform health capability.', 'Ask an administrator to grant the platform_health capability.');
+      }
       const drivers = await ctx.drivers.verifyAll();
       const alerts = ctx.telemetry ? ctx.telemetry.listAlerts() : [];
       h.sendJson(res, 200, { ok: true, mode: ctx.config.mode, drivers, alerts });

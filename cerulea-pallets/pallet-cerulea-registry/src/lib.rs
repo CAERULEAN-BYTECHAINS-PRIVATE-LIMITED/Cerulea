@@ -350,6 +350,9 @@ pub mod pallet {
 
             /// The draw one validator published for one epoch.
             fn published_epoch_draw(validator: AccountId, epoch: u32) -> Option<crate::keys::PublishedDraw>;
+
+            /// The compressed 48-byte BLS12-381 commit vote public key of every active validator.
+            fn active_validator_bls_keys() -> sp_std::vec::Vec<(AccountId, [u8; 48])>;
         }
     }
 
@@ -649,6 +652,18 @@ pub mod pallet {
     #[pallet::getter(fn pending_validator_key_record)]
     pub type PendingKeyRecords<T: Config> =
         StorageMap<_, Blake2_128Concat, T::AccountId, crate::keys::ValidatorKeySet, OptionQuery>;
+
+    /// The compressed 48-byte BLS12-381 public key each validator uses for commit votes.
+    #[pallet::storage]
+    #[pallet::getter(fn validator_bls_key)]
+    pub type ValidatorBlsKeys<T: Config> =
+        StorageMap<_, Blake2_128Concat, T::AccountId, [u8; 48], OptionQuery>;
+
+    /// The pending BLS12-381 public key each validator takes up at the next epoch boundary.
+    #[pallet::storage]
+    #[pallet::getter(fn pending_validator_bls_key)]
+    pub type PendingBlsKeys<T: Config> =
+        StorageMap<_, Blake2_128Concat, T::AccountId, [u8; 48], OptionQuery>;
 
     /// The validator account that owns one draw key.
     ///
@@ -991,6 +1006,17 @@ pub mod pallet {
             validator: T::AccountId,
             epoch: u32,
             keys: crate::keys::ValidatorKeySet,
+        },
+        /// A validator registered a BLS12-381 commit vote public key.
+        ValidatorBlsKeyRegistered {
+            validator: T::AccountId,
+            bls_key: [u8; 48],
+        },
+        /// A pending BLS12-381 commit vote public key took effect at an epoch boundary.
+        ValidatorBlsKeyRotated {
+            validator: T::AccountId,
+            epoch: u32,
+            bls_key: [u8; 48],
         },
         /// A validator published its draw for one epoch.
         EpochDrawPublished {
@@ -1873,6 +1899,35 @@ pub mod pallet {
             Ok(())
         }
 
+        /// Register the validator's compressed 48-byte BLS12-381 public key for
+        /// fixed-size aggregate commit votes (`SCHEME_BLS_V2`).
+        #[pallet::call_index(19)]
+        #[pallet::weight(Weight::from_parts(40_000, 0) + T::DbWeight::get().reads_writes(2, 2))]
+        pub fn register_bls_key(
+            origin: OriginFor<T>,
+            bls_key: [u8; 48],
+        ) -> DispatchResult {
+            let who = ensure_signed(origin)?;
+            ensure!(
+                ValidatorSet::<T>::get().contains(&who),
+                Error::<T>::NotValidator
+            );
+            ensure!(
+                bls_key.iter().any(|&b| b != 0),
+                Error::<T>::ValidatorKeysAbsent
+            );
+            if !ValidatorBlsKeys::<T>::contains_key(&who) {
+                ValidatorBlsKeys::<T>::insert(&who, bls_key);
+            } else {
+                PendingBlsKeys::<T>::insert(&who, bls_key);
+            }
+            Self::deposit_event(Event::ValidatorBlsKeyRegistered {
+                validator: who,
+                bls_key,
+            });
+            Ok(())
+        }
+
         /// Publish the draw of one validator for one epoch.
         ///
         /// The draw is one verifiable random function evaluation over the epoch
@@ -1985,7 +2040,27 @@ pub mod pallet {
                     keys: set,
                 });
             }
+            let pending_bls: Vec<(T::AccountId, [u8; 48])> = PendingBlsKeys::<T>::iter().collect();
+            for (validator, bls_key) in pending_bls {
+                ValidatorBlsKeys::<T>::insert(&validator, bls_key);
+                PendingBlsKeys::<T>::remove(&validator);
+                Self::deposit_event(Event::ValidatorBlsKeyRotated {
+                    validator,
+                    epoch: current_epoch,
+                    bls_key,
+                });
+            }
             moved
+        }
+
+        /// The compressed 48-byte BLS12-381 commit vote public key of every active validator.
+        pub fn active_validator_bls_keys() -> Vec<(T::AccountId, [u8; 48])> {
+            ActiveValidators::<T>::get()
+                .into_iter()
+                .filter_map(|validator| {
+                    ValidatorBlsKeys::<T>::get(&validator).map(|key| (validator, key))
+                })
+                .collect()
         }
 
         /// The key set of every active validator.

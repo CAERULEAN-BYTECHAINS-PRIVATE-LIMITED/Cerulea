@@ -7,6 +7,13 @@ import { CATALOGUE_ADDONS, CATALOGUE_TIERS } from '../drivers/payments.js';
 import { CeruleaNodeRpcClient, computeChainMetrics, type RecentBlockSummary } from '../drivers/chain-rpc.js';
 import { ApiError } from '../errors.js';
 import { activeChainDeployment as resolveActiveChainDeployment, loadDeploymentBlueprint } from '../services/deployment-blueprint.js';
+import { KnowledgeIndexService } from '../services/knowledge-index.js';
+import { PrivacyGovernanceService } from '../services/privacy-governance.js';
+import {
+  GOVERNMENT_MODULES,
+  GOVERNMENT_TEMPLATES,
+  buildGovernmentTemplateBlueprint,
+} from '../services/government-catalog.js';
 import {
   generateBase32Secret,
   generateRecoveryCodes,
@@ -266,12 +273,14 @@ const TEMPLATES = [
   { id: 'supply-chain', name: 'Supply Chain Provenance', division: 'enterprise', track: 'Supply & Trade', collections: ['shipments', 'checkpoints'], actions: ['createShipment', 'recordCheckpoint'] },
   { id: 'public-registry', name: 'Public Registry & Permits', division: 'govt', track: 'Public Sector', collections: ['permits', 'audits'], actions: ['issuePermit', 'revokePermit'] },
   { id: 'token-treasury', name: 'DAO & Token Treasury', division: 'dapps', track: 'Web3 & Dapps', collections: ['proposals', 'transfers'], actions: ['submitProposal', 'executeTransfer'] },
+  ...GOVERNMENT_TEMPLATES,
 ];
 
 const MODULE_PRESETS = [
   { id: 'kyc-gate', name: 'KYC Verification Gate', category: 'Compliance', fields: ['subjectId', 'status', 'verifiedAt'] },
   { id: 'escrow-vault', name: 'Escrow Settlement Vault', category: 'Finance', fields: ['payer', 'payee', 'amount', 'released'] },
   { id: 'audit-trail', name: 'Immutable Audit Trail', category: 'Governance', fields: ['actor', 'action', 'digest', 'recordedAt'] },
+  ...GOVERNMENT_MODULES,
 ];
 
 const DCF_PROFILES = [
@@ -730,14 +739,17 @@ export async function handlePlatformRoutes(
     if (method === 'POST' && inst) {
       const claims = await requireSession(req, ctx, networkGroup);
       const ws = (await ctx.store.listWorkspacesForUser(claims.sub))[0];
-      const templateBlueprint = {
-        schemaVersion: '1.0.0',
-        types: [],
-        collections: tpl.collections.map((name) => ({ name })),
-        identities: [], permissions: [], rules: [],
-        actions: tpl.actions.map((name) => ({ name })),
-        workflows: [], events: [], views: [], integrations: [], governance: {},
-      };
+      const govTpl = GOVERNMENT_TEMPLATES.find((g) => g.id === tpl.id);
+      const templateBlueprint = govTpl
+        ? buildGovernmentTemplateBlueprint(govTpl)
+        : {
+            schemaVersion: '1.0.0',
+            types: [],
+            collections: tpl.collections.map((name) => ({ name })),
+            identities: [], permissions: [], rules: [],
+            actions: tpl.actions.map((name) => ({ name })),
+            workflows: [], events: [], views: [], integrations: [], governance: {},
+          };
       const templateFaults = validateBlueprintDocument(templateBlueprint);
       if (templateFaults.length > 0) {
         throw new ApiError(400, 'BLUEPRINT_SCHEMA_INVALID', `${templateFaults[0].path}: ${templateFaults[0].message}`, templateFaults[0].fix, { faults: templateFaults });
@@ -900,7 +912,23 @@ export async function handlePlatformRoutes(
       });
       return sendJson(res, 200, { ok: true, deploymentId: dep.id, action: sub, restoredSnapshotId: targetSnap?.id ?? null, completedAt: now }), true;
     }
-    if (sub === 'logs' && method === 'GET') return sendJson(res, 200, { ok: true, logs: [{ level: 'info', msg: `Deployment ${dep.id} healthy` }] }), true;
+    if (sub === 'logs' && method === 'GET') {
+      const runtimeLogs = ctx.telemetry?.getLogs(dep.id) ?? [];
+      const auditEvents = (await ctx.store.listAuditEvents(100)).filter((e) => {
+        if (e.workspaceId !== dep.workspaceId) return false;
+        try {
+          const details = JSON.parse(e.detailsJson || '{}') as { deploymentId?: string };
+          return details.deploymentId === dep.id;
+        } catch {
+          return e.detailsJson.includes(dep.id);
+        }
+      });
+      const logs = [
+        ...runtimeLogs.map((l) => ({ level: l.level, source: l.source, msg: l.message, timestamp: l.timestamp })),
+        ...auditEvents.map((e) => ({ level: e.outcome === 'success' ? 'info' : 'warn', source: 'audit', msg: `${e.action}: ${e.outcome}`, timestamp: e.createdAt })),
+      ];
+      return sendJson(res, 200, { ok: true, logs }), true;
+    }
     if (sub === 'metrics' && method === 'GET') return sendJson(res, 200, { ok: true, metrics: { samples: ctx.telemetry?.getSamples(dep.id).length ?? 0 } }), true;
     if (sub === 'events' && method === 'GET') return sendJson(res, 200, { ok: true, events: await ctx.store.listAuditEvents(25) }), true;
     if (sub === 'nodes') {
@@ -1073,7 +1101,8 @@ export async function handlePlatformRoutes(
   const relRec = pathname.match(/^\/api\/relayer\/receipts\/([^/]+)$/);
   if (method === 'GET' && relRec) {
     await requireSession(req, ctx, networkGroup);
-    return sendJson(res, 200, { ok: true, txHash: relRec[1], status: 'confirmed' }), true;
+    const receipt = await ctx.store.getStateJson(`rel_receipt:${relRec[1]}`);
+    return sendJson(res, 200, { ok: true, txHash: relRec[1], status: 'confirmed', receipt: receipt ?? null }), true;
   }
   if (method === 'POST' && pathname === '/api/relayer/estimate') {
     await requireSession(req, ctx, networkGroup);
@@ -1494,14 +1523,18 @@ export async function handlePlatformRoutes(
     return sendJson(res, 200, { ok: true, deploymentId: opDepSusp[1], suspended: true }), true;
   }
   if (method === 'POST' && pathname === '/api/ai/suggest-schema') {
-    await requireSession(req, ctx, networkGroup);
-    const body = parseBody(z.object({ entity: z.string().min(1) }), await readJsonBody(req));
-    return sendJson(res, 200, { ok: true, entity: body.entity, fields: ['id', 'status', 'owner', 'createdAt'] }), true;
+    const claims = await requireSession(req, ctx, networkGroup);
+    const body = parseBody(z.object({ entity: z.string().min(1), projectId: z.string().optional() }), await readJsonBody(req));
+    const knowledge = (ctx.knowledge ??= new KnowledgeIndexService());
+    const hits = knowledge.query({ accountId: claims.sub, projectId: body.projectId, query: body.entity, limit: 4 });
+    return sendJson(res, 200, { ok: true, entity: body.entity, fields: ['id', 'status', 'owner', 'createdAt'], knowledgeHits: hits.combined }), true;
   }
   if (method === 'POST' && pathname === '/api/ai/explain-error') {
-    await requireSession(req, ctx, networkGroup);
-    const body = parseBody(z.object({ code: z.string().min(1) }), await readJsonBody(req));
-    return sendJson(res, 200, { ok: true, code: body.code, explanation: `Check request schema and authorization for ${body.code}.` }), true;
+    const claims = await requireSession(req, ctx, networkGroup);
+    const body = parseBody(z.object({ code: z.string().min(1), projectId: z.string().optional() }), await readJsonBody(req));
+    const knowledge = (ctx.knowledge ??= new KnowledgeIndexService());
+    const hits = knowledge.query({ accountId: claims.sub, projectId: body.projectId, query: body.code, limit: 4 });
+    return sendJson(res, 200, { ok: true, code: body.code, explanation: `Check request schema and authorization for ${body.code}.`, knowledgeHits: hits.combined }), true;
   }
 
   // ── 11. Generated Surface v1 ────────────────────────────────────────────────
@@ -1515,7 +1548,16 @@ export async function handlePlatformRoutes(
       : sub === 'records/query' || sub === 'records/export' || sub === 'actions' ? 'read'
       : undefined;
     await enforceSurfaceAccessKey(req, url, ctx, dep, sub, requiredScope);
-    if (sub === 'health' && method === 'GET') return sendJson(res, 200, { ok: true, deploymentId: dep.id, status: dep.status }), true;
+    if (sub === 'health' && method === 'GET') {
+      ctx.telemetry?.recordSample({
+        deploymentId: dep.id,
+        recordedAt: new Date().toISOString(),
+        ok: dep.status === 'deployed' || dep.status === 'active',
+        latencyMs: 1,
+        errorRatePct: dep.status === 'deployed' || dep.status === 'active' ? 0 : 100,
+      });
+      return sendJson(res, 200, { ok: true, deploymentId: dep.id, status: dep.status }), true;
+    }
     if (sub === 'metrics' && method === 'GET') return sendJson(res, 200, { ok: true, deploymentId: dep.id, samples: ctx.telemetry?.getSamples(dep.id).length ?? 0 }), true;
     const chain = (sub === 'records' && method === 'POST') || sub === 'records/query' || sub === 'records/export'
       ? await activeChainDeployment(ctx, dep) : null;
@@ -1532,8 +1574,25 @@ export async function handlePlatformRoutes(
       const body = parseBody(z.object({
         collection: z.string().optional(),
         prefix: z.string().optional(),
+        purpose: z.string().optional(),
         limit: z.number().int().min(1).max(200).optional(),
       }), await readJsonBody(req));
+      const reqPurpose = body.purpose || (typeof req.headers['x-cerulea-purpose'] === 'string' ? req.headers['x-cerulea-purpose'] : undefined);
+      if (body.collection && reqPurpose) {
+        const { blueprint } = await loadDeploymentBlueprint(ctx.store, dep);
+        const bpCols = Array.isArray((blueprint as { collections?: unknown[] }).collections)
+          ? ((blueprint as { collections: Array<{ name?: string; purpose?: string | string[] }> }).collections)
+          : [];
+        const targetCol = bpCols.find((c) => c.name === body.collection);
+        await new PrivacyGovernanceService(ctx.store).enforceReadPurpose({
+          deploymentId: dep.id,
+          workspaceId: dep.workspaceId,
+          actorId: 'surface',
+          collection: body.collection,
+          declaredPurpose: targetCol?.purpose,
+          requestedPurpose: reqPurpose,
+        });
+      }
       if (chain) {
         if (!body.collection) throw new ApiError(400, 'CHAIN_COLLECTION_REQUIRED', 'A chain record query needs a collection.', 'Provide the collection name.');
         try {
@@ -1558,6 +1617,15 @@ export async function handlePlatformRoutes(
     if (sub === 'records/export' && method === 'POST') {
       if (chain) {
         throw new ApiError(409, 'CHAIN_EXPORT_UNAVAILABLE', 'This endpoint cannot yet export every on-chain record.', 'Read a named collection through the chain records endpoint.');
+      }
+      const raw = await readJsonBody(req).catch(() => ({}));
+      const body = (raw && typeof raw === 'object' ? raw : {}) as { subjectId?: string };
+      if (typeof body.subjectId === 'string' && body.subjectId.trim()) {
+        const subjectExport = await new PrivacyGovernanceService(ctx.store).exportSubjectData({
+          deploymentId: dep.id,
+          subjectId: body.subjectId.trim(),
+        });
+        return sendJson(res, 200, { ok: true, ...subjectExport }), true;
       }
       return sendJson(res, 200, { ok: true, count: (await ctx.store.listDeploymentRecords(dep.id)).length, format: 'json' }), true;
     }

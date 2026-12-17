@@ -253,6 +253,43 @@ impl DomainCommitter {
         Ok(taken)
     }
 
+    /// Take the signers from a `SCHEME_BLS_V2` fixed-size BLS12-381 aggregate,
+    /// verifying the aggregate against `bls_members` and recording each
+    /// signing validator's `validator_ids[position]` and `weights[position]`.
+    pub fn absorb_aggregate_bls(
+        &mut self,
+        aggregate: &AggregateSignature,
+        bls_members: &[super::collect::BlsPublicKey],
+        validator_ids: &[ed25519::Public],
+        weights: &[TrustScore],
+    ) -> Result<usize, EngineError> {
+        if aggregate.slot != self.slot {
+            return Err(EngineError::VoteSlotMismatch {
+                claimed: aggregate.slot.0,
+                expected: self.slot.0,
+            });
+        }
+        if aggregate.block_hash != self.block_hash {
+            return Err(EngineError::VoteBlockMismatch { slot: self.slot.0 });
+        }
+        if bls_members.len() != validator_ids.len() {
+            return Err(EngineError::AggregateBitmapMalformed);
+        }
+        aggregate.verify_bls(bls_members)?;
+        let mut taken = 0;
+        for position in aggregate.signers.positions() {
+            let validator = match validator_ids.get(position) {
+                Some(key) => *key,
+                None => continue,
+            };
+            let weight = weights.get(position).copied().unwrap_or_default();
+            if self.add_signer(validator, weight)? {
+                taken += 1;
+            }
+        }
+        Ok(taken)
+    }
+
     /// Settle one domain against the tally.
     pub fn settle(&self, domain: usize, highest_class: TransactionClass) -> DomainCommitment {
         let required_percent = self.table.percent_for(highest_class);
@@ -590,5 +627,54 @@ mod tests {
         assert_eq!(committer.block_hash(), BLOCK);
         assert_eq!(committer.table(), ThresholdTable::standard());
         assert_eq!(committer.total_weight(), 3 * TrustScore::FULL as u128);
+    }
+
+    #[test]
+    fn domain_committer_settles_with_bls_aggregate_signature() {
+        use crate::engines::commit::collect::{
+            cast_bls_vote, BlsSecretKey, BlsSignatureCollector,
+        };
+        let mut secrets = Vec::new();
+        let mut bls_set = Vec::new();
+        let mut seal_ids = Vec::new();
+        for i in 0..3u8 {
+            let mut seed = [0u8; 32];
+            seed[0] = i + 1;
+            let (sk, pk) = BlsSecretKey::from_seed(&seed).expect("BLS keygen");
+            secrets.push(sk);
+            bls_set.push((pk, TrustScore::from_percent(100)));
+            seal_ids.push(ed25519::Public::from_raw([i + 1; 32]));
+        }
+        let mut collector = BlsSignatureCollector::open(SLOT, BLOCK, &bls_set, 0, 1_000)
+            .expect("BLS collector opens");
+        let members = collector.members().to_vec();
+        // Order secrets to match sorted members.
+        let ordered_secrets: Vec<_> = members
+            .iter()
+            .map(|pk| {
+                secrets
+                    .iter()
+                    .find(|sk| &sk.public_key() == pk)
+                    .unwrap()
+                    .clone()
+            })
+            .collect();
+        for sk in &ordered_secrets {
+            collector
+                .accept(cast_bls_vote(sk, SLOT, BLOCK), 10)
+                .expect("vote admitted");
+        }
+        let aggregate = AggregateSignature::assemble_bls(&collector).expect("BLS aggregate assembles");
+        assert_eq!(aggregate.scheme, crate::engines::commit::SCHEME_BLS_V2);
+        let weights = vec![TrustScore::from_percent(100); members.len()];
+        let mut committer =
+            DomainCommitter::over_set(SLOT, BLOCK, &weights, ThresholdTable::standard())
+                .expect("tally opens");
+        let taken = committer
+            .absorb_aggregate_bls(&aggregate, &members, &seal_ids, &weights)
+            .expect("BLS aggregate verifies and is absorbed");
+        assert_eq!(taken, 3);
+        let settled = committer.settle(0, TransactionClass::Constitutional);
+        assert!(settled.committed);
     }
 }

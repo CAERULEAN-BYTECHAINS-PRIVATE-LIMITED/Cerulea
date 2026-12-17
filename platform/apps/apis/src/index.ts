@@ -7,6 +7,8 @@ import { createQueueDriver } from './drivers/queue.js';
 import { createRequestHandler } from './routes/router.js';
 import { createRateLimiter } from './security/crypto.js';
 import { LicensingService } from './services/licensing.js';
+import { IntelligenceService } from './services/intelligence.js';
+import { KnowledgeIndexService } from './services/knowledge-index.js';
 import { RelayerService } from './services/relayer.js';
 import { TelemetryService } from './services/telemetry.js';
 
@@ -21,6 +23,8 @@ async function main() {
   const licensing = new LicensingService(drivers.custody, store);
   const relayer = new RelayerService(drivers.custody, store);
   const telemetry = new TelemetryService(store);
+  const knowledge = new KnowledgeIndexService();
+  const intelligence = new IntelligenceService(store, knowledge);
   await Promise.all([payments.hydrate(), licensing.hydrate(), relayer.hydrate()]);
   const authLimiter = createRateLimiter(config.mode, 30, 60_000, config.redisUrl);
 
@@ -34,6 +38,8 @@ async function main() {
       licensing,
       relayer,
       telemetry,
+      knowledge,
+      intelligence,
       authLimiter,
     })
   );

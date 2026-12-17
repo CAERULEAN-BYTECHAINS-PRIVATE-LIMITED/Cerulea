@@ -37,6 +37,7 @@ log = "0.4"
 thiserror = "1.0"
 async-trait = "0.1"
 futures = "0.3"
+blst = "0.3.17"
 pallet-cerulea-dcf = { workspace = true }
 pallet-cerulea-registry = { workspace = true }
 pallet-balances = { workspace = true }

@@ -502,13 +502,46 @@ export function deriveActionManifest(
     });
   }
 
+  // API-035: Block privilege escalation paths (e.g. routine/public writes to privileged collections)
+  const privilegedTargets = writes.filter((w) =>
+    /^(roles|permissions|identities|governance|delegations|admins)$/i.test(w.collection),
+  );
+  const actionRoles = Array.isArray(act.permittedRoles)
+    ? act.permittedRoles.map((r) => String(r).toLowerCase())
+    : Array.isArray(act.roles)
+      ? act.roles.map((r) => String(r).toLowerCase())
+      : [];
+  const hasPublicRole = actionRoles.some((r) => r === 'public' || r === 'anonymous' || r === 'guest' || r === '*');
+  if (
+    act.privilegeEscalation ||
+    (privilegedTargets.length > 0 && (transactionClass === 'routine' || hasPublicRole))
+  ) {
+    diagnostics.push({
+      stage: 2,
+      path: `actions[${idx}]`,
+      severity: 'error',
+      code: 'PRIVILEGE_ESCALATION_BLOCKED',
+      message: `Action "${name}" introduces a privilege escalation path.`,
+      fix: 'Restrict privileged identity, permission, or governance writes to administrative roles under structural or constitutional class.',
+    });
+  }
+
   return { action: name, reads, writes, transactionClass };
+}
+
+export interface CompileOptions {
+  division?: 'dapps' | 'enterprise' | 'govt' | string;
+  residency?: string;
 }
 
 /**
  * Pure 7-stage Blueprint compiler (API-028..036).
  */
-export function compileBlueprint(rawBlueprint: unknown, substrateOptions?: SubstrateSelection): CompileResult {
+export function compileBlueprint(
+  rawBlueprint: unknown,
+  substrateOptions?: SubstrateSelection,
+  compileOptions?: CompileOptions
+): CompileResult {
   const bp = (rawBlueprint && typeof rawBlueprint === 'object' ? rawBlueprint : {}) as Record<string, unknown>;
   const diagnostics: CompilerDiagnostic[] = [];
 
@@ -720,6 +753,43 @@ export function compileBlueprint(rawBlueprint: unknown, substrateOptions?: Subst
     deriveActionManifest(rawAct, idx, collectionNames, diagnostics, composedBlocksById),
   );
 
+  // API-035: Block unguarded state writes when access-control context exists (or explicitly flagged)
+  const hasAccessModel = identities.length > 0 || permissions.length > 0;
+  for (let idx = 0; idx < actions.length; idx++) {
+    const act = (actions[idx] && typeof actions[idx] === 'object' ? actions[idx] : {}) as Record<string, unknown>;
+    const manifest = accessManifests[idx];
+    if (!manifest || manifest.writes.length === 0) continue;
+    const roles = Array.isArray(act.permittedRoles)
+      ? act.permittedRoles
+      : Array.isArray(act.roles)
+        ? act.roles
+        : [];
+    const preconds = Array.isArray(act.preconditions) ? act.preconditions : [];
+    const permCoversAction =
+      permissions.some((p) => {
+        if (!p || typeof p !== 'object') return false;
+        const rec = p as Record<string, unknown>;
+        return rec.action === manifest.action || rec.allow === true;
+      }) ||
+      manifest.writes.every((w) =>
+        permissions.some((p) => {
+          if (!p || typeof p !== 'object') return false;
+          const rec = p as Record<string, unknown>;
+          return rec.collection === w.collection && Boolean(rec.role);
+        }),
+      );
+    if (act.unguardedWrite || (hasAccessModel && roles.length === 0 && preconds.length === 0 && !permCoversAction)) {
+      diagnostics.push({
+        stage: 2,
+        path: `actions[${idx}]`,
+        severity: 'error',
+        code: 'UNGUARDED_STATE_WRITE_BLOCKED',
+        message: `Action "${manifest.action}" writes state without any role or precondition guard.`,
+        fix: 'Add permitted roles or a precondition guard to the action before deployment.',
+      });
+    }
+  }
+
   // Stage 4: Genesis state summary
   const validatorCount = Number(governance.validatorCount ?? 3);
   const genesisState = {
@@ -802,7 +872,14 @@ export function compileBlueprint(rawBlueprint: unknown, substrateOptions?: Subst
         chain: {
           classTable: CLASS_THRESHOLDS,
           validatorCount: genesisState.validatorCount,
-          governance,
+          governance:
+            compileOptions?.division === 'govt'
+              ? {
+                  multiOrganisation: true,
+                  ...(typeof governance === 'object' && governance ? governance : {}),
+                  classThresholds: { routine: 51, financial: 67, structural: 80, constitutional: 90 },
+                }
+              : governance,
           substrate: projectSubstrate,
           moduleSubstrates,
         },
@@ -812,6 +889,17 @@ export function compileBlueprint(rawBlueprint: unknown, substrateOptions?: Subst
           nodeCount: genesisState.validatorCount,
         },
         security: {
+          residency: compileOptions?.residency ?? 'local',
+          residencyLocked: compileOptions?.division === 'govt',
+          ...(compileOptions?.division === 'govt'
+            ? {
+                retentionDefaults: {
+                  standardDays: 3650,
+                  grievanceDays: 3650,
+                  legalAuditDays: 10950,
+                },
+              }
+            : {}),
           privacyClasses: collections.map((c) => ({
             collection: (c as Record<string, unknown>)?.name,
             privacyClass: (c as Record<string, unknown>)?.privacyClass ?? 'open',

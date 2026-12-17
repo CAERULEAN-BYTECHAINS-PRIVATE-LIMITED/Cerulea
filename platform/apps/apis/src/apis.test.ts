@@ -74,6 +74,8 @@ async function createTestContext() {
   const payments = new LocalPaymentsDriver(store);
   const licensing = new LicensingService(drivers.custody, store);
   const relayer = new RelayerService(drivers.custody, store);
+  const { TelemetryService } = await import('./services/telemetry.js');
+  const telemetry = new TelemetryService(store);
   const handler = createRequestHandler({
     config,
     store,
@@ -82,9 +84,11 @@ async function createTestContext() {
     payments,
     licensing,
     relayer,
+    telemetry,
     authLimiter: new FixedWindowRateLimiter(100, 60_000),
   });
   return {
+    config,
     handler,
     store,
     queue,
@@ -92,6 +96,7 @@ async function createTestContext() {
     payments,
     licensing,
     relayer,
+    telemetry,
     call: (method: string, url: string, opts?: { headers?: Record<string, string>; body?: unknown }) =>
       invokeHandler(handler, method, url, opts),
     close: async () => {
@@ -1194,5 +1199,524 @@ describe('Cerulea APIs control plane', () => {
     expect((await ctx.call('GET', '/api/explorer/governance')).status).toBe(200);
     expect((await ctx.call('GET', '/api/explorer/contracts')).status).toBe(200);
     expect((await ctx.call('GET', '/api/explorer/transactions')).status).toBe(200);
+  });
+
+  it('implements invoice subscriptions, out-of-band settlement, 8 tax ID types, and provisioning actions (API-057, API-061, API-063)', async () => {
+    const user = await registerAndLogin(ctx, 'billing-ops@cerulea.io', 'dev-bill');
+    const wsRes = await ctx.call('POST', '/api/workspaces', {
+      headers: user.headers,
+      body: { name: 'Billing Ops', division: 'enterprise' },
+    });
+    const { workspace } = (await wsRes.json()) as { workspace: { id: string } };
+
+    // API-057: 30-day invoice subscription, out-of-band settlement, active recurring prices
+    const invSub = await ctx.payments.createInvoiceSubscription({
+      workspaceId: workspace.id,
+      division: 'enterprise',
+      tierId: 'sme',
+      daysUntilDue: 30,
+    });
+    expect(invSub.daysUntilDue).toBe(30);
+    const settled = await ctx.payments.markInvoicePaidOutOfBand(workspace.id, invSub.invoiceId);
+    expect(settled?.status).toBe('paid');
+    const recurring = await ctx.payments.listActiveRecurringPrices();
+    expect(recurring.length).toBeGreaterThanOrEqual(2);
+
+    // API-061: Billing profile with address and 8 tax ID types
+    const profile = await ctx.payments.setBillingProfile(workspace.id, {
+      billingName: 'Cerulea Labs Pvt Ltd',
+      address: { line1: '100 Main St', city: 'Bengaluru', postalCode: '560001', country: 'IN' },
+      taxIds: [{ type: 'in_gst', value: '29ABCDE1234F1Z5' }],
+    });
+    expect(profile.taxIds[0].type).toBe('in_gst');
+    expect((await ctx.payments.getBillingProfile(workspace.id))?.billingName).toBe('Cerulea Labs Pvt Ltd');
+
+    // API-063: Checkout executes provisioning actions for tier + add-ons
+    const chk = await ctx.call('POST', '/api/billing/checkout', {
+      headers: user.headers,
+      body: { workspaceId: workspace.id, tierId: 'sme', addOns: { ent_validator: 2, ent_seats_5: 1 } },
+    });
+    expect(chk.status).toBe(201);
+    const chkJson = (await chk.json()) as { provisioned: { appliedActions: Array<{ grantKey: string; delta: number }>; entitlement: { limits: Record<string, number> } } };
+    expect(chkJson.provisioned.appliedActions).toEqual([
+      { addOnId: 'ent_validator', grantKey: 'validators', delta: 2 },
+      { addOnId: 'ent_seats_5', grantKey: 'seats', delta: 5 },
+    ]);
+    expect(chkJson.provisioned.entitlement.limits.validators).toBe(5);
+  });
+
+  it('creates all 43 Stripe catalogue entries and prints price identifiers (API-065)', async () => {
+    const { buildStripeCatalogueEntries, setupStripeProducts } = await import('./scripts/setup-stripe-products.js');
+    const entries = buildStripeCatalogueEntries();
+    expect(entries).toHaveLength(43);
+
+    let seq = 0;
+    const printed: string[] = [];
+    const mockFetch: typeof fetch = async (input) => {
+      const url = String(input);
+      seq += 1;
+      if (url.endsWith('/v1/products')) {
+        return new Response(JSON.stringify({ id: `prod_${seq}` }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ id: `price_${seq}` }), { status: 200 });
+    };
+
+    const priceMap = await setupStripeProducts({
+      secretKey: 'sk_test_mock',
+      fetchFn: mockFetch,
+      log: (line) => printed.push(line),
+    });
+    expect(Object.keys(priceMap)).toHaveLength(43);
+    expect(printed).toHaveLength(43);
+    expect(printed[0]).toMatch(/^CERULEA_STRIPE_PRICE_PUBLIC_DAPPS=price_/);
+  });
+
+  it('applies Blueprint theme tokens, blocks failing WCAG deployments, and writes/purges CDN assets on publish (API-089, API-092, API-093)', async () => {
+    const user = await registerAndLogin(ctx, 'wcag-cdn@cerulea.io', 'dev-wcag');
+
+    // Low-contrast Blueprint theme fails WCAG 2.2 AA gate in executeAtomicDeployment (API-092)
+    const badProj = await ctx.call('POST', '/api/projects', {
+      headers: user.headers,
+      body: {
+        name: 'Low Contrast App',
+        division: 'dapps',
+        blueprint: {
+          schemaVersion: '1.0.0',
+          collections: [{ name: 'items', personalData: false }],
+          actions: [{ name: 'addItem', writes: ['items'], transactionClass: 'routine' }],
+          interface: { theme: { text: '#CCCCCC', bg: '#FFFFFF' }, breakpoints: { tablet: 720, desktop: 1200 } },
+        },
+      },
+    });
+    const { project: badP } = (await badProj.json()) as { project: { id: string } };
+    const badDep = await ctx.call('POST', '/api/deployments', {
+      headers: user.headers,
+      body: { projectId: badP.id, target: 'local' },
+    });
+    expect(badDep.status).toBe(422);
+
+    // Accessible Blueprint theme passes WCAG gate, applies CSS tokens, and writes/purges CDN (API-089, API-093)
+    const goodProj = await ctx.call('POST', '/api/projects', {
+      headers: user.headers,
+      body: {
+        name: 'Accessible App',
+        division: 'dapps',
+        blueprint: {
+          schemaVersion: '1.0.0',
+          collections: [{ name: 'items', personalData: false }],
+          actions: [{ name: 'addItem', writes: ['items'], transactionClass: 'routine' }],
+          interface: { theme: { accent: '#123456', text: '#0B1220', bg: '#FFFFFF' }, breakpoints: { tablet: 720, desktop: 1200 } },
+        },
+      },
+    });
+    const { project: goodP } = (await goodProj.json()) as { project: { id: string } };
+    const goodDep = await ctx.call('POST', '/api/deployments', {
+      headers: user.headers,
+      body: { projectId: goodP.id, target: 'local' },
+    });
+    expect(goodDep.status).toBe(201);
+    const { deployment } = (await goodDep.json()) as { deployment: { id: string } };
+    const originHtml = await ctx.drivers.objects.get(`deployments/${deployment.id}/index.html`);
+    expect(originHtml).not.toBeNull();
+    expect(originHtml!.toString('utf8')).toContain('--accent:#123456');
+  });
+
+  it('enforces operator platform_health capability, scopes diagnostics logs per deployment, partitions knowledge, and runs 4-feed intelligence with checkpoints (API-095, API-097, API-098)', async () => {
+    ctx.config.operatorAddresses = ['operator@cerulea.io', 'billingop@cerulea.io'];
+    ctx.config.operatorCapabilities = {
+      'operator@cerulea.io': ['platform_health', 'platform_accounts'],
+      'billingop@cerulea.io': ['platform_billing'],
+    };
+
+    const user = await registerAndLogin(ctx, 'builder-095@cerulea.io', 'dev-b95');
+    const otherUser = await registerAndLogin(ctx, 'other-095@cerulea.io', 'dev-o95');
+    const healthOp = await registerAndLogin(ctx, 'operator@cerulea.io', 'dev-h95');
+    const billingOp = await registerAndLogin(ctx, 'billingop@cerulea.io', 'dev-bill95');
+
+    // Operator capability gate (API-095)
+    expect((await ctx.call('GET', '/api/operator/telemetry', { headers: billingOp.headers })).status).toBe(403);
+    expect((await ctx.call('GET', '/api/operator/audit', { headers: billingOp.headers })).status).toBe(403);
+    expect((await ctx.call('GET', '/api/operator/summary', { headers: billingOp.headers })).status).toBe(403);
+    expect((await ctx.call('GET', '/api/operator/telemetry', { headers: healthOp.headers })).status).toBe(200);
+    expect((await ctx.call('GET', '/api/operator/audit', { headers: healthOp.headers })).status).toBe(200);
+    expect((await ctx.call('GET', '/api/operator/summary', { headers: healthOp.headers })).status).toBe(200);
+
+    // Create two projects & deployments in the same workspace; verify diagnostics keeps only target deployment logs
+    const p1Res = await ctx.call('POST', '/api/projects', {
+      headers: user.headers,
+      body: {
+        name: 'Proj One',
+        division: 'dapps',
+        blueprint: { schemaVersion: '1.0.0', collections: [{ name: 'orders', personalData: false }] },
+      },
+    });
+    const { project: p1 } = (await p1Res.json()) as { project: { id: string; workspaceId: string } };
+    const d1Res = await ctx.call('POST', '/api/deployments', {
+      headers: user.headers,
+      body: { projectId: p1.id, target: 'local' },
+    });
+    const { deployment: d1 } = (await d1Res.json()) as { deployment: { id: string } };
+    const d2Res = await ctx.call('POST', '/api/deployments', {
+      headers: user.headers,
+      body: { projectId: p1.id, target: 'local' },
+    });
+    const { deployment: d2 } = (await d2Res.json()) as { deployment: { id: string } };
+
+    // Telemetry samples & logs recorded automatically
+    const logsRes = await ctx.call('GET', `/api/deployments/${d1.id}/logs`, { headers: user.headers });
+    expect(logsRes.status).toBe(200);
+    const logsJson = (await logsRes.json()) as { logs: Array<{ source: string; msg: string }> };
+    expect(logsJson.logs.some((l) => l.source.startsWith('deploy:'))).toBe(true);
+
+    const supRes = await ctx.call('POST', '/api/support', {
+      headers: user.headers,
+      body: { workspaceId: p1.workspaceId, subject: 'Check logs', details: 'Diagnostics check' },
+    });
+    const { id: supReqId } = (await supRes.json()) as { id: string };
+    const diagRes = await ctx.call('GET', `/api/support/${supReqId}/diagnostics?deploymentId=${d1.id}`, {
+      headers: user.headers,
+    });
+    expect(diagRes.status).toBe(200);
+    const diagJson = (await diagRes.json()) as {
+      deploymentId: string;
+      logs: Array<{ outcome: string }>;
+      samples: Array<{ deploymentId: string }>;
+    };
+    expect(diagJson.deploymentId).toBe(d1.id);
+    expect(diagJson.samples.every((s) => s.deploymentId === d1.id)).toBe(true);
+    expect(diagJson.logs.some((l) => l.outcome.includes(d2.id))).toBe(false);
+
+    // Knowledge index partition isolation (API-097)
+    const { KnowledgeIndexService } = await import('./services/knowledge-index.js');
+    const knowledge = new KnowledgeIndexService();
+    knowledge.indexProjectDocument({
+      accountId: 'acct_a',
+      projectId: p1.id,
+      id: 'secret_a',
+      title: 'Alpha Confidential Spec',
+      content: 'AlphaProjectOnlyToken secret workflow rule',
+      tags: ['alpha'],
+    });
+    const hitA = knowledge.query({ accountId: 'acct_a', projectId: p1.id, query: 'AlphaProjectOnlyToken blueprint' });
+    expect(hitA.projectHits.length).toBe(1);
+    expect(hitA.platformHits.length).toBeGreaterThan(0);
+    const hitOtherAccount = knowledge.query({ accountId: 'acct_b', projectId: p1.id, query: 'AlphaProjectOnlyToken blueprint' });
+    expect(hitOtherAccount.projectHits.length).toBe(0);
+    expect(hitOtherAccount.platformHits.length).toBeGreaterThan(0);
+
+    // Intelligence service: 4-feed context, schema validation, apply with checkpoint, discard, per-project history (API-098)
+    const propRes = await ctx.call('POST', '/api/ai/describe', {
+      headers: user.headers,
+      body: {
+        projectId: p1.id,
+        division: 'enterprise',
+        prompt: 'Add an invoice collection to track settlements',
+      },
+    });
+    expect(propRes.status).toBe(200);
+    const propJson = (await propRes.json()) as {
+      turnId: string;
+      feedsSummary: { blueprintVersion: number; knowledgeHits: number };
+      artefact: { patch: { section: string } | null; patchValid: boolean };
+    };
+    expect(propJson.feedsSummary.blueprintVersion).toBe(1);
+    expect(propJson.feedsSummary.knowledgeHits).toBeGreaterThan(0);
+    expect(propJson.artefact.patchValid).toBe(true);
+    expect(propJson.artefact.patch?.section).toBe('collections');
+
+    // Apply patch writes checkpoint & increments Blueprint version
+    const applyRes = await ctx.call('POST', '/api/ai/describe', {
+      headers: user.headers,
+      body: { projectId: p1.id, action: 'apply', turnId: propJson.turnId },
+    });
+    expect(applyRes.status).toBe(200);
+    const applyJson = (await applyRes.json()) as { checkpointId: string; blueprintVersion: number };
+    expect(applyJson.checkpointId).toMatch(/^cp_/);
+    expect(applyJson.blueprintVersion).toBe(2);
+
+    // Discard patch records discard operation
+    const discardRes = await ctx.call('POST', '/api/ai/describe', {
+      headers: user.headers,
+      body: { projectId: p1.id, action: 'discard', turnId: propJson.turnId },
+    });
+    expect(discardRes.status).toBe(200);
+
+    // History records propose, apply, and discard per project; other user cannot access
+    const histRes = await ctx.call('POST', '/api/ai/describe', {
+      headers: user.headers,
+      body: { projectId: p1.id, action: 'history' },
+    });
+    expect(histRes.status).toBe(200);
+    const histJson = (await histRes.json()) as { turns: Array<{ operation: string }> };
+    expect(histJson.turns.map((t) => t.operation)).toEqual(['discard', 'apply', 'propose']);
+    expect(
+      (await ctx.call('POST', '/api/ai/describe', {
+        headers: otherUser.headers,
+        body: { projectId: p1.id, action: 'history' },
+      })).status
+    ).toBe(404);
+  });
+
+  it('executes provision, start, install, and health probes and cleans up state artefacts on reverse rollback (API-037..042)', async () => {
+    const user = await registerAndLogin(ctx, 'deploy-stages@cerulea.io', 'dev-ds');
+    const projRes = await ctx.call('POST', '/api/projects', {
+      headers: user.headers,
+      body: {
+        name: 'Stage Probe App',
+        division: 'dapps',
+        blueprint: {
+          schemaVersion: '1.0.0',
+          collections: [{ name: 'records', personalData: false }],
+          actions: [{ name: 'saveRecord', writes: ['records'], transactionClass: 'routine' }],
+        },
+      },
+    });
+    const { project } = (await projRes.json()) as { project: { id: string } };
+
+    // Successful deploy writes genesis, nodes, installed state, and health probe root
+    const okDepRes = await ctx.call('POST', '/api/deployments', {
+      headers: user.headers,
+      body: { projectId: project.id, target: 'local' },
+    });
+    expect(okDepRes.status).toBe(201);
+    const { deployment: okDep } = (await okDepRes.json()) as { deployment: { id: string; stagesJson: string } };
+    expect(await ctx.store.getStateJson(`dep_genesis:${okDep.id}`)).not.toBeNull();
+    expect(await ctx.store.getStateJson(`dep_nodes:${okDep.id}`)).not.toBeNull();
+    expect(await ctx.store.getStateJson(`dep_installed:${okDep.id}`)).not.toBeNull();
+    expect(await ctx.drivers.objects.get(`deployments/${okDep.id}/genesis.json`)).not.toBeNull();
+    expect(okDep.stagesJson).toContain('inclusion proof (0x');
+
+    // Failed deploy at health rolls back all provisioned/installed state keys
+    const failDepRes = await ctx.call('POST', '/api/deployments', {
+      headers: user.headers,
+      body: { projectId: project.id, target: 'local', failAtStage: 'health' },
+    });
+    expect(failDepRes.status).toBe(422);
+    const { deployment: failDep } = (await failDepRes.json()) as { deployment: { id: string; status: string } };
+    expect(failDep.status).toBe('rolled_back');
+    expect(await ctx.store.getStateJson(`dep_genesis:${failDep.id}`)).toBeNull();
+    expect(await ctx.store.getStateJson(`dep_nodes:${failDep.id}`)).toBeNull();
+    expect(await ctx.store.getStateJson(`dep_installed:${failDep.id}`)).toBeNull();
+  });
+
+  it('renders full SSR component set (chart, map, calendar, kanban, typed inputs) and persists/dispatches relayer receipts (API-046..049, API-087..088)', async () => {
+    const user = await registerAndLogin(ctx, 'ssr-relayer@cerulea.io', 'dev-sr');
+    const projRes = await ctx.call('POST', '/api/projects', {
+      headers: user.headers,
+      body: {
+        name: 'Full Component App',
+        division: 'dapps',
+        blueprint: {
+          schemaVersion: '1.0.0',
+          collections: [
+            {
+              name: 'inspections',
+              personalData: false,
+              fields: [
+                { name: 'doc', kind: 'hash', inputType: 'file' },
+                { name: 'sig', kind: 'text', inputType: 'signature' },
+                { name: 'photo', kind: 'hash', inputType: 'camera' },
+                { name: 'barcode', kind: 'text', inputType: 'barcode' },
+                { name: 'outcome', kind: 'sum' },
+              ],
+            },
+          ],
+          actions: [{ name: 'submitInspection', writes: ['inspections'], transactionClass: 'routine' }],
+          workflows: [
+            {
+              name: 'review',
+              collection: 'inspections',
+              stateField: 'status',
+              initialState: 'draft',
+              states: ['draft', 'submitted', 'approved'],
+              transitions: [
+                { from: 'draft', to: 'submitted' },
+                { from: 'submitted', to: 'approved' },
+              ],
+            },
+          ],
+        },
+      },
+    });
+    expect(projRes.status).toBe(201);
+    const { project } = (await projRes.json()) as { project: { id: string } };
+    const depRes = await ctx.call('POST', '/api/deployments', {
+      headers: user.headers,
+      body: { projectId: project.id, target: 'local' },
+    });
+    expect(depRes.status).toBe(201);
+    const { deployment } = (await depRes.json()) as { deployment: { id: string } };
+
+    const appRes = await ctx.call('GET', `/api/v1/deployments/${deployment.id}/app`);
+    expect(appRes.status).toBe(200);
+    const html = await appRes.text();
+    for (const attr of [
+      'data-component="chart"',
+      'data-component="map"',
+      'data-component="calendar"',
+      'data-component="kanban"',
+      'data-component="timeline"',
+      'data-component="proof-viewer"',
+      'data-component="verification-badge"',
+      'data-component="search"',
+      'data-component="language-switch"',
+      'data-field-kind="file"',
+      'data-field-kind="signature"',
+      'data-field-kind="camera"',
+      'data-field-kind="barcode"',
+      'data-field-kind="sum"',
+    ]) {
+      expect(html).toContain(attr);
+    }
+
+    // Relayer submit persists receipt and dispatches with real sponsorSignatureHex
+    const exp = new Date(Date.now() + 120_000).toISOString();
+    const subRes = await ctx.call('POST', '/api/relayer/submit', {
+      headers: user.headers,
+      body: {
+        deploymentId: deployment.id,
+        action: 'submitInspection',
+        callHash: '0xabc123',
+        nonce: 'nonce-ssr-1',
+        expiresAt: exp,
+      },
+    });
+    expect(subRes.status).toBe(200);
+    const { receipt } = (await subRes.json()) as { receipt: { txHash: string; sponsorSignatureHex: string } };
+    expect(receipt.sponsorSignatureHex).toMatch(/^[0-9a-f]+$/i);
+
+    const listRes = await ctx.call('GET', '/api/relayer/receipts', { headers: user.headers });
+    const listJson = (await listRes.json()) as { receipts: Array<{ txHash: string }> };
+    expect(listJson.receipts.some((r) => r.txHash === receipt.txHash)).toBe(true);
+
+    const singleRes = await ctx.call('GET', `/api/relayer/receipts/${receipt.txHash}`, { headers: user.headers });
+    const singleJson = (await singleRes.json()) as { receipt: { txHash: string } | null };
+    expect(singleJson.receipt?.txHash).toBe(receipt.txHash);
+
+    let dispatchedSig = '';
+    const dispatchedReceipt = await ctx.relayer.submitOnBehalf(
+      {
+        deploymentId: deployment.id,
+        authoriser: 'usr_dispatch',
+        action: 'submitInspection',
+        callHash: '0xdef456',
+        nonce: 'nonce-dispatch-2',
+        expiresAt: exp,
+      },
+      undefined,
+      async (payload) => {
+        dispatchedSig = payload.signatureHex;
+        return { txHash: '0xchain_tx_1', accepted: true };
+      }
+    );
+    expect(dispatchedReceipt.dispatchedToChain).toBe(true);
+    expect(dispatchedReceipt.chainTxHash).toBe('0xchain_tx_1');
+    expect(dispatchedSig).toBe(dispatchedReceipt.sponsorSignatureHex);
+  });
+
+  it('enforces GOV-001..006 and GOV-008..012 privacy rights, residency lock, air-gapped bundle, 13 gov templates, 10 modules, and CBC-PRAMAAN', async () => {
+    const user = await registerAndLogin(ctx, 'gov-audit@cerulea.io', 'dev-gov');
+
+    // GOV-011: 13 Government templates & 10 Government modules
+    const tplRes = await ctx.call('GET', '/api/templates');
+    const tplJson = (await tplRes.json()) as { templates: Array<{ id: string; division: string }> };
+    expect(tplJson.templates.filter((t) => t.id.startsWith('govt-')).length).toBe(13);
+
+    const modRes = await ctx.call('GET', '/api/presets/modules');
+    const modJson = (await modRes.json()) as { modules: Array<{ id: string }> };
+    expect(modJson.modules.filter((m) => m.id.startsWith('gov-')).length).toBe(10);
+
+    // GOV-012: Instantiate CBC-PRAMAAN procurement template
+    const instRes = await ctx.call('POST', '/api/templates/govt-public-procurement/instantiate', {
+      headers: user.headers,
+      body: {},
+    });
+    expect(instRes.status).toBe(201);
+    const { project: govProj } = (await instRes.json()) as { project: { id: string; workspaceId: string; blueprintJson: string } };
+    expect(govProj.blueprintJson).toContain('CAG-AUDITOR-CERT');
+    expect(govProj.blueprintJson).toContain('MIN-FIN');
+
+    const { runCbcPramaanAcceptanceSuite } = await import('./services/government-catalog.js');
+    expect(runCbcPramaanAcceptanceSuite('MIN-FIN').passed).toBe(true);
+
+    // GOV-006, GOV-008, GOV-009, GOV-010: Deploy govt project -> residency, retentionDefaults, airgap bundle
+    const depRes = await ctx.call('POST', '/api/deployments', {
+      headers: user.headers,
+      body: { projectId: govProj.id, target: 'local' },
+    });
+    expect(depRes.status).toBe(201);
+    const { deployment: govDep } = (await depRes.json()) as { deployment: { id: string; manifestJson: string } };
+    const manifest = JSON.parse(govDep.manifestJson) as {
+      groups: {
+        security: { residency: string; residencyLocked: boolean; retentionDefaults: { standardDays: number; legalAuditDays: number } };
+        chain: { governance: { multiOrganisation: boolean } };
+      };
+    };
+    expect(manifest.groups.security.residency).toBe('local');
+    expect(manifest.groups.security.residencyLocked).toBe(true);
+    expect(manifest.groups.security.retentionDefaults.standardDays).toBe(3650);
+    expect(manifest.groups.security.retentionDefaults.legalAuditDays).toBe(10950);
+    expect(manifest.groups.chain.governance.multiOrganisation).toBe(true);
+    expect(await ctx.drivers.objects.get(`deployments/${govDep.id}/airgap-bundle.json`)).not.toBeNull();
+
+    // GOV-001..005: Consent, Purpose denial, Retention sweep, Subject erasure, Subject export
+    const { PrivacyGovernanceService } = await import('./services/privacy-governance.js');
+    const privacy = new PrivacyGovernanceService(ctx.store);
+    await privacy.recordConsent({
+      deploymentId: govDep.id,
+      workspaceId: govProj.workspaceId,
+      subjectId: 'citizen_42',
+      collection: 'tenders',
+      basis: 'consent',
+      scope: ['procurement_tendering'],
+    });
+    expect((await privacy.getConsent(govDep.id, 'citizen_42', 'tenders'))?.basis).toBe('consent');
+
+    await ctx.store.insertDeploymentRecord({
+      id: 'rec_gov_42',
+      deploymentId: govDep.id,
+      collection: 'tenders',
+      recordKey: 'citizen_42',
+      dataJson: JSON.stringify({ subjectId: 'citizen_42', tender: 'T-001' }),
+      actorId: 'citizen_42',
+    });
+
+    // GOV-002: Purpose mismatch denied & audited
+    const badPurposeRes = await ctx.call(
+      'GET',
+      `/api/v1/deployments/${govDep.id}/records?collection=tenders&purpose=marketing`
+    );
+    expect(badPurposeRes.status).toBe(403);
+
+    // GOV-005: Structured subject export
+    const expRes = await ctx.call('POST', `/api/v1/deployments/${govDep.id}/records/export`, {
+      body: { subjectId: 'citizen_42' },
+    });
+    expect(expRes.status).toBe(200);
+    const expJson = (await expRes.json()) as { subjectId: string; records: unknown[]; consentRecords: unknown[] };
+    expect(expJson.subjectId).toBe('citizen_42');
+    expect(expJson.records.length).toBe(1);
+    expect(expJson.consentRecords.length).toBe(1);
+
+    // GOV-004: Subject erasure writes commitment without PII
+    const erased = await privacy.eraseSubjectData({
+      deploymentId: govDep.id,
+      workspaceId: govProj.workspaceId,
+      subjectId: 'citizen_42',
+      actorId: 'officer_1',
+    });
+    expect(erased.erasedCount).toBe(1);
+    expect(erased.commitment).toMatch(/^0x[0-9a-f]{64}$/);
+
+    // GOV-003: Automatic retention expiry execution
+    const runs = await privacy.runRetentionSweep({
+      deploymentId: govDep.id,
+      workspaceId: govProj.workspaceId,
+      collections: [{ name: 'tenders', retention: '1d', retentionAction: 'anonymise' }],
+      nowIso: new Date(Date.now() + 10 * 86_400_000).toISOString(),
+      blockNumber: 1200,
+    });
+    expect(runs.length).toBe(1);
+    expect(runs[0].blockNumber).toBe(1200);
   });
 });

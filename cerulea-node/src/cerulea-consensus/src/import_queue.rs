@@ -319,7 +319,13 @@ where
         let input = DrawInput::new(seal.claim.slot, seed);
         let committee = committee_from_seats(seal.claim.slot, &seats);
         let registry = registry_from_keys(&key_sets, &commit_weights);
-        let schedule = SlotSchedule::for_slot(seal.claim.slot, AuthoringPolicy::standard());
+        let mut policy = AuthoringPolicy::standard();
+        if let Ok(timeout_ms) = api.get_authoring_rank_timeout_ms(state) {
+            if timeout_ms > 0 {
+                policy.rank_timeout_ms = timeout_ms;
+            }
+        }
+        let schedule = SlotSchedule::for_slot(seal.claim.slot, policy);
         let context =
             crate::engines::authoring::verify::SlotContext::new(input, committee, schedule);
 
@@ -582,12 +588,45 @@ pub const EXECUTION_COMMITMENT_ACTIVATION_BLOCK: u32 = 1;
                 key_sets.len()
             ));
         }
-        let seal_keys: Vec<sp_core::ed25519::Public> = key_sets
-            .iter()
-            .map(|(_, keys)| sp_core::ed25519::Public::from_raw(keys.seal))
-            .collect();
-        agg.verify(&seal_keys)
-            .map_err(|reason| format!("Aggregate signature verification failed: {:?}", reason))?;
+        match agg.scheme {
+            crate::engines::commit::SCHEME_BLS_V2 => {
+                let bls_pairs = self
+                    .client
+                    .runtime_api()
+                    .active_validator_bls_keys(state)
+                    .map_err(|reason| {
+                        format!(
+                            "Failed to load validator BLS keys for aggregate check: {:?}",
+                            reason
+                        )
+                    })?;
+                let bls_map: std::collections::BTreeMap<_, [u8; 48]> =
+                    bls_pairs.into_iter().collect();
+                let mut bls_keys = Vec::with_capacity(key_sets.len());
+                for (acc, _) in &key_sets {
+                    let bls = bls_map.get(acc).copied().ok_or_else(|| {
+                        format!(
+                            "Block {:?} BLS aggregate check failed: validator {:?} has no registered BLS key.",
+                            header.number(),
+                            acc
+                        )
+                    })?;
+                    bls_keys.push(bls);
+                }
+                agg.verify_bls(&bls_keys).map_err(|reason| {
+                    format!("BLS aggregate signature verification failed: {:?}", reason)
+                })?;
+            }
+            _ => {
+                let seal_keys: Vec<sp_core::ed25519::Public> = key_sets
+                    .iter()
+                    .map(|(_, keys)| sp_core::ed25519::Public::from_raw(keys.seal))
+                    .collect();
+                agg.verify(&seal_keys).map_err(|reason| {
+                    format!("Aggregate signature verification failed: {:?}", reason)
+                })?;
+            }
+        }
 
         // CHN-013 / CHN-014: Fail closed if scores, thresholds, or body are unavailable,
         // and verify each conflict domain's highest TransactionClass threshold.
@@ -1122,5 +1161,58 @@ mod tests {
 
         let broken = |_: sp_core::H256| -> Result<bool, String> { Err("closed".into()) };
         assert!(super::verification_state(&child, broken).is_err());
+    }
+
+    #[test]
+    fn keystore_derived_bls_keys_assemble_and_verify_header_digest() {
+        use crate::engines::commit::{
+            cast_bls_vote, derive_bls_keypair_from_keystore, AggregateSignature,
+            BlsSignatureCollector, SCHEME_BLS_V2,
+        };
+        use crate::engines::{Slot, TrustScore};
+        use sp_keystore::testing::MemoryKeystore;
+        use sp_keystore::{Keystore, KeystorePtr};
+        use std::sync::Arc;
+
+        let mut secrets = Vec::new();
+        let mut bls_set = Vec::new();
+        for i in 0..4u8 {
+            let ks: KeystorePtr = Arc::new(MemoryKeystore::new());
+            let seal = ks
+                .ed25519_generate_new(crate::CERULEA_KEY_TYPE, Some(&format!("//Cerulea//bls//{i}")))
+                .expect("ed25519 keygen");
+            let (sk, pk) = derive_bls_keypair_from_keystore(&ks, &seal).expect("BLS derivation");
+            // Calling again with the same keystore key produces the exact same BLS keypair.
+            let (_, pk2) = derive_bls_keypair_from_keystore(&ks, &seal).expect("deterministic");
+            assert_eq!(pk, pk2);
+            secrets.push(sk);
+            bls_set.push((pk, TrustScore::from_percent(100)));
+        }
+
+        let slot = Slot(7);
+        let block_hash = [42u8; 32];
+        let mut collector =
+            BlsSignatureCollector::open(slot, block_hash, &bls_set, 0, 1_000).expect("collector");
+        let members = collector.members().to_vec();
+        for sk in &secrets {
+            collector
+                .accept(cast_bls_vote(sk, slot, block_hash), 50)
+                .expect("admitted");
+        }
+        let agg = AggregateSignature::assemble_bls(&collector).expect("assembles");
+        assert_eq!(agg.scheme, SCHEME_BLS_V2);
+
+        let digest = Digest {
+            logs: vec![agg.digest_item()],
+        };
+        let header = Header::<u64, BlakeTwo256>::new(
+            1,
+            Default::default(),
+            Default::default(),
+            sp_core::H256::repeat_byte(1),
+            digest,
+        );
+        let decoded = AggregateSignature::from_digest(header.digest()).expect("digest present");
+        decoded.verify_bls(&members).expect("header BLS digest verifies");
     }
 }

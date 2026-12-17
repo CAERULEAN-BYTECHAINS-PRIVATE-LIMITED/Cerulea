@@ -18,6 +18,8 @@ import {
   CATALOGUE_ADDONS,
   CATALOGUE_TIERS,
   LocalPaymentsDriver,
+  SUPPORTED_TAX_ID_TYPES,
+  type BillingCustomerProfile,
   type CheckoutResult,
   type InvoiceRecord,
   type PaymentsDriver,
@@ -548,6 +550,135 @@ export class LivePaymentsDriver implements PaymentsDriver {
       status: inv.status ?? 'paid',
       totalUsd: Math.round((inv.amount_paid ?? 0) / 100),
     }));
+  }
+
+  /**
+   * API-057: Create a subscription collected by invoice with 30 days to pay.
+   */
+  async createInvoiceSubscription(params: {
+    workspaceId: string;
+    division: Division;
+    tierId: string;
+    customerId?: string;
+    priceId?: string;
+    daysUntilDue?: number;
+  }): Promise<{ subscriptionId: string; invoiceId: string; daysUntilDue: number }> {
+    if (!this.secretKey) throw new Error('Missing CERULEA_STRIPE_SECRET_KEY.');
+    const daysUntilDue = params.daysUntilDue ?? 30;
+    const form = new URLSearchParams({
+      customer: params.customerId ?? `cus_${params.workspaceId}`,
+      collection_method: 'send_invoice',
+      days_until_due: String(daysUntilDue),
+      'items[0][price]': params.priceId ?? `price_${params.tierId}`,
+      'metadata[workspaceId]': params.workspaceId,
+      'metadata[tierId]': params.tierId,
+    });
+    const res = await fetch(`${this.endpoint}/v1/subscriptions`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${this.secretKey}`,
+        'Content-Type': 'application/x-www-form-urlencoded',
+      },
+      body: form.toString(),
+      signal: AbortSignal.timeout(30_000),
+    });
+    if (!res.ok) throw new Error(`Stripe invoice subscription failed with status ${res.status}.`);
+    const json = (await res.json()) as { id: string; latest_invoice?: string };
+    return {
+      subscriptionId: json.id,
+      invoiceId: json.latest_invoice ?? `inv_${json.id}`,
+      daysUntilDue,
+    };
+  }
+
+  /**
+   * API-057: Record a settlement received outside Stripe as paid out of band.
+   */
+  async markInvoicePaidOutOfBand(workspaceId: string, invoiceId: string): Promise<InvoiceRecord | null> {
+    if (!this.secretKey) throw new Error('Missing CERULEA_STRIPE_SECRET_KEY.');
+    const form = new URLSearchParams({ paid_out_of_band: 'true' });
+    const res = await fetch(`${this.endpoint}/v1/invoices/${encodeURIComponent(invoiceId)}/pay`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${this.secretKey}`,
+        'Content-Type': 'application/x-www-form-urlencoded',
+      },
+      body: form.toString(),
+      signal: AbortSignal.timeout(30_000),
+    });
+    if (!res.ok) throw new Error(`Stripe out-of-band invoice pay failed with status ${res.status}.`);
+    return this.ledger.markInvoicePaidOutOfBand(workspaceId, invoiceId);
+  }
+
+  /**
+   * API-057: List active recurring prices from Stripe as the plans on offer.
+   */
+  async listActiveRecurringPrices(): Promise<Array<{ id: string; product: string; unitAmountUsd: number; interval: string }>> {
+    if (!this.secretKey) throw new Error('Missing CERULEA_STRIPE_SECRET_KEY.');
+    const res = await fetch(`${this.endpoint}/v1/prices?active=true&type=recurring&limit=100`, {
+      headers: { Authorization: `Bearer ${this.secretKey}` },
+      signal: AbortSignal.timeout(30_000),
+    });
+    if (!res.ok) throw new Error(`Stripe active prices fetch failed with status ${res.status}.`);
+    const json = (await res.json()) as {
+      data?: Array<{ id: string; product?: string; unit_amount?: number; recurring?: { interval?: string } }>;
+    };
+    return (json.data ?? []).map((p) => ({
+      id: p.id,
+      product: String(p.product ?? ''),
+      unitAmountUsd: Math.round((p.unit_amount ?? 0) / 100),
+      interval: p.recurring?.interval ?? 'month',
+    }));
+  }
+
+  /**
+   * API-061: Sync customer billing name, address, and any of the 8 tax ID types.
+   */
+  async setBillingProfile(workspaceId: string, profile: BillingCustomerProfile, customerId?: string): Promise<BillingCustomerProfile> {
+    if (!this.secretKey) throw new Error('Missing CERULEA_STRIPE_SECRET_KEY.');
+    for (const tax of profile.taxIds) {
+      if (!SUPPORTED_TAX_ID_TYPES.includes(tax.type)) {
+        throw new Error(`Unsupported tax ID type "${tax.type}".`);
+      }
+    }
+    const cid = customerId ?? `cus_${workspaceId}`;
+    const form = new URLSearchParams({
+      name: profile.billingName,
+      'address[line1]': profile.address.line1,
+      'address[city]': profile.address.city,
+      'address[postal_code]': profile.address.postalCode,
+      'address[country]': profile.address.country,
+    });
+    if (profile.address.line2) form.set('address[line2]', profile.address.line2);
+    if (profile.address.state) form.set('address[state]', profile.address.state);
+    const custRes = await fetch(`${this.endpoint}/v1/customers/${encodeURIComponent(cid)}`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${this.secretKey}`,
+        'Content-Type': 'application/x-www-form-urlencoded',
+      },
+      body: form.toString(),
+      signal: AbortSignal.timeout(30_000),
+    });
+    if (!custRes.ok) throw new Error(`Stripe customer update failed with status ${custRes.status}.`);
+    for (const tax of profile.taxIds) {
+      const taxForm = new URLSearchParams({ type: tax.type, value: tax.value });
+      const taxRes = await fetch(`${this.endpoint}/v1/customers/${encodeURIComponent(cid)}/tax_ids`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${this.secretKey}`,
+          'Content-Type': 'application/x-www-form-urlencoded',
+        },
+        body: taxForm.toString(),
+        signal: AbortSignal.timeout(30_000),
+      });
+      if (!taxRes.ok) throw new Error(`Stripe tax ID creation failed with status ${taxRes.status}.`);
+    }
+    return this.ledger.setBillingProfile(workspaceId, profile);
+  }
+
+  async getBillingProfile(workspaceId: string): Promise<BillingCustomerProfile | null> {
+    return this.ledger.getBillingProfile(workspaceId);
   }
 
   async verify(): Promise<DriverVerificationResult> {

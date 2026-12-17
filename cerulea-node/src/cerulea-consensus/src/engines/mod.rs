@@ -64,8 +64,10 @@ pub use checkpoint::{
 };
 
 pub use commit::{
-    cast_vote, check_vote, vote_payload, AggregateSignature, CommitVote, SignatureCollector,
-    SignerBitmap, VoteAdmission,
+    cast_bls_vote, cast_vote, check_bls_vote, check_vote, derive_bls_keypair_from_keystore,
+    vote_payload, AggregateSignature, BlsCommitVote, BlsPublicKey, BlsSecretKey, BlsSignature,
+    BlsSignatureCollector, CommitVote, SignatureCollector, SignerBitmap, VoteAdmission,
+    SCHEME_BLS_V2, SCHEME_ENVELOPE_V1,
 };
 
 pub use execution::{

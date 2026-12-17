@@ -3,7 +3,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { nanoid } from 'nanoid';
 import { z } from 'zod';
 import { validateBlueprintDocument } from '../schema/blueprint-schema.js';
-import { ApisConfig } from '../config.js';
+import { ApisConfig, operatorHasCapability } from '../config.js';
 import { ApisStore, Division } from '../db/store.js';
 import { CeruleaNodeRpcClient } from '../drivers/chain-rpc.js';
 import { DriverBundle, validateOutboundTarget } from '../drivers/integrations.js';
@@ -30,7 +30,7 @@ import { enforceSurfaceAccessKey } from '../security/surface-auth.js';
 import { compileBlueprint } from '../services/compiler.js';
 import { executeChainAction } from '../services/chain-action.js';
 import { executeAtomicDeployment } from '../services/deployment.js';
-import { loadDeploymentBlueprint } from '../services/deployment-blueprint.js';
+import { activeChainDeployment as resolveActiveChainDeployment, loadDeploymentBlueprint } from '../services/deployment-blueprint.js';
 import {
   buildRecordInclusionProof,
   computeDeploymentStateRoot,
@@ -40,6 +40,9 @@ import { LicensingService } from '../services/licensing.js';
 import { RelayerService } from '../services/relayer.js';
 import { deliverSignedWebhooks, ensureExplorerChainWatcher, publishDeploymentEvent, subscribeDeploymentStream } from '../services/surface-events.js';
 import { TelemetryService } from '../services/telemetry.js';
+import { IntelligenceService } from '../services/intelligence.js';
+import { KnowledgeIndexService } from '../services/knowledge-index.js';
+import { PrivacyGovernanceService } from '../services/privacy-governance.js';
 import { EXTENDED_ROUTE_MANIFEST, handleExtendedRoutes } from './extended-routes.js';
 import { PLATFORM_ROUTE_MANIFEST, handlePlatformRoutes } from './platform-routes.js';
 
@@ -135,6 +138,8 @@ export interface ApisContext {
   licensing: LicensingService;
   relayer: RelayerService;
   telemetry?: TelemetryService;
+  knowledge?: KnowledgeIndexService;
+  intelligence?: IntelligenceService;
   authLimiter: RateLimiter;
 }
 
@@ -396,12 +401,14 @@ export function createRequestHandler(ctx: ApisContext) {
           name: body.name,
           company: body.company ?? null,
           role: body.role ?? null,
+          avatar: null,
           totpSecret: secret,
           totpEnabled,
           totpLastStep,
           recoveryCodesJson: JSON.stringify(recoveryCodes.map(sha256Hex)),
           failedAttempts: 0,
           lockedUntil: null,
+          lastSignInAt: null,
         });
         await ctx.store.writeAuditEvent({
           id: `aud_${nanoid(12)}`,
@@ -444,10 +451,10 @@ export function createRequestHandler(ctx: ApisContext) {
           totpEnabled,
           ...(accessToken
             ? {
-                accessToken,
-                refreshToken,
-                user: { id: userId, email, name: body.name, isOperator: ctx.config.operatorAddresses.includes(email) },
-              }
+              accessToken,
+              refreshToken,
+              user: { id: userId, email, name: body.name, isOperator: ctx.config.operatorAddresses.includes(email) },
+            }
             : {}),
           enrolment: {
             secret,
@@ -684,6 +691,16 @@ export function createRequestHandler(ctx: ApisContext) {
             `Use this single-use recovery link within 60 minutes: /auth/reset-password?token=${rawToken}`
           );
         }
+        await ctx.store.writeAuditEvent({
+          id: `aud_${nanoid(12)}`,
+          actorId: user?.id ?? null,
+          workspaceId: null,
+          projectId: null,
+          action: 'auth.recovery.request',
+          outcome: 'success',
+          networkAddress: netAddr,
+          detailsJson: '{}',
+        });
         // Uniform response regardless of account existence (API-017)
         return sendJson(res, 200, { ok: true, message: 'If an account holds that address, a recovery link has been sent.' });
       }
@@ -703,6 +720,16 @@ export function createRequestHandler(ctx: ApisContext) {
         const tokenKey = `recovery:${sha256Hex(body.token)}`;
         const entry = await ctx.store.getStateJson<{ userId: string; expiresAt: number }>(tokenKey);
         if (!entry || entry.expiresAt < Date.now()) {
+          await ctx.store.writeAuditEvent({
+            id: `aud_${nanoid(12)}`,
+            actorId: entry?.userId ?? null,
+            workspaceId: null,
+            projectId: null,
+            action: 'auth.recovery.complete',
+            outcome: 'refused',
+            networkAddress: netAddr,
+            detailsJson: JSON.stringify({ reason: 'RECOVERY_EXPIRED' }),
+          });
           throw new ApiError(400, 'RECOVERY_EXPIRED', 'The recovery token is invalid or expired.', 'Request a new password recovery link.');
         }
         await ctx.store.deleteStateKey(tokenKey);
@@ -711,11 +738,31 @@ export function createRequestHandler(ctx: ApisContext) {
         if (user.totpEnabled) {
           const check = body.totpCode ? verifyTotpStep(user.totpSecret, body.totpCode, user.totpLastStep) : { valid: false };
           if (!check.valid) {
+            await ctx.store.writeAuditEvent({
+              id: `aud_${nanoid(12)}`,
+              actorId: user.id,
+              workspaceId: null,
+              projectId: null,
+              action: 'auth.recovery.complete',
+              outcome: 'refused',
+              networkAddress: netAddr,
+              detailsJson: JSON.stringify({ reason: 'SECOND_FACTOR_REQUIRED' }),
+            });
             throw new ApiError(403, 'SECOND_FACTOR_REQUIRED', 'Enter your six-digit authenticator code to complete recovery.', 'Provide totpCode from your authenticator.');
           }
         }
         await ctx.store.updateUserPassword(user.id, await hashPasswordScrypt(body.newPassword));
         await ctx.store.revokeAllUserSessions(user.id);
+        await ctx.store.writeAuditEvent({
+          id: `aud_${nanoid(12)}`,
+          actorId: user.id,
+          workspaceId: null,
+          projectId: null,
+          action: 'auth.recovery.complete',
+          outcome: 'success',
+          networkAddress: netAddr,
+          detailsJson: '{}',
+        });
         return sendJson(res, 200, { ok: true });
       }
 
@@ -748,13 +795,16 @@ export function createRequestHandler(ctx: ApisContext) {
             email: user.email,
             company: user.company,
             role: user.role,
+            avatar: user.avatar,
             totpEnabled: user.totpEnabled,
+            lastSignInAt: user.lastSignInAt,
             isOperator: claims.isOperator,
             openSessions: openSessions.map((s) => ({
               id: s.id,
               rotationCount: s.rotationCount,
               networkGroup: s.networkGroup,
               createdAt: s.createdAt,
+              current: s.id === claims.sid,
             })),
           },
         });
@@ -767,11 +817,12 @@ export function createRequestHandler(ctx: ApisContext) {
             name: z.string().min(1).max(120).optional(),
             company: z.string().max(120).nullable().optional(),
             role: z.string().max(120).nullable().optional(),
+            avatar: z.string().max(512).nullable().optional(),
           }),
           await readJsonBody(req)
         );
         const updated = await ctx.store.updateUserProfile(claims.sub, body);
-        return sendJson(res, 200, { ok: true, account: updated ? { name: updated.name, company: updated.company, role: updated.role } : null });
+        return sendJson(res, 200, { ok: true, account: updated ? { name: updated.name, company: updated.company, role: updated.role, avatar: updated.avatar } : null });
       }
 
       if (method === 'DELETE' && pathname === '/api/account') {
@@ -1246,7 +1297,10 @@ export function createRequestHandler(ctx: ApisContext) {
           zoneId: body.zoneId,
           placement: body.placement,
           substrate,
+          division: project.division,
+          residency: ctx.config.residency,
           chain: buildState.chain,
+          telemetry: ctx.telemetry,
           failAtStage: body.failAtStage,
         });
         return sendJson(res, dep.status === 'deployed' ? 201 : 422, { ok: dep.status === 'deployed', deployment: dep });
@@ -1326,7 +1380,12 @@ export function createRequestHandler(ctx: ApisContext) {
             successUrl: body.successUrl,
             cancelUrl: body.cancelUrl,
           });
-          return sendJson(res, 201, { ok: true, ...resCheckout });
+          const provisioned = await ctx.licensing.applyProvisioningActions({
+            workspaceId: ws.id,
+            tierId: body.tierId,
+            addOns: body.addOns,
+          });
+          return sendJson(res, 201, { ok: true, ...resCheckout, provisioned });
         } catch (e) {
           throw new ApiError(400, 'CHECKOUT_INVALID', e instanceof Error ? e.message : 'Checkout failed.', 'Select a tier belonging to this division.');
         }
@@ -1420,46 +1479,100 @@ export function createRequestHandler(ctx: ApisContext) {
           await readJsonBody(req)
         );
         try {
-          const receipt = await ctx.relayer.submitOnBehalf({
-            ...body,
-            authoriser: claims.sub,
-          });
-          if (ctx.config.mode === 'live') {
-            const chainDrv = ctx.drivers.chain as unknown as { execute?: (op: string, payload: unknown) => Promise<unknown> };
-            await chainDrv.execute?.('submit', {
-              deploymentId: body.deploymentId,
-              action: body.action,
-              data: { callHash: body.callHash, nonce: body.nonce },
-              signatureHex: receipt.txHash,
-            });
-          }
+          const dep = await ctx.store.findDeploymentById(body.deploymentId);
+          const chainInfo = dep ? await resolveActiveChainDeployment(ctx.store, dep) : null;
+          const receipt = await ctx.relayer.submitOnBehalf(
+            {
+              ...body,
+              authoriser: claims.sub,
+            },
+            undefined,
+            async (payload) => {
+              if (chainInfo) {
+                return new CeruleaNodeRpcClient(chainInfo.rpcUrl).submitPlatformAction(
+                  chainInfo.deploymentId,
+                  payload.action,
+                  { callHash: payload.callHash, nonce: payload.nonce, authoriser: payload.authoriser },
+                  payload.signatureHex
+                );
+              }
+              if (ctx.config.mode === 'live') {
+                const chainDrv = ctx.drivers.chain as unknown as {
+                  execute?: (op: string, p: unknown) => Promise<{ txHash?: string; accepted?: boolean }>;
+                };
+                return chainDrv.execute?.('submit', {
+                  deploymentId: payload.deploymentId,
+                  action: payload.action,
+                  data: { callHash: payload.callHash, nonce: payload.nonce, authoriser: payload.authoriser },
+                  signatureHex: payload.signatureHex,
+                });
+              }
+              return null;
+            }
+          );
           return sendJson(res, 200, { ok: true, receipt });
         } catch (e) {
           throw new ApiError(400, 'RELAYER_REFUSED', e instanceof Error ? e.message : 'Relayer refused submission.', 'Check the authorisation expiry and nonce.');
         }
       }
 
-      // ── Cerulea AI Describe & Operator Routes ────────────────────────────────
+      // ── Cerulea AI Describe, Intelligence & Operator Routes ───────────────────
       if (method === 'POST' && pathname === '/api/ai/describe') {
-        await requireSession(req, ctx, networkGroup);
+        const claims = await requireSession(req, ctx, networkGroup);
+        const knowledge = (ctx.knowledge ??= new KnowledgeIndexService());
+        const intelligence = (ctx.intelligence ??= new IntelligenceService(ctx.store, knowledge));
         const body = parseBody(
-          z.object({ prompt: z.string().min(3).max(2000), division: z.enum(['dapps', 'enterprise', 'govt']) }),
+          z.object({
+            prompt: z.string().min(3).max(2000).optional(),
+            division: z.enum(['dapps', 'enterprise', 'govt']).default('dapps'),
+            projectId: z.string().min(1).optional(),
+            action: z.enum(['propose', 'apply', 'discard', 'history']).default('propose'),
+            turnId: z.string().min(1).optional(),
+          }),
           await readJsonBody(req)
         );
-        const track = body.division === 'dapps' ? 'dapp' : 'blockchain';
+        const project = body.projectId ? await ctx.store.findProjectById(body.projectId) : null;
+        if (body.projectId && (!project || project.userId !== claims.sub)) {
+          throw new ApiError(404, 'PROJECT_NOT_FOUND', 'Project not found.', 'Check the project identifier.');
+        }
+        if (body.action === 'history') {
+          if (!project) throw new ApiError(400, 'PROJECT_REQUIRED', 'A projectId is required to read intelligence history.', 'Provide projectId.');
+          return sendJson(res, 200, { ok: true, turns: await intelligence.listProjectHistory(project.id) });
+        }
+        if (body.action === 'apply') {
+          if (!project || !body.turnId) {
+            throw new ApiError(400, 'TURN_AND_PROJECT_REQUIRED', 'Applying an intelligence patch requires projectId and turnId.', 'Provide projectId and turnId.');
+          }
+          const applied = await intelligence.applyTurnPatch({ accountId: claims.sub, project, turnId: body.turnId });
+          return sendJson(res, 200, { ok: true, turn: applied.turn, checkpointId: applied.checkpointId, blueprintVersion: applied.project.blueprintVersion });
+        }
+        if (body.action === 'discard') {
+          if (!project || !body.turnId) {
+            throw new ApiError(400, 'TURN_AND_PROJECT_REQUIRED', 'Discarding an intelligence patch requires projectId and turnId.', 'Provide projectId and turnId.');
+          }
+          const discarded = await intelligence.discardTurnPatch({ accountId: claims.sub, project, turnId: body.turnId });
+          return sendJson(res, 200, { ok: true, turn: discarded });
+        }
+        if (!body.prompt) {
+          throw new ApiError(400, 'PROMPT_REQUIRED', 'A prompt is required.', 'Provide a prompt of at least 3 characters.');
+        }
+        const { turn, proposal } = await intelligence.proposeTurn({
+          accountId: claims.sub,
+          project: project ?? undefined,
+          prompt: body.prompt,
+          division: body.division,
+        });
         return sendJson(res, 200, {
           ok: true,
           cardType: 'choice',
+          turnId: turn.turnId,
+          feedsSummary: turn.feedsSummary,
+          artefact: turn.artefact,
           proposal: {
-            track,
-            reason:
-              body.division === 'govt'
-                ? 'Government deployments always run on a private Blockchain with residency lock and multi-organisation governance.'
-                : body.division === 'enterprise'
-                ? 'Enterprise deployments default to a private Blockchain with optional selective record publication.'
-                : 'Dapps deployments default to the public-access chain with an option for a private chain.',
-            suggestedTemplate: body.division === 'govt' ? 'gov-procurement' : 'supply-chain-ledger',
-            outcomes: ['Verify record authenticity with inclusion proofs', 'Enforce role-based permissions'],
+            track: proposal.track,
+            reason: proposal.reply,
+            suggestedTemplate: proposal.suggestedTemplate,
+            outcomes: proposal.outcomes,
           },
         });
       }
@@ -1470,6 +1583,9 @@ export function createRequestHandler(ctx: ApisContext) {
           throw new ApiError(403, 'OPERATOR_REQUIRED', 'This route requires the Cerulea operator role.', 'Sign in with an authorised operator account.');
         }
         if (method === 'GET' && pathname === '/api/operator/summary') {
+          if (!operatorHasCapability(ctx.config, claims.email, 'platform_health')) {
+            throw new ApiError(403, 'OPERATOR_CAPABILITY_REQUIRED', 'This route requires the platform health capability.', 'Ask an administrator to grant the platform_health capability.');
+          }
           const deps = await ctx.store.listDeployments();
           return sendJson(res, 200, {
             ok: true,
@@ -1487,6 +1603,9 @@ export function createRequestHandler(ctx: ApisContext) {
           });
         }
         if (method === 'GET' && pathname === '/api/operator/networks') {
+          if (!operatorHasCapability(ctx.config, claims.email, 'platform_health')) {
+            throw new ApiError(403, 'OPERATOR_CAPABILITY_REQUIRED', 'This route requires the platform health capability.', 'Ask an administrator to grant the platform_health capability.');
+          }
           const deps = await ctx.store.listDeployments();
           const networks = deps.map((d, idx) => ({
             id: d.id,
@@ -1871,9 +1990,9 @@ export function createRequestHandler(ctx: ApisContext) {
         if (!dep) throw new ApiError(404, 'DEPLOYMENT_NOT_FOUND', 'Deployment not found.', 'Check the deployment identifier.');
         const requiredScope =
           resource === 'actions' ? 'write'
-          : resource === 'webhooks' ? 'webhooks'
-          : resource === 'records' || resource === 'proofs' ? 'read'
-          : undefined;
+            : resource === 'webhooks' ? 'webhooks'
+              : resource === 'records' || resource === 'proofs' ? 'read'
+                : undefined;
         await enforceSurfaceAccessKey(req, url, ctx, dep, resource, requiredScope);
         const { project, blueprint: bp } = await loadDeploymentBlueprint(ctx.store, dep);
         const buildState = JSON.parse(project.buildStateJson || '{}') as {
@@ -1939,8 +2058,8 @@ export function createRequestHandler(ctx: ApisContext) {
               ]);
               const hexOfBytes = (value: unknown) => Array.isArray(value)
                 && value.every((byte) => Number.isInteger(byte) && byte >= 0 && byte <= 255)
-                  ? `0x${Buffer.from(value as number[]).toString('hex')}`
-                  : null;
+                ? `0x${Buffer.from(value as number[]).toString('hex')}`
+                : null;
               const records = chainRecords.map((record) => ({
                 ...record,
                 proofHex: hexOfBytes(record.proof),
@@ -1962,7 +2081,20 @@ export function createRequestHandler(ctx: ApisContext) {
           const rawRecords = await ctx.store.listDeploymentRecords(dep.id, col, limit, offset);
           const allDeploymentRecords = await listAllDeploymentRecords(ctx.store, dep.id);
           const stateRoot = computeDeploymentStateRoot(allDeploymentRecords);
-          const bpCols = Array.isArray(bp.collections) ? (bp.collections as Array<{ name?: string; privacyClass?: string }>) : [];
+          const bpCols = Array.isArray(bp.collections) ? (bp.collections as Array<{ name?: string; privacyClass?: string; purpose?: string | string[] }>) : [];
+          const requestedPurpose = url.searchParams.get('purpose') || (typeof req.headers['x-cerulea-purpose'] === 'string' ? req.headers['x-cerulea-purpose'] : undefined);
+          const privacy = new PrivacyGovernanceService(ctx.store);
+          if (col) {
+            const targetCol = bpCols.find((c) => c.name === col);
+            await privacy.enforceReadPurpose({
+              deploymentId: dep.id,
+              workspaceId: dep.workspaceId,
+              actorId: 'surface',
+              collection: col,
+              declaredPurpose: targetCol?.purpose,
+              requestedPurpose,
+            });
+          }
           const privacyByCol = new Map(bpCols.map((c) => [String(c.name ?? 'records'), String(c.privacyClass ?? 'open')]));
           const presentedRoleKey = String(req.headers['x-cerulea-role-key'] ?? '');
 
@@ -2056,11 +2188,11 @@ export function createRequestHandler(ctx: ApisContext) {
           const recId = `rec_${nanoid(12)}`;
           const bpCols = Array.isArray(bp.collections)
             ? (bp.collections as Array<{
-                name?: string;
-                privacyClass?: string;
-                secondaryIndexes?: string[];
-                fields?: Array<{ name: string; kind?: string; required?: boolean; private?: boolean }>;
-              }>)
+              name?: string;
+              privacyClass?: string;
+              secondaryIndexes?: string[];
+              fields?: Array<{ name: string; kind?: string; required?: boolean; private?: boolean }>;
+            }>)
             : [];
           const colDef = bpCols.find((c) => c.name === collection);
           const payloadObj: Record<string, unknown> = { ...(rawBody ?? {}) };

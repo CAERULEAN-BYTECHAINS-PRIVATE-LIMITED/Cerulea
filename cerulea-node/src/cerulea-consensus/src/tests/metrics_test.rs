@@ -47,7 +47,7 @@ mod tests {
         }
 
         // Test multiple slashing recordings
-        for i in 1..=5 {
+        for _i in 1..=5 {
         }
 
         println!("Metrics recording test completed successfully");
@@ -65,7 +65,7 @@ mod tests {
 
         // Test stake updates
         let stake_values = [1000, 5000, 10000, 50000, 100000];
-        for stake in stake_values {
+        for _stake in stake_values {
         }
 
         println!("Validator metrics update test completed successfully");

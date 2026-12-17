@@ -18,7 +18,7 @@ pub mod gossip;
 pub mod lock;
 pub mod submission;
 
-pub use aggregate::{AggregateSignature, SignerBitmap, SCHEME_ENVELOPE_V1};
+pub use aggregate::{AggregateSignature, SignerBitmap, SCHEME_BLS_V2, SCHEME_ENVELOPE_V1};
 pub use commit::{
     crosses, DomainCommitment, DomainCommitter, ThresholdTable, THRESHOLD_FLOOR_PERCENT,
 };
@@ -34,5 +34,8 @@ pub use submission::{
 };
 
 pub use collect::{
-    cast_vote, check_vote, vote_payload, CommitVote, SignatureCollector, VoteAdmission,
+    cast_bls_vote, cast_vote, check_bls_vote, check_vote, derive_bls_keypair_from_keystore,
+    vote_payload, BlsCommitVote, BlsPublicKey, BlsSecretKey, BlsSignature,
+    BlsSignatureCollector, CommitVote, SignatureCollector, VoteAdmission, BLS_PUBLIC_KEY_BYTES,
+    BLS_SIGNATURE_BYTES, BLS_VOTE_DST,
 };

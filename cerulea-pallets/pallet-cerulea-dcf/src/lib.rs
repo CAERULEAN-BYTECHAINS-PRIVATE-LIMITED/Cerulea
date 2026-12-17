@@ -8487,6 +8487,7 @@ pub mod pallet {
         pub fn apply_standing_decay(current_epoch: u32) -> u32 {
             let settings = Self::decay_settings();
             let ramp = Self::ramp_epochs();
+            let floor = Policies::<T>::get().eligibility.standing_floor;
             let mut moved = 0u32;
             let records: sp_std::vec::Vec<(T::AccountId, crate::engines::standing::ServiceRecord)> =
                 ServiceRecords::<T>::iter().collect();
@@ -8503,10 +8504,16 @@ pub mod pallet {
                     StandingShares::<T>::insert(&validator, held);
                     moved = moved.saturating_add(1);
                     Self::deposit_event(Event::StandingDecayed {
-                        validator,
+                        validator: validator.clone(),
                         idle_epochs: idle,
                         standing: held,
                     });
+                }
+                if !floor.is_zero() && held < floor {
+                    let _ = T::ValidatorRegistry::eject_validator(
+                        &validator,
+                        EjectionReason::ScoreBelowThreshold,
+                    );
                 }
             }
             moved

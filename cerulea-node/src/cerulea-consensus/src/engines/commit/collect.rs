@@ -245,6 +245,241 @@ impl SignatureCollector {
     }
 }
 
+/// Byte length of a compressed BLS12-381 G1 public key (min_pk ciphersuite).
+pub const BLS_PUBLIC_KEY_BYTES: usize = 48;
+
+/// Byte length of a compressed BLS12-381 G2 signature (min_pk ciphersuite).
+pub const BLS_SIGNATURE_BYTES: usize = 96;
+
+/// Compressed BLS12-381 G1 public key bytes (min_pk ciphersuite).
+pub type BlsPublicKey = [u8; BLS_PUBLIC_KEY_BYTES];
+
+/// Compressed BLS12-381 G2 signature bytes (min_pk ciphersuite).
+pub type BlsSignature = [u8; BLS_SIGNATURE_BYTES];
+
+/// Domain separation tag for Cerulea BLS12-381 commit votes (POP ciphersuite).
+pub const BLS_VOTE_DST: &[u8] = b"BLS_SIG_BLS12381G2_XMD:SHA-256_SSWU_RO_POP_cerulea.commit.vote.v2";
+
+/// A BLS12-381 secret key for signing commit votes.
+#[derive(Clone)]
+pub struct BlsSecretKey(blst::min_pk::SecretKey);
+
+impl BlsSecretKey {
+    /// Derive a BLS12-381 secret key and its compressed 48-byte public key from
+    /// at least 32 bytes of key material.
+    pub fn from_seed(ikm: &[u8]) -> Result<(Self, BlsPublicKey), EngineError> {
+        let sk = blst::min_pk::SecretKey::key_gen(ikm, &[]).map_err(|_| {
+            EngineError::KeystoreRefused {
+                detail: "BLS12-381 key generation rejected input key material".into(),
+            }
+        })?;
+        let pk = sk.sk_to_pk().to_bytes();
+        Ok((Self(sk), pk))
+    }
+
+    /// The compressed 48-byte public key matching this secret key.
+    pub fn public_key(&self) -> BlsPublicKey {
+        self.0.sk_to_pk().to_bytes()
+    }
+
+    /// Sign a message under `BLS_VOTE_DST`.
+    pub fn sign(&self, msg: &[u8]) -> BlsSignature {
+        self.0.sign(msg, BLS_VOTE_DST, &[]).to_bytes()
+    }
+}
+
+/// Derive a validator's deterministic BLS12-381 commit-vote keypair from its
+/// keystore-held `cerk` seal key without ever exposing the raw Ed25519 seed.
+pub fn derive_bls_keypair_from_keystore(
+    keystore: &KeystorePtr,
+    seal: &ed25519::Public,
+) -> Result<(BlsSecretKey, BlsPublicKey), EngineError> {
+    let sig = keystore
+        .ed25519_sign(CERULEA_KEY_TYPE, seal, b"cerulea.bls.key.derive.v1")
+        .map_err(|reason| EngineError::KeystoreRefused {
+            detail: format!("{:?}", reason),
+        })?
+        .ok_or(EngineError::SealKeyAbsent)?;
+    BlsSecretKey::from_seed(&sig.0)
+}
+
+/// One BLS12-381 commit vote from one validator over one block.
+#[derive(Clone, Debug, PartialEq, Eq, Encode, Decode)]
+pub struct BlsCommitVote {
+    /// The slot the block serves.
+    pub slot: Slot,
+    /// The hash of the block the validator accepts.
+    pub block_hash: [u8; 32],
+    /// The validator's compressed BLS12-381 public key.
+    pub validator: BlsPublicKey,
+    /// The compressed BLS12-381 signature over the vote payload.
+    pub signature: BlsSignature,
+}
+
+/// Cast one BLS12-381 commit vote over `(slot, block_hash)`.
+pub fn cast_bls_vote(
+    secret: &BlsSecretKey,
+    slot: Slot,
+    block_hash: [u8; 32],
+) -> BlsCommitVote {
+    let payload = vote_payload(slot, &block_hash);
+    BlsCommitVote {
+        slot,
+        block_hash,
+        validator: secret.public_key(),
+        signature: secret.sign(&payload),
+    }
+}
+
+/// Verify one BLS12-381 commit vote signature.
+pub fn check_bls_vote(vote: &BlsCommitVote) -> Result<(), EngineError> {
+    let pk = blst::min_pk::PublicKey::from_bytes(&vote.validator)
+        .map_err(|_| EngineError::VoteSignatureRejected)?;
+    let sig = blst::min_pk::Signature::from_bytes(&vote.signature)
+        .map_err(|_| EngineError::VoteSignatureRejected)?;
+    let payload = vote_payload(vote.slot, &vote.block_hash);
+    if sig.verify(true, &payload, BLS_VOTE_DST, &[], &pk, true) == blst::BLST_ERROR::BLST_SUCCESS {
+        Ok(())
+    } else {
+        Err(EngineError::VoteSignatureRejected)
+    }
+}
+
+/// Collector for BLS12-381 commit votes during a slot, ordered by member public key.
+#[derive(Clone, Debug)]
+pub struct BlsSignatureCollector {
+    slot: Slot,
+    block_hash: [u8; 32],
+    members: Vec<BlsPublicKey>,
+    weights: Vec<TrustScore>,
+    received: BTreeMap<usize, BlsCommitVote>,
+    opens_ms: u64,
+    window_ms: u64,
+}
+
+impl BlsSignatureCollector {
+    /// Open a BLS vote collector for one block.
+    pub fn open(
+        slot: Slot,
+        block_hash: [u8; 32],
+        set: &[(BlsPublicKey, TrustScore)],
+        opens_ms: u64,
+        window_ms: u64,
+    ) -> Result<Self, EngineError> {
+        if set.is_empty() {
+            return Err(EngineError::EmptyValidatorSet);
+        }
+        let mut ordered = set.to_vec();
+        ordered.sort_by(|left, right| left.0.cmp(&right.0));
+        ordered.dedup_by(|left, right| left.0 == right.0);
+        let members = ordered.iter().map(|entry| entry.0).collect();
+        let weights = ordered.iter().map(|entry| entry.1).collect();
+        Ok(Self {
+            slot,
+            block_hash,
+            members,
+            weights,
+            received: BTreeMap::new(),
+            opens_ms,
+            window_ms: window_ms.max(1),
+        })
+    }
+
+    /// The slot this collector serves.
+    pub fn slot(&self) -> Slot {
+        self.slot
+    }
+
+    /// The block this collector serves.
+    pub fn block_hash(&self) -> [u8; 32] {
+        self.block_hash
+    }
+
+    /// The validator BLS public keys in bitmap order.
+    pub fn members(&self) -> &[BlsPublicKey] {
+        &self.members
+    }
+
+    /// The position one validator holds in bitmap order.
+    pub fn position_of(&self, validator: &BlsPublicKey) -> Option<usize> {
+        self.members.binary_search(validator).ok()
+    }
+
+    /// Report whether the collection window still stands open.
+    pub fn open_at(&self, moment_ms: u64) -> bool {
+        moment_ms >= self.opens_ms && moment_ms < self.opens_ms.saturating_add(self.window_ms)
+    }
+
+    /// Admit one BLS vote if the window is open, slot/block match, voter is a member,
+    /// not duplicated, and the BLS signature verifies.
+    pub fn accept(
+        &mut self,
+        vote: BlsCommitVote,
+        moment_ms: u64,
+    ) -> Result<VoteAdmission, EngineError> {
+        if !self.open_at(moment_ms) {
+            return Err(EngineError::CollectionWindowClosed {
+                slot: self.slot.0,
+                moment_ms,
+            });
+        }
+        if vote.slot != self.slot {
+            return Err(EngineError::VoteSlotMismatch {
+                claimed: vote.slot.0,
+                expected: self.slot.0,
+            });
+        }
+        if vote.block_hash != self.block_hash {
+            return Err(EngineError::VoteBlockMismatch { slot: self.slot.0 });
+        }
+        let position = self
+            .position_of(&vote.validator)
+            .ok_or(EngineError::VoterOutsideSet)?;
+        if self.received.contains_key(&position) {
+            return Err(EngineError::VoteRepeated {
+                slot: self.slot.0,
+                position,
+            });
+        }
+        check_bls_vote(&vote)?;
+        self.received.insert(position, vote);
+        Ok(VoteAdmission::Taken)
+    }
+
+    /// The number of validators that signed.
+    pub fn signer_count(&self) -> usize {
+        self.received.len()
+    }
+
+    /// The number of validators in the set.
+    pub fn member_count(&self) -> usize {
+        self.members.len()
+    }
+
+    /// The Trust Score weight the signers carry.
+    pub fn signed_weight(&self) -> u128 {
+        self.received
+            .keys()
+            .map(|position| self.weights[*position].weight())
+            .sum()
+    }
+
+    /// The Trust Score weight the whole set carries.
+    pub fn total_weight(&self) -> u128 {
+        self.weights.iter().map(|weight| weight.weight()).sum()
+    }
+
+    /// The signer positions, in bitmap order.
+    pub fn signer_positions(&self) -> Vec<usize> {
+        self.received.keys().copied().collect()
+    }
+
+    /// The votes the collector holds, in bitmap order.
+    pub fn votes(&self) -> Vec<&BlsCommitVote> {
+        self.received.values().collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

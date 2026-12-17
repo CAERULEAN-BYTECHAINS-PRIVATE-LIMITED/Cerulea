@@ -16,6 +16,7 @@ export interface ApisConfig {
   egressAllowList: string[];
   residency: string;
   operatorAddresses: string[];
+  operatorCapabilities?: Record<string, string[]>;
   localDataDir: string;
 }
 
@@ -100,6 +101,31 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ApisConfig {
       .split(',')
       .map((s) => s.trim().toLowerCase())
       .filter(Boolean),
+    operatorCapabilities: parseOperatorCapabilities(env.CERULEA_OPERATOR_CAPABILITIES),
     localDataDir: env.CERULEA_LOCAL_DATA_DIR?.trim() || '.data',
   };
+}
+
+function parseOperatorCapabilities(raw?: string): Record<string, string[]> | undefined {
+  if (!raw?.trim()) return undefined;
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const out: Record<string, string[]> = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      if (Array.isArray(v)) {
+        out[k.trim().toLowerCase()] = v.map((item) => String(item).trim());
+      }
+    }
+    return out;
+  } catch {
+    return undefined;
+  }
+}
+
+export function operatorHasCapability(config: ApisConfig, email: string, capability: string): boolean {
+  const norm = email.trim().toLowerCase();
+  if (!config.operatorAddresses.includes(norm)) return false;
+  const caps = config.operatorCapabilities?.[norm];
+  if (!caps) return true; // Default full capabilities when no per-operator restriction map is configured
+  return caps.includes('*') || caps.includes(capability);
 }

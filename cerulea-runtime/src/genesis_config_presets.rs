@@ -52,10 +52,10 @@ pub fn cerulea_operator() -> AccountId {
 /// result. The test `the_development_licence_signature_holds` rebuilds the
 /// message and checks these bytes against the control plane key.
 pub const DEVELOPMENT_LICENCE_SIGNATURE: [u8; 64] = [
-    2, 218, 110, 37, 196, 79, 95, 189, 197, 20, 1, 155, 253, 176, 218, 153, 148, 39, 114, 145,
-    160, 81, 177, 68, 45, 216, 151, 247, 200, 70, 248, 24, 249, 182, 76, 202, 188, 223, 157, 187,
-    227, 129, 215, 240, 155, 218, 6, 103, 80, 169, 104, 207, 124, 161, 107, 46, 232, 196, 74, 22,
-    166, 30, 136, 5,
+    166, 245, 223, 113, 202, 223, 168, 121, 186, 71, 36, 192, 205, 218, 92, 164, 210, 24, 12, 126,
+    223, 223, 40, 119, 146, 23, 165, 35, 94, 19, 193, 184, 113, 83, 10, 168, 183, 247, 249, 206,
+    183, 63, 119, 6, 204, 205, 248, 196, 234, 146, 181, 159, 35, 200, 245, 173, 132, 193, 138, 72,
+    236, 24, 210, 8,
 ];
 
 /// The licence the starting deployment runs under, with its signature.
