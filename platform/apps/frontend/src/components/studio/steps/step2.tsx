@@ -90,8 +90,13 @@ type Entity = {
   retentionDays?: number;
   purpose?: string;
   personalData?: boolean;
-  consentTracking?: boolean;
+  lawfulBasis?: 'consent' | { legitimateUse: string };
+  consentTracking?: string;
   erasureRule?: string;
+  keyHolders?: string[];
+  commitmentField?: string;
+  locatorField?: string;
+  permissions?: Record<string, string>;
 };
 
 type ModuleInfo = { id: string; label: string; category?: string };
@@ -164,12 +169,11 @@ const MODULE_CATEGORIES: Record<string, string> = {};
 /* ------------------------------------------------------------------ */
 /* Styled Components                                                   */
 /* ------------------------------------------------------------------ */
-const FloatingIsland = styled(Paper)(({ theme }) => ({
-  background: theme.palette.mode === 'light' ? 'rgba(255,255,255,0.95)' : 'rgba(20,20,23,0.95)',
-  backdropFilter: 'blur(16px)',
-  border: `1px solid ${theme.palette.divider}`,
-  boxShadow: '0 20px 40px -8px rgba(0,0,0,0.3)',
-  borderRadius: 100,
+const FloatingIsland = styled(Paper)(() => ({
+  background: 'var(--c-surface-lowest)',
+  border: '1px solid var(--c-outline-variant)',
+  boxShadow: '0 8px 24px -4px rgba(0, 29, 50, 0.12)',
+  borderRadius: 9999,
   padding: '8px 24px',
   display: 'flex',
   alignItems: 'center',
@@ -178,27 +182,25 @@ const FloatingIsland = styled(Paper)(({ theme }) => ({
   pointerEvents: 'auto',
 }));
 
-const StepPill = styled(Paper)(({ theme }) => ({
-  background: theme.palette.mode === 'light' ? 'rgba(255,255,255,0.9)' : 'rgba(20,20,23,0.9)',
-  backdropFilter: 'blur(10px)',
-  border: `1px solid ${theme.palette.divider}`,
-  borderRadius: 100,
+const StepPill = styled(Paper)(() => ({
+  background: 'var(--c-surface-lowest)',
+  border: '1px solid var(--c-outline-variant)',
+  borderRadius: 9999,
   padding: '8px 20px',
   display: 'flex',
   alignItems: 'center',
   gap: 12,
-  boxShadow: '0 4px 12px rgba(0,0,0,0.1)',
+  boxShadow: '0 2px 8px rgba(0, 29, 50, 0.08)',
   pointerEvents: 'auto',
 }));
 
-const PhaseSidebar = styled(Box)(({ theme }) => ({
+const PhaseSidebar = styled(Box)(() => ({
   width: 220,
   height: '100%',
-  borderRight: `1px solid ${theme.palette.divider}`,
+  borderRight: '1px solid var(--c-outline-variant)',
   display: 'flex',
   flexDirection: 'column',
-  background: theme.palette.mode === 'light' ? 'rgba(255,255,255,0.5)' : 'rgba(10,10,12,0.5)',
-  backdropFilter: 'blur(20px)',
+  background: 'var(--c-surface-low)',
   paddingTop: 80,
   overflowY: 'auto',
 }));
@@ -577,32 +579,46 @@ export default function Step2({ goPrev, goNext }: { goPrev?: () => void; goNext?
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const [workflows, setWorkflows] = useState<WorkflowDef[]>([]);
+  useEffect(() => {
+    if (Array.isArray(ctxStep2Data?.workflows)) setWorkflows(ctxStep2Data.workflows as WorkflowDef[]);
+  }, [ctxStep2Data?.workflows]);
   const [customRoles, setCustomRoles] = useState<string[]>(['public', 'auth', 'owner', 'admin']);
+  useEffect(() => {
+    if (Array.isArray(ctxStep2Data?.roles) && ctxStep2Data.roles.every((role: unknown) => typeof role === 'string')) {
+      setCustomRoles(Array.from(new Set([...['public', 'auth', 'owner', 'admin'], ...ctxStep2Data.roles])));
+    }
+  }, [ctxStep2Data?.roles]);
   const [newRoleName, setNewRoleName] = useState('');
   const [customEntityDialogOpen, setCustomEntityDialogOpen] = useState(false);
-  const [customEntityForm, setCustomEntityForm] = useState<{ name: string; privacyClass: PrivacyClass; retentionDays: number; purpose: string; personalData: boolean; consentTracking: boolean; erasureRule: string }>({
+  const [customEntityForm, setCustomEntityForm] = useState<{ name: string; privacyClass: PrivacyClass; retentionDays: number; purpose: string; personalData: boolean; consentTracking: string; erasureRule: string; keyHolders: string; commitmentField: string; locatorField: string }>({
     name: '',
     privacyClass: 'open',
     retentionDays: 365,
     purpose: 'Operational record storage',
     personalData: false,
-    consentTracking: false,
+    consentTracking: '',
     erasureRule: '',
+    keyHolders: '', commitmentField: '', locatorField: '',
   });
-  const [customRules, setCustomRules] = useState<Array<{ id: string; modId: string; when: string; then: string; why: string }>>([]);
+  const [customRules, setCustomRules] = useState<Array<{ id: string; modId: string; when: string; then: string; why: string; kind: 'invariant' | 'precondition'; collection?: string; formal: Record<string, unknown>; inputs?: Array<{ name: string; kind: string }> }>>([]);
+  useEffect(() => {
+    if (Array.isArray(ctxStep2Data?.customRules)) setCustomRules(ctxStep2Data.customRules);
+  }, [ctxStep2Data?.customRules]);
   const [ruleDialogOpen, setRuleDialogOpen] = useState(false);
-  const [ruleForm, setRuleForm] = useState<{ modId: string; when: string; then: string; why: string }>({
+  const [ruleError, setRuleError] = useState<string | null>(null);
+  const [ruleForm, setRuleForm] = useState<{ modId: string; when: string; then: string; why: string; kind: 'invariant' | 'precondition'; collection: string; formal: string; inputs: string }>({
     modId: '',
     when: '',
     then: '',
     why: '',
+    kind: 'invariant', collection: '', formal: '', inputs: '[]',
   });
   const [logicGraph, setLogicGraph] = useState<{ nodes: any[]; edges: any[] }>({ nodes: [], edges: [] });
 
   /* ---------- save (STU-073) ---------- */
   const handleSave = async () => {
     const flatEntities = Object.values(moduleEntities).flat();
-    const snapshot = { moduleEntities, entities: flatEntities, relationships, accessManifests, workflows, customRules, logicGraph };
+    const snapshot = { moduleEntities, entities: flatEntities, relationships, accessManifests, workflows, customRules, logicGraph, roles: customRoles, permissions: ctxStep2Data?.permissions ?? {} };
     setStudioState({ step2Data: snapshot as any });
     if (ctxProjectId) {
       try {
@@ -630,12 +646,13 @@ export default function Step2({ goPrev, goNext }: { goPrev?: () => void; goNext?
           .filter((collection: { name?: string; moduleId?: string }) => !collection.moduleId && !generatedNames.has(collection.name ?? ''));
         const collections = [...untouchedCollections, ...generated.map(({ moduleId, entity }) => {
           const previous = (existingCollections.get(entity.name) ?? {}) as Record<string, unknown>;
+          const primaryKey = entity.fields.find((field) => field.unique)?.name ?? entity.fields[0]?.name;
           return {
             ...previous,
             name: entity.name,
             recordType: entity.name,
-            primaryKey: entity.fields.find((field) => field.unique)?.name ?? entity.fields[0]?.name,
-            secondaryIndexes: entity.fields.filter((field) => field.indexed).map((field) => field.name),
+            primaryKey,
+            secondaryIndexes: entity.fields.filter((field) => field.indexed && field.name !== primaryKey).map((field) => field.name),
             fields: entity.fields.map((field) => ({
               name: field.name,
               kind: kindOf(field),
@@ -648,8 +665,12 @@ export default function Step2({ goPrev, goNext }: { goPrev?: () => void; goNext?
             purpose: entity.purpose,
             retention: entity.retentionDays ? `${entity.retentionDays} days` : undefined,
             personalData: entity.personalData === true,
-            consentTracking: entity.consentTracking === true,
-            erasureRule: entity.erasureRule,
+            lawfulBasis: entity.personalData ? entity.lawfulBasis ?? 'consent' : undefined,
+            consentTracking: entity.personalData ? entity.consentTracking ?? '' : undefined,
+            erasureRule: entity.personalData ? entity.erasureRule : undefined,
+            keyHolders: entity.keyHolders ?? previous.keyHolders,
+            commitmentField: entity.commitmentField ?? previous.commitmentField,
+            locatorField: entity.locatorField ?? previous.locatorField,
             moduleId,
           };
         })];
@@ -666,9 +687,95 @@ export default function Step2({ goPrev, goNext }: { goPrev?: () => void; goNext?
           })),
           moduleId,
         }))];
+        const existingRoles = Array.isArray(current.blueprint.identities) ? current.blueprint.identities as Array<{ name?: string }> : [];
+        const knownRoles = new Set(existingRoles.map((role) => role.name).filter((role): role is string => typeof role === 'string'));
+        const identities = [...existingRoles, ...customRoles.filter((role) => !knownRoles.has(role)).map((name) => ({ name }))];
+        const generatedPermissionRows = generated.flatMap(({ entity }) => {
+          const selected = entity.permissions ?? (ctxStep2Data?.permissions?.[entity.id] as Record<string, string> | undefined) ?? {};
+          return (['create', 'read', 'update', 'delete'] as const).map((capability) => {
+            const role = selected[capability] ?? (capability === 'read' ? 'public' : 'owner');
+            if (!customRoles.includes(role) && !knownRoles.has(role)) throw new Error(`Collection "${entity.name}" names undeclared role "${role}".`);
+            return {
+              role, collection: entity.name,
+              read: capability === 'read', create: capability === 'create',
+              update: capability === 'update', delete: capability === 'delete',
+            };
+          });
+        });
+        const untouchedPermissions = (Array.isArray(current.blueprint.permissions) ? current.blueprint.permissions : [])
+          .filter((permission: { collection?: string }) => !generatedNames.has(permission.collection ?? ''));
+        const permissions = [...untouchedPermissions, ...generatedPermissionRows];
+        const generatedActions = generated.flatMap(({ moduleId, entity }) => {
+          const primary = entity.fields.find((field) => field.unique) ?? entity.fields[0];
+          if (!primary) throw new Error(`Collection "${entity.name}" needs a primary key before actions can be generated.`);
+          const selected = entity.permissions ?? (ctxStep2Data?.permissions?.[entity.id] as Record<string, string> | undefined) ?? {};
+          const record = { Bound: 'record' };
+          const key = { Exact: { Field: { base: record, field: primary.name } } };
+          const params = [{ name: 'record', kind: 'record', target: entity.name, summary: `The ${entity.name} record.` }];
+          const create = {
+            name: `${entity.name}_create`, summary: `Create one ${entity.name} record.`,
+            parameters: params, preconditions: [], effects: [{ Insert: { collection: entity.name, key, record } }],
+            compensation: [], emittedEvents: [], transactionClass: 'routine',
+            permittedRoles: [selected.create ?? 'owner'], moduleId,
+          };
+          const mutable = entity.fields.filter((field) => field.name !== primary.name);
+          const update = mutable.length ? [{
+            name: `${entity.name}_update`, summary: `Update one ${entity.name} record.`,
+            parameters: params, preconditions: [],
+            effects: mutable.map((field) => ({ Update: {
+              collection: entity.name, key, field: [field.name],
+              value: { Field: { base: record, field: field.name } },
+            } })),
+            compensation: [], emittedEvents: [], transactionClass: 'routine',
+            permittedRoles: [selected.update ?? 'owner'], moduleId,
+          }] : [];
+          return [create, ...update];
+        });
+        const generatedActionNames = new Set(generatedActions.map((action) => action.name));
+        const untouchedActions = (Array.isArray(current.blueprint.actions) ? current.blueprint.actions : [])
+          .filter((action: { name?: string; moduleId?: string }) => !action.moduleId && !generatedActionNames.has(action.name ?? ''));
+        const actions = [...untouchedActions, ...generatedActions];
+        const untouchedRules = (Array.isArray(current.blueprint.rules) ? current.blueprint.rules : [])
+          .filter((rule: { moduleId?: string }) => !rule.moduleId);
+        const rules = [...untouchedRules, ...customRules.map((rule) => ({
+          name: rule.id,
+          kind: rule.kind,
+          collection: rule.kind === 'invariant' ? rule.collection : undefined,
+          inputs: rule.kind === 'precondition' ? rule.inputs ?? [] : undefined,
+          formal: rule.formal,
+          plainSentence: `${rule.when}. ${rule.why}`,
+          fix: rule.then,
+          moduleId: rule.modId,
+        }))];
+        const untouchedWorkflows = (Array.isArray(current.blueprint.workflows) ? current.blueprint.workflows : [])
+          .filter((workflow: { moduleId?: string }) => !workflow.moduleId);
+        const savedWorkflows = workflows.map((workflow) => {
+          if (!workflow.collection?.trim() || !workflow.stateField?.trim()) {
+            throw new Error(`Workflow "${workflow.name}" needs a collection and state field before saving.`);
+          }
+          return {
+            name: workflow.id,
+            collection: workflow.collection.trim(),
+            stateField: workflow.stateField.trim(),
+            initialState: workflow.states.find((state) => state.isInitial)?.id ?? workflow.states[0]?.id,
+            states: workflow.states.map((state) => state.id),
+            terminalStates: workflow.states.filter((state) => state.isTerminal).map((state) => state.id),
+            transitions: workflow.transitions.map((transition) => ({
+              from: transition.from, to: transition.to,
+              ...(transition.action ? { action: transition.action } : {}),
+              ...(transition.timerMs && transition.timerMs > 0
+                ? { timerMs: transition.timerMs }
+                : transition.guard ? { guard: transition.guard } : {}),
+            })),
+            deadlines: workflow.deadlines ?? [],
+            cycles: 'forbid',
+            summary: workflow.name,
+            ...(selectedModuleId ? { moduleId: selectedModuleId } : {}),
+          };
+        });
         const saved = await saveBlueprintWithVersion({
           projectId: ctxProjectId,
-          blueprint: { ...current.blueprint, collections, types },
+          blueprint: { ...current.blueprint, collections, types, identities, permissions, rules, actions, workflows: [...untouchedWorkflows, ...savedWorkflows] },
           expectedVersion: current.version,
         });
         if (!saved.ok) {
@@ -698,7 +805,7 @@ export default function Step2({ goPrev, goNext }: { goPrev?: () => void; goNext?
 
   /* ---------- entity actions (STU-059) ---------- */
   const addBlankEntity = () => {
-    setCustomEntityForm({ name: '', privacyClass: 'open', retentionDays: 365, purpose: 'Operational record storage', personalData: false, consentTracking: false, erasureRule: '' });
+    setCustomEntityForm({ name: '', privacyClass: 'open', retentionDays: 365, purpose: 'Operational record storage', personalData: false, consentTracking: '', erasureRule: '', keyHolders: '', commitmentField: '', locatorField: '' });
     setCustomEntityDialogOpen(true);
   };
 
@@ -714,8 +821,12 @@ export default function Step2({ goPrev, goNext }: { goPrev?: () => void; goNext?
       retentionDays: Number(customEntityForm.retentionDays) || 365,
       purpose: customEntityForm.purpose.trim() || 'Operational record storage',
       personalData: customEntityForm.personalData,
-      consentTracking: customEntityForm.consentTracking,
+      lawfulBasis: customEntityForm.personalData ? 'consent' : undefined,
+      consentTracking: customEntityForm.consentTracking.trim(),
       erasureRule: customEntityForm.erasureRule.trim(),
+      keyHolders: customEntityForm.keyHolders.split(',').map((value) => value.trim()).filter(Boolean),
+      commitmentField: customEntityForm.commitmentField.trim() || undefined,
+      locatorField: customEntityForm.locatorField.trim() || undefined,
       fields: [{ id: uid(), name: 'id', type: 'string', storage: 'database', required: true, unique: true, indexed: true, encrypted: false }],
     };
     setModuleEntities((prev) => ({
@@ -1670,7 +1781,8 @@ export default function Step2({ goPrev, goNext }: { goPrev?: () => void; goNext?
                           variant="outlined"
                           size="small"
                           onClick={() => {
-                            setRuleForm({ modId: mod.id, when: '', then: '', why: '' });
+                            setRuleForm({ modId: mod.id, when: '', then: '', why: '', kind: 'invariant', collection: moduleEntities[mod.id]?.[0]?.name ?? '', formal: '', inputs: '[]' });
+                            setRuleError(null);
                             setRuleDialogOpen(true);
                           }}
                           sx={{ borderRadius: 2, alignSelf: 'flex-start', mt: 0.5, fontWeight: 700 }}
@@ -1679,9 +1791,11 @@ export default function Step2({ goPrev, goNext }: { goPrev?: () => void; goNext?
                         </Button>
                         {customRules.filter((r) => r.modId === mod.id).map((r) => (
                           <Paper key={r.id} variant="outlined" sx={{ p: 1.5, borderRadius: 2 }}>
+                            <Typography variant="caption" fontWeight={700} display="block">Rule ID: {r.id} · {r.kind}</Typography>
                             <Typography variant="caption" fontWeight={700} display="block">WHEN: {r.when}</Typography>
                             <Typography variant="caption" color="success.main" fontWeight={700} display="block">THEN: {r.then}</Typography>
                             <Typography variant="caption" color="text.secondary" display="block">WHY: {r.why}</Typography>
+                            <Button size="small" color="error" onClick={() => setCustomRules((previous) => previous.filter((entry) => entry.id !== r.id))}>Remove rule</Button>
                           </Paper>
                         ))}
                       </Stack>
@@ -1786,10 +1900,12 @@ export default function Step2({ goPrev, goNext }: { goPrev?: () => void; goNext?
                                   <Stack spacing={1} sx={{ mt: 1, minWidth: 220 }}>
                                     <TextField size="small" label="Processing purpose" value={ent.purpose ?? ''} onChange={(event) => updateEntity(mod.id, ent.id, { purpose: event.target.value })} />
                                     <TextField size="small" type="number" label="Retention days" value={ent.retentionDays ?? ''} onChange={(event) => updateEntity(mod.id, ent.id, { retentionDays: Number(event.target.value) })} />
-                                    <FormControlLabel control={<Switch size="small" checked={ent.consentTracking === true} onChange={(event) => updateEntity(mod.id, ent.id, { consentTracking: event.target.checked })} />} label="Track consent" />
+                                    <TextField size="small" label="Consent rule ID" value={ent.consentTracking ?? ''} onChange={(event) => updateEntity(mod.id, ent.id, { lawfulBasis: 'consent', consentTracking: event.target.value })} />
                                     <TextField size="small" label="Erasure rule" value={ent.erasureRule ?? ''} onChange={(event) => updateEntity(mod.id, ent.id, { erasureRule: event.target.value })} />
                                   </Stack>
                                 )}
+                                {pClass === 'encrypted_payload' && <TextField size="small" label="Key holder roles (comma separated)" value={(ent.keyHolders ?? []).join(', ')} onChange={(event) => updateEntity(mod.id, ent.id, { keyHolders: event.target.value.split(',').map((value) => value.trim()).filter(Boolean) })} />}
+                                {pClass === 'external_payload' && <Stack spacing={1}><TextField size="small" label="Commitment field" value={ent.commitmentField ?? ''} onChange={(event) => updateEntity(mod.id, ent.id, { commitmentField: event.target.value })} /><TextField size="small" label="Locator field" value={ent.locatorField ?? ''} onChange={(event) => updateEntity(mod.id, ent.id, { locatorField: event.target.value })} /></Stack>}
                               </TableCell>
                               <TableCell align="center">
                                 <Select
@@ -1825,77 +1941,81 @@ export default function Step2({ goPrev, goNext }: { goPrev?: () => void; goNext?
   /* Main render                                                      */
   /* ---------------------------------------------------------------- */
   return (
-    <Box sx={{ width: '100%', position: 'fixed', inset: 0, top: 64, bgcolor: 'background.default', display: 'flex', flexDirection: 'column' }}>
+    <Box sx={{ width: '100%', flex: 1, bgcolor: 'var(--c-surface)', display: 'flex', flexDirection: 'column', borderRadius: '12px', border: '1px solid var(--c-outline-variant)', overflow: 'hidden' }}>
 
-      {/* Background dot grid */}
-      <Box sx={{
-        position: 'absolute', inset: 0, opacity: 0.3, zIndex: -1,
-        backgroundImage: theme.palette.mode === 'light' ? 'radial-gradient(#ccc 1px, transparent 1px)' : 'radial-gradient(#333 1px, transparent 1px)',
-        backgroundSize: '24px 24px',
-      }} />
+      {/* Screen 10/11/12: Step 3 Horizontal Tabs Header */}
+      <Box
+        sx={{
+          bgcolor: 'var(--c-surface-lowest)',
+          borderBottom: '1px solid var(--c-outline-variant)',
+          px: { xs: 2, md: 3 },
+          pt: 2,
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 1.5,
+        }}
+      >
+        <Stack direction="row" justifyContent="space-between" alignItems="center" flexWrap="wrap" gap={1}>
+          <Box>
+            <Typography variant="h5" sx={{ fontFamily: '"Red Hat Text", sans-serif', fontWeight: 700 }}>
+              Step 3: Data Schema
+            </Typography>
+            <Typography variant="caption" sx={{ color: 'var(--c-on-surface-variant)' }}>
+              {allEntities.length} entities across {blueprintModules.length} modules · Define records, roles, API exposure, logic, and workflows.
+            </Typography>
+          </Box>
+          {phase === 'data' && (
+            <Button
+              size="small"
+              variant="contained"
+              startIcon={<AddIcon />}
+              onClick={() => setAddEntityOpen(true)}
+              sx={{ borderRadius: '8px', fontWeight: 600 }}
+            >
+              New Custom Entity
+            </Button>
+          )}
+        </Stack>
 
-      {/* Step indicator */}
-      <Box sx={{ position: 'absolute', top: 24, left: '50%', transform: 'translateX(-50%)', zIndex: 10, pointerEvents: 'none' }}>
-        <StepPill>
-          <Typography variant="overline" fontWeight={800} color="primary" sx={{ letterSpacing: 1, lineHeight: 1 }}>STEP 3 OF 6</Typography>
-          <Divider orientation="vertical" flexItem sx={{ height: 14, my: 'auto', opacity: 0.5 }} />
-          <Typography variant="subtitle2" fontWeight={700}>Data &amp; Logic</Typography>
-        </StepPill>
+        <Stack direction="row" spacing={3} flexWrap="wrap" sx={{ borderTop: '1px solid var(--c-outline-variant)', pt: 1 }}>
+          {[
+            { key: 'data' as const, label: 'Data Model' },
+            { key: 'governance' as const, label: 'Access & Roles' },
+            { key: 'behavior' as const, label: 'Logic' },
+            { key: 'exposure' as const, label: 'API Schema' },
+            { key: 'workflows' as const, label: 'Workflows' },
+          ].map((t) => {
+            const active = phase === t.key;
+            return (
+              <Box
+                key={t.key}
+                component="button"
+                type="button"
+                onClick={() => setPhase(t.key)}
+                sx={{
+                  background: 'none',
+                  border: 'none',
+                  borderBottom: active ? '2px solid var(--c-primary)' : '2px solid transparent',
+                  pb: 1,
+                  px: 0.5,
+                  cursor: 'pointer',
+                  fontFamily: '"Instrument Sans", sans-serif',
+                  fontSize: '0.8125rem',
+                  fontWeight: 600,
+                  color: active ? 'var(--c-primary)' : 'var(--c-on-surface-variant)',
+                  '&:hover': { color: 'var(--c-on-surface)' },
+                }}
+              >
+                {t.label}
+              </Box>
+            );
+          })}
+        </Stack>
       </Box>
 
-      {/* Layout: sidebar + workspace */}
-      <Box sx={{ flex: 1, display: 'flex', overflow: 'hidden' }}>
-
-        {/* LEFT NAVIGATION SIDEBAR */}
-        <PhaseSidebar>
-          <Box sx={{ px: 2.5, pb: 2 }}>
-            <Typography variant="overline" fontWeight={800} color="text.disabled" fontSize="0.6rem">STEP 3 OF 6</Typography>
-            <Typography variant="subtitle1" fontWeight={800}>Data &amp; Logic</Typography>
-            <Typography variant="caption" color="text.secondary">Define what your app stores and how it behaves.</Typography>
-          </Box>
-          <Stack spacing={0.5} sx={{ px: 1.5 }}>
-            <PhaseItem active={phase === 'data'} onClick={() => setPhase('data')}>
-              <StorageIcon fontSize="small" />
-              <Box>
-                <Typography variant="subtitle2" fontWeight={700}>Data Model</Typography>
-                <Typography variant="caption" color="text.secondary" sx={{ display: 'block', lineHeight: 1.2 }}>
-                  {allEntities.length} entities across {blueprintModules.length} modules
-                </Typography>
-              </Box>
-            </PhaseItem>
-            <PhaseItem active={phase === 'governance'} onClick={() => setPhase('governance')}>
-              <SecurityIcon fontSize="small" />
-              <Box>
-                <Typography variant="subtitle2" fontWeight={700}>Access &amp; Roles</Typography>
-                <Typography variant="caption" color="text.secondary" sx={{ display: 'block', lineHeight: 1.2 }}>Who can read / write data</Typography>
-              </Box>
-            </PhaseItem>
-            <PhaseItem active={phase === 'behavior'} onClick={() => setPhase('behavior')}>
-              <BoltIcon fontSize="small" />
-              <Box>
-                <Typography variant="subtitle2" fontWeight={700}>Logic</Typography>
-                <Typography variant="caption" color="text.secondary" sx={{ display: 'block', lineHeight: 1.2 }}>Rules and visual flows</Typography>
-              </Box>
-            </PhaseItem>
-            <PhaseItem active={phase === 'exposure'} onClick={() => setPhase('exposure')}>
-              <PublicIcon fontSize="small" />
-              <Box>
-                <Typography variant="subtitle2" fontWeight={700}>API Schema</Typography>
-                <Typography variant="caption" color="text.secondary" sx={{ display: 'block', lineHeight: 1.2 }}>Privacy class &amp; visibility</Typography>
-              </Box>
-            </PhaseItem>
-            <PhaseItem active={phase === 'workflows'} onClick={() => setPhase('workflows')}>
-              <TimelineIcon fontSize="small" />
-              <Box>
-                <Typography variant="subtitle2" fontWeight={700}>Workflows</Typography>
-                <Typography variant="caption" color="text.secondary" sx={{ display: 'block', lineHeight: 1.2 }}>States, guards &amp; timers</Typography>
-              </Box>
-            </PhaseItem>
-          </Stack>
-        </PhaseSidebar>
-
-        {/* MAIN WORKSPACE */}
-        <Workspace>
+      {/* MAIN WORKSPACE */}
+      <Box sx={{ flex: 1, display: 'flex', overflow: 'hidden', minHeight: 540 }}>
+        <Box sx={{ flex: 1, overflow: 'auto', p: phase === 'data' ? 0 : { xs: 2, md: 3 } }}>
           <Fade in={phase === 'data'} mountOnEnter unmountOnExit><Box height="100%">{renderDataLayer()}</Box></Fade>
           <Fade in={phase === 'governance'} mountOnEnter unmountOnExit><Box height="100%">{renderGovernance()}</Box></Fade>
           <Fade in={phase === 'behavior'} mountOnEnter unmountOnExit><Box height="100%">{renderBehavior()}</Box></Fade>
@@ -1905,28 +2025,46 @@ export default function Step2({ goPrev, goNext }: { goPrev?: () => void; goNext?
               <WorkflowCanvas workflows={workflows} onChange={setWorkflows} />
             </Box>
           </Fade>
-        </Workspace>
+        </Box>
       </Box>
 
-      {/* FLOATING DOCK */}
-      <Box sx={{ position: 'absolute', bottom: 32, left: '50%', transform: 'translateX(-50%)', zIndex: 100 }}>
-        <FloatingIsland elevation={6}>
-          <Tooltip title="Back">
-            <IconButton onClick={goPrev || (() => router.back())} size="small" sx={{ border: '1px solid', borderColor: 'divider' }}>
-              <ArrowBackIcon />
-            </IconButton>
-          </Tooltip>
-          <Divider orientation="vertical" flexItem sx={{ height: 20, my: 'auto' }} />
+      {/* DOCKED ACTION FOOTER */}
+      <Box
+        sx={{
+          bgcolor: 'var(--c-surface-lowest)',
+          borderTop: '1px solid var(--c-outline-variant)',
+          px: { xs: 2, md: 3 },
+          py: 1.5,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 2,
+        }}
+      >
+        <Stack direction="row" spacing={1} alignItems="center">
+          <Button
+            size="small"
+            variant="outlined"
+            startIcon={<ArrowBackIcon />}
+            onClick={goPrev || (() => router.back())}
+            sx={{ borderRadius: '8px', fontWeight: 600 }}
+          >
+            Back
+          </Button>
           <Tooltip title="Help & Guide">
             <IconButton size="small" color="primary" onClick={() => setIsHelpOpen(true)}>
               <QuestionMarkIcon fontSize="small" />
             </IconButton>
           </Tooltip>
-          <Divider orientation="vertical" flexItem sx={{ height: 20, my: 'auto' }} />
-          <Button variant="contained" onClick={handleSave} endIcon={<ArrowForwardIcon />} sx={{ borderRadius: 100, px: 3, fontWeight: 700 }}>
-            Save &amp; Next
-          </Button>
-        </FloatingIsland>
+        </Stack>
+        <Button
+          variant="contained"
+          onClick={handleSave}
+          endIcon={<ArrowForwardIcon />}
+          sx={{ borderRadius: '8px', px: 3, fontWeight: 600 }}
+        >
+          Save &amp; Next
+        </Button>
       </Box>
 
       {/* ADD MORE ENTITIES DIALOG */}
@@ -2036,6 +2174,14 @@ export default function Step2({ goPrev, goNext }: { goPrev?: () => void; goNext?
         <DialogTitle>Add Custom Collection</DialogTitle>
         <DialogContent>
           <Stack spacing={2} sx={{ mt: 1 }}>
+            <Select value={ruleForm.kind} onChange={(e) => setRuleForm((p) => ({ ...p, kind: e.target.value as 'invariant' | 'precondition' }))}>
+              <MenuItem value="invariant">Collection invariant</MenuItem>
+              <MenuItem value="precondition">Action precondition</MenuItem>
+            </Select>
+            {ruleForm.kind === 'invariant'
+              ? <TextField label="Collection name" fullWidth value={ruleForm.collection} onChange={(e) => setRuleForm((p) => ({ ...p, collection: e.target.value }))} />
+              : <TextField label="Typed inputs (JSON array)" fullWidth multiline minRows={2} value={ruleForm.inputs} onChange={(e) => setRuleForm((p) => ({ ...p, inputs: e.target.value }))} />}
+            <TextField label="Formal predicate (one typed expression as JSON)" fullWidth multiline minRows={3} value={ruleForm.formal} onChange={(e) => setRuleForm((p) => ({ ...p, formal: e.target.value }))} />
             <TextField
               autoFocus
               label="Collection Name"
@@ -2073,18 +2219,17 @@ export default function Step2({ goPrev, goNext }: { goPrev?: () => void; goNext?
             />
             {customEntityForm.personalData && (
               <>
-                <FormControlLabel
-                  control={<Switch checked={customEntityForm.consentTracking} onChange={(e) => setCustomEntityForm((p) => ({ ...p, consentTracking: e.target.checked }))} />}
-                  label="Track consent"
-                />
+                <TextField label="Consent rule ID" fullWidth value={customEntityForm.consentTracking} onChange={(e) => setCustomEntityForm((p) => ({ ...p, consentTracking: e.target.value }))} />
                 <TextField label="Erasure rule" fullWidth value={customEntityForm.erasureRule} onChange={(e) => setCustomEntityForm((p) => ({ ...p, erasureRule: e.target.value }))} />
               </>
             )}
+            {customEntityForm.privacyClass === 'encrypted_payload' && <TextField label="Key holder roles (comma separated)" fullWidth value={customEntityForm.keyHolders} onChange={(e) => setCustomEntityForm((p) => ({ ...p, keyHolders: e.target.value }))} />}
+            {customEntityForm.privacyClass === 'external_payload' && <><TextField label="Commitment field" fullWidth value={customEntityForm.commitmentField} onChange={(e) => setCustomEntityForm((p) => ({ ...p, commitmentField: e.target.value }))} /><TextField label="Locator field" fullWidth value={customEntityForm.locatorField} onChange={(e) => setCustomEntityForm((p) => ({ ...p, locatorField: e.target.value }))} /></>}
           </Stack>
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setCustomEntityDialogOpen(false)}>Cancel</Button>
-          <Button variant="contained" disabled={!customEntityForm.name.trim() || (customEntityForm.personalData && (!customEntityForm.purpose.trim() || customEntityForm.retentionDays <= 0 || !customEntityForm.consentTracking || !customEntityForm.erasureRule.trim()))} onClick={confirmCreateCustomEntity}>
+          <Button variant="contained" disabled={!customEntityForm.name.trim() || (customEntityForm.personalData && (!customEntityForm.purpose.trim() || customEntityForm.retentionDays <= 0 || !customEntityForm.consentTracking.trim() || !customEntityForm.erasureRule.trim())) || (customEntityForm.privacyClass === 'encrypted_payload' && !customEntityForm.keyHolders.trim()) || (customEntityForm.privacyClass === 'external_payload' && (!customEntityForm.commitmentField.trim() || !customEntityForm.locatorField.trim()))} onClick={confirmCreateCustomEntity}>
             Create Collection
           </Button>
         </DialogActions>
@@ -2114,17 +2259,33 @@ export default function Step2({ goPrev, goNext }: { goPrev?: () => void; goNext?
               value={ruleForm.why}
               onChange={(e) => setRuleForm((p) => ({ ...p, why: e.target.value }))}
             />
+            {ruleError && <Typography color="error" variant="body2">{ruleError}</Typography>}
           </Stack>
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setRuleDialogOpen(false)}>Cancel</Button>
           <Button
             variant="contained"
-            disabled={!ruleForm.when.trim() || !ruleForm.then.trim() || !ruleForm.why.trim()}
+            disabled={!ruleForm.when.trim() || !ruleForm.then.trim() || !ruleForm.why.trim() || !ruleForm.formal.trim() || (ruleForm.kind === 'invariant' && !ruleForm.collection.trim())}
             onClick={() => {
+              let formal: Record<string, unknown>;
+              let inputs: Array<{ name: string; kind: string }> = [];
+              try {
+                const parsed = JSON.parse(ruleForm.formal);
+                if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || Object.keys(parsed).length !== 1) throw new Error('Formal predicate must contain exactly one typed expression.');
+                formal = parsed;
+                if (ruleForm.kind === 'precondition') {
+                  const parsedInputs = JSON.parse(ruleForm.inputs);
+                  if (!Array.isArray(parsedInputs) || !parsedInputs.every((input) => input && typeof input.name === 'string' && typeof input.kind === 'string')) throw new Error('Typed inputs must be an array of {name, kind} objects.');
+                  inputs = parsedInputs;
+                }
+              } catch (error) {
+                setRuleError(error instanceof Error ? error.message : 'Invalid rule JSON.');
+                return;
+              }
               setCustomRules((prev) => [
                 ...prev,
-                { id: uid(), modId: ruleForm.modId, when: ruleForm.when.trim(), then: ruleForm.then.trim(), why: ruleForm.why.trim() },
+                { id: `rule_${uid()}`, modId: ruleForm.modId, when: ruleForm.when.trim(), then: ruleForm.then.trim(), why: ruleForm.why.trim(), kind: ruleForm.kind, collection: ruleForm.kind === 'invariant' ? ruleForm.collection.trim() : undefined, formal, inputs },
               ]);
               setRuleDialogOpen(false);
             }}

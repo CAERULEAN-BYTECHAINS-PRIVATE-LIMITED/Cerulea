@@ -69,26 +69,25 @@ function CheckoutInner() {
     setSubmitting(true);
     setErr(null);
     try {
-      const res = await fetch('/api/billing', {
+      const res = await fetch('/api/stripe/checkout', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          action: 'checkout',
-          payload: {
-            plan: tier.key,
-            division: activeDivision,
-            billing: tier.billing,
-            addOns: addonQty,
-          },
+          tierId: tier.key,
+          plan: tier.key,
+          division: activeDivision,
+          billing: tier.billing,
+          addOns: addonQty,
+          returnUrl: `/checkout/success?plan=${encodeURIComponent(tier.label)}&billing=${encodeURIComponent(tier.billing)}`,
         }),
       });
       const data = await res.json().catch(() => null);
       if (!res.ok) {
-        setErr(data?.error?.message || 'Checkout failed.');
+        setErr(data?.error?.message || data?.error || 'Checkout failed.');
         return;
       }
       // Live payments driver returns a hosted URL; local driver completes in place
-      if (data?.url && typeof data.url === 'string' && !data.local) {
+      if (data?.url && typeof data.url === 'string' && !data.local && !data.url.startsWith('/')) {
         window.location.href = data.url;
         return;
       }
@@ -101,10 +100,17 @@ function CheckoutInner() {
   };
 
   return (
-    <Container maxWidth="md" sx={{ py: 6 }}>
-      <Typography variant="h4" fontWeight={900} gutterBottom>
-        Checkout
-      </Typography>
+    <Box sx={{ minHeight: 'calc(100vh - 64px)', bgcolor: 'var(--c-surface)', py: 6 }}>
+      <Container maxWidth="lg">
+        <Typography
+          variant="h4"
+          sx={{ fontFamily: '"Red Hat Text", sans-serif', fontWeight: 700, mb: 0.75, color: 'var(--c-on-surface)' }}
+        >
+          {tier ? tier.label : 'Checkout'}
+        </Typography>
+        <Typography variant="body2" sx={{ color: 'var(--c-on-surface-variant)', mb: 4 }}>
+          Configure optional infrastructure add-ons and confirm your workspace subscription.
+        </Typography>
 
       {!tier || outsideDivision ? (
         <Alert severity="error" variant="outlined" sx={{ mb: 3 }}>
@@ -119,33 +125,72 @@ function CheckoutInner() {
           </Button>
         </Alert>
       ) : (
-        <Stack direction={{ xs: 'column', md: 'row' }} spacing={3}>
-          <Paper variant="outlined" sx={{ flex: 1, p: 3, borderRadius: 3 }}>
-            <Typography variant="subtitle1" fontWeight={800} mb={2}>
+        <Box
+          sx={{
+            display: 'grid',
+            gridTemplateColumns: { xs: '1fr', lg: '7fr 5fr' },
+            gap: 3,
+            alignItems: 'start',
+          }}
+        >
+          <Paper
+            variant="outlined"
+            sx={{
+              p: 3,
+              borderRadius: '12px',
+              bgcolor: 'var(--c-surface-lowest)',
+              borderColor: 'var(--c-outline-variant)',
+            }}
+          >
+            <Typography
+              variant="subtitle1"
+              sx={{ fontFamily: '"Red Hat Text", sans-serif', fontWeight: 700, mb: 2 }}
+            >
               Tier &amp; Add-ons
             </Typography>
-            <Stack spacing={2}>
+            <Stack spacing={1.5}>
               {ADDONS.map((addon) => {
                 const qty = addonQty[addon.id] ?? 0;
                 return (
-                  <Paper key={addon.id} variant="outlined" sx={{ p: 1.5, borderRadius: 2 }}>
+                  <Paper
+                    key={addon.id}
+                    variant="outlined"
+                    sx={{
+                      p: 2,
+                      borderRadius: '8px',
+                      bgcolor: 'var(--c-surface-low)',
+                      borderColor: 'var(--c-outline-variant)',
+                    }}
+                  >
                     <Stack direction="row" justifyContent="space-between" alignItems="center">
                       <Box>
-                        <Typography variant="subtitle2" fontWeight={700}>{addon.name}</Typography>
-                        <Typography variant="caption" color="text.secondary">${addon.priceUsd} USD/mo</Typography>
+                        <Typography variant="subtitle2" fontWeight={600}>{addon.name}</Typography>
+                        <Typography variant="caption" sx={{ color: 'var(--c-on-surface-variant)', fontVariantNumeric: 'tabular-nums' }}>
+                          ${addon.priceUsd} USD/mo each
+                        </Typography>
                       </Box>
                       <Stack direction="row" alignItems="center" spacing={1}>
                         <IconButton
                           size="small"
+                          sx={{ border: '1px solid var(--c-outline-variant)', borderRadius: '8px', width: 32, height: 32 }}
                           onClick={() => setAddonQty((p) => ({ ...p, [addon.id]: Math.max(0, qty - 1) }))}
                         >
                           <RemoveIcon fontSize="small" />
                         </IconButton>
-                        <Typography fontWeight={800} sx={{ minWidth: 20, textAlign: 'center' }}>
+                        <Typography
+                          sx={{
+                            minWidth: 24,
+                            textAlign: 'center',
+                            fontFamily: '"Source Code Pro", monospace',
+                            fontWeight: 600,
+                            fontVariantNumeric: 'tabular-nums',
+                          }}
+                        >
                           {qty}
                         </Typography>
                         <IconButton
                           size="small"
+                          sx={{ border: '1px solid var(--c-outline-variant)', borderRadius: '8px', width: 32, height: 32 }}
                           onClick={() => setAddonQty((p) => ({ ...p, [addon.id]: qty + 1 }))}
                         >
                           <AddIcon fontSize="small" />
@@ -158,13 +203,24 @@ function CheckoutInner() {
             </Stack>
           </Paper>
 
-          <Paper variant="outlined" sx={{ width: { xs: '100%', md: 340 }, p: 3, borderRadius: 3 }}>
-            <Typography variant="subtitle1" fontWeight={800} mb={2}>
+          <Paper
+            variant="outlined"
+            sx={{
+              p: 3,
+              borderRadius: '12px',
+              bgcolor: 'var(--c-surface-low)',
+              borderColor: 'var(--c-outline-variant)',
+            }}
+          >
+            <Typography
+              variant="subtitle1"
+              sx={{ fontFamily: '"Red Hat Text", sans-serif', fontWeight: 700, mb: 2 }}
+            >
               Order Summary
             </Typography>
-            <Stack spacing={1.25}>
+            <Stack spacing={1.5}>
               <Stack direction="row" justifyContent="space-between" alignItems="center">
-                <Typography variant="body2" fontWeight={700}>{tier.label}</Typography>
+                <Typography variant="body2" fontWeight={600}>{tier.label}</Typography>
                 <Chip
                   size="small"
                   label={tier.billing === 'one-time' ? 'One-time' : 'Monthly'}
@@ -173,19 +229,24 @@ function CheckoutInner() {
                 />
               </Stack>
               <Stack direction="row" justifyContent="space-between">
-                <Typography variant="body2" color="text.secondary">Base price</Typography>
-                <Typography variant="body2" fontWeight={700}>
+                <Typography variant="body2" sx={{ color: 'var(--c-on-surface-variant)' }}>Base price</Typography>
+                <Typography variant="body2" sx={{ fontFamily: '"Source Code Pro", monospace', fontWeight: 600, fontVariantNumeric: 'tabular-nums' }}>
                   ${tier.priceUsd.toLocaleString()} USD {tier.billing === 'one-time' ? '(one-time)' : '/mo'}
                 </Typography>
               </Stack>
               <Stack direction="row" justifyContent="space-between">
-                <Typography variant="body2" color="text.secondary">Add-ons</Typography>
-                <Typography variant="body2" fontWeight={700}>${addonsTotal.toLocaleString()} USD</Typography>
+                <Typography variant="body2" sx={{ color: 'var(--c-on-surface-variant)' }}>Add-ons</Typography>
+                <Typography variant="body2" sx={{ fontFamily: '"Source Code Pro", monospace', fontWeight: 600, fontVariantNumeric: 'tabular-nums' }}>
+                  ${addonsTotal.toLocaleString()} USD
+                </Typography>
               </Stack>
-              <Divider />
-              <Stack direction="row" justifyContent="space-between">
-                <Typography variant="subtitle2" fontWeight={900}>Total due</Typography>
-                <Typography variant="subtitle1" fontWeight={900} color="primary.main">
+              <Divider sx={{ borderColor: 'var(--c-outline-variant)' }} />
+              <Stack direction="row" justifyContent="space-between" alignItems="center">
+                <Typography variant="subtitle2" fontWeight={700}>Due Today</Typography>
+                <Typography
+                  variant="h6"
+                  sx={{ fontFamily: '"Source Code Pro", monospace', fontWeight: 700, color: 'var(--c-primary)', fontVariantNumeric: 'tabular-nums' }}
+                >
                   ${grandTotal.toLocaleString()} USD
                 </Typography>
               </Stack>
@@ -199,15 +260,16 @@ function CheckoutInner() {
                 startIcon={<CreditCardIcon />}
                 onClick={handleContinue}
                 disabled={submitting}
-                sx={{ mt: 1, borderRadius: 999, fontWeight: 800 }}
+                sx={{ mt: 1, borderRadius: '8px', fontWeight: 600 }}
               >
-                {submitting ? 'Processing…' : 'Continue to Payment'}
+                {submitting ? 'Processing…' : `Pay $${grandTotal.toLocaleString()} USD`}
               </Button>
             </Stack>
           </Paper>
-        </Stack>
+        </Box>
       )}
-    </Container>
+      </Container>
+    </Box>
   );
 }
 

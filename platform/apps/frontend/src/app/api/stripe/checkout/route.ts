@@ -29,6 +29,7 @@ export async function POST(req: Request) {
     tierId?: string;
     workspaceId?: string;
     returnUrl?: string;
+    addOns?: Record<string, number>;
   };
 
   const mapped =
@@ -82,6 +83,7 @@ export async function POST(req: Request) {
     body: JSON.stringify({
       workspaceId,
       tierId: mapped.tierId,
+      ...(body.addOns ? { addOns: body.addOns } : {}),
     }),
   });
 

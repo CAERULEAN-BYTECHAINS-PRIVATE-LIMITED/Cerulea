@@ -224,11 +224,16 @@ export function generateChainDeploymentBundle(input: {
   slug?: string;
   selectedModules?: SelectedModuleInput[];
   blueprint: Record<string, any>;
+  substrate?: string;
 }): GeneratedChainBundle {
   const projectName = input.projectName?.trim() || 'Cerulea Custom Chain';
   const projectSlug = sanitizeSlug(input.slug || projectName);
   const selectedModules = Array.isArray(input.selectedModules) ? input.selectedModules : [];
   const blueprint = input.blueprint;
+  const substrate = input.substrate ?? 'native';
+  if (!['native', 'wasm', 'evm'].includes(substrate)) {
+    throw new Error('Deployment substrate must be native, wasm, or evm.');
+  }
 
   const diagnostics = validateBlueprintContract(blueprint);
   const { corePallets, optionalPallets, excludedPallets } = resolvePalletsForBlueprint(selectedModules, blueprint);
@@ -240,6 +245,7 @@ export function generateChainDeploymentBundle(input: {
     requestedOptionalPallets: optionalPallets.map((pallet) => pallet.crateName),
     excludedOptionalPallets: excludedPallets,
     runtime: 'cerulea-runtime',
+    substrate,
   };
   const readme = `# ${projectName}
 

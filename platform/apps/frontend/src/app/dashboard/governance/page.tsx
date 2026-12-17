@@ -231,12 +231,14 @@ export default function GovernancePage() {
   }
 
   return (
-    <Box sx={{ p: 4, maxWidth: 1100 }}>
+    <Box sx={{ width: '100%', p: { xs: 2, md: 3 }, maxWidth: 1280, mx: 'auto' }}>
       {/* Header */}
-      <Stack direction="row" alignItems="flex-start" justifyContent="space-between" mb={4}>
+      <Stack direction={{ xs: 'column', sm: 'row' }} alignItems={{ sm: 'center' }} justifyContent="space-between" mb={3} gap={2}>
         <Box>
           <Stack direction="row" alignItems="center" spacing={1.5} mb={0.5}>
-            <Typography variant="h4" fontWeight={900}>Governance</Typography>
+            <Typography variant="h4" fontWeight={700} sx={{ color: 'var(--c-on-surface)' }}>
+              Governance &amp; Quorum Policies
+            </Typography>
             <Chip
               size="small"
               label={liveNodeProposals ? 'Live Node Proposals' : 'Node Offline'}
@@ -245,20 +247,53 @@ export default function GovernancePage() {
               sx={{ fontWeight: 700 }}
             />
           </Stack>
-          <Typography variant="body1" color="text.secondary">
-            Vote on proposals and manage multi-signature transactions for your network.
+          <Typography variant="body2" sx={{ color: 'var(--c-on-surface-variant)' }}>
+            Vote on proposals, inspect quorum thresholds, and manage multi-signature transactions.
           </Typography>
         </Box>
-        <Button variant="outlined" startIcon={<HowToVoteIcon />} sx={{ borderRadius: 999, fontWeight: 700 }}>
+        <Button
+          variant="outlined"
+          startIcon={<HowToVoteIcon />}
+          sx={{ borderRadius: 2, fontWeight: 600, textTransform: 'none', borderColor: 'var(--c-outline-variant)', color: 'var(--c-on-surface)' }}
+        >
           Create Proposal
         </Button>
       </Stack>
+
+      {/* Screen 24: Quorum Policies Table */}
+      <Paper variant="outlined" sx={{ borderRadius: 2.5, overflow: 'hidden', mb: 3, bgcolor: 'var(--c-surface-lowest)', borderColor: 'var(--c-outline-variant)' }}>
+        <Table>
+          <TableHead sx={{ bgcolor: 'var(--c-surface-low)' }}>
+            <TableRow>
+              <TableCell sx={{ fontWeight: 700 }}>Transaction Class</TableCell>
+              <TableCell sx={{ fontWeight: 700 }}>Authority</TableCell>
+              <TableCell sx={{ fontWeight: 700 }}>Change Process</TableCell>
+              <TableCell sx={{ fontWeight: 700 }}>Quorum</TableCell>
+            </TableRow>
+          </TableHead>
+          <TableBody>
+            {[
+              { cls: 'Standard', auth: 'Operator / Inspector', proc: 'Immediate upon sign-off', quorum: '51%' },
+              { cls: 'Elevated', auth: 'Department Supervisor', proc: '24h review window + audit note', quorum: '67%' },
+              { cls: 'Critical', auth: 'Admin Council', proc: '72h timelock + multi-sig', quorum: '80%' },
+              { cls: 'Constitutional', auth: 'Validator Set', proc: '7-day notice + formal vote', quorum: '90%' },
+            ].map((row) => (
+              <TableRow key={row.cls}>
+                <TableCell sx={{ fontWeight: 700 }}>{row.cls}</TableCell>
+                <TableCell>{row.auth}</TableCell>
+                <TableCell>{row.proc}</TableCell>
+                <TableCell sx={{ fontFamily: 'var(--font-mono, monospace)', fontVariantNumeric: 'tabular-nums' }}>{row.quorum}</TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </Paper>
 
       {/* Tabs */}
       <Tabs
         value={tab}
         onChange={(_, v) => setTab(v)}
-        sx={{ mb: 3, borderBottom: `1px solid ${theme.palette.divider}` }}
+        sx={{ mb: 3, borderBottom: '1px solid var(--c-outline-variant)' }}
       >
         <Tab label="Active Proposals" sx={{ fontWeight: 700, textTransform: 'none' }} />
         <Tab label="Multi-sig Transactions" sx={{ fontWeight: 700, textTransform: 'none' }} />

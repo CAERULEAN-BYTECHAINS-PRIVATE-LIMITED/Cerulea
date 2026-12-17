@@ -6,6 +6,7 @@ import { getSession } from '@/lib/auth';
 import { proxyToCeruleaApis } from '@/lib/cerulea-apis';
 import { runCeruleaBridge, toBridgePosixPath } from '@/lib/chain-bridge';
 import { validateBlueprintDocument } from '@/lib/blueprint-schema';
+import { BlueprintConversionError, studioToChainBlueprint } from '@/lib/studio-to-chain-blueprint';
 
 export const dynamic = 'force-dynamic';
 
@@ -56,6 +57,20 @@ export async function POST(req: NextRequest) {
     if (!projectRes.ok || !row) {
       return NextResponse.json({ ok: false, error: 'Project not found.' }, { status: projectRes.status === 404 ? 404 : projectRes.status });
     }
+    if (typeof row.blueprintHash !== 'string' || !/^[0-9a-f]{64}$/i.test(row.blueprintHash)) {
+      return NextResponse.json({ ok: false, error: 'The saved Blueprint content address is missing.' }, { status: 422 });
+    }
+
+    const buildState = typeof row.buildStateJson === 'string'
+      ? JSON.parse(row.buildStateJson)
+      : row.buildStateJson && typeof row.buildStateJson === 'object' ? row.buildStateJson : {};
+    const configuredSubstrate = typeof buildState.substrate === 'string'
+      ? buildState.substrate
+      : buildState.substrate?.target;
+    const substrate = configuredSubstrate ?? 'native';
+    if (!['native', 'wasm', 'evm'].includes(substrate)) {
+      return NextResponse.json({ ok: false, error: 'Saved substrate selection must be native, wasm, or evm.' }, { status: 422 });
+    }
 
     let existingBlueprint: Record<string, any> = {};
     try {
@@ -83,8 +98,14 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const chainBlueprint = studioToChainBlueprint(existingBlueprint, {
+      name: String(row.name || row.slug || resolvedProjectId),
+      summary: String(row.description || row.name || row.slug || resolvedProjectId),
+      owner: String(row.ownerId || session.user.id),
+      revision: Number(row.blueprintVersion || 1),
+    });
     tempPath = path.join(os.tmpdir(), `cerulea-bp-${Date.now()}.json`);
-    await fs.writeFile(tempPath, JSON.stringify(existingBlueprint), 'utf8');
+    await fs.writeFile(tempPath, JSON.stringify(chainBlueprint), 'utf8');
     const inputArg = toBridgePosixPath(tempPath);
 
     const { parsed, stderr } = await runCeruleaBridge([
@@ -93,6 +114,8 @@ export async function POST(req: NextRequest) {
       rpcUrl,
       '--input',
       inputArg,
+      '--substrate',
+      substrate,
     ]);
 
     if (resolvedProjectId && parsed?.deploymentId) {
@@ -105,9 +128,12 @@ export async function POST(req: NextRequest) {
             expectedVersion: Number(row.blueprintVersion || 1),
             chainDeployment: {
               status: 'active',
+              substrate,
               rpcUrl,
               deploymentId: parsed.deploymentId,
               txHash: parsed.txHash,
+              sourceBlueprintHash: row.blueprintHash,
+              sourceBlueprintVersion: row.blueprintVersion,
             },
           }),
         }
@@ -135,8 +161,8 @@ export async function POST(req: NextRequest) {
     });
   } catch (err: any) {
     return NextResponse.json(
-      { ok: false, error: err?.stderr || err?.message || 'Blueprint installation failed' },
-      { status: 500 }
+      { ok: false, error: err?.stderr || err?.message || 'Blueprint installation failed', path: err instanceof BlueprintConversionError ? err.path : undefined },
+      { status: err instanceof BlueprintConversionError ? 422 : 500 }
     );
   } finally {
     if (tempPath) {

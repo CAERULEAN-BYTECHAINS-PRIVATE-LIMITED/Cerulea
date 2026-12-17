@@ -186,4 +186,37 @@ describe('Access Manifest compiler derivation (AMF-002, AMF-003)', () => {
     expect(faults.some((f) => f.path === 'composedBlocks[0].effects[1].collection')).toBe(true);
     expect(faults.some((f) => f.path === 'composedBlocks[0].effects[1].keySelector')).toBe(true);
   });
+
+  it('keeps blueprintHash untouched while resolving project and per-module substrates (BLP-031)', () => {
+    const bp = {
+      collections: [{ name: 'orders' }],
+      modules: [
+        { id: 'mod_core', name: 'Core' },
+        { id: 'mod_bridge', name: 'Bridge' },
+      ],
+      actions: [
+        {
+          name: 'place_order',
+          params: [{ name: 'orderId', type: 'text' }],
+          effects: [{ kind: 'insert', collection: 'orders', keySelector: 'param:orderId' }],
+        },
+      ],
+    };
+
+    const nativeRes = compileBlueprint(bp, { target: 'native' });
+    const wasmRes = compileBlueprint(bp, { target: 'wasm' });
+    const mixedRes = compileBlueprint(bp, {
+      target: 'evm',
+      modules: { mod_core: 'wasm' },
+    });
+
+    expect(nativeRes.ok).toBe(true);
+    expect(wasmRes.blueprintHash).toBe(nativeRes.blueprintHash);
+    expect(mixedRes.blueprintHash).toBe(nativeRes.blueprintHash);
+    expect(mixedRes.deploymentManifest.groups.chain.substrate).toBe('evm');
+    expect(mixedRes.deploymentManifest.groups.modules).toEqual([
+      { id: 'mod_core', name: 'Core', substrate: 'wasm' },
+      { id: 'mod_bridge', name: 'Bridge', substrate: 'evm' },
+    ]);
+  });
 });

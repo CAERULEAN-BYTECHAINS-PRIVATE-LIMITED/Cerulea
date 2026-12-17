@@ -155,16 +155,15 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
           left: 0,
           height: 'calc(100vh - 64px)',
           zIndex: 1200,
-          bgcolor: theme.palette.mode === 'dark' ? 'rgba(10,12,18,0.88)' : 'rgba(255,255,255,0.9)',
-          backdropFilter: 'blur(20px)',
-          borderRight: `1px solid ${theme.palette.divider}`,
+          bgcolor: 'var(--c-surface-low)',
+          borderRight: '1px solid var(--c-outline-variant)',
           display: 'flex',
           flexDirection: 'column',
           overflow: 'hidden',
         }}
       >
-        {/* Top Accent Gradient */}
-        <Box sx={{ height: 3, width: '100%', background: 'linear-gradient(90deg, #004AAD, #7c3aed, #10b981)', flexShrink: 0 }} />
+        {/* Brand Accent Bar */}
+        <Box sx={{ height: 3, width: '100%', background: 'linear-gradient(90deg, #004AAD, #EEC000, #30B700)', flexShrink: 0 }} />
 
         {/* Logo */}
         <Box
@@ -174,13 +173,13 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
             alignItems: 'center',
             px: collapsed ? 1.5 : 2.5,
             gap: 1.5,
-            borderBottom: `1px solid ${theme.palette.divider}`,
+            borderBottom: '1px solid var(--c-outline-variant)',
             flexShrink: 0,
           }}
         >
-          <CeruleaLogoIcon sx={{ color: 'primary.main', fontSize: 26 }} />
+          <CeruleaLogoIcon sx={{ color: '#004AAD', fontSize: 26 }} />
           {!collapsed && (
-            <Typography variant="h6" fontWeight={900} sx={{ letterSpacing: -0.5 }}>
+            <Typography variant="h6" sx={{ fontFamily: '"Red Hat Text", sans-serif', fontWeight: 700, letterSpacing: -0.3 }}>
               Cerulea
             </Typography>
           )}
@@ -190,7 +189,7 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
           </IconButton>
         </Box>
 
-        {/* Gradient New Project Card */}
+        {/* New Project Action */}
         {!collapsed && (
           <Box sx={{ px: 2, py: 1.5 }}>
             <Paper
@@ -204,15 +203,14 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
                 gap: 1,
                 px: 2,
                 py: 1.1,
-                borderRadius: 2.5,
+                borderRadius: '8px',
                 cursor: 'pointer',
-                background: 'linear-gradient(135deg, #004AAD 0%, #7c3aed 100%)',
-                color: '#fff',
-                fontWeight: 800,
-                fontSize: '0.8rem',
-                boxShadow: '0 6px 18px rgba(0, 74, 173, 0.25)',
-                transition: 'transform 0.15s',
-                '&:hover': { transform: 'translateY(-1px)' },
+                bgcolor: '#004AAD',
+                color: '#FFFFFF',
+                fontWeight: 600,
+                fontSize: '0.8125rem',
+                transition: 'background-color 120ms ease-out',
+                '&:hover': { bgcolor: '#00357F' },
               }}
               elevation={0}
             >
@@ -326,7 +324,7 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
         </Box>
       </Box>
 
-      {/* Main Content with Dot Grid */}
+      {/* Main Content */}
       <Box
         component="main"
         sx={{
@@ -336,11 +334,7 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
           minHeight: '100%',
           display: 'flex',
           flexDirection: 'column',
-          backgroundImage:
-            theme.palette.mode === 'light'
-              ? 'radial-gradient(rgba(0,0,0,0.08) 1px, transparent 1px)'
-              : 'radial-gradient(rgba(255,255,255,0.07) 1px, transparent 1px)',
-          backgroundSize: '24px 24px',
+          bgcolor: 'var(--c-surface)',
         }}
       >
         {children}

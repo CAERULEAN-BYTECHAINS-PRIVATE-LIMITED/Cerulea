@@ -452,6 +452,9 @@ sp_api::decl_runtime_apis! {
         /// Every deployment the chain holds.
         fn deployments() -> Vec<DeploymentId>;
 
+        /// The active delivery substrate label for one deployment (`BLP-031`).
+        fn deployment_substrate(deployment: DeploymentId) -> Option<Vec<u8>>;
+
         /// The content address of the Blueprint one deployment runs.
         fn blueprint_address(deployment: DeploymentId) -> Option<[u8; 32]>;
 
@@ -495,6 +498,9 @@ sp_api::decl_runtime_apis! {
             collection: Vec<u8>,
             action: Vec<u8>,
         ) -> PermissionReply;
+
+        /// The roles the authenticated actor currently holds.
+        fn actor_roles(deployment: DeploymentId, actor: AccountId) -> Vec<Vec<u8>>;
 
         /// What one role reaches in one collection.
         fn simulate_as_role(

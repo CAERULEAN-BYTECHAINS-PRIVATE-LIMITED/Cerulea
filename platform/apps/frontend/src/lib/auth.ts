@@ -69,12 +69,19 @@ async function resolveActivePlans(
       `/api/billing/subscription?workspaceId=${encodeURIComponent(ws.id)}`,
       { method: "GET", headers }
     );
-    if (subRes.ok && subRes.data?.subscription?.status === "active") {
-      const tier = subRes.data.subscription.tierId || ws.tier || "public_dapps";
-      if (primaryPlan === "free") primaryPlan = tier;
-      const rawDiv = subRes.data.subscription.division || ws.application || ws.division;
+    const subStatus = subRes.data?.subscription?.status;
+    if (subRes.ok && (subStatus === "active" || subStatus === "trialing" || subStatus === "paid")) {
+      const tier = subRes.data?.subscription?.tierId || ws.tier || "public_dapps";
+      if (primaryPlan === "free" && tier !== "free") primaryPlan = tier;
+      const rawDiv = subRes.data?.subscription?.division || ws.application || ws.division;
       if (isDivision(rawDiv)) {
         divisionPlans[rawDiv] = tier;
+      }
+    } else if (ws.tier && ws.tier !== "free") {
+      if (primaryPlan === "free") primaryPlan = ws.tier;
+      const rawDiv = ws.application || ws.division;
+      if (isDivision(rawDiv)) {
+        divisionPlans[rawDiv] = ws.tier;
       }
     }
   }

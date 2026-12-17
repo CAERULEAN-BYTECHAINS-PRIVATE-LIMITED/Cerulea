@@ -367,6 +367,11 @@ fn a_range_read_holds_its_limit() {
         assert_eq!(found.len(), 2);
         let keys = <Pallet<Test> as RecordStore>::keys(&DEPLOYMENT, &id, 3);
         assert_eq!(keys.len(), 3);
+        let last = key_of(&parcel("88/2", "Anitha", 100));
+        assert_eq!(
+            Pallet::<Test>::record_keys_with_prefix(&DEPLOYMENT, &id, last.as_slice(), 1),
+            vec![last],
+        );
     });
 }
 
@@ -484,8 +489,8 @@ fn an_applied_migration_rewrites_every_stored_record() {
             DEPLOYMENT,
             bounded(plan.encode())
         ));
-        assert_ok!(Schema::apply_migration(
-            RuntimeOrigin::signed(STEWARD),
+        assert_ok!(Schema::apply_approved_migration(
+            &STEWARD,
             DEPLOYMENT,
             name_of("parcel").expect("the name fits"),
             1
@@ -704,8 +709,8 @@ fn a_migration_rebuilds_every_index_entry() {
             DEPLOYMENT,
             bounded(plan.encode())
         ));
-        assert_ok!(Schema::apply_migration(
-            RuntimeOrigin::signed(STEWARD),
+        assert_ok!(Schema::apply_approved_migration(
+            &STEWARD,
             DEPLOYMENT,
             name_of("parcel").expect("the name fits"),
             1

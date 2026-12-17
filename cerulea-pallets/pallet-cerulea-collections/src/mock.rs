@@ -52,6 +52,7 @@ impl pallet_cerulea_state::Config for Test {
     type Schema = Schema;
     type Permissions = OpenGate;
     type Time = TestClock;
+    type Privacy = ();
     type MaxRecordSize = ConstU32<8_192>;
     type MaxRangeRead = ConstU32<256>;
     type MaxRecordsPerCollection = ConstU32<1_024>;
@@ -69,6 +70,8 @@ impl pallet_cerulea_collections::Config for Test {
     type WeightInfo = ();
     type Schema = Schema;
     type Records = State;
+    type Manager = ();
+    type FieldPolicy = ();
     type MaxRecordsPerPage = ConstU32<2>;
     type MaxKeyHolders = ConstU32<8>;
     type MaxWrappedKeyBytes = ConstU32<128>;

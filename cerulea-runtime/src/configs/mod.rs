@@ -613,6 +613,7 @@ impl pallet_cerulea_state::Config for Runtime {
     type Schema = crate::Schema;
     type Permissions = crate::Permission;
     type Time = crate::Timestamp;
+    type Privacy = RuntimeRecordPrivacy;
     type MaxRecordSize = ConstU32<65536>;
     type MaxRangeRead = ConstU32<1024>;
     type MaxRecordsPerCollection = ConstU32<1048576>;
@@ -634,6 +635,8 @@ impl pallet_cerulea_collections::Config for Runtime {
     type WeightInfo = pallet_cerulea_collections::weights::CeruleaWeight<Runtime>;
     type Schema = crate::Schema;
     type Records = crate::State;
+    type Manager = RuntimeDeploymentManager;
+    type FieldPolicy = RuntimeFieldEncryptionPolicy;
     type MaxRecordsPerPage = ConstU32<64>;
     type MaxKeyHolders = ConstU32<64>;
     type MaxWrappedKeyBytes = ConstU32<128>;
@@ -658,11 +661,137 @@ impl pallet_cerulea_audit::Config for Runtime {
 }
 
 // === The Cerulea identity module ===
+pub struct RuntimeDeploymentManager;
+
+/// Resolve a field's key-holder set from the installed content-addressed Blueprint.
+pub struct RuntimeFieldEncryptionPolicy;
+
+/// Keep all typed record writes free of private field values, including direct state calls.
+pub struct RuntimeRecordPrivacy;
+
+impl pallet_cerulea_state::RecordPrivacy for RuntimeRecordPrivacy {
+    fn allows_raw_rewrite(
+        deployment: &pallet_cerulea_schema::primitives::DeploymentId,
+        collection: &cerulea_blueprint::types::CollectionId,
+    ) -> bool {
+        pallet_cerulea_logic::Installed::<Runtime>::get(deployment)
+            .is_none_or(|blueprint| !blueprint.encrypted_fields.iter()
+                .any(|policy| &policy.collection == collection))
+    }
+
+    fn allows_record(
+        deployment: &pallet_cerulea_schema::primitives::DeploymentId,
+        collection: &cerulea_blueprint::types::CollectionId,
+        value: &cerulea_blueprint::types::Value,
+    ) -> bool {
+        let Some(blueprint) = pallet_cerulea_logic::Installed::<Runtime>::get(deployment) else {
+            return true;
+        };
+        let mut policies = blueprint.encrypted_fields.iter().filter(|policy| &policy.collection == collection);
+        let Some(first) = policies.next() else { return true };
+        if !pallet_cerulea_logic::PrivateWriteContext::<Runtime>::get() { return false; }
+        let cerulea_blueprint::types::Value::Record(record) = value else { return false };
+        core::iter::once(first).chain(policies).all(|policy| {
+            !<crate::Collections as pallet_cerulea_collections::SecureFieldStore>::rotation_pending(
+                deployment, collection, &policy.field)
+            && matches!(record.field(&policy.field),
+                Some(cerulea_blueprint::types::Value::Optional(optional)) if optional.item.is_none())
+        })
+    }
+
+    fn on_delete(
+        deployment: &pallet_cerulea_schema::primitives::DeploymentId,
+        collection: &cerulea_blueprint::types::CollectionId,
+        key: &pallet_cerulea_schema::primitives::RecordKey,
+    ) -> DispatchResult {
+        if let Some(blueprint) = pallet_cerulea_logic::Installed::<Runtime>::get(deployment) {
+            for policy in blueprint.encrypted_fields.iter().filter(|policy| &policy.collection == collection) {
+                if <crate::Collections as pallet_cerulea_collections::SecureFieldStore>::rotation_pending(
+                    deployment, collection, &policy.field) {
+                    return Err(DispatchError::Other("Private field rotation is pending"));
+                }
+            }
+            for policy in blueprint.encrypted_fields.iter().filter(|policy| &policy.collection == collection) {
+                <crate::Collections as pallet_cerulea_collections::SecureFieldStore>::remove(
+                    deployment, collection, &policy.field, key,
+                )?;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl pallet_cerulea_collections::FieldEncryptionPolicy for RuntimeFieldEncryptionPolicy {
+    fn collection_declared(
+        deployment: &pallet_cerulea_schema::primitives::DeploymentId,
+        collection: &cerulea_blueprint::types::CollectionId,
+    ) -> bool {
+        pallet_cerulea_logic::Installed::<Runtime>::get(deployment).is_some_and(|blueprint|
+            blueprint.encrypted_fields.iter().any(|policy| &policy.collection == collection)
+                || (blueprint.meta.version.schema.minor >= 2
+                    && blueprint.collections.iter().any(|entry| &entry.id == collection
+                        && matches!(&entry.privacy, cerulea_blueprint::collections::PrivacyClass::Encrypted { .. }))))
+    }
+
+    fn declared(
+        deployment: &pallet_cerulea_schema::primitives::DeploymentId,
+        collection: &cerulea_blueprint::types::CollectionId,
+        field: &pallet_cerulea_schema::primitives::BoundedName,
+    ) -> bool {
+        pallet_cerulea_logic::Installed::<Runtime>::get(deployment).is_some_and(|blueprint|
+            blueprint.encrypted_fields.iter().any(|policy| &policy.collection == collection
+                && policy.field.as_str().as_bytes() == field.as_slice()))
+    }
+
+    fn permits(
+        deployment: &pallet_cerulea_schema::primitives::DeploymentId,
+        collection: &cerulea_blueprint::types::CollectionId,
+        field: &pallet_cerulea_schema::primitives::BoundedName,
+        holders: &[pallet_cerulea_schema::primitives::BoundedName],
+    ) -> bool {
+        let Some(blueprint) = pallet_cerulea_logic::Installed::<Runtime>::get(deployment) else {
+            return false;
+        };
+        blueprint.encrypted_fields.iter().any(|policy| {
+            &policy.collection == collection
+                && policy.field.as_str().as_bytes() == field.as_slice()
+                && policy.key_holders.len() == holders.len()
+                && policy.key_holders.iter().all(|role| holders.iter().any(|held|
+                    held.as_slice() == role.as_str().as_bytes()))
+        })
+    }
+
+    fn permits_holder(
+        deployment: &pallet_cerulea_schema::primitives::DeploymentId,
+        collection: &cerulea_blueprint::types::CollectionId,
+        field: &pallet_cerulea_schema::primitives::BoundedName,
+        holder: &pallet_cerulea_schema::primitives::BoundedName,
+    ) -> bool {
+        pallet_cerulea_logic::Installed::<Runtime>::get(deployment).is_some_and(|blueprint|
+            blueprint.encrypted_fields.iter().any(|policy| &policy.collection == collection
+                && policy.field.as_str().as_bytes() == field.as_slice()
+                && policy.key_holders.iter().any(|role| role.as_str().as_bytes() == holder.as_slice())))
+    }
+}
+
+impl pallet_cerulea_collections::PrivacyManager<AccountId> for RuntimeDeploymentManager {
+    fn may_manage(deployment: &pallet_cerulea_schema::primitives::DeploymentId, account: &AccountId) -> bool {
+        pallet_cerulea_logic::InstalledBy::<Runtime>::get(deployment).as_ref() == Some(account)
+    }
+}
+
+impl pallet_cerulea_identity::DeploymentManager<AccountId> for RuntimeDeploymentManager {
+    fn may_manage(deployment: &pallet_cerulea_schema::primitives::DeploymentId, account: &AccountId) -> bool {
+        pallet_cerulea_logic::InstalledBy::<Runtime>::get(deployment).as_ref() == Some(account)
+    }
+}
+
 // The identity module holds the accounts, the organisation tree, the role
 // definitions, the credential attestations and the delegation chains of
 // every deployment.
 impl pallet_cerulea_identity::Config for Runtime {
     type RuntimeEvent = RuntimeEvent;
+    type Manager = RuntimeDeploymentManager;
     type WeightInfo = pallet_cerulea_identity::weights::CeruleaWeight<Runtime>;
     type Time = crate::Timestamp;
     type MaxUnitsPerDeployment = ConstU32<4096>;
@@ -730,6 +859,7 @@ impl pallet_cerulea_rules::Config for Runtime {
 // write of the state module passes through resolution here.
 impl pallet_cerulea_permission::Config for Runtime {
     type RuntimeEvent = RuntimeEvent;
+    type Manager = RuntimeDeploymentManager;
     type WeightInfo = pallet_cerulea_permission::weights::CeruleaWeight<Runtime>;
     type Schema = crate::Schema;
     type Identity = crate::Identity;
@@ -764,6 +894,7 @@ impl pallet_cerulea_logic::Config for Runtime {
     type WeightInfo = pallet_cerulea_logic::weights::CeruleaWeight<Runtime>;
     type Schema = crate::Schema;
     type Records = crate::State;
+    type SealedFields = crate::Collections;
     type Permissions = crate::Permission;
     type Identity = crate::Identity;
     type Setup = pallet_cerulea_logic::OnChainSetup<Runtime>;

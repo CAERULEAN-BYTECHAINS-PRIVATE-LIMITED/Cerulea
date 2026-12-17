@@ -75,7 +75,6 @@ export default function BlueprintDocumentEditor({
                 name: studio.appMetadata?.appName || 'Cerulea Application',
                 description: studio.appMetadata?.appDescription || '',
                 version: studio.blueprintVersion || 1,
-                substrate: 'native',
               },
               modules: studio.selectedModules || [],
               collections: studio.step2Data?.entities || [],
@@ -190,18 +189,26 @@ export default function BlueprintDocumentEditor({
   };
 
   return (
-    <Box sx={{ p: 3, maxWidth: 1100, mx: 'auto', width: '100%' }}>
-      <Paper variant="outlined" sx={{ p: 3, borderRadius: 3 }}>
-        <Stack direction={{ xs: 'column', sm: 'row' }} alignItems={{ sm: 'center' }} justifyContent="space-between" gap={1.5} mb={2}>
+    <Box sx={{ p: { xs: 2, md: 3 }, maxWidth: 1180, mx: 'auto', width: '100%' }}>
+      <Paper
+        variant="outlined"
+        sx={{
+          p: 3,
+          borderRadius: 3,
+          bgcolor: 'var(--c-surface-lowest)',
+          borderColor: 'var(--c-outline-variant)',
+        }}
+      >
+        <Stack direction={{ xs: 'column', sm: 'row' }} alignItems={{ sm: 'center' }} justifyContent="space-between" gap={1.5} mb={2.5}>
           <Box>
-            <Stack direction="row" spacing={1} alignItems="center">
-              <Typography variant="h6" fontWeight={900}>
-                Blueprint Document
+            <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
+              <Typography variant="h6" fontWeight={700} sx={{ color: 'var(--c-on-surface)' }}>
+                Blueprint Document (Level 4 Editor)
               </Typography>
               <Chip size="small" label="Level 4 · Typed Document" color="primary" variant="outlined" />
               {blueprintHash && <Chip size="small" label={`Hash ${blueprintHash.slice(0, 10)}`} variant="outlined" />}
             </Stack>
-            <Typography variant="caption" color="text.secondary">
+            <Typography variant="caption" sx={{ color: 'var(--c-on-surface-variant)' }}>
               Edit the typed Blueprint document directly. Saves are validated against the Blueprint schema and refused on any fault.
             </Typography>
           </Box>
@@ -212,6 +219,7 @@ export default function BlueprintDocumentEditor({
               startIcon={<CheckCircleIcon />}
               onClick={() => void validateAndSave(false)}
               disabled={saving}
+              sx={{ borderRadius: 2, textTransform: 'none', fontWeight: 600 }}
             >
               Validate Schema
             </Button>
@@ -221,11 +229,12 @@ export default function BlueprintDocumentEditor({
               startIcon={<SaveIcon />}
               onClick={() => void validateAndSave(true)}
               disabled={saving}
+              sx={{ borderRadius: 2, textTransform: 'none', fontWeight: 700 }}
             >
               Validate &amp; Save
             </Button>
             {onClose && (
-              <Button variant="text" size="small" startIcon={<CloseIcon />} onClick={onClose}>
+              <Button variant="text" size="small" startIcon={<CloseIcon />} onClick={onClose} sx={{ textTransform: 'none' }}>
                 Back to Steps
               </Button>
             )}
@@ -238,41 +247,107 @@ export default function BlueprintDocumentEditor({
           </Alert>
         )}
 
-        {faults.length > 0 && (
-          <Stack spacing={1} sx={{ mb: 2 }}>
-            {faults.map((f, idx) => (
-              <Alert key={idx} severity="error" variant="outlined">
-                <Typography variant="caption" fontWeight={800} display="block">
-                  [{f.code}] Path: {f.path}
-                </Typography>
-                <Typography variant="caption" display="block">
-                  {f.message}
-                </Typography>
-                {f.fix && (
-                  <Typography variant="caption" color="text.secondary" display="block">
-                    Fix: {f.fix}
-                  </Typography>
-                )}
-              </Alert>
-            ))}
-          </Stack>
-        )}
-
-        <TextField
-          multiline
-          minRows={18}
-          maxRows={28}
-          fullWidth
-          value={text}
-          onChange={(e) => setText(e.target.value)}
+        {/* Screen 18: 12-Col Level 4 Editor + Inline Schema Fault Reporting */}
+        <Box
           sx={{
-            '& .MuiInputBase-root': {
-              fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
-              fontSize: 13,
-              lineHeight: 1.5,
-            },
+            display: 'grid',
+            gridTemplateColumns: { xs: '1fr', lg: '8fr 4fr' },
+            gap: 2.5,
           }}
-        />
+        >
+          <Paper
+            variant="outlined"
+            sx={{
+              p: 2,
+              borderRadius: 2.5,
+              bgcolor: '#000F1D',
+              color: '#CDE5FF',
+              borderColor: '#434653',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 1.5,
+            }}
+          >
+            <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ borderBottom: '1px solid #434653', pb: 1 }}>
+              <Typography variant="caption" sx={{ fontFamily: '"Source Code Pro", monospace', color: '#B0C6FF', fontWeight: 600 }}>
+                blueprint.cerulea.json (Level 4 Editor)
+              </Typography>
+              <Chip
+                size="small"
+                label={faults.length === 0 ? '0 Schema Faults' : `${faults.length} Schema Fault(s)`}
+                sx={{
+                  fontWeight: 700,
+                  fontSize: '0.7rem',
+                  bgcolor: faults.length === 0 ? '#145D00' : '#93000A',
+                  color: '#FFFFFF',
+                }}
+              />
+            </Stack>
+            <TextField
+              multiline
+              minRows={18}
+              maxRows={28}
+              fullWidth
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              sx={{
+                '& .MuiOutlinedInput-notchedOutline': { border: 'none' },
+                '& .MuiInputBase-root': {
+                  fontFamily: '"Source Code Pro", ui-monospace, monospace',
+                  fontSize: 13,
+                  lineHeight: 1.5,
+                  color: '#CDE5FF',
+                  p: 0,
+                },
+              }}
+            />
+          </Paper>
+
+          <Paper
+            variant="outlined"
+            sx={{
+              p: 2,
+              borderRadius: 2.5,
+              bgcolor: 'var(--c-surface-low)',
+              borderColor: 'var(--c-outline-variant)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 1.5,
+            }}
+          >
+            <Typography variant="subtitle1" fontWeight={700} sx={{ color: 'var(--c-on-surface)' }}>
+              Schema Faults &amp; Validation
+            </Typography>
+            {faults.length === 0 ? (
+              <Box sx={{ p: 1.5, borderRadius: 2, bgcolor: 'var(--c-surface-lowest)', border: '1px solid var(--c-outline-variant)' }}>
+                <Typography variant="caption" fontWeight={700} sx={{ color: '#0C4300', display: 'block' }}>
+                  Schema Ready
+                </Typography>
+                <Typography variant="caption" sx={{ color: 'var(--c-on-surface-variant)' }}>
+                  Click Validate Schema to run compiler checks before saving.
+                </Typography>
+              </Box>
+            ) : (
+              <Stack spacing={1}>
+                {faults.map((f, idx) => (
+                  <Alert key={idx} severity="error" variant="outlined">
+                    <Typography variant="caption" fontWeight={800} display="block">
+                      [{f.code}] Path: {f.path}
+                    </Typography>
+                    <Typography variant="caption" display="block">
+                      {f.message}
+                    </Typography>
+                    {f.fix && (
+                      <Typography variant="caption" color="text.secondary" display="block">
+                        Fix: {f.fix}
+                      </Typography>
+                    )}
+                  </Alert>
+                ))}
+              </Stack>
+            )}
+          </Paper>
+        </Box>
       </Paper>
     </Box>
   );

@@ -81,12 +81,12 @@ type UiElement = {
 };
 
 type UiBinding = {
-  kind: "text" | "value" | "action" | "list";
+  kind: "text" | "value" | "action" | "list" | "view";
   ref: string;
 };
 
 type UiState = {
-  pages: { id: string; name: string }[];
+  pages: { id: string; name: string; kind?: string; collection?: string; roles?: string[]; action?: string }[];
   activePageId: string;
   elementsByPage: Record<string, UiElement[]>;
   layoutByPage: Record<string, Layout[]>;
@@ -492,6 +492,25 @@ export default function Step5({
     () => getLegalBindingsForRole(modelEntities, previewRole),
     [modelEntities, previewRole],
   );
+  const viewRefs = useMemo(() => {
+    const source = project?.blueprintJson;
+    try {
+      const blueprint = typeof source === 'string' ? JSON.parse(source) : source;
+      return Array.isArray(blueprint?.views) ? blueprint.views
+        .filter((view: any) => view?.name && view.name !== 'Studio Interface')
+        .map((view: any) => String(view.name)) : [];
+    } catch { return []; }
+  }, [project]);
+  const roleRefs = useMemo<string[]>(() => {
+    const source = project?.blueprintJson;
+    try {
+      const blueprint = typeof source === 'string' ? JSON.parse(source) : source;
+      const identities = Array.isArray(blueprint?.identities) ? blueprint.identities : blueprint?.identities?.roles;
+      return Array.isArray(identities) ? identities
+        .filter((role: any) => typeof role?.name === 'string')
+        .map((role: any) => String(role.name)) : [];
+    } catch { return []; }
+  }, [project]);
 
   const schemaInfo = useMemo(() => {
     return countEntities({ entities: modelEntities });
@@ -544,24 +563,27 @@ export default function Step5({
           // STU-089: On entry generate list, detail, create, edit, and approval screens respecting permissions
           const generated = generateScreensFromModel(modelEntities, modelWorkflows, previewRole);
           if (generated.length > 0) {
-            const pages = generated.map((g) => ({ id: g.id, name: g.name }));
+            const pages = generated.map((g) => ({
+              id: g.id, name: g.name, kind: g.kind, collection: g.collection, roles: g.allowedRoles,
+              action: g.collection && (g.kind === 'create' || g.kind === 'edit') ? `${g.collection}_${g.kind === 'edit' ? 'update' : 'create'}` : g.action,
+            }));
             const elementsByPage: Record<string, UiElement[]> = {};
             const layoutByPage: Record<string, Layout[]> = {};
-            const rules: Record<string, 'server-wins' | 'client-wins' | 'manual-merge' | 'latest-timestamp'> = {};
+            const bindings: Record<string, UiBinding> = {};
             for (const g of generated) {
-              rules[g.id] = g.conflictRule;
               const elId = uid('el');
               const elType: UiElementType = g.kind === 'list' ? 'Table' : g.kind === 'create' || g.kind === 'edit' ? 'Form' : 'Card';
               elementsByPage[g.id] = [{ id: elId, type: elType, props: { title: g.name } }];
               layoutByPage[g.id] = [{ i: elId, x: 0, y: 0, w: 12, h: 4 }];
+              if (g.collection) bindings[elId] = { kind: 'list', ref: `${g.collection}[]` };
             }
-            setConflictRulesByPage(rules);
             setUi((prev) => ({
               ...prev,
               pages,
               activePageId: pages[0].id,
               elementsByPage,
               layoutByPage,
+              bindings,
             }));
           }
         }
@@ -957,7 +979,7 @@ export default function Step5({
   const showTrackHint = useMemo(() => (projectType === "dapp" ? "dApp UI Builder" : "Blockchain UI Builder"), [projectType]);
 
   return (
-    <Box sx={{ minHeight: "calc(100vh - 64px)", px: 1 }}>
+    <Box sx={{ minHeight: "calc(100vh - 64px)", bgcolor: "var(--c-surface)", display: "flex", flexDirection: "column" }}>
       <StepGuidance
         stepKey="step5"
         title="Interface Builder"
@@ -970,205 +992,284 @@ export default function Step5({
         ]}
         tip="Your entities and modules from previous steps are automatically available as data sources for tables and charts in the UI builder."
       />
-      {/* Header row */}
-      <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ mb: 2 }}>
-        <Stack direction="row" alignItems="center" spacing={1.5}>
-          <IconButton onClick={handleBack} aria-label="Back">
-            <ArrowBackIcon />
+      {/* Stitch Screen 15 Header Bar */}
+      <Box
+        sx={{
+          bgcolor: "var(--c-surface-lowest)",
+          borderBottom: "1px solid var(--c-outline-variant)",
+          px: { xs: 2, md: 3 },
+          py: 1.5,
+          display: "flex",
+          flexWrap: "wrap",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 2,
+        }}
+      >
+        <Stack direction="row" alignItems="center" spacing={1.5} flexWrap="wrap">
+          <IconButton
+            onClick={handleBack}
+            aria-label="Back"
+            size="small"
+            sx={{ border: "1px solid var(--c-outline-variant)", borderRadius: 1.5 }}
+          >
+            <ArrowBackIcon fontSize="small" />
           </IconButton>
-          <Box>
-            <Typography variant="overline" fontWeight={800} color="primary" sx={{ letterSpacing: 1 }}>STEP 6 OF 6: UI BUILDER</Typography>
-            <Typography variant="h4" sx={{ fontWeight: 900, lineHeight: 1.1 }}>
-              Design Your Interface
-            </Typography>
-            <Typography variant="body2" color="text.secondary">
-              Drag components from the left panel onto the canvas. Use Templates for pre-built page layouts. Select an element to edit its properties and data bindings on the right.
-            </Typography>
-          </Box>
+          <Typography variant="h6" fontWeight={700} sx={{ color: "var(--c-on-surface)" }}>
+            Step 6A: Interface Builder
+          </Typography>
+          <Chip
+            size="small"
+            label={a11yReport.passed ? "WCAG 2.2 AA: Pass" : "WCAG 2.2 AA: Fix Required"}
+            sx={{
+              fontWeight: 700,
+              fontSize: "0.7rem",
+              bgcolor: a11yReport.passed ? "#145D00" : "#93000A",
+              color: "#FFFFFF",
+            }}
+          />
         </Stack>
 
         <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
           {/* STU-093: Role-aware preview, breakpoint width, and light/dark mode */}
-          <Select size="small" value={previewRole} onChange={(e) => setPreviewRole(e.target.value)} sx={{ fontSize: '0.75rem', height: 32 }}>
+          <Select size="small" value={previewRole} onChange={(e) => setPreviewRole(e.target.value)} sx={{ fontSize: '0.75rem', height: 32, bgcolor: 'var(--c-surface-lowest)' }}>
             <MenuItem value="public">Role: Public</MenuItem>
             <MenuItem value="auth">Role: Auth User</MenuItem>
             <MenuItem value="owner">Role: Owner</MenuItem>
             <MenuItem value="admin">Role: Admin</MenuItem>
           </Select>
-          <Select size="small" value={previewBreakpoint} onChange={(e) => setPreviewBreakpoint(e.target.value as any)} sx={{ fontSize: '0.75rem', height: 32 }}>
+          <Select size="small" value={previewBreakpoint} onChange={(e) => setPreviewBreakpoint(e.target.value as any)} sx={{ fontSize: '0.75rem', height: 32, bgcolor: 'var(--c-surface-lowest)' }}>
             <MenuItem value="desktop">Desktop (1280px)</MenuItem>
             <MenuItem value="tablet">Tablet (768px)</MenuItem>
             <MenuItem value="mobile">Mobile (390px)</MenuItem>
           </Select>
-          <Button size="small" variant="outlined" onClick={() => setPreviewMode((m) => (m === 'light' ? 'dark' : 'light'))}>
+          <Button
+            size="small"
+            variant="outlined"
+            onClick={() => setPreviewMode((m) => (m === 'light' ? 'dark' : 'light'))}
+            sx={{ borderRadius: 1.5, textTransform: 'none', borderColor: 'var(--c-outline-variant)', color: 'var(--c-on-surface)' }}
+          >
             {previewMode === 'light' ? 'Light' : 'Dark'}
           </Button>
-          <Button variant="outlined" startIcon={<SaveIcon />} onClick={saveUi} sx={{ borderRadius: 999 }}>
+          <Button
+            size="small"
+            variant="outlined"
+            startIcon={<SaveIcon />}
+            onClick={saveUi}
+            sx={{ borderRadius: 1.5, textTransform: 'none', fontWeight: 600, borderColor: 'var(--c-outline-variant)', color: 'var(--c-on-surface)' }}
+          >
             Save
           </Button>
-          <Button variant="contained" onClick={handleNext} sx={{ borderRadius: 999 }} disabled={!goNext || !a11yReport.passed}>
-            {a11yReport.passed ? 'Next' : 'Fix WCAG Gate'}
+          <Button
+            size="small"
+            variant="contained"
+            onClick={handleNext}
+            disabled={!goNext || !a11yReport.passed}
+            sx={{ borderRadius: 1.5, px: 2, textTransform: 'none', fontWeight: 700 }}
+          >
+            {a11yReport.passed ? 'Next: Verify & Deploy' : 'Fix WCAG Gate'}
           </Button>
         </Stack>
-      </Stack>
+      </Box>
 
-      {/* Main builder layout (Fix #3 + #4): 3 columns, canvas biggest */}
+      {/* Main builder layout (Stitch 3-Pane Builder) */}
       <DragDropContext onDragEnd={onDragEnd}>
-        <Box sx={{ display: "flex", gap: 2, alignItems: "stretch" }}>
-          {/* Left: Palette (Fix #5) */}
+        <Box sx={{ flex: 1, display: "flex", gap: 0, alignItems: "stretch" }}>
+          {/* Left: Auto-Generated Screens + Component Palette */}
           <Paper
+            elevation={0}
             sx={{
-              width: 320,
-              minWidth: 320,
-              borderRadius: 4,
-              p: 1.5,
-              border: "1px solid rgba(255,255,255,0.12)",
-              background: "rgba(255,255,255,0.03)",
+              width: 240,
+              minWidth: 240,
+              borderRadius: 0,
+              p: 2,
+              borderRight: "1px solid var(--c-outline-variant)",
+              background: "var(--c-surface-lowest)",
               overflow: "hidden",
             }}
           >
-            <Stack spacing={1.2}>
-              <Stack direction="row" spacing={1} alignItems="center">
-                <SearchIcon sx={{ opacity: 0.7 }} />
-                <TextField
-                  value={paletteQuery}
-                  onChange={(e) => setPaletteQuery(e.target.value)}
-                  placeholder="Search"
-                  size="small"
-                  fullWidth
-                  sx={{ "& .MuiInputBase-root": { borderRadius: 3 } }}
-                />
-              </Stack>
+            <Stack spacing={2}>
+              {/* Auto-Generated Screens (Stitch Screen 15) */}
+              <Box>
+                <Stack direction="row" alignItems="center" justifyContent="space-between" mb={0.75}>
+                  <Typography variant="caption" fontWeight={700} sx={{ color: "var(--c-on-surface-variant)" }}>
+                    Auto-Generated Screens ({ui.pages.length})
+                  </Typography>
+                  <Button
+                    size="small"
+                    onClick={addPage}
+                    sx={{ minWidth: 0, px: 0.75, py: 0.2, fontSize: "0.7rem", textTransform: "none", fontWeight: 600 }}
+                  >
+                    + Add
+                  </Button>
+                </Stack>
+                <Stack spacing={0.5}>
+                  {ui.pages.map((pg, idx) => {
+                    const isPgActive = pg.id === ui.activePageId;
+                    return (
+                      <Button
+                        key={pg.id}
+                        fullWidth
+                        onClick={() => {
+                          setUi((prev) => ({ ...prev, activePageId: pg.id }));
+                          setSelectedId(null);
+                        }}
+                        sx={{
+                          justifyContent: "flex-start",
+                          px: 1.25,
+                          py: 0.65,
+                          borderRadius: 1.5,
+                          textTransform: "none",
+                          fontSize: "0.75rem",
+                          fontWeight: 600,
+                          bgcolor: isPgActive ? "var(--c-primary)" : "transparent",
+                          color: isPgActive ? "#FFFFFF" : "var(--c-on-surface)",
+                          "&:hover": {
+                            bgcolor: isPgActive ? "var(--c-primary)" : "var(--c-surface-container)",
+                          },
+                        }}
+                      >
+                        {idx + 1}. {pg.name}
+                      </Button>
+                    );
+                  })}
+                </Stack>
+              </Box>
 
-              <Tabs
-                value={paletteTab}
-                onChange={(_, v) => setPaletteTab(v)}
-                variant="fullWidth"
-                sx={{
-                  minHeight: 36,
-                  "& .MuiTab-root": { minHeight: 36, textTransform: "none", fontSize: 13 },
-                }}
-              >
-                <Tab value="All" label="All" />
-                <Tab value="Templates" label="Templates" />
-                <Tab value="Components" label="Components" />
-              </Tabs>
+              <Divider sx={{ borderColor: "var(--c-outline-variant)" }} />
 
-              <Divider sx={{ opacity: 0.25 }} />
+              <Box>
+                <Typography variant="caption" fontWeight={700} sx={{ color: "var(--c-on-surface-variant)", display: "block", mb: 1 }}>
+                  Component Palette
+                </Typography>
 
-              <Typography variant="caption" sx={{ opacity: 0.7 }}>
-                Drag into canvas ({filteredPalette.length})
-              </Typography>
-
-              <Droppable droppableId="palette" isDropDisabled={true}>
-                {(provided) => (
-                  <Box ref={provided.innerRef} {...provided.droppableProps} sx={{ maxHeight: "68vh", overflow: "auto", pr: 0.5 }}>
-                    <Stack spacing={1}>
-                      {filteredPalette.map((it, index) => (
-                        <Draggable key={it.id} draggableId={it.id} index={index}>
-                          {(p, snap) => (
-                            <Paper
-                              ref={p.innerRef}
-                              {...p.draggableProps}
-                              {...p.dragHandleProps}
-                              sx={{
-                                p: 1.2,
-                                borderRadius: 3,
-                                border: "1px solid rgba(255,255,255,0.10)",
-                                background: snap.isDragging ? "rgba(255,255,255,0.07)" : "rgba(255,255,255,0.02)",
-                                cursor: "grab",
-                              }}
-                            >
-                              <Stack spacing={0.8}>
-                                <Stack direction="row" alignItems="center" justifyContent="space-between">
-                                  <Typography sx={{ fontWeight: 800, fontSize: 13, pl: 1.25 }}>{it.label}</Typography>
-                                  <Chip size="small" label={it.category} />
-                                </Stack>
-
-                                <Box sx={{ opacity: 0.95 }}>
-                                  {it.kind === "template" ? (
-                                    <Typography variant="body2" sx={{ opacity: 0.8 }}>
-                                      Drops a working multi-component layout
-                                    </Typography>
-                                  ) : (
-                                    renderElement({ id: "preview", type: it.type!, props: it.preview ?? {} }, undefined)
-                                  )}
-                                </Box>
-                              </Stack>
-                            </Paper>
-                          )}
-                        </Draggable>
-                      ))}
-                      {provided.placeholder}
-                    </Stack>
-                  </Box>
-                )}
-              </Droppable>
+                <Droppable droppableId="palette" isDropDisabled={true}>
+                  {(provided) => (
+                    <Box ref={provided.innerRef} {...provided.droppableProps} sx={{ maxHeight: "52vh", overflow: "auto" }}>
+                      <Box sx={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 0.75 }}>
+                        {filteredPalette.slice(0, 12).map((it, index) => (
+                          <Draggable key={it.id} draggableId={it.id} index={index}>
+                            {(p, snap) => (
+                              <Paper
+                                ref={p.innerRef}
+                                {...p.draggableProps}
+                                {...p.dragHandleProps}
+                                variant="outlined"
+                                sx={{
+                                  px: 0.75,
+                                  py: 0.75,
+                                  borderRadius: 1.5,
+                                  borderColor: snap.isDragging ? "var(--c-primary)" : "var(--c-outline-variant)",
+                                  bgcolor: snap.isDragging ? "var(--c-surface-low)" : "var(--c-surface-lowest)",
+                                  cursor: "grab",
+                                  textAlign: "center",
+                                  "&:hover": { bgcolor: "var(--c-surface-low)" },
+                                }}
+                              >
+                                <Typography sx={{ fontWeight: 600, fontSize: 11, color: "var(--c-on-surface)" }} noWrap>
+                                  {it.label}
+                                </Typography>
+                              </Paper>
+                            )}
+                          </Draggable>
+                        ))}
+                        {provided.placeholder}
+                      </Box>
+                    </Box>
+                  )}
+                </Droppable>
+              </Box>
             </Stack>
           </Paper>
 
-          {/* Center: Canvas (big) */}
+          {/* Center: Canvas */}
           <Paper
+            elevation={0}
             sx={{
               flex: 1,
-              borderRadius: 4,
-              p: 1.5,
-              border: "1px solid rgba(255,255,255,0.12)",
-              background: "rgba(255,255,255,0.02)",
+              borderRadius: 0,
+              p: 2.5,
+              background: "var(--c-surface)",
               overflow: "hidden",
               minHeight: "78vh",
             }}
           >
-            <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ mb: 1 }}>
-              <Stack direction="row" spacing={1} alignItems="center">
-                <Typography sx={{ fontWeight: 900, pl: 1.25 }}>Canvas</Typography>
-                <Chip size="small" label={pageName} />
+            <Paper
+              variant="outlined"
+              sx={{
+                p: 2,
+                borderRadius: 2.5,
+                bgcolor: "var(--c-surface-lowest)",
+                borderColor: "var(--c-outline-variant)",
+                display: "flex",
+                flexDirection: "column",
+                gap: 1.5,
+                height: "100%",
+              }}
+            >
+              <Stack direction="row" alignItems="center" justifyContent="space-between" flexWrap="wrap" gap={1}>
+                <Typography variant="subtitle1" fontWeight={700} sx={{ color: "var(--c-on-surface)" }}>
+                  {pageName}
+                </Typography>
+                <Stack direction="row" spacing={1} alignItems="center">
+                  <Typography variant="caption" sx={{ fontFamily: "var(--font-mono, monospace)", color: "var(--c-primary)", fontWeight: 600 }}>
+                    12-col Grid
+                  </Typography>
+                  {ui.pages.length > 1 && (
+                    <Tooltip title="Delete page">
+                      <IconButton size="small" onClick={deleteActivePage}>
+                        <DeleteIcon fontSize="small" />
+                      </IconButton>
+                    </Tooltip>
+                  )}
+                </Stack>
               </Stack>
 
-              <Stack direction="row" spacing={1} alignItems="center">
-                <Button size="small" variant="outlined" startIcon={<AddIcon />} onClick={addPage} sx={{ borderRadius: 999 }}>
-                  Add Page
-                </Button>
-                <TextField
-                  size="small"
-                  value={pageName}
-                  onChange={(e) => renameActivePage(e.target.value)}
-                  sx={{ width: 180, "& .MuiInputBase-root": { borderRadius: 3 } }}
-                />
-                <Tooltip title={ui.pages.length <= 1 ? "At least one page is required" : "Delete page"}>
-                  <span>
-                    <IconButton onClick={deleteActivePage} disabled={ui.pages.length <= 1}>
-                      <DeleteIcon />
-                    </IconButton>
-                  </span>
-                </Tooltip>
-              </Stack>
-            </Stack>
-
-            <Divider sx={{ opacity: 0.18, mb: 1.5 }} />
-
-            <Droppable droppableId="canvas">
-              {(provided, snap) => (
-                <Box
-                  ref={provided.innerRef}
-                  {...provided.droppableProps}
-                  sx={{
-                    height: "calc(78vh - 96px)",
-                    borderRadius: 4,
-                    border: snap.isDraggingOver ? "1px dashed rgba(255,255,255,0.35)" : "1px dashed rgba(255,255,255,0.14)",
-                    background: snap.isDraggingOver ? "rgba(255,255,255,0.03)" : "transparent",
-                    overflow: "auto",
-                    p: 1.5,
-                  }}
-                >
-                  {activeElements.length === 0 ? (
-                    <Stack alignItems="center" justifyContent="center" sx={{ height: "100%", opacity: 0.75 }} spacing={1}>
-                      <Typography sx={{ fontWeight: 900, pl: 1.25 }}>Drop templates/components here</Typography>
-                      <Typography variant="body2" color="text.secondary">
-                        Templates create a full working layout. Components add single elements.
-                      </Typography>
-                    </Stack>
-                  ) : null}
+              <Droppable droppableId="canvas">
+                {(provided, snap) => (
+                  <Box
+                    ref={provided.innerRef}
+                    {...provided.droppableProps}
+                    sx={{
+                      flex: 1,
+                      minHeight: "62vh",
+                      borderRadius: 2,
+                      bgcolor: snap.isDraggingOver ? "var(--c-surface-low)" : "transparent",
+                      overflow: "auto",
+                    }}
+                  >
+                    {activeElements.length === 0 ? (
+                      <Box sx={{ display: "grid", gridTemplateColumns: "repeat(12, 1fr)", gap: 1.5, pt: 0.5 }}>
+                        <Paper variant="outlined" sx={{ gridColumn: "span 4", p: 1.5, borderRadius: 2, bgcolor: "var(--c-surface-low)", borderColor: "var(--c-outline-variant)" }}>
+                          <Typography variant="caption" fontWeight={600} sx={{ color: "var(--c-on-surface-variant)", display: "block" }}>Open Records</Typography>
+                          <Typography variant="h6" fontWeight={700} sx={{ fontVariantNumeric: "tabular-nums" }}>42</Typography>
+                        </Paper>
+                        <Paper variant="outlined" sx={{ gridColumn: "span 4", p: 1.5, borderRadius: 2, bgcolor: "var(--c-surface-low)", borderColor: "var(--c-outline-variant)" }}>
+                          <Typography variant="caption" fontWeight={600} sx={{ color: "var(--c-on-surface-variant)", display: "block" }}>Pending Review</Typography>
+                          <Typography variant="h6" fontWeight={700} sx={{ fontVariantNumeric: "tabular-nums" }}>11</Typography>
+                        </Paper>
+                        <Paper variant="outlined" sx={{ gridColumn: "span 4", p: 1.5, borderRadius: 2, bgcolor: "var(--c-surface-low)", borderColor: "var(--c-outline-variant)" }}>
+                          <Typography variant="caption" fontWeight={600} sx={{ color: "var(--c-on-surface-variant)", display: "block" }}>Approved</Typography>
+                          <Typography variant="h6" fontWeight={700} sx={{ fontVariantNumeric: "tabular-nums" }}>128</Typography>
+                        </Paper>
+                        <Box
+                          sx={{
+                            gridColumn: "span 12",
+                            p: 2,
+                            borderRadius: 2,
+                            border: "1px dashed var(--c-primary)",
+                            bgcolor: "var(--c-surface-low)",
+                          }}
+                        >
+                          <Typography variant="caption" fontWeight={700} sx={{ color: "var(--c-primary)", display: "block" }}>
+                            Bound Table: {pageName} (Role-filtered · Drag components from left palette)
+                          </Typography>
+                          <Typography variant="caption" sx={{ color: "var(--c-on-surface-variant)" }}>
+                            Columns auto-bind to your Step 3 schema and Step 3B role permissions.
+                          </Typography>
+                        </Box>
+                      </Box>
+                    ) : null}
 
                   <Box sx={{ width: "100%" }}>
                     <RGL
@@ -1193,8 +1294,8 @@ export default function Step5({
                                 height: "100%",
                                 borderRadius: 4,
                                 p: 1.2,
-                                border: isSel ? "1px solid rgba(120,180,255,0.75)" : "1px solid rgba(255,255,255,0.12)",
-                                background: isSel ? "rgba(120,180,255,0.06)" : "rgba(255,255,255,0.02)",
+                                border: isSel ? "2px solid var(--c-primary)" : "1px solid var(--c-outline-variant)",
+                                background: isSel ? "var(--c-surface-low)" : "var(--c-surface-lowest)",
                                 overflow: "hidden",
                                 position: "relative",
                                 ...sx,
@@ -1227,27 +1328,26 @@ export default function Step5({
                 </Box>
               )}
             </Droppable>
+            </Paper>
           </Paper>
 
           {/* Right: Inspector */}
           <Paper
+            elevation={0}
             sx={{
-              width: 360,
-              minWidth: 360,
-              borderRadius: 4,
-              p: 1.5,
-              border: "1px solid rgba(255,255,255,0.12)",
-              background: "rgba(255,255,255,0.03)",
+              width: 290,
+              minWidth: 290,
+              borderRadius: 0,
+              p: 2,
+              borderLeft: "1px solid var(--c-outline-variant)",
+              background: "var(--c-surface-lowest)",
               overflow: "hidden",
             }}
           >
-            <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ mb: 1, pl: 1 }}>
-              <Typography sx={{ fontWeight: 900 }}>Inspector</Typography>
-              <Chip
-                size="small"
-                color={a11yReport.passed ? "success" : "error"}
-                label={a11yReport.passed ? "WCAG AA Pass" : "WCAG AA Fail"}
-              />
+            <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ mb: 1 }}>
+              <Typography variant="subtitle1" fontWeight={700} sx={{ color: "var(--c-on-surface)" }}>
+                Inspector &amp; Rules
+              </Typography>
             </Stack>
             <Tabs
               value={inspectorTab}
@@ -1516,6 +1616,7 @@ export default function Step5({
                     ))}
                   </TextField>
                 ) : selectedElement.type === "Table" ? (
+                  <Stack spacing={1}>
                   <TextField
                     select
                     label="List binding (entity[])"
@@ -1537,6 +1638,16 @@ export default function Step5({
                         </MenuItem>
                       ))}
                   </TextField>
+                  <TextField select label="Declared view" size="small" fullWidth
+                    value={selectedBinding?.kind === 'view' ? selectedBinding.ref : ''}
+                    onChange={(event) => {
+                      const ref = String(event.target.value || '');
+                      setBinding(ref ? { kind: 'view', ref } : undefined);
+                    }}>
+                    <MenuItem value="">None</MenuItem>
+                    {viewRefs.map((ref: string) => <MenuItem key={ref} value={ref}>{ref}</MenuItem>)}
+                  </TextField>
+                  </Stack>
                 ) : selectedElement.type === "TextField" || selectedElement.type === "Textarea" ? (
                   <TextField
                     select
@@ -1599,10 +1710,7 @@ export default function Step5({
                   sx={{ "& .MuiInputBase-root": { borderRadius: 3 } }}
                 >
                   <MenuItem value="all">All permitted roles</MenuItem>
-                  <MenuItem value="owner">Owner</MenuItem>
-                  <MenuItem value="admin">Admin</MenuItem>
-                  <MenuItem value="member">Member</MenuItem>
-                  <MenuItem value="public">Public</MenuItem>
+                  {roleRefs.map((role) => <MenuItem key={role} value={role}>{role}</MenuItem>)}
                 </TextField>
                 <TextField
                   label="Workflow state guard"

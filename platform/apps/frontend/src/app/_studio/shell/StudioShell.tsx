@@ -21,10 +21,7 @@ import {
 } from '@/lib/division';
 
 const SmartContractsScreen = dynamic(() => import('@/components/SmartContractsScreen'), { ssr: false });
-const ProjectTrackBar = dynamic(() => import('@/components/studio/ProjectTrackBar'), { ssr: false });
 const BlueprintDocumentEditor = dynamic(() => import('@/components/studio/BlueprintDocumentEditor'), { ssr: false });
-
-const STEP_SECTION_KEYS = ['type', 'blueprint', 'data', 'economics', 'integrations', 'interface', 'deploy'];
 
 /* ---- Error Boundary so a broken step shows an error, not a blank page ---- */
 class StepErrorBoundary extends Component<
@@ -414,18 +411,6 @@ export default function StudioShell({
         </Box>
       )}
 
-      {/* Project Progress TrackBar — floats in the NavBar strip (above all step overlays) */}
-      {!contractsOpen && (
-        <Box sx={{ position: 'fixed', top: 10, left: '50%', transform: 'translateX(-50%)', zIndex: 1400, pointerEvents: 'none' }}>
-          <ProjectTrackBar
-            currentStepKey={STEP_SECTION_KEYS[stepIndex] || 'type'}
-            onSelectStep={(idx) => {
-              if (idx >= 0 && idx < currentWorkflow.length) setStepIndex(idx);
-            }}
-          />
-        </Box>
-      )}
-
       {/* Floating Smart Contracts Button (mobile only — desktop uses 220px sidebar) */}
       <Fab
         variant="extended"
@@ -483,7 +468,7 @@ export default function StudioShell({
           </Box>
         ) : (
           <>
-        {/* 220px Left Glass Studio Sidebar (STU-022 - STU-031, STU-124 - STU-129) */}
+        {/* 220px Left Stitch Studio Sidebar (STU-022 - STU-031, STU-124 - STU-129) */}
         <Box
           component="aside"
           sx={{
@@ -491,27 +476,38 @@ export default function StudioShell({
             flexDirection: 'column',
             width: 220,
             flexShrink: 0,
-            borderRight: (t) => `1px solid ${t.palette.divider}`,
-            bgcolor: (t) => alpha(t.palette.background.paper, 0.72),
-            backdropFilter: 'blur(16px)',
+            borderRight: '1px solid var(--c-outline-variant)',
+            bgcolor: 'var(--c-surface-low)',
             p: 1.5,
             gap: 1.5,
           }}
         >
           <Button
-            variant="outlined"
+            variant="text"
             size="small"
             startIcon={<FolderOpenIcon fontSize="small" />}
             onClick={() => setShowPicker(true)}
-            sx={{ borderRadius: 2, justifyContent: 'flex-start', fontWeight: 700 }}
+            sx={{
+              borderRadius: '8px',
+              justifyContent: 'flex-start',
+              fontWeight: 600,
+              color: 'var(--c-on-surface)',
+              px: 1.5,
+              py: 1,
+              '&:hover': { bgcolor: 'var(--c-surface-container)' },
+            }}
           >
             My Projects
           </Button>
 
-          <Divider />
+          <Divider sx={{ borderColor: 'var(--c-outline-variant)' }} />
 
-          <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ px: 0.5 }}>
-            <Typography variant="overline" fontWeight={800} color="text.secondary" sx={{ fontSize: '0.65rem' }}>
+          <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ px: 1 }}>
+            <Typography
+              variant="overline"
+              fontWeight={600}
+              sx={{ fontSize: '0.6875rem', color: 'var(--c-on-surface-variant)', textTransform: 'none', letterSpacing: '0.2px' }}
+            >
               Project steps
             </Typography>
             {allStepsComplete && (
@@ -560,28 +556,53 @@ export default function StudioShell({
                 const isFuture = !allStepsComplete && !isDone && g.stepNumber > currentStepNum;
 
                 return (
-                  <Box key={g.stepNumber} sx={{ mb: 0.5, opacity: isFuture ? 0.55 : 1 }}>
+                  <Box key={g.stepNumber} sx={{ mb: 0.5, opacity: isFuture ? 0.65 : 1 }}>
                     <ListItemButton
                       selected={isActive}
                       onClick={() => setStepIndex(g.targetIdx)}
-                      sx={{ borderRadius: 1.5, py: 0.5, gap: 1 }}
+                      sx={{
+                        borderRadius: '8px',
+                        py: 0.85,
+                        px: 1.25,
+                        gap: 1,
+                        bgcolor: isActive ? 'var(--c-primary) !important' : 'transparent',
+                        color: isActive ? 'var(--c-on-primary)' : 'var(--c-on-surface)',
+                        '&:hover': {
+                          bgcolor: isActive ? 'var(--c-primary)' : 'var(--c-surface-container)',
+                        },
+                      }}
                     >
                       {isDone ? (
-                        <CheckCircleIcon color="success" sx={{ fontSize: 15, flexShrink: 0 }} />
+                        <CheckCircleIcon
+                          sx={{
+                            fontSize: 16,
+                            flexShrink: 0,
+                            color: isActive ? 'var(--c-on-primary)' : '#30B700',
+                          }}
+                        />
                       ) : (
-                        <RadioButtonUncheckedIcon color={isActive ? 'primary' : 'disabled'} sx={{ fontSize: 15, flexShrink: 0 }} />
+                        <RadioButtonUncheckedIcon
+                          sx={{
+                            fontSize: 16,
+                            flexShrink: 0,
+                            color: isActive ? 'var(--c-on-primary)' : 'var(--c-on-surface-variant)',
+                          }}
+                        />
                       )}
                       <ListItemText
                         primary={g.label}
                         secondary={`Step ${g.stepNumber}`}
                         primaryTypographyProps={{
-                          fontSize: '0.76rem',
-                          fontWeight: isActive ? 800 : 600,
+                          fontSize: '0.78rem',
+                          fontWeight: isActive ? 700 : 600,
                           noWrap: true,
+                          color: isActive ? 'var(--c-on-primary)' : 'var(--c-on-surface)',
                         }}
                         secondaryTypographyProps={{
-                          fontSize: '0.62rem',
+                          fontSize: '0.65rem',
                           lineHeight: 1.1,
+                          color: isActive ? 'var(--c-on-primary)' : 'var(--c-on-surface-variant)',
+                          sx: { opacity: isActive ? 0.9 : 1 },
                         }}
                       />
                     </ListItemButton>

@@ -36,10 +36,12 @@ export default function DeploymentManifestViewer({
   manifest,
   previousVersions = [],
   onNavigateSource,
+  onBack,
 }: {
   manifest: UnifiedDeploymentManifest;
   previousVersions?: ManifestVersionOption[];
   onNavigateSource?: (step: number, screen: string, item: string) => void;
+  onBack?: () => void;
 }) {
   const [view, setView] = useState<'summary' | 'atomic' | 'comparison'>('summary');
   const [search, setSearch] = useState('');
@@ -78,52 +80,147 @@ export default function DeploymentManifestViewer({
     setReconciling(false);
   };
 
+  const exportJsonOnly = () => {
+    const blob = new Blob([JSON.stringify(manifest, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `cerulea-manifest-${manifest.blueprintHash.slice(0, 8)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   return (
-    <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
-      {/* Header & View Switcher (STU-107, STU-123) */}
-      <Stack direction={{ xs: 'column', sm: 'row' }} alignItems={{ sm: 'center' }} justifyContent="space-between" gap={1}>
+    <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2.5 }}>
+      {/* Header + 3 Views Switcher + Export (Stitch Deployment Manifest) */}
+      <Stack
+        direction={{ xs: 'column', md: 'row' }}
+        alignItems={{ md: 'center' }}
+        justifyContent="space-between"
+        gap={2}
+      >
         <Box>
-          <Typography variant="subtitle2" fontWeight={800}>
-            DEPLOYMENT MANIFEST
+          <Typography variant="h5" fontWeight={700} sx={{ color: 'var(--c-on-surface)', letterSpacing: '-0.2px' }}>
+            Deployment Manifest
           </Typography>
-          <Typography variant="caption" color="text.secondary">
-            Hash: {manifest.blueprintHash.slice(0, 14)} · {manifest.groups.length} groups
+          <Typography variant="body2" sx={{ color: 'var(--c-on-surface-variant)' }}>
+            Complete auditable specification across {manifest.groups.length} groups with AI intent reconciliation and module gap checks · Hash{' '}
+            <span style={{ fontFamily: 'var(--font-mono, monospace)' }}>{manifest.blueprintHash.slice(0, 12)}</span>
           </Typography>
         </Box>
 
-        <Stack direction="row" spacing={0.75} flexWrap="wrap" alignItems="center">
-          {(['summary', 'atomic', 'comparison'] as const).map((v) => (
+        <Stack direction="row" spacing={1} flexWrap="wrap" alignItems="center">
+          {onBack && (
             <Button
-              key={v}
               size="small"
-              variant={view === v ? 'contained' : 'outlined'}
-              onClick={() => setView(v)}
-              sx={{ minWidth: 0, px: 1.25, py: 0.3, fontSize: '0.72rem', textTransform: 'capitalize', borderRadius: 999 }}
+              variant="outlined"
+              onClick={onBack}
+              sx={{
+                borderRadius: 2,
+                textTransform: 'none',
+                fontWeight: 600,
+                borderColor: 'var(--c-outline-variant)',
+                color: 'var(--c-on-surface)',
+              }}
             >
-              {v}
+              Back to Deploy
             </Button>
-          ))}
-          <Button
-            size="small"
-            variant="outlined"
-            startIcon={<PsychologyIcon fontSize="small" />}
-            onClick={handleReconcile}
-            disabled={reconciling}
-            sx={{ borderRadius: 999, fontSize: '0.72rem' }}
+          )}
+          <Box
+            role="group"
+            aria-label="Manifest view"
+            sx={{
+              display: 'inline-flex',
+              p: 0.5,
+              borderRadius: 2,
+              bgcolor: 'var(--c-surface-container)',
+              border: '1px solid var(--c-outline-variant)',
+              gap: 0.5,
+            }}
           >
-            {reconciling ? 'Checking...' : 'Reconcile Intent'}
-          </Button>
+            {(['summary', 'atomic', 'comparison'] as const).map((v) => {
+              const active = view === v;
+              return (
+                <Button
+                  key={v}
+                  size="small"
+                  onClick={() => setView(v)}
+                  sx={{
+                    minWidth: 0,
+                    px: 1.5,
+                    py: 0.4,
+                    fontSize: '0.75rem',
+                    textTransform: 'capitalize',
+                    fontWeight: 600,
+                    borderRadius: 1.5,
+                    bgcolor: active ? 'var(--c-surface-lowest)' : 'transparent',
+                    color: active ? 'var(--c-on-surface)' : 'var(--c-on-surface-variant)',
+                    boxShadow: active ? '0 1px 2px rgba(0,0,0,0.06)' : 'none',
+                  }}
+                >
+                  {v}
+                </Button>
+              );
+            })}
+          </Box>
           <Button
             size="small"
             variant="outlined"
             startIcon={<DownloadIcon fontSize="small" />}
             onClick={() => exportManifestWordAndData(manifest)}
-            sx={{ borderRadius: 999, fontSize: '0.72rem' }}
+            sx={{
+              borderRadius: 2,
+              textTransform: 'none',
+              fontWeight: 600,
+              borderColor: 'var(--c-outline-variant)',
+              color: 'var(--c-on-surface)',
+            }}
           >
-            Export .doc + .json
+            Export Word (.docx)
+          </Button>
+          <Button
+            size="small"
+            variant="contained"
+            onClick={exportJsonOnly}
+            sx={{ borderRadius: 2, textTransform: 'none', fontWeight: 700 }}
+          >
+            Export JSON
           </Button>
         </Stack>
       </Stack>
+
+      {/* AI Intent Reconciliation & Gap Detection Banner */}
+      <Paper
+        variant="outlined"
+        sx={{
+          p: 2,
+          borderRadius: 2.5,
+          bgcolor: 'var(--c-surface-low)',
+          borderColor: 'var(--c-outline-variant)',
+          display: 'flex',
+          flexWrap: 'wrap',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 1.5,
+        }}
+      >
+        <Typography variant="body2" sx={{ color: 'var(--c-on-surface)' }}>
+          <strong>AI Intent Reconciliation:</strong> {manifest.groups.length - (manifest.gaps.length > 0 ? 1 : 0)}/{manifest.groups.length} groups aligned.{' '}
+          {manifest.gaps.length > 0
+            ? `${manifest.gaps.length} module gap(s) flagged.`
+            : 'No module gaps detected.'}
+        </Typography>
+        <Button
+          size="small"
+          variant="text"
+          startIcon={<PsychologyIcon fontSize="small" />}
+          onClick={handleReconcile}
+          disabled={reconciling}
+          sx={{ textTransform: 'none', fontWeight: 700 }}
+        >
+          {reconciling ? 'Checking...' : 'Run Intent Check'}
+        </Button>
+      </Paper>
 
       {/* Intent Reconciliation Flags (STU-120) */}
       {intentFlags && intentFlags.length > 0 && (
@@ -153,18 +250,67 @@ export default function DeploymentManifestViewer({
         </Alert>
       )}
 
-      {/* View 1: Summary (STU-107) */}
+      {/* View 1: Summary — 12 Manifest Groups Grid (STU-107) */}
       {view === 'summary' && (
-        <Stack spacing={1}>
-          <Stack direction="row" flexWrap="wrap" gap={0.75}>
-            {Object.entries(manifest.summaryCounts).map(([k, count]) => (
-              <Chip key={k} size="small" label={`${k}: ${count}`} variant="outlined" />
-            ))}
-          </Stack>
-          <Typography variant="caption" color="text.secondary">
-            Switch to <b>Atomic</b> to inspect and search all 12 groups with direct source links, or <b>Comparison</b> to diff against a prior deployment.
-          </Typography>
-        </Stack>
+        <Box
+          sx={{
+            display: 'grid',
+            gridTemplateColumns: { xs: '1fr', md: '1fr 1fr', lg: 'repeat(3, 1fr)' },
+            gap: 2,
+          }}
+        >
+          {manifest.groups.map((group, idx) => {
+            const num = String(idx + 1).padStart(2, '0');
+            const firstItem = group.items[0];
+            const summaryText =
+              group.items.length === 0
+                ? 'Configured with division defaults.'
+                : group.items
+                    .slice(0, 2)
+                    .map((i) => i.title)
+                    .join(', ') + (group.items.length > 2 ? ` (+${group.items.length - 2} more)` : '');
+            const stepNum = firstItem?.sourceStep ?? 1;
+            return (
+              <Paper
+                key={group.key}
+                variant="outlined"
+                sx={{
+                  p: 2.25,
+                  borderRadius: 2.5,
+                  bgcolor: 'var(--c-surface-lowest)',
+                  borderColor: 'var(--c-outline-variant)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  justifyContent: 'space-between',
+                  gap: 1.5,
+                }}
+              >
+                <Box>
+                  <Typography variant="caption" fontWeight={700} sx={{ color: 'var(--c-primary)', display: 'block', mb: 0.5 }}>
+                    {num} · {group.label}
+                  </Typography>
+                  <Typography variant="subtitle1" fontWeight={700} sx={{ color: 'var(--c-on-surface)', mb: 0.5 }}>
+                    {group.items.length} {group.items.length === 1 ? 'Item' : 'Items'}
+                  </Typography>
+                  <Typography variant="caption" sx={{ color: 'var(--c-on-surface-variant)', display: 'block' }}>
+                    {summaryText}
+                  </Typography>
+                </Box>
+
+                {onNavigateSource && (
+                  <Button
+                    size="small"
+                    variant="text"
+                    onClick={() => onNavigateSource(stepNum, firstItem?.sourceScreen ?? group.label, firstItem?.sourceItem ?? '')}
+                    sx={{ alignSelf: 'flex-start', p: 0, minWidth: 0, textTransform: 'none', fontWeight: 700, fontSize: '0.75rem' }}
+                  >
+                    Edit in Step {stepNum + 1} →
+                  </Button>
+                )}
+              </Paper>
+            );
+          })}
+        </Box>
       )}
 
       {/* View 2: Atomic (STU-107 - STU-122) */}

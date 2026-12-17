@@ -8,6 +8,7 @@ export interface GeneratedScreenSpec {
   collection?: string;
   kind: 'list' | 'detail' | 'create' | 'edit' | 'approval' | 'custom';
   allowedRoles: string[];
+  action?: string;
   conflictRule: 'server-wins' | 'client-wins' | 'manual-merge' | 'latest-timestamp';
 }
 
@@ -26,7 +27,7 @@ export interface EndpointSummary {
 
 export function generateScreensFromModel(
   entities: Array<{ name: string; permissions?: Record<string, string>; fields?: Array<{ name: string }> }>,
-  workflows: Array<{ id?: string; name?: string }>,
+  workflows: Array<{ id?: string; name?: string; transitions?: Array<{ action?: string }> }>,
   activeRole: string,
 ): GeneratedScreenSpec[] {
   const screens: GeneratedScreenSpec[] = [];
@@ -37,9 +38,9 @@ export function generateScreensFromModel(
     const createRole = perms.create || 'owner';
     const updateRole = perms.update || 'owner';
 
-    const canRead = activeRole === 'admin' || readRole === 'public' || readRole === activeRole || (readRole === 'auth' && activeRole !== 'public');
-    const canCreate = activeRole === 'admin' || createRole === 'public' || createRole === activeRole || (createRole === 'auth' && activeRole !== 'public');
-    const canUpdate = activeRole === 'admin' || updateRole === 'public' || updateRole === activeRole || (updateRole === 'auth' && activeRole !== 'public');
+    const canRead = readRole === activeRole;
+    const canCreate = createRole === activeRole;
+    const canUpdate = updateRole === activeRole;
 
     if (canRead) {
       screens.push({
@@ -47,7 +48,7 @@ export function generateScreensFromModel(
         name: `${ent.name} List`,
         collection: ent.name,
         kind: 'list',
-        allowedRoles: [readRole, 'admin'],
+        allowedRoles: [readRole],
         conflictRule: 'server-wins',
       });
       screens.push({
@@ -55,7 +56,7 @@ export function generateScreensFromModel(
         name: `${ent.name} Detail`,
         collection: ent.name,
         kind: 'detail',
-        allowedRoles: [readRole, 'admin'],
+        allowedRoles: [readRole],
         conflictRule: 'server-wins',
       });
     }
@@ -65,28 +66,31 @@ export function generateScreensFromModel(
         name: `Create ${ent.name}`,
         collection: ent.name,
         kind: 'create',
-        allowedRoles: [createRole, 'admin'],
-        conflictRule: 'latest-timestamp',
+        allowedRoles: [createRole],
+        conflictRule: 'manual-merge',
       });
     }
-    if (canUpdate) {
+    if (canUpdate && (ent.fields?.length ?? 0) > 1) {
       screens.push({
         id: `scr_${ent.name}_edit`,
         name: `Edit ${ent.name}`,
         collection: ent.name,
         kind: 'edit',
-        allowedRoles: [updateRole, 'admin'],
+        allowedRoles: [updateRole],
         conflictRule: 'manual-merge',
       });
     }
   }
 
   for (const wf of workflows) {
+    const approvalAction = wf.transitions?.find((transition) => transition.action)?.action;
+    if (!approvalAction) continue;
     const wfName = wf.name || 'Approval';
     screens.push({
       id: `scr_wf_${wf.id || wfName}`,
       name: `${wfName} Approval`,
       kind: 'approval',
+      action: approvalAction,
       allowedRoles: ['owner', 'admin'],
       conflictRule: 'server-wins',
     });
@@ -109,9 +113,9 @@ export function getLegalBindingsForRole(
     const createRole = perms.create || 'owner';
     const updateRole = perms.update || 'owner';
 
-    const canRead = role === 'admin' || readRole === 'public' || readRole === role || (readRole === 'auth' && role !== 'public');
-    const canCreate = role === 'admin' || createRole === 'public' || createRole === role || (createRole === 'auth' && role !== 'public');
-    const canUpdate = role === 'admin' || updateRole === 'public' || updateRole === role || (updateRole === 'auth' && role !== 'public');
+    const canRead = readRole === role;
+    const canCreate = createRole === role;
+    const canUpdate = updateRole === role;
 
     if (canRead) {
       listRefs.push(ent.name);
@@ -120,8 +124,8 @@ export function getLegalBindingsForRole(
         fieldRefs.push(`${ent.name}.${f.name}`);
       }
     }
-    if (canCreate) actionRefs.push(`${ent.name}.create`);
-    if (canUpdate) actionRefs.push(`${ent.name}.update`);
+    if (canCreate) actionRefs.push(`${ent.name}_create`);
+    if (canUpdate && (ent.fields?.length ?? 0) > 1) actionRefs.push(`${ent.name}_update`);
   }
 
   return { listRefs, fieldRefs, actionRefs };

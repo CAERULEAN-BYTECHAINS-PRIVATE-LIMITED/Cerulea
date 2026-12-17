@@ -118,6 +118,13 @@ impl<T: Config> Pallet<T> {
         let mut meter = Self::meter();
 
         // Pass one. The source records the caller reaches.
+        // A bounded range would otherwise silently omit records beyond the
+        // first page, making filters, sorting and aggregates answer as though
+        // the truncated page were the entire collection.
+        ensure!(
+            T::Records::count(deployment, &view.source) <= limit,
+            Error::<T>::EffectLimitReached
+        );
         let source: Vec<Value> =
             T::Records::range(deployment, &view.source, &KeyRange::Full, limit)
                 .into_iter()
@@ -133,6 +140,10 @@ impl<T: Config> Pallet<T> {
 
         // Pass two. The joins.
         for join in view.joins.iter() {
+            ensure!(
+                T::Records::count(deployment, &join.collection) <= limit,
+                Error::<T>::EffectLimitReached
+            );
             let right: Vec<Value> =
                 T::Records::range(deployment, &join.collection, &KeyRange::Full, limit)
                     .into_iter()

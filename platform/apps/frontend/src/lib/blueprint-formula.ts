@@ -21,8 +21,15 @@ export interface FormulaCollectionDef {
   fields: FormulaFieldDef[];
 }
 
+export interface FormulaTypeDef {
+  name: string;
+  kind?: string;
+  fields?: FormulaFieldDef[];
+}
+
 export interface FormulaSchemaContext {
   collections: FormulaCollectionDef[];
+  types?: FormulaTypeDef[];
   expectedType?: FormulaType;
 }
 
@@ -78,17 +85,28 @@ const FORBIDDEN_KEYWORDS = new Set([
 
 const MAX_EVAL_STEPS = 10_000;
 
-export function mapBlueprintFieldType(rawType: string): FormulaType {
-  const t = rawType.toLowerCase();
+export function mapBlueprintFieldType(rawType: string, schema?: FormulaSchemaContext): FormulaType {
+  const t = rawType.trim().toLowerCase();
   if (t === 'bool' || t === 'boolean') return 'bool';
   if (t === 'int' || t === 'integer' || t === 'u64' || t === 'i128') return 'int';
   if (t === 'decimal' || t === 'fixed') return 'decimal';
-  if (t === 'string' || t === 'text' || t === 'enum') return 'text';
+  if (t === 'string' || t === 'text' || t === 'enum' || t === 'enumeration') return 'text';
   if (t === 'timestamp' || t === 'date') return 'timestamp';
   if (t === 'identity' || t === 'address') return 'identity';
-  if (t === 'hash' || t === 'bytes32') return 'hash';
-  if (t === 'list' || t === 'array') return 'list';
-  if (t === 'record' || t === 'ref') return 'record';
+  if (t === 'hash' || t === 'bytes32' || t === 'bytes') return 'hash';
+  if (t === 'list' || t === 'array' || t.startsWith('list<')) return 'list';
+  if (t === 'record' || t === 'ref' || t === 'reference' || t === 'map' || t === 'sum' || t.startsWith('reference(')) return 'record';
+  if (schema?.types) {
+    const declared = schema.types.find((td) => td.name.toLowerCase() === t);
+    if (declared) {
+      const k = (declared.kind ?? '').toLowerCase();
+      if (k === 'enum' || k === 'enumeration') return 'text';
+      return 'record';
+    }
+  }
+  if (schema?.collections.some((c) => c.name.toLowerCase() === t)) {
+    return 'record';
+  }
   return 'unknown';
 }
 
@@ -554,7 +572,7 @@ export function typecheckFormula(
   for (const col of schema.collections) {
     const fields = new Map<string, FormulaType>();
     for (const f of col.fields) {
-      fields.set(f.name, mapBlueprintFieldType(f.type));
+      fields.set(f.name, mapBlueprintFieldType(f.type, schema));
     }
     collectionMap.set(col.name, fields);
   }
@@ -875,7 +893,7 @@ export function typecheckFormula(
 
 export function buildSampleFormulaEnv(schema: FormulaSchemaContext): Record<string, unknown> {
   const sampleForField = (rawType: string): unknown => {
-    switch (mapBlueprintFieldType(rawType)) {
+    switch (mapBlueprintFieldType(rawType, schema)) {
       case 'bool':
         return true;
       case 'int':
@@ -1060,7 +1078,7 @@ export function buildFormulaSuggestions(schema: FormulaSchemaContext): string[] 
   const dynamic: string[] = [];
   for (const col of schema.collections) {
     for (const f of col.fields.slice(0, 4)) {
-      const ft = mapBlueprintFieldType(f.type);
+      const ft = mapBlueprintFieldType(f.type, schema);
       if (ft === 'int' || ft === 'decimal') {
         dynamic.push(`${col.name}.${f.name} > 0`);
       } else if (ft === 'bool') {

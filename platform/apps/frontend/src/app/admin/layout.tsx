@@ -58,35 +58,43 @@ const NAV_ITEMS: NavItem[] = [
 
 const SECTIONS = ['Platform', 'Infrastructure', 'Operations', 'System'];
 
-// Force dark theme for admin
+// Stitch Dark Theme for Control-Host Admin
 const adminTheme = createTheme({
   palette: {
     mode: 'dark',
-    primary: { main: '#448aff' },
-    secondary: { main: '#ce93d8' },
-    error: { main: '#f44336' },
-    warning: { main: '#ff9800' },
-    success: { main: '#4caf50' },
-    background: { default: '#080b12', paper: 'rgba(14,20,32,0.95)' },
-    text: { primary: '#e6edf3', secondary: '#8b949e' },
-    divider: 'rgba(255,255,255,0.07)',
+    primary: { main: '#B0C6FF' },
+    secondary: { main: '#EEC000' },
+    error: { main: '#FFB4AB' },
+    warning: { main: '#FFDD77' },
+    success: { main: '#5EE139' },
+    background: { default: '#001525', paper: '#001D32' },
+    text: { primary: '#CDE5FF', secondary: '#C3C6D5' },
+    divider: '#434653',
   },
-  typography: { fontFamily: ['Inter', 'sans-serif'].join(',') },
+  typography: {
+    fontFamily: ['"Instrument Sans"', 'Inter', 'sans-serif'].join(','),
+    h1: { fontFamily: ['"Red Hat Text"', 'sans-serif'].join(','), fontWeight: 700 },
+    h2: { fontFamily: ['"Red Hat Text"', 'sans-serif'].join(','), fontWeight: 700 },
+    h3: { fontFamily: ['"Red Hat Text"', 'sans-serif'].join(','), fontWeight: 700 },
+    h4: { fontFamily: ['"Red Hat Text"', 'sans-serif'].join(','), fontWeight: 700 },
+    h5: { fontFamily: ['"Red Hat Text"', 'sans-serif'].join(','), fontWeight: 600 },
+    h6: { fontFamily: ['"Red Hat Text"', 'sans-serif'].join(','), fontWeight: 600 },
+  },
   shape: { borderRadius: 12 },
   components: {
     MuiButton: {
       styleOverrides: {
-        root: { textTransform: 'none', fontWeight: 600, borderRadius: '999px', boxShadow: 'none' },
+        root: { textTransform: 'none', fontWeight: 600, borderRadius: '8px', boxShadow: 'none' },
       },
     },
     MuiTableCell: {
       styleOverrides: {
-        root: { borderColor: 'rgba(255,255,255,0.06)' },
+        root: { borderColor: '#434653' },
       },
     },
     MuiChip: {
       styleOverrides: {
-        root: { borderRadius: 6 },
+        root: { borderRadius: 9999 },
       },
     },
   },

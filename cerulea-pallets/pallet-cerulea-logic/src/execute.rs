@@ -42,6 +42,7 @@ use frame_support::{
 use pallet_cerulea_identity::{DelegationOutcome, IdentityRegistry};
 use pallet_cerulea_schema::primitives::{name_of, DeploymentId, RecordKey};
 use pallet_cerulea_state::RecordStore;
+use pallet_cerulea_collections::{SealedFieldWrite, SecureFieldStore};
 use sp_runtime::DispatchError;
 
 use crate::{Bindings, Config, Error, Event, GuardedStateView, Pallet, StateView};
@@ -201,6 +202,17 @@ impl<T: Config> Pallet<T> {
         action_name: &str,
         arguments: &Bindings,
     ) -> Result<ExecutionOutcome, DispatchError> {
+        Self::run_action_with_sealed(deployment, actor, action_name, arguments, &[])
+    }
+
+    /// Execute one action with ciphertexts whose record changes commit in the same layer.
+    pub fn run_action_with_sealed(
+        deployment: &DeploymentId,
+        actor: &T::AccountId,
+        action_name: &str,
+        arguments: &Bindings,
+        sealed_values: &[SealedFieldWrite],
+    ) -> Result<ExecutionOutcome, DispatchError> {
         let blueprint = Self::installed(deployment)?;
         let (action, bound) = Self::bind_action(&blueprint, action_name, arguments)?;
 
@@ -228,6 +240,7 @@ impl<T: Config> Pallet<T> {
                 return Err(Error::<T>::ManifestBreach.into());
             }
             let mut outcome = ExecutionOutcome::new();
+            crate::PrivateWriteContext::<T>::put(true);
             let res = Self::run_effects(
                 deployment,
                 actor,
@@ -251,6 +264,8 @@ impl<T: Config> Pallet<T> {
                 guard,
                 &mut meter,
             )?;
+            Self::apply_sealed_changes(deployment, &blueprint, &outcome, sealed_values)?;
+            crate::PrivateWriteContext::<T>::kill();
             if guard.verdict().is_err() {
                 breached = true;
                 return Err(Error::<T>::ManifestBreach.into());
@@ -293,6 +308,9 @@ impl<T: Config> Pallet<T> {
                 if failure == Error::<T>::ManifestBreach.into()
                     || failure == Error::<T>::BudgetSpent.into()
                     || failure == Error::<T>::RecordChangeLimit.into()
+                    || failure == Error::<T>::SealedFieldMissing.into()
+                    || failure == Error::<T>::SealedFieldUnexpected.into()
+                    || failure == Error::<T>::SealedFieldDuplicate.into()
                     || action.compensation.is_empty()
                 {
                     return Err(failure);
@@ -315,6 +333,65 @@ impl<T: Config> Pallet<T> {
         with_transaction(|| {
             TransactionOutcome::Rollback(Self::run_action(deployment, actor, action_name, arguments))
         })
+    }
+
+    fn apply_sealed_changes(
+        deployment: &DeploymentId,
+        blueprint: &Blueprint,
+        outcome: &ExecutionOutcome,
+        writes: &[SealedFieldWrite],
+    ) -> DispatchResult {
+        let mut used = alloc::vec![false; writes.len()];
+        let mut seen = alloc::collections::BTreeSet::new();
+        for change in outcome.record_changes.changes().iter().rev() {
+            if !seen.insert((&change.collection, &change.key)) { continue; }
+            let mut required_fields: alloc::vec::Vec<cerulea_blueprint::types::FieldName> = blueprint
+                .encrypted_fields
+                .iter()
+                .filter(|policy| policy.collection == change.collection)
+                .map(|policy| policy.field.clone())
+                .collect();
+            if let Some(col_def) = blueprint.collections.iter().find(|c| c.id == change.collection) {
+                if let Some(cerulea_blueprint::types::TypeDef::Record(rec)) = blueprint
+                    .types
+                    .iter()
+                    .find(|t| t.id() == &col_def.record_type)
+                {
+                    for f in &rec.fields {
+                        if !required_fields.contains(&f.name)
+                            && T::SealedFields::is_field_encrypted(deployment, &change.collection, &f.name)
+                        {
+                            required_fields.push(f.name.clone());
+                        }
+                    }
+                }
+            }
+            for field in required_fields {
+                let mut selected = None;
+                for (index, write) in writes.iter().enumerate() {
+                    if write.collection == change.collection && write.field == field
+                        && write.key == change.key {
+                        ensure!(selected.is_none(), Error::<T>::SealedFieldDuplicate);
+                        selected = Some(index);
+                    }
+                }
+                if change.value.is_none() {
+                    ensure!(selected.is_none(), Error::<T>::SealedFieldUnexpected);
+                    T::SealedFields::remove(deployment, &change.collection, &field, &change.key)?;
+                } else if let Some(index) = selected {
+                    ensure!(!used[index], Error::<T>::SealedFieldDuplicate);
+                    T::SealedFields::store(deployment, &writes[index])?;
+                    used[index] = true;
+                } else {
+                    let first_version = T::Records::meta(deployment, &change.collection, &change.key)
+                        .is_some_and(|meta| meta.version == 1);
+                    ensure!(!first_version && T::SealedFields::exists(deployment,
+                        &change.collection, &field, &change.key), Error::<T>::SealedFieldMissing);
+                }
+            }
+        }
+        ensure!(used.into_iter().all(|item| item), Error::<T>::SealedFieldUnexpected);
+        Ok(())
     }
 
     fn record_change(

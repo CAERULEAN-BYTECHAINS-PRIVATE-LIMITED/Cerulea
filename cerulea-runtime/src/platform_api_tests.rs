@@ -22,7 +22,7 @@ use cerulea_blueprint::{
     Blueprint, BlueprintMeta,
 };
 use codec::{Decode, Encode};
-use frame_support::{assert_ok, BoundedVec};
+use frame_support::{assert_noop, assert_ok, BoundedVec};
 use pallet_cerulea_permission::{CapabilityKey, GrantPayload};
 use pallet_cerulea_schema::primitives::{name_of, BoundedName, DeploymentId};
 use sp_keyring::Ed25519Keyring;
@@ -188,6 +188,26 @@ fn install_registry() -> DeploymentId {
         ));
     }
     deployment
+}
+
+#[test]
+fn unrelated_account_cannot_change_installed_roles_or_grants() {
+    development_ext().execute_with(|| {
+        let deployment = install_registry();
+        assert_noop!(
+            Identity::assign_role(
+                RuntimeOrigin::signed(stranger()), deployment, stranger(), name("registrar"), None,
+            ),
+            pallet_cerulea_identity::Error::<Runtime>::NotDeploymentManager,
+        );
+        assert_noop!(
+            Permission::revoke(
+                RuntimeOrigin::signed(stranger()), deployment, name("registrar"),
+                name("parcel"), CapabilityKey::Read,
+            ),
+            pallet_cerulea_permission::Error::<Runtime>::NotDeploymentManager,
+        );
+    });
 }
 
 /// The stored key of one parcel, the canonical bytes of its survey number.
@@ -1005,6 +1025,90 @@ fn the_history_returns_the_newest_challenges_oldest_first() {
                 .map(|held| held.issued_block)
                 .collect::<Vec<_>>(),
             vec![40, 50]
+        );
+    });
+}
+
+#[test]
+fn set_field_class_enforces_sealed_field_on_logic_execute_action() {
+    use pallet_cerulea_collections::{PrivacyLevel, SealedFieldWrite, SecureFieldStore};
+    use pallet_cerulea_schema::primitives::RecordKey;
+
+    development_ext().execute_with(|| {
+        let deployment = install_registry();
+        let content_key = [7u8; 32];
+        let role_key = [9u8; 32];
+
+        assert_ok!(pallet_cerulea_collections::Pallet::<Runtime>::set_field_class(
+            RuntimeOrigin::signed(registrar()),
+            deployment,
+            name("parcel"),
+            name("holder"),
+            PrivacyLevel::Encrypted,
+            BoundedVec::try_from(vec![name("registrar")]).expect("fits"),
+            Some(content_key),
+        ));
+        assert!(
+            <pallet_cerulea_collections::Pallet<Runtime> as SecureFieldStore>::is_field_encrypted(
+                &deployment,
+                &CollectionId::new("parcel"),
+                &FieldName::new("holder"),
+            )
+        );
+        assert!(
+            !<pallet_cerulea_collections::Pallet<Runtime> as SecureFieldStore>::is_field_encrypted(
+                &deployment,
+                &CollectionId::new("parcel"),
+                &FieldName::new("area"),
+            )
+        );
+
+        let arguments: pallet_cerulea_logic::Bindings =
+            vec![(ParamName::new("parcel"), parcel("12/3", "Anitha", 400))];
+        assert_noop!(
+            Logic::execute_action(
+                RuntimeOrigin::signed(registrar()),
+                deployment,
+                name("record_transfer"),
+                bounded(arguments.encode())
+            ),
+            pallet_cerulea_logic::Error::<Runtime>::SealedFieldMissing
+        );
+
+        assert_ok!(pallet_cerulea_collections::Pallet::<Runtime>::distribute_field_key(
+            RuntimeOrigin::signed(registrar()),
+            deployment,
+            name("parcel"),
+            name("holder"),
+            name("registrar"),
+            role_key,
+            content_key,
+        ));
+
+        let mut sealed_payload = vec![1u8];
+        sealed_payload.extend_from_slice(&[0xABu8; 32]);
+        let key = RecordKey::try_from(record_key("12/3")).expect("key fits");
+        let writes = vec![SealedFieldWrite {
+            collection: CollectionId::new("parcel"),
+            field: FieldName::new("holder"),
+            key: key.clone(),
+            epoch: 1,
+            sealed: sealed_payload,
+        }];
+        assert_ok!(Logic::execute_action_with_sealed_fields(
+            RuntimeOrigin::signed(registrar()),
+            deployment,
+            name("record_transfer"),
+            bounded(arguments.encode()),
+            bounded(writes.encode()),
+        ));
+        assert!(
+            <pallet_cerulea_collections::Pallet<Runtime> as SecureFieldStore>::exists(
+                &deployment,
+                &CollectionId::new("parcel"),
+                &FieldName::new("holder"),
+                &key,
+            )
         );
     });
 }

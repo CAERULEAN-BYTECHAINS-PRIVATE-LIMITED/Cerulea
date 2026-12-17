@@ -141,21 +141,20 @@ export default function NetworksPage() {
     : 'N/A';
 
   return (
-    <Box sx={{ p: 4, maxWidth: 1200 }}>
-      <Stack direction="row" alignItems="flex-start" justifyContent="space-between" mb={4}>
+    <Box sx={{ width: '100%', p: { xs: 2, md: 3 }, maxWidth: 1280, mx: 'auto' }}>
+      <Stack direction={{ xs: 'column', sm: 'row' }} alignItems={{ sm: 'center' }} justifyContent="space-between" mb={3} gap={2}>
         <Box>
-          <Typography variant="overline" fontWeight={800} color="primary.main" sx={{ letterSpacing: 1 }}>
+          <Typography variant="caption" fontWeight={700} sx={{ color: 'var(--c-primary)', letterSpacing: 0.8 }}>
             FLEET MANAGEMENT
           </Typography>
-          <Typography variant="h4" fontWeight={900} gutterBottom>Networks</Typography>
-          <Typography variant="body1" color="text.secondary">
-            Monitor deployed blockchain networks and their real-time telemetry.
+          <Typography variant="h4" fontWeight={700} sx={{ color: 'var(--c-on-surface)' }}>
+            Networks
           </Typography>
         </Box>
         <Button
           variant="contained"
           startIcon={<AddIcon />}
-          sx={{ borderRadius: 999, fontWeight: 700 }}
+          sx={{ borderRadius: 2, fontWeight: 700, textTransform: 'none', px: 2.5 }}
           onClick={() => {
             const isLocal = window.location.hostname.includes('localhost');
             window.location.href = isLocal ? 'http://studio.localhost:3000' : 'https://studio.cerulea.app';
@@ -187,28 +186,44 @@ export default function NetworksPage() {
         </Paper>
       ) : (
         <>
-          <Grid container spacing={2.5} mb={4}>
-            <Grid xs={12} sm={6} md={3}>
-              <MetricCard label="Live Networks" value={liveNets.length} icon={<NetworkCheckIcon sx={{ fontSize: 32 }} />} color={theme.palette.success.main} />
-            </Grid>
-            <Grid xs={12} sm={6} md={3}>
-              <MetricCard label="Total Networks" value={networks.length} icon={<HubIcon sx={{ fontSize: 32 }} />} color={theme.palette.primary.main} />
-            </Grid>
-            <Grid xs={12} sm={6} md={3}>
-              <MetricCard label="Combined TPS" value={totalTPS} unit="tx/s" icon={<SpeedIcon sx={{ fontSize: 32 }} />} color={theme.palette.warning.main} />
-            </Grid>
-            <Grid xs={12} sm={6} md={3}>
-              <MetricCard label="Consensus Health" value={avgConsensus} unit="%" icon={<MemoryIcon sx={{ fontSize: 32 }} />} color={theme.palette.secondary.main} />
-            </Grid>
-          </Grid>
+          <Box
+            sx={{
+              display: 'grid',
+              gridTemplateColumns: { xs: 'repeat(2, 1fr)', md: 'repeat(4, 1fr)' },
+              gap: 2,
+              mb: 3,
+            }}
+          >
+            {[
+              { label: 'Live Networks', value: liveNets.length, color: '#0C4300' },
+              { label: 'Total Networks', value: networks.length, color: 'var(--c-on-surface)' },
+              { label: 'Combined Rate', value: `${totalTPS} tx/s`, color: 'var(--c-on-surface)' },
+              { label: 'Consensus Health', value: avgConsensus === 'N/A' ? 'N/A' : `${avgConsensus}%`, color: '#0C4300' },
+            ].map((m) => (
+              <Paper
+                key={m.label}
+                variant="outlined"
+                sx={{
+                  p: 2,
+                  borderRadius: 2.5,
+                  bgcolor: 'var(--c-surface-lowest)',
+                  borderColor: 'var(--c-outline-variant)',
+                }}
+              >
+                <Typography variant="caption" fontWeight={600} sx={{ color: 'var(--c-on-surface-variant)', display: 'block', mb: 0.5 }}>
+                  {m.label}
+                </Typography>
+                <Typography variant="h5" fontWeight={700} sx={{ color: m.color, fontVariantNumeric: 'tabular-nums' }}>
+                  {m.value}
+                </Typography>
+              </Paper>
+            ))}
+          </Box>
 
-          <Paper variant="outlined" sx={{ borderRadius: 3, overflow: 'hidden' }}>
-            <Box sx={{ px: 3, py: 2, borderBottom: `1px solid ${theme.palette.divider}` }}>
-              <Typography variant="h6" fontWeight={800}>Deployed Networks</Typography>
-            </Box>
+          <Paper variant="outlined" sx={{ borderRadius: 2.5, overflow: 'hidden', bgcolor: 'var(--c-surface-lowest)', borderColor: 'var(--c-outline-variant)' }}>
             <TableContainer>
               <Table>
-                <TableHead>
+                <TableHead sx={{ bgcolor: 'var(--c-surface-low)' }}>
                   <TableRow>
                     {['Network', 'Type', 'Status', 'Block Height', 'TPS', 'Consensus', 'Last Block', 'Region', ''].map((h) => (
                       <TableCell key={h} sx={{ fontWeight: 700, color: 'text.secondary', fontSize: '0.75rem', letterSpacing: 0.5 }}>

@@ -154,6 +154,97 @@ pub struct AmountLimit {
     pub summary: String,
 }
 
+/// The way a deployment charges customers in fiat currency.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Encode, Decode, TypeInfo, Serialize, Deserialize)]
+pub enum BillingModel {
+    /// A recurring fixed charge.
+    Subscription,
+    /// A charge proportional to measured usage.
+    Metered,
+    /// A fixed charge plus measured usage.
+    Hybrid,
+    /// A single payment.
+    OneTime,
+}
+
+/// A named fiat price tier. Amounts use the Economics unit of account.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Encode, Decode, TypeInfo, Serialize, Deserialize)]
+pub struct PricingTier {
+    /// Name displayed for this tier.
+    pub name: String,
+    /// Monthly fiat amount in the declared unit of account.
+    pub monthly: Decimal,
+    /// Annual fiat amount in the declared unit of account.
+    pub annual: Decimal,
+    /// Plain description of this tier's usage limit.
+    pub limit: String,
+}
+
+/// Customer revenue terms. The values are declarations, never chain tokens.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Encode, Decode, TypeInfo, Serialize, Deserialize)]
+pub struct RevenueTerms {
+    /// How this deployment charges for use.
+    pub billing_model: BillingModel,
+    /// Length of the trial before charging begins, in days.
+    pub trial_days: u32,
+    /// Fiat charge for one metered unit.
+    pub metered_rate: Decimal,
+    /// Name of the metered unit.
+    pub metered_unit: String,
+    /// Maximum metered units charged in one billing period.
+    pub metered_cap: u64,
+    /// Available price tiers.
+    pub tiers: Vec<PricingTier>,
+}
+
+/// Where a customer completes a fiat payment.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Encode, Decode, TypeInfo, Serialize, Deserialize)]
+pub enum CheckoutChoice {
+    /// Redirect to a hosted checkout.
+    Hosted,
+    /// Pay against an issued invoice.
+    Invoice,
+}
+
+/// Provider choice only. Credentials stay outside the Blueprint.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Encode, Decode, TypeInfo, Serialize, Deserialize)]
+pub struct PaymentTerms {
+    /// Identifier of the fiat payment provider.
+    pub fiat_provider: String,
+    /// Selected checkout flow.
+    pub checkout_choice: CheckoutChoice,
+}
+
+/// Revenue and payment declarations for a commercial deployment.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Encode, Decode, TypeInfo, Serialize, Deserialize)]
+pub struct CommercialTerms {
+    /// Revenue and tier definitions.
+    pub revenue: RevenueTerms,
+    /// Fiat payment provider and checkout choice.
+    pub payments: PaymentTerms,
+}
+
+/// The 1.0 SCALE layout, before commercial terms were added.
+#[derive(Clone, Debug, Encode, Decode)]
+pub(crate) struct LegacyEconomics {
+    pub unit: UnitOfAccount,
+    pub sheets: Vec<BalanceSheet>,
+    pub amounts: Vec<StandardAmount>,
+    pub limits: Vec<AmountLimit>,
+}
+
+impl From<LegacyEconomics> for Economics {
+    fn from(old: LegacyEconomics) -> Self {
+        Self { unit: old.unit, sheets: old.sheets, amounts: old.amounts, limits: old.limits, commercial: None }
+    }
+}
+
+impl From<&Economics> for LegacyEconomics {
+    fn from(economics: &Economics) -> Self {
+        Self { unit: economics.unit.clone(), sheets: economics.sheets.clone(), amounts: economics.amounts.clone(), limits: economics.limits.clone() }
+    }
+}
+
 /// The economics section.
 #[derive(
     Clone,
@@ -179,6 +270,9 @@ pub struct Economics {
     pub amounts: Vec<StandardAmount>,
     /// The ceilings per role.
     pub limits: Vec<AmountLimit>,
+    /// Fiat revenue and provider choices selected in Studio.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commercial: Option<CommercialTerms>,
 }
 
 impl Economics {
@@ -189,6 +283,7 @@ impl Economics {
             sheets: Vec::new(),
             amounts: Vec::new(),
             limits: Vec::new(),
+            commercial: None,
         }
     }
 
@@ -375,6 +470,43 @@ impl Economics {
                     format!("The ceiling for `{}` sits at zero or below.", limit.role),
                     "Enter a ceiling above zero.".to_string(),
                 ));
+            }
+        }
+
+        if let Some(commercial) = &self.commercial {
+            let here = path.field("commercial");
+            if !self.unit.code.bytes().all(|byte| byte.is_ascii_uppercase()) || self.unit.code.len() != 3 {
+                report.push(Diagnostic::new(DiagnosticCode::ValueOutOfRange, path.field("unit").field("code"),
+                    "Commercial terms require a three-letter fiat currency code.", "Use a supported ISO 4217 currency code."));
+            }
+            if commercial.payments.fiat_provider.trim().is_empty() {
+                report.push(Diagnostic::new(DiagnosticCode::MissingValue, here.field("payments").field("fiat_provider"),
+                    "No fiat payment provider is selected.", "Select a provider without putting credentials in the Blueprint."));
+            }
+            if matches!(commercial.revenue.billing_model, BillingModel::Metered | BillingModel::Hybrid)
+                && commercial.revenue.metered_unit.trim().is_empty() {
+                report.push(Diagnostic::new(DiagnosticCode::MissingValue, here.field("revenue").field("metered_unit"),
+                    "A metered price has no unit.", "Name the metered unit."));
+            }
+            report.merge(scale_matches(commercial.revenue.metered_rate, self.unit.scale, &here.field("revenue").field("metered_rate")));
+            if commercial.revenue.metered_rate.units < 0 {
+                report.push(Diagnostic::new(DiagnosticCode::ValueOutOfRange, here.field("revenue").field("metered_rate"),
+                    "The metered rate is negative.", "Enter a non-negative fiat amount."));
+            }
+            let mut tier_names = BTreeSet::new();
+            for (index, tier) in commercial.revenue.tiers.iter().enumerate() {
+                let tier_path = here.field("revenue").field("tiers").index(index);
+                if tier.name.trim().is_empty() || !tier_names.insert(tier.name.as_str()) {
+                    report.push(Diagnostic::new(DiagnosticCode::DuplicateIdentifier, tier_path.field("name"),
+                        "The pricing tier name is missing or repeated.", "Give every tier a distinct name."));
+                }
+                for (field, amount) in [("monthly", tier.monthly), ("annual", tier.annual)] {
+                    report.merge(scale_matches(amount, self.unit.scale, &tier_path.field(field)));
+                    if amount.units < 0 {
+                        report.push(Diagnostic::new(DiagnosticCode::ValueOutOfRange, tier_path.field(field),
+                            "The tier price is negative.", "Enter a non-negative fiat amount."));
+                    }
+                }
             }
         }
 

@@ -3,7 +3,7 @@
 import React, { useEffect, useRef, useState, useMemo } from 'react';
 import {
   Fab, Drawer, Box, Typography, TextField, IconButton, Stack,
-  Chip, Divider, Avatar, Paper, Tooltip,
+  Chip, Divider, Avatar, Paper, Tooltip, Button,
 } from '@mui/material';
 import { alpha, useTheme } from '@mui/material/styles';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -53,6 +53,7 @@ export default function Assistant() {
   const theme = useTheme();
 
   const [open, setOpen] = useState(false);
+  const [aiMode, setAiMode] = useState<'project' | 'discovery'>('project');
   const [input, setInput] = useState('');
   const [messages, setMessages] = useState<ChatMessage[]>(() => [
     {
@@ -177,16 +178,17 @@ export default function Assistant() {
               aria-label="Cerulea AI"
               onClick={() => setOpen(true)}
               sx={{
-                background: 'linear-gradient(135deg, #3d5afe 0%, #7c3aed 100%)',
-                boxShadow: `0 8px 32px ${alpha('#3d5afe', 0.45)}`,
-                '&:hover': { boxShadow: `0 12px 40px ${alpha('#3d5afe', 0.55)}` },
+                background: 'linear-gradient(135deg, #004AAD 0%, #00357F 100%)',
+                color: '#FFFFFF',
+                boxShadow: `0 8px 24px ${alpha('#004AAD', 0.35)}`,
+                '&:hover': { boxShadow: `0 12px 32px ${alpha('#004AAD', 0.48)}` },
               }}
             >
               <AutoAwesomeIcon />
             </Fab>
             <Typography
               variant="caption"
-              sx={{ fontWeight: 800, fontSize: '0.62rem', letterSpacing: 0.5, color: 'text.secondary', textAlign: 'center', lineHeight: 1, userSelect: 'none' }}
+              sx={{ fontWeight: 700, fontSize: '0.65rem', letterSpacing: 0.3, color: 'var(--c-on-surface-variant)', textAlign: 'center', lineHeight: 1, userSelect: 'none' }}
             >
               Cerulea AI
             </Typography>
@@ -201,64 +203,176 @@ export default function Assistant() {
         PaperProps={{
           sx: {
             width: { xs: '92%', sm: 420 },
-            border: 'none',
-            bgcolor: isLight ? '#ffffff' : '#131823',
+            borderLeft: '1px solid var(--c-outline-variant)',
+            bgcolor: 'var(--c-surface-lowest)',
+            color: 'var(--c-on-surface)',
             display: 'flex',
             flexDirection: 'column',
           },
         }}
       >
-        {/* Header */}
+        {/* Stitch Drawer Header */}
         <Box
           sx={{
-            px: 3, pt: 2.5, pb: 2,
-            background: 'linear-gradient(135deg, #3d5afe 0%, #7c3aed 100%)',
+            px: 2.5,
+            py: 2,
+            borderBottom: '1px solid var(--c-outline-variant)',
+            bgcolor: 'var(--c-surface-lowest)',
             flexShrink: 0,
           }}
         >
           <Stack direction="row" alignItems="center" justifyContent="space-between">
-            <Stack direction="row" alignItems="center" spacing={1.5}>
+            <Stack direction="row" alignItems="center" spacing={1.25}>
               <Box
                 sx={{
-                  width: 36, height: 36, borderRadius: '50%',
-                  bgcolor: 'rgba(255,255,255,0.2)',
-                  display: 'flex', alignItems: 'center', justifyContent: 'center',
+                  width: 32,
+                  height: 32,
+                  borderRadius: '9999px',
+                  bgcolor: '#004AAD',
+                  color: '#FFFFFF',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
                 }}
               >
-                <AutoAwesomeIcon sx={{ fontSize: 18, color: 'white' }} />
+                <AutoAwesomeIcon sx={{ fontSize: 16, color: '#FFFFFF' }} />
               </Box>
               <Box>
-                <Typography variant="subtitle1" fontWeight={800} sx={{ color: 'white', lineHeight: 1.2 }}>
+                <Typography
+                  variant="subtitle1"
+                  sx={{ fontFamily: '"Red Hat Text", sans-serif', fontWeight: 700, lineHeight: 1.2 }}
+                >
                   Cerulea AI
                 </Typography>
                 <Stack direction="row" alignItems="center" spacing={0.5}>
-                  <Box sx={{ width: 6, height: 6, borderRadius: '50%', bgcolor: '#4ade80' }} />
-                  <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.75)', fontWeight: 600 }}>
+                  <Box sx={{ width: 6, height: 6, borderRadius: '50%', bgcolor: '#30B700' }} />
+                  <Typography variant="caption" sx={{ color: 'var(--c-on-surface-variant)', fontWeight: 600 }}>
                     Online
                   </Typography>
                 </Stack>
               </Box>
             </Stack>
-            <IconButton
-              onClick={() => setOpen(false)}
-              size="small"
-              sx={{ color: 'rgba(255,255,255,0.8)', '&:hover': { bgcolor: 'rgba(255,255,255,0.15)' } }}
-            >
-              <CloseIcon fontSize="small" />
-            </IconButton>
+            <Stack direction="row" alignItems="center" spacing={0.75}>
+              <Button
+                size="small"
+                variant="outlined"
+                onClick={() => setAiMode('discovery')}
+                sx={{
+                  px: 1.25,
+                  py: 0.35,
+                  minWidth: 0,
+                  fontSize: '0.7rem',
+                  textTransform: 'none',
+                  borderRadius: '6px',
+                  borderColor: 'var(--c-outline-variant)',
+                  color: 'var(--c-on-surface)',
+                }}
+              >
+                Past
+              </Button>
+              <Button
+                size="small"
+                variant="outlined"
+                onClick={() => {
+                  setMessages([
+                    {
+                      id: makeId('assistant'),
+                      role: 'assistant',
+                      text: "Started a fresh Cerulea AI thread. Ask anything about your Blueprint, data schema, economics, or deployment.",
+                      createdAt: new Date(),
+                    },
+                  ]);
+                }}
+                sx={{
+                  px: 1.25,
+                  py: 0.35,
+                  minWidth: 0,
+                  fontSize: '0.7rem',
+                  textTransform: 'none',
+                  borderRadius: '6px',
+                  borderColor: 'var(--c-outline-variant)',
+                  bgcolor: 'var(--c-surface-container)',
+                  color: 'var(--c-on-surface)',
+                }}
+              >
+                New Chat
+              </Button>
+              <IconButton
+                onClick={() => setOpen(false)}
+                size="small"
+                aria-label="Close Cerulea AI"
+                sx={{
+                  color: 'var(--c-on-surface-variant)',
+                  border: '1px solid var(--c-outline-variant)',
+                  borderRadius: '8px',
+                  '&:hover': { bgcolor: 'var(--c-surface-container)' },
+                }}
+              >
+                <CloseIcon fontSize="small" />
+              </IconButton>
+            </Stack>
           </Stack>
 
-          {/* Context chip */}
-          {studio.projectType && (
+          {/* Screen 38: Mode Switch + Context Chip */}
+          <Stack direction="row" spacing={1} alignItems="center" justifyContent="space-between" flexWrap="wrap" sx={{ mt: 1.5 }}>
+            <Box
+              sx={{
+                display: 'inline-flex',
+                p: 0.35,
+                borderRadius: '6px',
+                bgcolor: 'var(--c-surface-container)',
+              }}
+            >
+              <Box
+                component="button"
+                type="button"
+                onClick={() => setAiMode('project')}
+                sx={{
+                  border: 'none',
+                  cursor: 'pointer',
+                  px: 1,
+                  py: 0.3,
+                  borderRadius: '4px',
+                  bgcolor: aiMode === 'project' ? 'var(--c-surface-lowest)' : 'transparent',
+                  fontSize: '0.6875rem',
+                  fontWeight: 600,
+                  color: aiMode === 'project' ? 'var(--c-on-surface)' : 'var(--c-on-surface-variant)',
+                }}
+              >
+                Project-aware
+              </Box>
+              <Box
+                component="button"
+                type="button"
+                onClick={() => setAiMode('discovery')}
+                sx={{
+                  border: 'none',
+                  cursor: 'pointer',
+                  px: 1,
+                  py: 0.3,
+                  borderRadius: '4px',
+                  bgcolor: aiMode === 'discovery' ? 'var(--c-surface-lowest)' : 'transparent',
+                  fontSize: '0.6875rem',
+                  fontWeight: 600,
+                  color: aiMode === 'discovery' ? 'var(--c-on-surface)' : 'var(--c-on-surface-variant)',
+                }}
+              >
+                Discovery
+              </Box>
+            </Box>
             <Chip
-              label={studio.projectType === 'blockchain' ? 'Private Blockchain project' : 'dApp project'}
+              label={studio.projectType === 'blockchain' ? 'Private Blockchain' : studio.projectType === 'dapp' ? 'dApp Blueprint' : 'Studio Ready'}
               size="small"
               sx={{
-                mt: 1.5, bgcolor: 'rgba(255,255,255,0.18)', color: 'white',
-                fontWeight: 600, fontSize: '0.68rem', border: '1px solid rgba(255,255,255,0.25)',
+                bgcolor: 'var(--c-surface-low)',
+                color: 'var(--c-on-surface)',
+                fontFamily: '"Source Code Pro", monospace',
+                fontWeight: 500,
+                fontSize: '0.6875rem',
+                border: '1px solid var(--c-outline-variant)',
               }}
             />
-          )}
+          </Stack>
         </Box>
 
         {/* Messages */}
@@ -274,7 +388,8 @@ export default function Assistant() {
                   <Avatar
                     sx={{
                       width: 28, height: 28, flexShrink: 0, mb: 0.5,
-                      background: 'linear-gradient(135deg, #3d5afe 0%, #7c3aed 100%)',
+                      bgcolor: '#004AAD',
+                      color: '#FFFFFF',
                       fontSize: '0.75rem',
                     }}
                   >
@@ -285,18 +400,18 @@ export default function Assistant() {
                   <Paper
                     elevation={0}
                     sx={{
-                      px: 1.75, py: 1.25, borderRadius: isUser ? '18px 18px 4px 18px' : '4px 18px 18px 18px',
+                      px: 1.75, py: 1.25, borderRadius: isUser ? '12px 12px 4px 12px' : '4px 12px 12px 12px',
                       bgcolor: isUser
-                        ? 'primary.main'
-                        : isLight ? '#f1f5ff' : 'rgba(255,255,255,0.07)',
-                      border: `1px solid ${isUser ? 'transparent' : alpha(theme.palette.divider, 0.5)}`,
+                        ? '#004AAD'
+                        : 'var(--c-surface-low)',
+                      border: `1px solid ${isUser ? 'transparent' : 'var(--c-outline-variant)'}`,
                     }}
                   >
                     <Typography
                       variant="body2"
                       sx={{
                         lineHeight: 1.6, whiteSpace: 'pre-line',
-                        color: isUser ? 'white' : 'text.primary',
+                        color: isUser ? '#FFFFFF' : 'var(--c-on-surface)',
                         fontSize: '0.84rem',
                       }}
                     >
@@ -407,8 +522,8 @@ export default function Assistant() {
             }}
             sx={{
               '& .MuiOutlinedInput-root': {
-                borderRadius: 3,
-                bgcolor: isLight ? alpha('#3d5afe', 0.04) : alpha('#3d5afe', 0.1),
+                borderRadius: 2,
+                bgcolor: 'var(--c-surface-lowest)',
               },
             }}
           />
@@ -420,10 +535,10 @@ export default function Assistant() {
                 disabled={isTyping || !input.trim()}
                 sx={{
                   mb: 0.25, width: 40, height: 40,
-                  bgcolor: input.trim() && !isTyping ? 'primary.main' : 'transparent',
-                  color: input.trim() && !isTyping ? 'white' : 'text.disabled',
+                  bgcolor: input.trim() && !isTyping ? 'var(--c-primary)' : 'var(--c-surface-container)',
+                  color: input.trim() && !isTyping ? '#FFFFFF' : 'var(--c-on-surface-variant)',
                   borderRadius: 2,
-                  '&:hover': { bgcolor: 'primary.dark', color: 'white' },
+                  '&:hover': { bgcolor: '#004AAD', color: '#FFFFFF' },
                   transition: 'all 0.2s',
                 }}
               >
@@ -435,8 +550,8 @@ export default function Assistant() {
 
         {/* Branding */}
         <Box sx={{ px: 2.5, pb: 1.75, flexShrink: 0, textAlign: 'center' }}>
-          <Typography variant="caption" color="text.disabled" sx={{ fontSize: '0.62rem' }}>
-            Powered by Cerulea AI. May make mistakes. Always verify critical details.
+          <Typography variant="caption" sx={{ fontSize: '0.68rem', color: 'var(--c-on-surface-variant)' }}>
+            Cerulea AI proposals require your confirmation before modifying project blueprints.
           </Typography>
         </Box>
       </Drawer>

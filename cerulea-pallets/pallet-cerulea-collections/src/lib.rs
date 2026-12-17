@@ -26,6 +26,28 @@ extern crate alloc;
 pub mod keys;
 pub mod weights;
 
+/// Authority allowed to change privacy classes and distribute collection keys.
+pub trait PrivacyManager<AccountId> {
+    fn may_manage(deployment: &pallet_cerulea_schema::primitives::DeploymentId, account: &AccountId) -> bool;
+}
+
+impl<AccountId> PrivacyManager<AccountId> for () {
+    fn may_manage(_deployment: &pallet_cerulea_schema::primitives::DeploymentId, _account: &AccountId) -> bool { true }
+}
+
+/// Checks client-sealed field setup against the installed Blueprint declaration.
+pub trait FieldEncryptionPolicy {
+    fn permits(deployment: &DeploymentId, collection: &CollectionId, field: &BoundedName, holders: &[BoundedName]) -> bool;
+    fn permits_holder(deployment: &DeploymentId, collection: &CollectionId, field: &BoundedName, holder: &BoundedName) -> bool;
+    fn declared(_deployment: &DeploymentId, _collection: &CollectionId, _field: &BoundedName) -> bool { false }
+    fn collection_declared(_deployment: &DeploymentId, _collection: &CollectionId) -> bool { false }
+}
+
+impl FieldEncryptionPolicy for () {
+    fn permits(_deployment: &DeploymentId, _collection: &CollectionId, _field: &BoundedName, _holders: &[BoundedName]) -> bool { false }
+    fn permits_holder(_deployment: &DeploymentId, _collection: &CollectionId, _field: &BoundedName, _holder: &BoundedName) -> bool { false }
+}
+
 #[cfg(feature = "runtime-benchmarks")]
 mod benchmarking;
 
@@ -39,8 +61,11 @@ mod tests;
 pub use pallet::*;
 pub use weights::WeightInfo;
 
+/// Version byte, twelve-byte nonce and sixteen-byte AES-GCM authentication tag.
+pub const SECURE_FIELD_MIN_BYTES: usize = 29;
+
 use alloc::{vec, vec::Vec};
-use cerulea_blueprint::{collections::PrivacyClass, types::CollectionId};
+use cerulea_blueprint::{collections::PrivacyClass, types::{CollectionId, FieldName, TypeDef}};
 use codec::{Decode, DecodeWithMemTracking, Encode, MaxEncodedLen};
 use frame_support::pallet_prelude::*;
 use frame_system::pallet_prelude::*;
@@ -49,6 +74,37 @@ use pallet_cerulea_schema::{
     registry::SchemaRegistry,
 };
 use pallet_cerulea_state::RecordStore;
+
+/// A ciphertext written alongside a typed record in the same action transaction.
+#[derive(Clone, Debug, PartialEq, Eq, Encode, Decode, DecodeWithMemTracking, TypeInfo)]
+pub struct SealedFieldWrite {
+    pub collection: CollectionId,
+    pub field: FieldName,
+    pub key: RecordKey,
+    pub epoch: u32,
+    pub sealed: Vec<u8>,
+}
+
+/// The action interpreter's access to opaque private-field values.
+pub trait SecureFieldStore {
+    fn exists(deployment: &DeploymentId, collection: &CollectionId, field: &FieldName, key: &RecordKey) -> bool;
+    fn rotation_pending(deployment: &DeploymentId, collection: &CollectionId, field: &FieldName) -> bool;
+    fn store(deployment: &DeploymentId, write: &SealedFieldWrite) -> DispatchResult;
+    fn remove(deployment: &DeploymentId, collection: &CollectionId, field: &FieldName, key: &RecordKey) -> DispatchResult;
+    /// Report whether `field` on `collection` is configured as encrypted (via Blueprint policy or `set_field_class`).
+    fn is_field_encrypted(_deployment: &DeploymentId, _collection: &CollectionId, _field: &FieldName) -> bool {
+        false
+    }
+}
+
+impl SecureFieldStore for () {
+    fn exists(_deployment: &DeploymentId, _collection: &CollectionId, _field: &FieldName, _key: &RecordKey) -> bool { false }
+    fn rotation_pending(_deployment: &DeploymentId, _collection: &CollectionId, _field: &FieldName) -> bool { false }
+    fn store(_deployment: &DeploymentId, _write: &SealedFieldWrite) -> DispatchResult {
+        Err(sp_runtime::DispatchError::Other("No secure field store configured"))
+    }
+    fn remove(_deployment: &DeploymentId, _collection: &CollectionId, _field: &FieldName, _key: &RecordKey) -> DispatchResult { Ok(()) }
+}
 
 /// The privacy class of one collection, as the Blockchain stores it.
 #[derive(
@@ -229,6 +285,12 @@ pub mod pallet {
 
         /// The store that holds the records.
         type Records: RecordStore<AccountId = Self::AccountId>;
+
+        /// The deployment authority for privacy and key changes.
+        type Manager: PrivacyManager<Self::AccountId>;
+
+        /// The installed Blueprint policy for fields encrypted by their clients.
+        type FieldPolicy: FieldEncryptionPolicy;
 
         /// The largest number of records one class change page rewrites.
         #[pallet::constant]
@@ -424,6 +486,76 @@ pub mod pallet {
         OptionQuery,
     >;
 
+    /// Marks fields whose sealed values and key envelopes were supplied off chain.
+    #[pallet::storage]
+    pub type SecureFieldClasses<T: Config> = StorageDoubleMap<
+        _, Blake2_128Concat, CollectionKey, Blake2_128Concat, BoundedName, bool, ValueQuery,
+    >;
+
+    /// An opaque sealed field value; the transaction carries ciphertext only.
+    #[pallet::storage]
+    pub type SealedFieldValues<T: Config> = StorageNMap<
+        _, (
+            NMapKey<Blake2_128Concat, CollectionKey>,
+            NMapKey<Blake2_128Concat, BoundedName>,
+            NMapKey<Blake2_128Concat, RecordKey>,
+        ),
+        (u32, BoundedVec<u8, T::MaxPayloadBytes>),
+        OptionQuery,
+    >;
+
+    /// The inactive buffer used to stage a complete client-reencrypted epoch.
+    #[pallet::storage]
+    pub type AlternateSealedFieldValues<T: Config> = StorageNMap<
+        _, (
+            NMapKey<Blake2_128Concat, CollectionKey>,
+            NMapKey<Blake2_128Concat, BoundedName>,
+            NMapKey<Blake2_128Concat, RecordKey>,
+        ),
+        (u32, BoundedVec<u8, T::MaxPayloadBytes>), OptionQuery,
+    >;
+
+    /// Which sealed-value buffer is current for each field.
+    #[pallet::storage]
+    pub type ActiveSealedBuffer<T: Config> = StorageDoubleMap<
+        _, Blake2_128Concat, CollectionKey, Blake2_128Concat, BoundedName, bool, ValueQuery,
+    >;
+
+    /// Pending secure rotation metadata. Individual values remain in the inactive buffer.
+    #[pallet::storage]
+    pub type SecureRotationEpoch<T: Config> = StorageDoubleMap<
+        _, Blake2_128Concat, CollectionKey, Blake2_128Concat, BoundedName, u32, OptionQuery,
+    >;
+    #[pallet::storage]
+    pub type SecureRotationCommitment<T: Config> = StorageDoubleMap<
+        _, Blake2_128Concat, CollectionKey, Blake2_128Concat, BoundedName, [u8; 32], OptionQuery,
+    >;
+    #[pallet::storage]
+    pub type SecureRotationHolders<T: Config> = StorageDoubleMap<
+        _, Blake2_128Concat, CollectionKey, Blake2_128Concat, BoundedName,
+        BoundedVec<BoundedName, T::MaxKeyHolders>, OptionQuery,
+    >;
+    #[pallet::storage]
+    pub type SecureRotationExpected<T: Config> = StorageDoubleMap<
+        _, Blake2_128Concat, CollectionKey, Blake2_128Concat, BoundedName, u32, ValueQuery,
+    >;
+    #[pallet::storage]
+    pub type SecureRotationStaged<T: Config> = StorageDoubleMap<
+        _, Blake2_128Concat, CollectionKey, Blake2_128Concat, BoundedName, u32, ValueQuery,
+    >;
+    #[pallet::storage]
+    pub type SecureRotationGeneration<T: Config> = StorageDoubleMap<
+        _, Blake2_128Concat, CollectionKey, Blake2_128Concat, BoundedName, u32, ValueQuery,
+    >;
+    #[pallet::storage]
+    pub type SecureRotationStagedGeneration<T: Config> = StorageNMap<
+        _, (
+            NMapKey<Blake2_128Concat, CollectionKey>,
+            NMapKey<Blake2_128Concat, BoundedName>,
+            NMapKey<Blake2_128Concat, RecordKey>,
+        ), u32, ValueQuery,
+    >;
+
     #[pallet::event]
     #[pallet::generate_deposit(pub(super) fn deposit_event)]
     pub enum Event<T: Config> {
@@ -576,10 +708,24 @@ pub mod pallet {
             /// The record key.
             key: RecordKey,
         },
+        /// A field was configured for client-sealed values without publishing a key.
+        SecureFieldConfigured { deployment: DeploymentId, collection: BoundedName, field: BoundedName, epoch: u32 },
+        /// The chain accepted one opaque sealed field value.
+        SealedFieldStored { deployment: DeploymentId, collection: BoundedName, field: BoundedName, key: RecordKey, epoch: u32 },
+        /// A deleted typed record no longer has a private-field ciphertext.
+        SealedFieldRemoved { deployment: DeploymentId, collection: BoundedName, field: BoundedName, key: RecordKey },
+        /// A full field re-encryption began without publishing either key.
+        SecureRotationStarted { deployment: DeploymentId, collection: BoundedName, field: BoundedName, epoch: u32, records: u32 },
+        /// One record's ciphertext was staged under the next key epoch.
+        SecureRotationValueStaged { deployment: DeploymentId, collection: BoundedName, field: BoundedName, key: RecordKey, epoch: u32 },
+        /// The current epoch was restored after abandoning a staged rotation.
+        SecureRotationAborted { deployment: DeploymentId, collection: BoundedName, field: BoundedName, epoch: u32 },
     }
 
     #[pallet::error]
     pub enum Error<T> {
+        /// This account cannot change the deployment's privacy or key policy.
+        NotManager,
         /// The name runs past 128 bytes. Shorten the collection name or
         /// the role name.
         NameTooLong,
@@ -634,6 +780,30 @@ pub mod pallet {
         KeyUnchanged,
         /// The field name is empty. Supply the Blueprint field name.
         FieldNameEmpty,
+        /// The field does not exist in the declared record type.
+        FieldUnknown,
+        /// A secure field cannot be changed through a legacy key-bearing call.
+        SecureFieldRequired,
+        /// A value was submitted under an old or future field key epoch.
+        WrongFieldEpoch,
+        /// The submitted encrypted payload is too short to carry an authentication tag.
+        SealedPayloadTooShort,
+        /// The ciphertext exceeds the chain's per-field payload bound.
+        SealedPayloadTooLarge,
+        /// Secure field setup requires an empty collection; existing plain records need migration.
+        ExistingRecords,
+        /// A secure field has already been configured.
+        SecureFieldAlreadyConfigured,
+        /// The key holder was not declared for this field.
+        RoleNotHolder,
+        /// The installed Blueprint does not declare this field and its exact key-holder set.
+        FieldPolicyMismatch,
+        /// A secure rotation is already pending or no rotation exists for this call.
+        SecureRotationState,
+        /// Not every record has ciphertext staged under the next key.
+        SecureRotationIncomplete,
+        /// A key envelope is missing for a next-epoch holder.
+        SecureRotationEnvelopeMissing,
     }
 
     #[pallet::call]
@@ -655,7 +825,7 @@ pub mod pallet {
             present_key: Option<[u8; 32]>,
             next_key: Option<[u8; 32]>,
         ) -> DispatchResult {
-            let _ = ensure_signed(origin)?;
+            Self::ensure_manager(origin, &deployment)?;
             let id = Self::collection_id(&collection)?;
             let slot = CollectionKey::new(deployment, collection.clone());
             ensure!(
@@ -666,6 +836,10 @@ pub mod pallet {
                 Changes::<T>::get(&slot).is_none(),
                 Error::<T>::ChangePending
             );
+            ensure!(!T::FieldPolicy::collection_declared(&deployment, &id),
+                Error::<T>::FieldPolicyMismatch);
+            ensure!(SecureFieldClasses::<T>::iter_prefix(&slot).next().is_none(),
+                Error::<T>::FieldPolicyMismatch);
 
             let from = Self::level(&deployment, &id);
             ensure!(
@@ -716,8 +890,9 @@ pub mod pallet {
             present_key: Option<[u8; 32]>,
             next_key: Option<[u8; 32]>,
         ) -> DispatchResult {
-            let _ = ensure_signed(origin)?;
+            Self::ensure_manager(origin, &deployment)?;
             let id = Self::collection_id(&collection)?;
+            ensure!(!T::FieldPolicy::collection_declared(&deployment, &id), Error::<T>::FieldPolicyMismatch);
             let slot = CollectionKey::new(deployment, collection);
             ensure!(Changes::<T>::get(&slot).is_some(), Error::<T>::ChangeAbsent);
             Self::run_page(&deployment, &id, &slot, present_key, next_key)
@@ -738,7 +913,9 @@ pub mod pallet {
             role_key: [u8; 32],
             content_key: [u8; 32],
         ) -> DispatchResult {
-            let _ = ensure_signed(origin)?;
+            Self::ensure_manager(origin, &deployment)?;
+            let id = Self::collection_id(&collection)?;
+            ensure!(!T::FieldPolicy::collection_declared(&deployment, &id), Error::<T>::FieldPolicyMismatch);
             let slot = CollectionKey::new(deployment, collection.clone());
             let epoch = KeyEpochs::<T>::get(&slot);
             Self::check_content_key(&slot, epoch, Some(content_key))?;
@@ -787,7 +964,7 @@ pub mod pallet {
             collection: BoundedName,
             role: BoundedName,
         ) -> DispatchResult {
-            let _ = ensure_signed(origin)?;
+            Self::ensure_manager(origin, &deployment)?;
             let slot = CollectionKey::new(deployment, collection.clone());
             let epoch = KeyEpochs::<T>::get(&slot);
             ensure!(
@@ -829,8 +1006,9 @@ pub mod pallet {
             next_key: [u8; 32],
             holders: BoundedVec<(BoundedName, [u8; 32]), T::MaxKeyHolders>,
         ) -> DispatchResult {
-            let _ = ensure_signed(origin)?;
+            Self::ensure_manager(origin, &deployment)?;
             let id = Self::collection_id(&collection)?;
+            ensure!(!T::FieldPolicy::collection_declared(&deployment, &id), Error::<T>::FieldPolicyMismatch);
             let slot = CollectionKey::new(deployment, collection.clone());
             ensure!(
                 T::Schema::collection(&deployment, &id).is_some(),
@@ -937,10 +1115,12 @@ pub mod pallet {
             holders: BoundedVec<BoundedName, T::MaxKeyHolders>,
             next_key: Option<[u8; 32]>,
         ) -> DispatchResult {
-            let _ = ensure_signed(origin)?;
+            Self::ensure_manager(origin, &deployment)?;
             ensure!(!field.is_empty(), Error::<T>::FieldNameEmpty);
             let id = Self::collection_id(&collection)?;
             let slot = CollectionKey::new(deployment, collection.clone());
+            ensure!(!SecureFieldClasses::<T>::get(&slot, &field), Error::<T>::SecureFieldRequired);
+            ensure!(!T::FieldPolicy::declared(&deployment, &id, &field), Error::<T>::SecureFieldRequired);
             ensure!(
                 T::Schema::collection(&deployment, &id).is_some(),
                 Error::<T>::CollectionUnknown
@@ -982,9 +1162,12 @@ pub mod pallet {
             role_key: [u8; 32],
             content_key: [u8; 32],
         ) -> DispatchResult {
-            let _ = ensure_signed(origin)?;
+            Self::ensure_manager(origin, &deployment)?;
             ensure!(!field.is_empty(), Error::<T>::FieldNameEmpty);
             let slot = CollectionKey::new(deployment, collection.clone());
+            ensure!(!SecureFieldClasses::<T>::get(&slot, &field), Error::<T>::SecureFieldRequired);
+            let id = Self::collection_id(&collection)?;
+            ensure!(!T::FieldPolicy::declared(&deployment, &id, &field), Error::<T>::SecureFieldRequired);
             let epoch = FieldKeyEpochs::<T>::get(&slot, &field);
             Self::check_field_content_key(&slot, &field, epoch, Some(content_key))?;
             if let Some(held) = FieldRoleKeyHashes::<T>::get((
@@ -1045,9 +1228,11 @@ pub mod pallet {
             field: BoundedName,
             role: BoundedName,
         ) -> DispatchResult {
-            let _ = ensure_signed(origin)?;
+            Self::ensure_manager(origin, &deployment)?;
             ensure!(!field.is_empty(), Error::<T>::FieldNameEmpty);
             let slot = CollectionKey::new(deployment, collection.clone());
+            let id = Self::collection_id(&collection)?;
+            ensure!(!T::FieldPolicy::declared(&deployment, &id, &field), Error::<T>::SecureFieldRequired);
             let epoch = FieldKeyEpochs::<T>::get(&slot, &field);
             ensure!(
                 FieldWrappedKeys::<T>::contains_key((
@@ -1085,10 +1270,12 @@ pub mod pallet {
             next_key: [u8; 32],
             holders: BoundedVec<(BoundedName, [u8; 32]), T::MaxKeyHolders>,
         ) -> DispatchResult {
-            let _ = ensure_signed(origin)?;
+            Self::ensure_manager(origin, &deployment)?;
             ensure!(!field.is_empty(), Error::<T>::FieldNameEmpty);
             let id = Self::collection_id(&collection)?;
             let slot = CollectionKey::new(deployment, collection.clone());
+            ensure!(!SecureFieldClasses::<T>::get(&slot, &field), Error::<T>::SecureFieldRequired);
+            ensure!(!T::FieldPolicy::declared(&deployment, &id, &field), Error::<T>::SecureFieldRequired);
             ensure!(
                 T::Schema::collection(&deployment, &id).is_some(),
                 Error::<T>::CollectionUnknown
@@ -1181,10 +1368,228 @@ pub mod pallet {
             });
             Ok(())
         }
+
+        /// Configure a field for values encrypted before transaction submission.
+        /// Only the key commitment enters the block; no secret key is an argument.
+        #[pallet::call_index(11)]
+        #[pallet::weight(T::WeightInfo::configure_secure_field())]
+        pub fn configure_secure_field(
+            origin: OriginFor<T>,
+            deployment: DeploymentId,
+            collection: BoundedName,
+            field: BoundedName,
+            holders: BoundedVec<BoundedName, T::MaxKeyHolders>,
+            content_key_commitment: [u8; 32],
+        ) -> DispatchResult {
+            Self::ensure_manager(origin, &deployment)?;
+            ensure!(!field.is_empty(), Error::<T>::FieldNameEmpty);
+            let id = Self::collection_id(&collection)?;
+            let declared = T::Schema::collection(&deployment, &id)
+                .ok_or(Error::<T>::CollectionUnknown)?;
+            let declared_level = PrivacyLevel::of(&declared.privacy);
+            ensure!(matches!(declared_level, PrivacyLevel::Open | PrivacyLevel::Encrypted), Error::<T>::FieldPolicyMismatch);
+            ensure!(Self::level(&deployment, &id) == declared_level, Error::<T>::FieldPolicyMismatch);
+            ensure!(T::FieldPolicy::permits(&deployment, &id, &field, holders.as_slice()), Error::<T>::FieldPolicyMismatch);
+            let record = T::Schema::type_def(&deployment, &declared.record_type)
+                .ok_or(Error::<T>::FieldUnknown)?;
+            let TypeDef::Record(record) = record else {
+                return Err(Error::<T>::FieldUnknown.into());
+            };
+            ensure!(record.fields.iter().any(|entry| entry.name.as_str().as_bytes() == field.as_slice()), Error::<T>::FieldUnknown);
+            ensure!(T::Records::count(&deployment, &id) == 0, Error::<T>::ExistingRecords);
+            let slot = CollectionKey::new(deployment, collection.clone());
+            ensure!(Changes::<T>::get(&slot).is_none(), Error::<T>::ChangePending);
+            ensure!(!SecureFieldClasses::<T>::get(&slot, &field), Error::<T>::SecureFieldAlreadyConfigured);
+            ensure!(!FieldClasses::<T>::contains_key(&slot, &field), Error::<T>::SecureFieldAlreadyConfigured);
+            let epoch = 1;
+            FieldClasses::<T>::insert(&slot, &field, PrivacyLevel::Encrypted);
+            FieldKeyEpochs::<T>::insert(&slot, &field, epoch);
+            FieldKeyHolders::<T>::insert(&slot, &field, holders);
+            FieldContentKeyHashes::<T>::insert((slot.clone(), field.clone(), epoch), content_key_commitment);
+            SecureFieldClasses::<T>::insert(&slot, &field, true);
+            Self::deposit_event(Event::SecureFieldConfigured { deployment, collection, field, epoch });
+            Ok(())
+        }
+
+        /// Publish a content-key envelope prepared on the client for a declared holder.
+        #[pallet::call_index(12)]
+        #[pallet::weight(T::WeightInfo::publish_secure_field_key())]
+        pub fn publish_secure_field_key(
+            origin: OriginFor<T>,
+            deployment: DeploymentId,
+            collection: BoundedName,
+            field: BoundedName,
+            role: BoundedName,
+            epoch: u32,
+            role_key_commitment: [u8; 32],
+            wrapped_key: BoundedVec<u8, T::MaxWrappedKeyBytes>,
+        ) -> DispatchResult {
+            Self::ensure_manager(origin, &deployment)?;
+            let slot = CollectionKey::new(deployment, collection.clone());
+            ensure!(SecureFieldClasses::<T>::get(&slot, &field), Error::<T>::SecureFieldRequired);
+            let holders = if let Some(pending) = SecureRotationEpoch::<T>::get(&slot, &field) {
+                ensure!(pending == epoch, Error::<T>::WrongFieldEpoch);
+                SecureRotationHolders::<T>::get(&slot, &field).ok_or(Error::<T>::SecureRotationState)?
+            } else {
+                ensure!(FieldKeyEpochs::<T>::get(&slot, &field) == epoch, Error::<T>::WrongFieldEpoch);
+                FieldKeyHolders::<T>::get(&slot, &field)
+            };
+            ensure!(holders.contains(&role), Error::<T>::RoleNotHolder);
+            // A 32-byte AES content key wrapped with AES-KW has a fixed 40-byte envelope.
+            ensure!(wrapped_key.len() == 40, Error::<T>::SealedPayloadTooShort);
+            FieldWrappedKeys::<T>::insert((slot.clone(), field.clone(), role.clone(), epoch), wrapped_key);
+            FieldRoleKeyHashes::<T>::insert((slot, field.clone(), role.clone(), epoch), role_key_commitment);
+            Self::deposit_event(Event::FieldKeyDistributed { deployment, collection, field, role, epoch });
+            Ok(())
+        }
+
+        /// Freeze a private field and begin staging a complete re-encrypted epoch.
+        #[pallet::call_index(14)]
+        #[pallet::weight(T::WeightInfo::begin_secure_rotation())]
+        pub fn begin_secure_rotation(
+            origin: OriginFor<T>,
+            deployment: DeploymentId,
+            collection: BoundedName,
+            field: BoundedName,
+            next_key_commitment: [u8; 32],
+            next_holders: BoundedVec<BoundedName, T::MaxKeyHolders>,
+        ) -> DispatchResult {
+            Self::ensure_manager(origin, &deployment)?;
+            let id = Self::collection_id(&collection)?;
+            let slot = CollectionKey::new(deployment, collection.clone());
+            ensure!(SecureFieldClasses::<T>::get(&slot, &field), Error::<T>::SecureFieldRequired);
+            ensure!(!SecureRotationEpoch::<T>::contains_key(&slot, &field), Error::<T>::SecureRotationState);
+            ensure!(!next_holders.is_empty(), Error::<T>::RoleNotHolder);
+            for (index, holder) in next_holders.iter().enumerate() {
+                ensure!(!next_holders[..index].contains(holder), Error::<T>::RoleNotHolder);
+                ensure!(T::FieldPolicy::permits_holder(&deployment, &id, &field, holder), Error::<T>::RoleNotHolder);
+            }
+            let live = FieldKeyEpochs::<T>::get(&slot, &field);
+            let next = live.checked_add(1).ok_or(Error::<T>::SecureRotationState)?;
+            ensure!(FieldContentKeyHashes::<T>::get((slot.clone(), field.clone(), live)) != Some(next_key_commitment), Error::<T>::KeyUnchanged);
+            let generation = SecureRotationGeneration::<T>::get(&slot, &field)
+                .checked_add(1).ok_or(Error::<T>::SecureRotationState)?;
+            let expected = T::Records::count(&deployment, &id);
+            SecureRotationGeneration::<T>::insert(&slot, &field, generation);
+            SecureRotationEpoch::<T>::insert(&slot, &field, next);
+            SecureRotationCommitment::<T>::insert(&slot, &field, next_key_commitment);
+            SecureRotationHolders::<T>::insert(&slot, &field, next_holders);
+            SecureRotationExpected::<T>::insert(&slot, &field, expected);
+            SecureRotationStaged::<T>::insert(&slot, &field, 0);
+            Self::deposit_event(Event::SecureRotationStarted { deployment, collection, field, epoch: next, records: expected });
+            Ok(())
+        }
+
+        /// Stage a client-created ciphertext for one record in the inactive buffer.
+        #[pallet::call_index(15)]
+        #[pallet::weight(T::WeightInfo::stage_secure_rotation_value())]
+        pub fn stage_secure_rotation_value(
+            origin: OriginFor<T>,
+            deployment: DeploymentId,
+            collection: BoundedName,
+            field: BoundedName,
+            key: RecordKey,
+            sealed: BoundedVec<u8, T::MaxPayloadBytes>,
+        ) -> DispatchResult {
+            Self::ensure_manager(origin, &deployment)?;
+            let id = Self::collection_id(&collection)?;
+            ensure!(T::Records::read(&deployment, &id, &key).is_some(), Error::<T>::RecordAbsent);
+            ensure!(sealed.len() >= SECURE_FIELD_MIN_BYTES && sealed[0] == 1, Error::<T>::SealedPayloadTooShort);
+            let slot = CollectionKey::new(deployment, collection.clone());
+            let epoch = SecureRotationEpoch::<T>::get(&slot, &field).ok_or(Error::<T>::SecureRotationState)?;
+            let generation = SecureRotationGeneration::<T>::get(&slot, &field);
+            if SecureRotationStagedGeneration::<T>::get((slot.clone(), field.clone(), key.clone())) != generation {
+                SecureRotationStaged::<T>::mutate(&slot, &field, |count| *count = count.saturating_add(1));
+                SecureRotationStagedGeneration::<T>::insert((slot.clone(), field.clone(), key.clone()), generation);
+            }
+            if ActiveSealedBuffer::<T>::get(&slot, &field) {
+                SealedFieldValues::<T>::insert((slot, field.clone(), key.clone()), (epoch, sealed));
+            } else {
+                AlternateSealedFieldValues::<T>::insert((slot, field.clone(), key.clone()), (epoch, sealed));
+            }
+            Self::deposit_event(Event::SecureRotationValueStaged { deployment, collection, field, key, epoch });
+            Ok(())
+        }
+
+        /// Switch the live epoch after every record and every holder envelope is ready.
+        #[pallet::call_index(16)]
+        #[pallet::weight(T::WeightInfo::finish_secure_rotation())]
+        pub fn finish_secure_rotation(
+            origin: OriginFor<T>,
+            deployment: DeploymentId,
+            collection: BoundedName,
+            field: BoundedName,
+        ) -> DispatchResult {
+            Self::ensure_manager(origin, &deployment)?;
+            let id = Self::collection_id(&collection)?;
+            let slot = CollectionKey::new(deployment, collection.clone());
+            let epoch = SecureRotationEpoch::<T>::get(&slot, &field).ok_or(Error::<T>::SecureRotationState)?;
+            let expected = SecureRotationExpected::<T>::get(&slot, &field);
+            ensure!(SecureRotationStaged::<T>::get(&slot, &field) == expected
+                && T::Records::count(&deployment, &id) == expected, Error::<T>::SecureRotationIncomplete);
+            let holders = SecureRotationHolders::<T>::get(&slot, &field).ok_or(Error::<T>::SecureRotationState)?;
+            for role in holders.iter() {
+                ensure!(FieldWrappedKeys::<T>::contains_key((slot.clone(), field.clone(), role.clone(), epoch)),
+                    Error::<T>::SecureRotationEnvelopeMissing);
+            }
+            let commitment = SecureRotationCommitment::<T>::get(&slot, &field).ok_or(Error::<T>::SecureRotationState)?;
+            let present_epoch = FieldKeyEpochs::<T>::get(&slot, &field);
+            let previous_holders = FieldKeyHolders::<T>::get(&slot, &field);
+            for role in previous_holders.iter().filter(|role| !holders.contains(role)) {
+                FieldWrappedKeys::<T>::remove((slot.clone(), field.clone(), role.clone(), present_epoch));
+                FieldRoleKeyHashes::<T>::remove((slot.clone(), field.clone(), role.clone(), present_epoch));
+            }
+            FieldContentKeyHashes::<T>::insert((slot.clone(), field.clone(), epoch), commitment);
+            FieldKeyHolders::<T>::insert(&slot, &field, holders);
+            FieldKeyEpochs::<T>::insert(&slot, &field, epoch);
+            ActiveSealedBuffer::<T>::mutate(&slot, &field, |active| *active = !*active);
+            SecureRotationEpoch::<T>::remove(&slot, &field);
+            SecureRotationCommitment::<T>::remove(&slot, &field);
+            SecureRotationHolders::<T>::remove(&slot, &field);
+            SecureRotationExpected::<T>::remove(&slot, &field);
+            SecureRotationStaged::<T>::remove(&slot, &field);
+            Self::retire_field_epoch(&slot, &field, epoch);
+            Self::deposit_event(Event::FieldKeyRotated { deployment, collection, field,
+                from_epoch: present_epoch, to_epoch: epoch });
+            Ok(())
+        }
+
+        /// Abandon a staged epoch without touching live ciphertext or its envelopes.
+        #[pallet::call_index(17)]
+        #[pallet::weight(T::WeightInfo::abort_secure_rotation())]
+        pub fn abort_secure_rotation(
+            origin: OriginFor<T>,
+            deployment: DeploymentId,
+            collection: BoundedName,
+            field: BoundedName,
+        ) -> DispatchResult {
+            Self::ensure_manager(origin, &deployment)?;
+            let slot = CollectionKey::new(deployment, collection.clone());
+            let epoch = SecureRotationEpoch::<T>::get(&slot, &field).ok_or(Error::<T>::SecureRotationState)?;
+            if let Some(holders) = SecureRotationHolders::<T>::get(&slot, &field) {
+                for role in holders.iter() {
+                    FieldWrappedKeys::<T>::remove((slot.clone(), field.clone(), role.clone(), epoch));
+                    FieldRoleKeyHashes::<T>::remove((slot.clone(), field.clone(), role.clone(), epoch));
+                }
+            }
+            SecureRotationEpoch::<T>::remove(&slot, &field);
+            SecureRotationCommitment::<T>::remove(&slot, &field);
+            SecureRotationHolders::<T>::remove(&slot, &field);
+            SecureRotationExpected::<T>::remove(&slot, &field);
+            SecureRotationStaged::<T>::remove(&slot, &field);
+            Self::deposit_event(Event::SecureRotationAborted { deployment, collection, field, epoch });
+            Ok(())
+        }
     }
 }
 
 impl<T: Config> Pallet<T> {
+    fn ensure_manager(origin: OriginFor<T>, deployment: &DeploymentId) -> DispatchResult {
+        let account = ensure_signed(origin)?;
+        ensure!(T::Manager::may_manage(deployment, &account), Error::<T>::NotManager);
+        Ok(())
+    }
+
     fn collection_id(name: &BoundedName) -> Result<CollectionId, DispatchError> {
         let text = alloc::string::String::from_utf8(name.to_vec())
             .map_err(|_| Error::<T>::CollectionUnknown)?;
@@ -1273,6 +1678,7 @@ impl<T: Config> Pallet<T> {
         ensure!(!field.is_empty(), Error::<T>::FieldNameEmpty);
         let name = name_of(collection.as_str()).map_err(|_| Error::<T>::NameTooLong)?;
         let slot = CollectionKey::new(*deployment, name);
+        ensure!(!SecureFieldClasses::<T>::get(&slot, field), Error::<T>::SecureFieldRequired);
         let class = Self::field_level(deployment, collection, field);
         match class {
             PrivacyLevel::Open => {
@@ -1310,6 +1716,7 @@ impl<T: Config> Pallet<T> {
         ensure!(!field.is_empty(), Error::<T>::FieldNameEmpty);
         let name = name_of(collection.as_str()).map_err(|_| Error::<T>::NameTooLong)?;
         let slot = CollectionKey::new(*deployment, name);
+        ensure!(!SecureFieldClasses::<T>::get(&slot, field), Error::<T>::SecureFieldRequired);
         if !Self::field_level(deployment, collection, field).is_sealed() {
             return Ok(stored.to_vec());
         }
@@ -1646,5 +2053,80 @@ impl<T: Config> PrivacyRegistry for Pallet<T> {
             Some(held) => held == keys::commitment(payload),
             None => false,
         }
+    }
+}
+
+impl<T: Config> SecureFieldStore for Pallet<T> {
+    fn exists(deployment: &DeploymentId, collection: &CollectionId, field: &FieldName, key: &RecordKey) -> bool {
+        let (Ok(collection), Ok(field)) = (name_of(collection.as_str()), name_of(field.as_str())) else {
+            return false;
+        };
+        let slot = CollectionKey::new(*deployment, collection);
+        let epoch = FieldKeyEpochs::<T>::get(&slot, &field);
+        let held = if ActiveSealedBuffer::<T>::get(&slot, &field) {
+            AlternateSealedFieldValues::<T>::get((slot, field, key.clone()))
+        } else {
+            SealedFieldValues::<T>::get((slot, field, key.clone()))
+        };
+        held.is_some_and(|(stored_epoch, _)| stored_epoch == epoch)
+    }
+
+    fn rotation_pending(deployment: &DeploymentId, collection: &CollectionId, field: &FieldName) -> bool {
+        let (Ok(collection), Ok(field)) = (name_of(collection.as_str()), name_of(field.as_str())) else {
+            return false;
+        };
+        SecureRotationEpoch::<T>::contains_key(CollectionKey::new(*deployment, collection), field)
+    }
+
+    fn is_field_encrypted(deployment: &DeploymentId, collection: &CollectionId, field: &FieldName) -> bool {
+        let (Ok(collection), Ok(field)) = (name_of(collection.as_str()), name_of(field.as_str())) else {
+            return false;
+        };
+        let slot = CollectionKey::new(*deployment, collection);
+        SecureFieldClasses::<T>::get(&slot, &field)
+            || FieldClasses::<T>::get(&slot, &field) == Some(PrivacyLevel::Encrypted)
+    }
+
+    fn store(deployment: &DeploymentId, write: &SealedFieldWrite) -> DispatchResult {
+        ensure!(T::Records::read(deployment, &write.collection, &write.key).is_some(), Error::<T>::RecordAbsent);
+        let collection = name_of(write.collection.as_str()).map_err(|_| Error::<T>::NameTooLong)?;
+        let field = name_of(write.field.as_str()).map_err(|_| Error::<T>::NameTooLong)?;
+        let slot = CollectionKey::new(*deployment, collection.clone());
+        ensure!(
+            SecureFieldClasses::<T>::get(&slot, &field)
+                || FieldClasses::<T>::get(&slot, &field) == Some(PrivacyLevel::Encrypted),
+            Error::<T>::SecureFieldRequired
+        );
+        ensure!(!SecureRotationEpoch::<T>::contains_key(&slot, &field), Error::<T>::SecureRotationState);
+        ensure!(FieldKeyEpochs::<T>::get(&slot, &field) == write.epoch, Error::<T>::WrongFieldEpoch);
+        for holder in FieldKeyHolders::<T>::get(&slot, &field).iter() {
+            ensure!(FieldWrappedKeys::<T>::contains_key((slot.clone(), field.clone(), holder.clone(), write.epoch)),
+                Error::<T>::SecureRotationEnvelopeMissing);
+        }
+        ensure!(write.sealed.len() >= SECURE_FIELD_MIN_BYTES && write.sealed[0] == 1, Error::<T>::SealedPayloadTooShort);
+        let sealed: BoundedVec<u8, T::MaxPayloadBytes> = BoundedVec::try_from(write.sealed.clone())
+            .map_err(|_| Error::<T>::SealedPayloadTooLarge)?;
+        if ActiveSealedBuffer::<T>::get(&slot, &field) {
+            AlternateSealedFieldValues::<T>::insert((slot, field.clone(), write.key.clone()), (write.epoch, sealed));
+        } else {
+            SealedFieldValues::<T>::insert((slot, field.clone(), write.key.clone()), (write.epoch, sealed));
+        }
+        Pallet::<T>::deposit_event(Event::SealedFieldStored {
+            deployment: *deployment, collection, field, key: write.key.clone(), epoch: write.epoch,
+        });
+        Ok(())
+    }
+
+    fn remove(deployment: &DeploymentId, collection: &CollectionId, field: &FieldName, key: &RecordKey) -> DispatchResult {
+        let collection = name_of(collection.as_str()).map_err(|_| Error::<T>::NameTooLong)?;
+        let field = name_of(field.as_str()).map_err(|_| Error::<T>::NameTooLong)?;
+        let slot = CollectionKey::new(*deployment, collection.clone());
+        SealedFieldValues::<T>::remove((slot.clone(), field.clone(), key.clone()));
+        AlternateSealedFieldValues::<T>::remove((slot.clone(), field.clone(), key.clone()));
+        SecureRotationStagedGeneration::<T>::remove((slot, field.clone(), key.clone()));
+        Pallet::<T>::deposit_event(Event::SealedFieldRemoved {
+            deployment: *deployment, collection, field, key: key.clone(),
+        });
+        Ok(())
     }
 }

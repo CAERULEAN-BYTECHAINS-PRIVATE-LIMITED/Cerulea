@@ -81,8 +81,8 @@ export function renderGeneratedApplicationHtml(params: {
   const rolePerm = perms.find(
     (p) => p.role === activeRole && (!params.collections[0]?.name || p.collection === params.collections[0].name)
   );
-  const canCreate = perms.length === 0 || rolePerm?.create !== false;
-  const canUpdate = perms.length === 0 || rolePerm?.update !== false;
+  const canCreate = rolePerm?.create === true;
+  const canUpdate = rolePerm?.update === true;
 
   const i18nCatalogue: Record<string, string> = {
     'app.title': params.appName || 'Cerulea Application',

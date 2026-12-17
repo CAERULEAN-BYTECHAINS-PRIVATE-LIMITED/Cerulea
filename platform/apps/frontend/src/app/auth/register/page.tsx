@@ -102,19 +102,19 @@ export default function RegisterPage() {
 
   return (
     <Box sx={{
-      display: 'grid', placeItems: 'center', minHeight: '100vh', py: 3,
-      background: 'radial-gradient(1200px 600px at 10% 10%, rgba(99,102,241,.18), transparent), radial-gradient(1000px 500px at 90% 10%, rgba(16,185,129,.12), transparent)'
+      display: 'grid', placeItems: 'center', minHeight: 'calc(100vh - 64px)', py: 4, px: 2,
+      bgcolor: 'var(--c-surface)',
     }}>
       <Paper elevation={0} sx={{
-        width: 440, p: 3, borderRadius: 3,
-        backdropFilter: 'blur(16px)',
-        backgroundColor: 'rgba(255,255,255,0.08)',
-        border: '1px solid rgba(255,255,255,0.16)'
+        width: '100%', maxWidth: 440, p: 4, borderRadius: '16px',
+        bgcolor: 'var(--c-surface-lowest)',
+        border: '1px solid var(--c-outline-variant)',
+        boxShadow: '0 4px 16px rgba(0, 29, 50, 0.06)',
       }}>
-        <Typography variant="h5" sx={{ mb: 0.75, fontWeight: 700 }}>
+        <Typography variant="h5" sx={{ mb: 0.75, fontFamily: '"Red Hat Text", sans-serif', fontWeight: 700, color: 'var(--c-on-surface)' }}>
           {!enrolment ? 'Create your account' : 'Set up 2FA'}
         </Typography>
-        <Typography variant="body2" sx={{ mb: 2.5, opacity: .8 }}>
+        <Typography variant="body2" sx={{ mb: 2.5, color: 'var(--c-on-surface-variant)' }}>
           {!enrolment ? 'Step 1 of 2 · Account details' : 'Step 2 of 2 · Scan QR code and verify'}
         </Typography>
         {err && <Alert severity="error" sx={{ mb: 2 }}>{err}</Alert>}

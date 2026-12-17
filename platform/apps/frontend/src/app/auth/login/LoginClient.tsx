@@ -4,8 +4,11 @@ import { useState } from 'react';
 import { signIn } from 'next-auth/react';
 import { useSearchParams } from 'next/navigation';
 import {
-  Box, Paper, Typography, TextField, Button, Stack, Link, Alert
+  Box, Paper, Typography, TextField, Button, Stack, Link, Alert, IconButton, InputAdornment
 } from '@mui/material';
+import VisibilityOutlinedIcon from '@mui/icons-material/VisibilityOutlined';
+import VisibilityOffOutlinedIcon from '@mui/icons-material/VisibilityOffOutlined';
+import NextLink from 'next/link';
 import TotpQrCode from '@/components/auth/TotpQrCode';
 
 function toErrorText(payload: unknown, fallback: string): string {
@@ -101,19 +104,97 @@ export default function LoginPage() {
 
   return (
     <Box sx={{
-      display:'grid', placeItems:'center', minHeight:'100vh',
-      background: 'radial-gradient(1200px 600px at 10% 10%, rgba(99,102,241,.18), transparent), radial-gradient(1000px 500px at 90% 10%, rgba(16,185,129,.12), transparent)'
+      display: 'grid', placeItems: 'center', minHeight: 'calc(100vh - 64px)', py: 4, px: 2,
+      bgcolor: 'var(--c-surface)',
     }}>
       <Paper elevation={0} sx={{
-        width: enrolment ? 500 : 420, p: 3, borderRadius: 3,
-        backdropFilter: 'blur(16px)',
-        backgroundColor: 'rgba(255,255,255,0.08)',
-        border: '1px solid rgba(255,255,255,0.16)'
+        width: '100%', maxWidth: enrolment ? 500 : 420, p: 4, borderRadius: '16px',
+        bgcolor: 'var(--c-surface-lowest)',
+        border: '1px solid var(--c-outline-variant)',
+        boxShadow: '0 4px 16px rgba(0, 29, 50, 0.06)',
       }}>
-        <Typography variant="h5" sx={{mb:1.5, fontWeight:700}}>Welcome back</Typography>
-        <Typography variant="body2" sx={{mb:3, opacity:.8}}>
-          {enrolment ? 'Complete your 2FA authenticator setup to finish signing in.' : 'Sign in to access your Cerulea dashboard.'}
+        <Typography variant="h5" sx={{ mb: 0.75, fontFamily: '"Red Hat Text", sans-serif', fontWeight: 700, color: 'var(--c-on-surface)' }}>
+          Access Cerulea Studio
         </Typography>
+        <Typography variant="body2" sx={{ mb: 2.5, color: 'var(--c-on-surface-variant)' }}>
+          {enrolment ? 'Complete your 2FA authenticator setup to finish signing in.' : 'Two-factor authentication is required for all Studio workspaces.'}
+        </Typography>
+
+        {/* Screen 2: 3-Tab Auth Mode Switcher */}
+        <Box
+          role="tablist"
+          aria-label="Authentication mode"
+          sx={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(3, 1fr)',
+            gap: 0.5,
+            p: 0.5,
+            mb: 2.5,
+            borderRadius: '8px',
+            bgcolor: 'var(--c-surface-container)',
+            border: '1px solid var(--c-outline-variant)',
+          }}
+        >
+          <Button
+            size="small"
+            sx={{
+              borderRadius: '6px',
+              fontSize: '0.75rem',
+              fontWeight: 600,
+              bgcolor: 'var(--c-surface-lowest)',
+              color: 'var(--c-on-surface)',
+              boxShadow: '0 1px 2px rgba(0,29,50,0.08)',
+            }}
+          >
+            Sign In
+          </Button>
+          <Button
+            component={NextLink}
+            href="/auth/register"
+            size="small"
+            sx={{
+              borderRadius: '6px',
+              fontSize: '0.75rem',
+              fontWeight: 600,
+              color: 'var(--c-on-surface-variant)',
+            }}
+          >
+            Sign Up (2FA)
+          </Button>
+          <Button
+            component={NextLink}
+            href="/auth/forgot-password"
+            size="small"
+            sx={{
+              borderRadius: '6px',
+              fontSize: '0.75rem',
+              fontWeight: 600,
+              color: 'var(--c-on-surface-variant)',
+            }}
+          >
+            Recover
+          </Button>
+        </Box>
+
+        {/* Redirect chip */}
+        <Box
+          sx={{
+            px: 1.5,
+            py: 0.75,
+            mb: 2,
+            borderRadius: '6px',
+            bgcolor: 'var(--c-surface-low)',
+            border: '1px solid var(--c-outline-variant)',
+            fontFamily: '"Source Code Pro", monospace',
+            fontSize: '0.75rem',
+            color: 'var(--c-on-surface-variant)',
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
+            whiteSpace: 'nowrap',
+          }}
+        >
+          Redirect: {next}
+        </Box>
         {err && <Alert severity="error" sx={{mb:2}}>{err}</Alert>}
         {!enrolment ? (
           <Box component="form" onSubmit={onSubmit}>

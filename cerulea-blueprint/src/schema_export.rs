@@ -567,6 +567,47 @@ pub fn document(blueprint: &Blueprint) -> Json {
         ("views", Json::Object(views)),
         ("events", Json::Object(events)),
         ("blocks", Json::Object(blocks)),
+        ("encryptedFields", Json::Array(canonical.encrypted_fields.iter().map(|policy| {
+            Json::object(vec![
+                ("collection", Json::Text(policy.collection.as_str().to_string())),
+                ("field", Json::Text(policy.field.as_str().to_string())),
+                ("keyHolders", Json::text_array(&policy.key_holders.iter()
+                    .map(|role| role.as_str().to_string()).collect::<Vec<_>>())),
+            ])
+        }).collect())),
+        (
+            "composition",
+            Json::object(vec![
+                ("outcomes", Json::Array(canonical.composition.outcomes.iter().map(|entry| {
+                    Json::object(vec![
+                        ("id", Json::Text(entry.id.clone())),
+                        ("title", Json::Text(entry.title.clone().unwrap_or_default())),
+                    ])
+                }).collect())),
+                ("modules", Json::Array(canonical.composition.modules.iter().map(|entry| {
+                    Json::object(vec![("id", Json::Text(entry.id.clone()))])
+                }).collect())),
+                ("links", Json::Array(canonical.composition.links.iter().map(|entry| {
+                    Json::object(vec![
+                        ("source", Json::Text(entry.source.clone())),
+                        ("target", Json::Text(entry.target.clone())),
+                        ("kind", Json::Text(match entry.kind {
+                            crate::CompositionLinkKind::Requires => "requires",
+                            crate::CompositionLinkKind::Feeds => "feeds",
+                            crate::CompositionLinkKind::Triggers => "triggers",
+                            crate::CompositionLinkKind::Governs => "governs",
+                        }.to_string())),
+                    ])
+                }).collect())),
+                ("contributions", Json::Array(canonical.composition.contributions.iter().map(|entry| {
+                    Json::object(vec![
+                        ("module_id", Json::Text(entry.module_id.clone())),
+                        ("section", Json::Text(entry.section.clone())),
+                        ("element_id", Json::Text(entry.element_id.clone())),
+                    ])
+                }).collect())),
+            ]),
+        ),
     ])
 }
 

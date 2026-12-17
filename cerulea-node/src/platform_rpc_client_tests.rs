@@ -71,6 +71,17 @@ fn registry() -> String {
     hex_of(&fixture().deployment)
 }
 
+fn signed_view_params(view: &str, deployment: String) -> jsonrpsee::core::params::ArrayParams {
+    let pinned = fixture().client.info().finalized_hash;
+    let mut message = b"cerulea.view.v1".to_vec();
+    message.extend_from_slice(&fixture().deployment);
+    message.extend_from_slice(view.as_bytes());
+    message.extend_from_slice(pinned.as_ref());
+    let signer = sp_keyring::Ed25519Keyring::Alice.pair();
+    rpc_params![view, alice(), hex_of(signer.sign(&message).as_ref()),
+        hex_of(pinned.as_ref()), deployment]
+}
+
 /// The deployment every Cerulea chain starts with.
 fn starting() -> String {
     hex_of(&cerulea_runtime::genesis_config_presets::starting_deployment())
@@ -685,7 +696,7 @@ async fn the_capability_matrix_admits_the_registrar_and_refuses_bob() {
     let view: ViewReply = call(
         &module,
         "cerulea_evaluateView",
-        rpc_params!["holders", alice(), registry()],
+        signed_view_params("holders", registry()),
     )
     .await
     .unwrap();
@@ -917,7 +928,7 @@ async fn every_failed_runtime_read_names_the_runtime_check() {
         ),
         (
             "cerulea_evaluateView",
-            rpc_params!["holders", alice(), deployment.clone()],
+            signed_view_params("holders", deployment.clone()),
             "The view failed to evaluate.",
         ),
         (

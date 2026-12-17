@@ -255,11 +255,18 @@ deployment the chain holds.
 | Method | Parameters | Answers |
 |---|---|---|
 | `cerulea_resolvePermission` | `actor: string`, `collection: string`, `action: string`, `deployment` | PermissionReply |
+| `cerulea_actorRoles` | `actor: AccountId`, `signature: 64-byte hex`, `finalised_hash: 32-byte hex`, `deployment` | array of active role names |
 | `cerulea_simulateAsRole` | `role: string`, `collection: string`, `deployment` | RoleReply |
-| `cerulea_evaluateView` | `view: string`, `actor: string`, `deployment` | ViewReply |
+| `cerulea_evaluateView` | `view: string`, `actor: AccountId`, `signature: 64-byte hex`, `finalised_hash: 32-byte hex`, `deployment` | ViewReply |
 | `cerulea_getWorkflows` | `deployment` | array of strings |
 | `cerulea_getWorkflowInstance` | `workflow: string`, `instance: number`, `deployment` | WorkflowInstanceReply or null |
 | `cerulea_getWorkflowInstances` | `workflow: string`, `limit: number`, `deployment` | array of WorkflowInstanceReply |
+
+For `cerulea_evaluateView`, sign the byte concatenation `cerulea.view.v1 || deployment_id[32] || UTF8(view) || finalised_hash[32]` with the Ed25519 key whose public bytes are `actor`. The hash must equal the node's current finalised head; request a fresh proof after finality advances. The view runs at that finalised state. The deployment identifier in the signed message is the resolved Blueprint deployment, including when the optional RPC deployment argument is omitted.
+
+For `cerulea_actorRoles`, sign `cerulea.roles.v1 || deployment_id[32] || finalised_hash[32]` with the Ed25519 key whose public bytes are `actor`. The node checks the current finalised head and reads active roles at that state.
+
+The `cerulea-api-bridge evaluate-view` command decodes the SCALE rows for web clients. Its JSON result writes `Integer` and `Timestamp` values as decimal strings and `Decimal.units` as a decimal string, including inside lists and records, so JavaScript does not round large values.
 
 ### 2.7 Tier, evolution and the schema registry
 

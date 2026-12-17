@@ -19,7 +19,7 @@ use alloc::{
     string::{String, ToString},
     vec::Vec,
 };
-use codec::{Decode, Encode};
+use codec::{Decode, DecodeWithMemTracking, Encode};
 use scale_info::TypeInfo;
 use serde::{Deserialize, Serialize};
 
@@ -89,6 +89,7 @@ macro_rules! declare_identifier {
             Hash,
             Encode,
             Decode,
+            DecodeWithMemTracking,
             TypeInfo,
             Serialize,
             Deserialize,

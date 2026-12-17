@@ -70,39 +70,35 @@ type EdgeData = { rel: EdgeRel; derived?: boolean };
 /* ---------------- Styled Components ---------------- */
 
 // 1. The Floating Dock
-const FloatingIsland = styled(Paper)(({ theme }) => ({
-  background: theme.palette.mode === 'light' 
-    ? 'rgba(255, 255, 255, 0.9)' 
-    : 'rgba(20, 20, 23, 0.8)',
-  backdropFilter: 'blur(20px) saturate(180%)',
-  border: `1px solid ${theme.palette.divider}`,
-  boxShadow: '0 20px 40px -8px rgba(0, 0, 0, 0.2)',
-  borderRadius: 24,
+const FloatingIsland = styled(Paper)(() => ({
+  background: 'var(--c-surface-lowest)',
+  border: '1px solid var(--c-outline-variant)',
+  boxShadow: '0 8px 24px -4px rgba(0, 29, 50, 0.12)',
+  borderRadius: 16,
   overflow: 'hidden',
-  transition: 'all 0.3s ease',
+  transition: 'all 150ms ease-out',
 }));
 
-// 2. The Step Indicator Pill (New)
-const StepPill = styled(Paper)(({ theme }) => ({
-  background: theme.palette.mode === 'light' ? 'rgba(255, 255, 255, 0.9)' : 'rgba(20, 20, 23, 0.9)',
-  backdropFilter: 'blur(10px)',
-  border: `1px solid ${theme.palette.divider}`,
-  borderRadius: 100,
+// 2. The Step Indicator Pill
+const StepPill = styled(Paper)(() => ({
+  background: 'var(--c-surface-lowest)',
+  border: '1px solid var(--c-outline-variant)',
+  borderRadius: 9999,
   padding: '8px 20px',
   display: 'flex',
   alignItems: 'center',
   gap: 12,
-  boxShadow: '0 4px 12px rgba(0,0,0,0.1)',
+  boxShadow: '0 2px 8px rgba(0, 29, 50, 0.08)',
   pointerEvents: 'auto',
 }));
 
 // 3. The Spotlight (Add Module)
-const SpotlightDialog = styled(Dialog)(({ theme }) => ({
+const SpotlightDialog = styled(Dialog)(() => ({
   '& .MuiDialog-paper': {
-    background: theme.palette.mode === 'light' ? '#fff' : '#18181b', 
-    borderRadius: 20,
-    border: `1px solid ${theme.palette.divider}`,
-    boxShadow: '0 24px 64px rgba(0,0,0,0.3)',
+    background: 'var(--c-surface-lowest)',
+    borderRadius: 16,
+    border: '1px solid var(--c-outline-variant)',
+    boxShadow: '0 16px 40px rgba(0, 29, 50, 0.16)',
     width: '100%',
     maxWidth: 600,
     margin: 16,
@@ -112,13 +108,13 @@ const SpotlightDialog = styled(Dialog)(({ theme }) => ({
 }));
 
 // 4. The Help Dialog
-const HelpDialog = styled(Dialog)(({ theme }) => ({
+const HelpDialog = styled(Dialog)(() => ({
   '& .MuiDialog-paper': {
-    background: theme.palette.mode === 'light' ? '#ffffff' : '#121212',
+    background: 'var(--c-surface-lowest)',
     backgroundImage: 'none',
     borderRadius: 16,
-    border: `1px solid ${theme.palette.divider}`,
-    boxShadow: '0 24px 48px rgba(0,0,0,0.5)',
+    border: '1px solid var(--c-outline-variant)',
+    boxShadow: '0 16px 40px rgba(0, 29, 50, 0.16)',
   },
 }));
 
@@ -882,7 +878,19 @@ function Step1Inner({ goPrev, goNext }: { goPrev?: () => void; goNext?: () => vo
   }, [library, q]);
 
   return (
-    <Box sx={{ width: '100%', position: 'fixed', inset: 0, top: 64, overflow: 'hidden', bgcolor: 'background.default' }}>
+    <Box
+      sx={{
+        width: '100%',
+        flex: 1,
+        minHeight: 660,
+        display: 'flex',
+        flexDirection: 'column',
+        bgcolor: 'var(--c-surface)',
+        borderRadius: '12px',
+        border: '1px solid var(--c-outline-variant)',
+        overflow: 'hidden',
+      }}
+    >
       <StepGuidance
         stepKey="step1"
         title="Blueprint Builder"
@@ -896,23 +904,164 @@ function Step1Inner({ goPrev, goNext }: { goPrev?: () => void; goNext?: () => vo
         tip="Start with outcomes or use the Spotlight search (Add Extra Modules). Every change autosaves to your build state and Blueprint."
       />
 
-      {/* Left Outcome Catalogue Panel + Conflict Report (STU-044, STU-045, STU-056) */}
+      {/* Screen 9: Top Canvas Toolbar */}
       <Box
         sx={{
-          position: 'absolute',
-          top: 90,
-          left: 20,
-          bottom: 96,
-          width: outcomesOpen ? 310 : 44,
-          zIndex: 35,
-          transition: 'width 0.2s ease',
+          bgcolor: 'var(--c-surface-lowest)',
+          borderBottom: '1px solid var(--c-outline-variant)',
+          px: 2.5,
+          py: 1.25,
+          display: 'flex',
+          flexWrap: 'wrap',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 1.5,
         }}
       >
-        <FloatingIsland sx={{ height: '100%', display: 'flex', flexDirection: 'column', p: outcomesOpen ? 2 : 0.75 }}>
+        <Stack direction="row" spacing={1.5} alignItems="center" flexWrap="wrap">
+          <Typography variant="subtitle1" sx={{ fontFamily: '"Red Hat Text", sans-serif', fontWeight: 700 }}>
+            Step 2: Blueprint
+          </Typography>
+          <Stack
+            direction="row"
+            spacing={0.5}
+            alignItems="center"
+            sx={{ px: 0.75, py: 0.25, borderRadius: '8px', bgcolor: 'var(--c-surface-container)' }}
+          >
+            <Tooltip title="Undo (Ctrl+Z)">
+              <span>
+                <IconButton size="small" onClick={handleUndo} disabled={!historyState.canUndo} aria-label="Undo">
+                  <UndoIcon fontSize="small" />
+                </IconButton>
+              </span>
+            </Tooltip>
+            <Tooltip title="Redo (Ctrl+Shift+Z)">
+              <span>
+                <IconButton size="small" onClick={handleRedo} disabled={!historyState.canRedo} aria-label="Redo">
+                  <RedoIcon fontSize="small" />
+                </IconButton>
+              </span>
+            </Tooltip>
+            <Tooltip title="Clear Canvas">
+              <IconButton size="small" onClick={() => setConfirmClearOpen(true)} color="error" aria-label="Clear Canvas">
+                <DeleteOutlineIcon fontSize="small" />
+              </IconButton>
+            </Tooltip>
+            <Tooltip title="Help & Guide">
+              <IconButton size="small" onClick={() => setIsHelpOpen(true)} color="primary" aria-label="Help">
+                <QuestionMarkIcon fontSize="small" />
+              </IconButton>
+            </Tooltip>
+          </Stack>
+          <TextField
+            size="small"
+            placeholder="Spotlight module..."
+            onClick={() => setIsSpotlightOpen(true)}
+            onFocus={() => setIsSpotlightOpen(true)}
+            InputProps={{
+              readOnly: true,
+              startAdornment: <SearchIcon sx={{ fontSize: 16, mr: 0.75, color: 'var(--c-on-surface-variant)' }} />,
+            }}
+            sx={{ width: 190, cursor: 'pointer' }}
+          />
+        </Stack>
+
+        <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
+          <Chip
+            label={`${nodes.length} modules · ${edges.length} links`}
+            size="small"
+            sx={{
+              bgcolor: 'var(--c-surface-container)',
+              fontFamily: '"Source Code Pro", monospace',
+              fontSize: '0.7rem',
+              fontWeight: 600,
+            }}
+          />
+          <Button
+            size="small"
+            variant="outlined"
+            startIcon={<SaveIcon fontSize="small" />}
+            disabled={saving}
+            onClick={handleSaveNow}
+            sx={{ borderRadius: '8px', fontWeight: 600 }}
+          >
+            {saving ? 'Saving…' : savedNotice ? 'Saved!' : 'Save'}
+          </Button>
+          <Button
+            size="small"
+            variant="contained"
+            endIcon={<KeyboardArrowRightIcon />}
+            onClick={handleNext}
+            sx={{ borderRadius: '8px', fontWeight: 600 }}
+          >
+            Save &amp; Next
+          </Button>
+        </Stack>
+      </Box>
+
+      {/* Screen 9: One-Action Conflict Resolution Banner */}
+      {conflictReport.length > 0 && (
+        <Box
+          role="alert"
+          sx={{
+            bgcolor: '#FFCF20',
+            color: '#231A00',
+            px: 2.5,
+            py: 1,
+            borderBottom: '1px solid var(--c-outline-variant)',
+            display: 'flex',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 1,
+          }}
+        >
+          <Typography variant="body2" sx={{ fontSize: '0.8125rem' }}>
+            <strong>Dependency notice:</strong> {conflictReport[0].message}
+          </Typography>
+          {conflictReport[0].fixModuleId && (
+            <Button
+              size="small"
+              variant="contained"
+              onClick={() => addModule(conflictReport[0].fixModuleId!)}
+              sx={{ bgcolor: '#00357F', color: '#FFFFFF', borderRadius: '6px', fontSize: '0.75rem', fontWeight: 600 }}
+            >
+              {conflictReport[0].fixLabel}
+            </Button>
+          )}
+          {conflictReport[0].removeEdgeIds && (
+            <Button
+              size="small"
+              variant="contained"
+              onClick={() => setEdges((eds) => eds.filter((e) => !conflictReport[0].removeEdgeIds!.includes(e.id)))}
+              sx={{ bgcolor: '#00357F', color: '#FFFFFF', borderRadius: '6px', fontSize: '0.75rem', fontWeight: 600 }}
+            >
+              {conflictReport[0].fixLabel}
+            </Button>
+          )}
+        </Box>
+      )}
+
+      {/* Screen 9: Docked Outcome Catalogue (Left) + Dot-Grid ReactFlow Canvas (Center) */}
+      <Box sx={{ flex: 1, display: 'flex', minHeight: 560, overflow: 'hidden' }}>
+        {/* Left Outcome Catalogue Panel (no overlap) */}
+        <Box
+          sx={{
+            width: outcomesOpen ? 290 : 44,
+            flexShrink: 0,
+            borderRight: '1px solid var(--c-outline-variant)',
+            bgcolor: 'var(--c-surface-lowest)',
+            display: 'flex',
+            flexDirection: 'column',
+            p: outcomesOpen ? 2 : 0.75,
+            transition: 'width 150ms ease-out',
+            overflow: 'hidden',
+          }}
+        >
           <Stack direction="row" alignItems="center" justifyContent="space-between" mb={outcomesOpen ? 1.5 : 0}>
             {outcomesOpen && (
-              <Typography variant="subtitle2" fontWeight={800}>
-                Outcomes Catalogue
+              <Typography variant="subtitle2" sx={{ fontFamily: '"Red Hat Text", sans-serif', fontWeight: 700 }}>
+                Outcome Catalogue
               </Typography>
             )}
             <IconButton size="small" onClick={() => setOutcomesOpen((o) => !o)} aria-label="Toggle outcomes panel">
@@ -939,43 +1088,14 @@ function Step1Inner({ goPrev, goNext }: { goPrev?: () => void; goNext?: () => vo
                 </Select>
               </FormControl>
 
-              {/* STU-055: Read-back summary */}
-              <Paper variant="outlined" sx={{ p: 1.25, mb: 1.5, borderRadius: 2 }}>
-                <Typography variant="caption" fontWeight={800} color="primary" display="block">
-                  READ-BACK SUMMARY
+              <Paper variant="outlined" sx={{ p: 1.25, mb: 1.5, borderRadius: '8px', bgcolor: 'var(--c-surface-low)', borderColor: 'var(--c-outline-variant)' }}>
+                <Typography variant="caption" fontWeight={700} color="primary" display="block">
+                  Read-back summary
                 </Typography>
-                <Typography variant="caption" color="text.secondary">
-                  {nodes.length} module{nodes.length === 1 ? '' : 's'} installed across {selectedOutcomeIds.length} outcome{selectedOutcomeIds.length === 1 ? '' : 's'}. Entity presets compose into Blueprint collections.
+                <Typography variant="caption" sx={{ color: 'var(--c-on-surface-variant)' }}>
+                  {nodes.length} module{nodes.length === 1 ? '' : 's'} installed across {selectedOutcomeIds.length} outcome{selectedOutcomeIds.length === 1 ? '' : 's'}.
                 </Typography>
               </Paper>
-
-              {/* STU-045: Conflict & Cycle Report with one-action fixes */}
-              {conflictReport.length > 0 && (
-                <Alert severity="warning" sx={{ mb: 1.5, py: 0.5 }}>
-                  <Typography variant="caption" fontWeight={800} display="block">
-                    {conflictReport.length} dependency or cycle issue{conflictReport.length === 1 ? '' : 's'}
-                  </Typography>
-                  {conflictReport.slice(0, 2).map((c) => (
-                    <Box key={c.id} sx={{ mt: 0.5 }}>
-                      <Typography variant="caption" display="block">{c.message}</Typography>
-                      {c.fixModuleId && (
-                        <Button size="small" onClick={() => addModule(c.fixModuleId!)} sx={{ p: 0, fontSize: '0.68rem' }}>
-                          {c.fixLabel}
-                        </Button>
-                      )}
-                      {c.removeEdgeIds && (
-                        <Button
-                          size="small"
-                          onClick={() => setEdges((eds) => eds.filter((e) => !c.removeEdgeIds!.includes(e.id)))}
-                          sx={{ p: 0, fontSize: '0.68rem' }}
-                        >
-                          {c.fixLabel}
-                        </Button>
-                      )}
-                    </Box>
-                  ))}
-                </Alert>
-              )}
 
               <ScrollBox sx={{ flex: 1 }}>
                 <Stack spacing={1}>
@@ -988,15 +1108,15 @@ function Step1Inner({ goPrev, goNext }: { goPrev?: () => void; goNext?: () => vo
                         onClick={() => applyOutcome(o)}
                         sx={{
                           p: 1.25,
-                          borderRadius: 2,
+                          borderRadius: '8px',
                           cursor: 'pointer',
-                          borderColor: active ? 'primary.main' : 'divider',
-                          bgcolor: active ? alpha(theme.palette.primary.main, 0.06) : 'transparent',
+                          borderColor: active ? '#004AAD' : 'var(--c-outline-variant)',
+                          bgcolor: active ? 'var(--c-surface-low)' : 'var(--c-surface-lowest)',
                         }}
                       >
                         <Stack direction="row" justifyContent="space-between" alignItems="center" mb={0.5}>
-                          <Chip label={o.area} size="small" sx={{ height: 18, fontSize: '0.6rem', fontWeight: 700 }} />
-                          {active && <Chip label="Installed" size="small" color="primary" sx={{ height: 18, fontSize: '0.6rem' }} />}
+                          <Chip label={o.area} size="small" sx={{ height: 18, fontSize: '0.62rem', fontWeight: 600 }} />
+                          {active && <Chip label="Added" size="small" color="primary" sx={{ height: 18, fontSize: '0.62rem' }} />}
                         </Stack>
                         <Typography variant="caption" fontWeight={600} display="block" sx={{ lineHeight: 1.4 }}>
                           {o.statement}
@@ -1006,143 +1126,178 @@ function Step1Inner({ goPrev, goNext }: { goPrev?: () => void; goNext?: () => vo
                   })}
                 </Stack>
               </ScrollBox>
+
+              {/* Link Legend (4 link types) */}
+              <Box sx={{ pt: 1.5, mt: 1.5, borderTop: '1px solid var(--c-outline-variant)' }}>
+                <Typography variant="caption" sx={{ fontWeight: 600, color: 'var(--c-on-surface-variant)', display: 'block', mb: 0.75 }}>
+                  Link Types
+                </Typography>
+                <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 0.5, fontSize: '0.7rem' }}>
+                  <span>— Requires</span>
+                  <span>-- Feeds</span>
+                  <span>··· Triggers</span>
+                  <span>━ Governs</span>
+                </Box>
+              </Box>
             </>
           )}
-        </FloatingIsland>
-      </Box>
-
-      {/* 1. Infinite Canvas */}
-      <ReactFlow
-        nodes={nodes} edges={edges}
-        onNodesChange={onNodesChange} onEdgesChange={onEdgesChange}
-        onConnect={onConnect}
-        onNodeClick={onNodeClick} onEdgeClick={onEdgeClick}
-        onPaneClick={onPaneClick}
-        nodeTypes={nodeTypes} edgeTypes={edgeTypes}
-        fitView snapToGrid snapGrid={[20, 20]}
-        minZoom={0.2} maxZoom={2}
-      >
-        <Background variant={BackgroundVariant.Dots} gap={24} size={1.5} color={theme.palette.mode === 'light' ? '#e4e4e7' : '#27272a'} />
-        
-        {/* Adjusted controls margin to avoid top-bar overlap */}
-        <Controls position="top-left" style={{ marginTop: 20, marginLeft: 20 }} />
-        <MiniMap position="top-right" style={{ marginTop: 20, marginRight: 20, borderRadius: 12, overflow:'hidden' }} zoomable pannable />
-      </ReactFlow>
-
-      {/* 2. Step Indicator (Top Center) */}
-      <Box sx={{ position: 'absolute', top: 24, left: '50%', transform: 'translateX(-50%)', zIndex: 10, pointerEvents: 'none' }}>
-        <StepPill>
-          <Typography variant="overline" fontWeight={800} color="primary" sx={{ letterSpacing: 1, lineHeight: 1 }}>STEP 2 OF 6</Typography>
-          <Divider orientation="vertical" flexItem sx={{ height: 14, my: 'auto', opacity: 0.5 }} />
-          <Typography variant="subtitle2" fontWeight={700}>Blueprint Builder</Typography>
-        </StepPill>
-      </Box>
-
-      {/* Empty-state guidance banner */}
-      {nodes.length === 0 && (
-        <Box sx={{
-          position: 'absolute', top: '50%', left: '50%',
-          transform: 'translate(-50%, -50%)',
-          zIndex: 5, pointerEvents: 'none', textAlign: 'center',
-        }}>
-          <Box sx={{
-            p: 3, borderRadius: 3,
-            background: (t) => t.palette.mode === 'dark' ? 'rgba(20,20,24,0.7)' : 'rgba(255,255,255,0.7)',
-            backdropFilter: 'blur(12px)',
-            border: (t) => `1px dashed ${alpha(t.palette.primary.main, 0.3)}`,
-            maxWidth: 400,
-          }}>
-            <Typography variant="h6" fontWeight={700} sx={{ mb: 1 }}>Build your application blueprint</Typography>
-            <Typography variant="body2" sx={{ opacity: 0.7, lineHeight: 1.6 }}>
-              Select an outcome on the left or click <strong>"Add Extra Modules"</strong> below to install capabilities such as records, identity, workflows, or fiat billing.
-            </Typography>
-            <Typography variant="caption" sx={{ display: 'block', mt: 1.5, opacity: 0.5 }}>
-              Drag modules to reposition them. Draw lines between modules to define how they interact.
-            </Typography>
-          </Box>
         </Box>
-      )}
 
-      {/* 3. Floating Dock (Bottom) */}
-      <Box sx={{ position: 'absolute', bottom: 32, left: '50%', transform: 'translateX(-50%)', zIndex: 50 }}>
-        <FloatingIsland sx={{ px: 2, py: 1.5, display: 'flex', alignItems: 'center', gap: 2, borderRadius: 100 }}>
-           
-           <Tooltip title="Back to Project Setup">
-             <Button
-               variant="text"
-               startIcon={<KeyboardArrowLeftIcon />}
-               onClick={goPrev ? goPrev : () => window.history.back()}
-               sx={{ fontWeight: 700, color: 'text.primary' }}
-             >
-               Back
-             </Button>
-           </Tooltip>
+        {/* Center Dot-Grid ReactFlow Canvas */}
+        <Box sx={{ flex: 1, position: 'relative', minHeight: 560 }}>
+          <ReactFlow
+            nodes={nodes} edges={edges}
+            onNodesChange={onNodesChange} onEdgesChange={onEdgesChange}
+            onConnect={onConnect}
+            onNodeClick={onNodeClick} onEdgeClick={onEdgeClick}
+            onPaneClick={onPaneClick}
+            nodeTypes={nodeTypes} edgeTypes={edgeTypes}
+            fitView snapToGrid snapGrid={[20, 20]}
+            minZoom={0.2} maxZoom={2}
+          >
+            <Background variant={BackgroundVariant.Dots} gap={20} size={1.25} color={theme.palette.mode === 'light' ? '#C3C6D5' : '#434653'} />
+            <Controls position="top-left" />
+            <MiniMap position="top-right" style={{ borderRadius: 8, overflow: 'hidden' }} zoomable pannable />
+          </ReactFlow>
 
-           <Divider orientation="vertical" flexItem sx={{ height: 20, my: 'auto' }} />
+          {nodes.length === 0 && (
+            <Box sx={{
+              position: 'absolute', top: '50%', left: '50%',
+              transform: 'translate(-50%, -50%)',
+              zIndex: 5, pointerEvents: 'none', textAlign: 'center',
+            }}>
+              <Box sx={{
+                p: 3, borderRadius: '12px',
+                bgcolor: 'var(--c-surface-lowest)',
+                border: '1px dashed var(--c-outline-variant)',
+                maxWidth: 400,
+              }}>
+                <Typography variant="h6" sx={{ fontFamily: '"Red Hat Text", sans-serif', fontWeight: 700, mb: 1 }}>
+                  Build your application blueprint
+                </Typography>
+                <Typography variant="body2" sx={{ color: 'var(--c-on-surface-variant)', lineHeight: 1.6 }}>
+                  Select an outcome on the left or use <strong>Spotlight module...</strong> above to install capabilities.
+                </Typography>
+              </Box>
+            </Box>
+          )}
+        </Box>
 
-           <Button
-             variant="contained"
-             startIcon={<AddIcon />}
-             onClick={() => setIsSpotlightOpen(true)}
-             sx={{ borderRadius: 100, px: 3, py: 1, fontWeight: 700, boxShadow: '0 4px 12px rgba(99, 102, 241, 0.4)' }}
-           >
-             Add Extra Modules
-           </Button>
+        {/* Screen 9: Docked Right Inspector (3rd Pane — zero canvas overlap) */}
+        <Box
+          sx={{
+            width: { xs: '100%', lg: 300 },
+            flexShrink: 0,
+            borderLeft: { lg: '1px solid var(--c-outline-variant)' },
+            borderTop: { xs: '1px solid var(--c-outline-variant)', lg: 'none' },
+            bgcolor: 'var(--c-surface-lowest)',
+            display: 'flex',
+            flexDirection: 'column',
+            p: 2,
+            gap: 2,
+            overflowY: 'auto',
+          }}
+        >
+          {selectedNode && selectedModule ? (
+            <>
+              <Stack direction="row" justifyContent="space-between" alignItems="flex-start" spacing={1}>
+                <Box sx={{ minWidth: 0 }}>
+                  <Typography variant="subtitle2" sx={{ fontFamily: '"Red Hat Text", sans-serif', fontWeight: 700 }} noWrap>
+                    Inspector: {selectedModule.title}
+                  </Typography>
+                  <Typography variant="caption" sx={{ fontFamily: '"Source Code Pro", monospace', color: 'var(--c-primary)' }}>
+                    {selectedModule.moduleId}
+                  </Typography>
+                </Box>
+                <IconButton size="small" onClick={onPaneClick} aria-label="Clear selection">
+                  <CloseIcon fontSize="small" />
+                </IconButton>
+              </Stack>
 
-           <Divider orientation="vertical" flexItem sx={{ height: 20, my: 'auto' }} />
+              <Paper variant="outlined" sx={{ p: 1.5, borderRadius: '8px', bgcolor: 'var(--c-surface-low)', borderColor: 'var(--c-outline-variant)' }}>
+                <Typography variant="caption" fontWeight={700} color="primary" display="block" gutterBottom>
+                  {selectedNode.data.outcomeStatement || 'Installed Module'}
+                </Typography>
+                <Typography variant="caption" sx={{ color: 'var(--c-on-surface-variant)', display: 'block', lineHeight: 1.5 }}>
+                  {selectedModule.blurb || selectedModule.longDescription?.[0] || selectedModule.title}
+                </Typography>
+              </Paper>
 
-           <Tooltip title="Undo (Ctrl+Z)">
-             <span>
-               <IconButton size="small" onClick={handleUndo} disabled={!historyState.canUndo} aria-label="Undo">
-                 <UndoIcon fontSize="small" />
-               </IconButton>
-             </span>
-           </Tooltip>
+              {selectedModule.tags && selectedModule.tags.length > 0 && (
+                <Stack direction="row" flexWrap="wrap" gap={0.5}>
+                  {selectedModule.tags.slice(0, 6).map((t) => (
+                    <Chip
+                      key={t}
+                      label={t}
+                      size="small"
+                      sx={{ height: 20, fontSize: '0.65rem', fontWeight: 600, bgcolor: 'var(--c-surface-container)' }}
+                    />
+                  ))}
+                </Stack>
+              )}
 
-           <Tooltip title="Redo (Ctrl+Shift+Z)">
-             <span>
-               <IconButton size="small" onClick={handleRedo} disabled={!historyState.canRedo} aria-label="Redo">
-                 <RedoIcon fontSize="small" />
-               </IconButton>
-             </span>
-           </Tooltip>
-
-           <Tooltip title="Clear Canvas">
-             <IconButton size="small" onClick={() => setConfirmClearOpen(true)} color="error" aria-label="Clear Canvas">
-                <DeleteOutlineIcon />
-             </IconButton>
-           </Tooltip>
-
-           <Tooltip title="Help & Guide">
-             <IconButton size="small" onClick={() => setIsHelpOpen(true)} color="primary">
-                <QuestionMarkIcon fontSize="small" />
-             </IconButton>
-           </Tooltip>
-
-           <Divider orientation="vertical" flexItem sx={{ height: 20, my: 'auto' }} />
-
-           <Tooltip title="Save Blueprint to database">
-             <Button
-               variant="outlined"
-               startIcon={<SaveIcon />}
-               disabled={saving}
-               onClick={handleSaveNow}
-               sx={{ borderRadius: 100, px: 2.5, fontWeight: 700 }}
-             >
-               {saving ? 'Saving…' : savedNotice ? 'Saved!' : 'Save'}
-             </Button>
-           </Tooltip>
-
-           <Button 
-             variant="text" 
-             endIcon={<KeyboardArrowRightIcon />} 
-             onClick={handleNext}
-             sx={{ fontWeight: 700, color: 'text.primary' }}
-           >
-             Next
-           </Button>
-
-        </FloatingIsland>
+              <Box sx={{ mt: 'auto', pt: 2, borderTop: '1px solid var(--c-outline-variant)' }}>
+                <Button
+                  fullWidth
+                  variant="outlined"
+                  color="error"
+                  size="small"
+                  onClick={() => setConfirmRemoveId(selectedNode.id)}
+                  sx={{ borderRadius: '8px', fontWeight: 600 }}
+                >
+                  Remove Module
+                </Button>
+              </Box>
+            </>
+          ) : selectedEdge ? (
+            <>
+              <Stack direction="row" justifyContent="space-between" alignItems="center">
+                <Typography variant="subtitle2" sx={{ fontFamily: '"Red Hat Text", sans-serif', fontWeight: 700 }}>
+                  Link Relationship
+                </Typography>
+                <IconButton size="small" onClick={onPaneClick} aria-label="Clear selection">
+                  <CloseIcon fontSize="small" />
+                </IconButton>
+              </Stack>
+              <FormControl fullWidth size="small">
+                <InputLabel>Link Type</InputLabel>
+                <Select
+                  label="Link Type"
+                  value={selectedEdge.data?.rel || 'feeds'}
+                  onChange={(e) => {
+                    const rel = e.target.value as EdgeRel;
+                    setEdges((eds) => eds.map((ed) => (ed.id === selectedEdgeId ? { ...ed, data: { ...ed.data, rel } } : ed)));
+                  }}
+                >
+                  <MenuItem value="requires" disabled>REQUIRES (derived)</MenuItem>
+                  <MenuItem value="feeds">FEEDS (data handoff)</MenuItem>
+                  <MenuItem value="triggers">TRIGGERS (event action)</MenuItem>
+                  <MenuItem value="governs" disabled>GOVERNS (policy)</MenuItem>
+                </Select>
+              </FormControl>
+              {selectedEdge.data?.rel !== 'requires' && selectedEdge.data?.rel !== 'governs' && (
+                <Button
+                  color="error"
+                  variant="outlined"
+                  size="small"
+                  onClick={() => { setEdges((e) => e.filter((x) => x.id !== selectedEdgeId)); setSelectedEdgeId(null); }}
+                  sx={{ borderRadius: '8px', fontWeight: 600 }}
+                >
+                  Delete Connection
+                </Button>
+              )}
+            </>
+          ) : (
+            <Box sx={{ my: 'auto', textAlign: 'center', p: 2 }}>
+              <Typography variant="subtitle2" sx={{ fontFamily: '"Red Hat Text", sans-serif', fontWeight: 600, mb: 0.75 }}>
+                Module Inspector
+              </Typography>
+              <Typography variant="caption" sx={{ color: 'var(--c-on-surface-variant)', lineHeight: 1.5, display: 'block' }}>
+                Click any module or link on the canvas to inspect its parameters and dependencies.
+              </Typography>
+            </Box>
+          )}
+        </Box>
       </Box>
 
       {/* 4. The "Spotlight" Library Modal */}
@@ -1226,230 +1381,6 @@ function Step1Inner({ goPrev, goNext }: { goPrev?: () => void; goNext?: () => vo
             </Button>
          </Box>
       </HelpDialog>
-
-      {/* 6. Contextual Inspector (Right "Floating Island") */}
-      <Fade in={!!selectedNodeId || !!selectedEdgeId} mountOnEnter unmountOnExit>
-         {/* FIX: Increased top to 90 to clear header */}
-         <Box sx={{ position: 'absolute', top: 90, right: 20, bottom: 20, width: 340, zIndex: 40, pointerEvents: 'none' }}>
-           <FloatingIsland sx={{ height: '100%', display: 'flex', flexDirection: 'column', pointerEvents: 'auto' }}>
-              
-              <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ p: 2, borderBottom: '1px solid', borderColor: 'divider' }}>
-                 <Typography variant="subtitle1" fontWeight={800}>
-                    {selectedNodeId ? 'Configuration' : 'Relationship'}
-                 </Typography>
-                 <IconButton size="small" onClick={onPaneClick}>
-                    <CloseIcon fontSize="small" />
-                 </IconButton>
-              </Stack>
-
-              <ScrollBox sx={{ flex: 1, p: 3 }}>
-                 {selectedNode && selectedModule && (
-                    <Stack spacing={2.5}>
-                       {/* Module header */}
-                       <Box>
-                          <Stack direction="row" spacing={1.5} alignItems="flex-start" sx={{ mb: 1 }}>
-                            <Box sx={{ width: 38, height: 38, borderRadius: 2, bgcolor: alpha(theme.palette.primary.main, 0.1), display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, mt: 0.25 }}>
-                              <BoltIcon sx={{ color: 'primary.main', fontSize: 20 }} />
-                            </Box>
-                            <Box>
-                              <Typography variant="h6" fontWeight={800} sx={{ lineHeight: 1.2 }}>{selectedModule.title}</Typography>
-                              {selectedModule.category && (
-                                <Typography variant="caption" fontWeight={700} color="primary.main" sx={{ textTransform: 'uppercase', letterSpacing: 0.4, fontSize: '0.65rem' }}>
-                                  {selectedModule.category}
-                                </Typography>
-                              )}
-                            </Box>
-                          </Stack>
-                          <Paper variant="outlined" sx={{ p: 1.5, mt: 1.5, borderRadius: 2 }}>
-                            <Typography variant="caption" fontWeight={700} color="primary" display="block" gutterBottom>
-                              Outcome: {selectedNode.data.outcomeStatement || 'Added to Blueprint'}
-                            </Typography>
-                            <Typography variant="body2" color="text.secondary" sx={{ lineHeight: 1.5, mb: 0.75 }}>
-                              Contributes: {selectedModule.blurb || selectedModule.longDescription?.[0] || selectedModule.title}
-                            </Typography>
-                            <Typography variant="caption" color="text.secondary" display="block">
-                              If removed: {selectedNode.data.removalImpact || 'Features depending on this module stop working.'}
-                            </Typography>
-                          </Paper>
-                          {selectedModule.tags && selectedModule.tags.length > 0 && (
-                            <Box sx={{ mt: 1.5 }}>
-                              <Typography variant="caption" fontWeight={700} color="text.disabled" sx={{ letterSpacing: 0.5, mb: 0.75, display: 'block' }}>
-                                WHAT THIS GENERATES
-                              </Typography>
-                              <Stack direction="row" flexWrap="wrap" gap={0.5}>
-                                {selectedModule.tags.slice(0, 6).map((t) => (
-                                  <Chip key={t} label={t} size="small"
-                                    sx={{ height: 20, fontSize: '0.62rem', fontWeight: 600,
-                                      bgcolor: alpha(theme.palette.primary.main, 0.08),
-                                      color: 'primary.main', border: 'none' }} />
-                                ))}
-                              </Stack>
-                            </Box>
-                          )}
-                       </Box>
-
-                       <Divider />
-
-                       <Box>
-                         <Stack direction="row" alignItems="center" spacing={0.5} sx={{ mb: 0.75 }}>
-                           <Typography variant="caption" fontWeight={800} color="text.secondary" sx={{ letterSpacing: 0.5 }}>LOGICAL GROUP</Typography>
-                           <Tooltip title="Optional label to group related modules (e.g. 'Payments', 'Identity'). Shown as a badge on the node. Just for your own organisation." placement="top" arrow>
-                             <InfoOutlinedIcon sx={{ fontSize: 13, opacity: 0.5, cursor: 'help' }} />
-                           </Tooltip>
-                         </Stack>
-                         <TextField
-                            fullWidth size="small"
-                            placeholder="e.g. Payments, Identity, Governance"
-                            value={selectedNode.data.group || ''}
-                            onChange={e => updateNodeData({ group: e.target.value })}
-                         />
-                       </Box>
-
-                       <Box>
-                          <Stack direction="row" alignItems="center" spacing={0.5} sx={{ mb: 0.5 }}>
-                            <Typography variant="caption" fontWeight={800} color="text.secondary" sx={{ letterSpacing: 0.5 }}>PARAMETERS</Typography>
-                            <Tooltip title="These settings customise this module's behavior in your deployment. All fields have sensible defaults — you only need to change values specific to your project." placement="top" arrow>
-                              <InfoOutlinedIcon sx={{ fontSize: 13, opacity: 0.5, cursor: 'help' }} />
-                            </Tooltip>
-                          </Stack>
-                          <Typography variant="caption" color="text.disabled" sx={{ display: 'block', mb: 1.5 }}>
-                            Leave defaults or customise for your project.
-                          </Typography>
-                          <SchemaForm
-                             schema={selectedModule.configSchema}
-                             value={selectedNode.data.config || {}}
-                             onChange={patch => updateNodeData({ config: { ...selectedNode.data.config || {}, ...patch } })}
-                          />
-                       </Box>
-
-                       {!!selectedModule.dependsOn?.length && (
-                         <Box sx={{ bgcolor: alpha(theme.palette.info.main, 0.05), p: 2, borderRadius: 2 }}>
-                            <Stack direction="row" justifyContent="space-between" alignItems="center" mb={1}>
-                              <Typography variant="caption" fontWeight={700} color="info.main">DEPENDENCY CLOSURE</Typography>
-                              <Button
-                                size="small"
-                                variant="text"
-                                onClick={() => selectedModule.dependsOn?.forEach((dep) => addMissing(dep))}
-                                sx={{ fontSize: '0.68rem', p: 0 }}
-                              >
-                                Resolve All
-                              </Button>
-                            </Stack>
-                            <Stack spacing={1}>
-                               {selectedModule.dependsOn.map(dep => {
-                                  const reason = selectedModule.reasonByDepId?.[dep] || 'Required dependency';
-                                  
-                                  return (
-                                     <Box key={dep} sx={{p:1, border:'1px dashed', borderColor:'divider', borderRadius:1}}>
-                                        <Typography variant="subtitle2" fontWeight={700}>{dep}</Typography>
-                                        <Typography variant="caption" display="block" color="text.secondary" sx={{mb:1}}>{reason}</Typography>
-                                        <Button
-                                          size="small"
-                                          startIcon={<AutoFixHighIcon />}
-                                          onClick={() => addMissing(dep)}
-                                          variant="outlined" color="info" fullWidth
-                                        >
-                                          Add to Canvas
-                                        </Button>
-                                     </Box>
-                                  );
-                               })}
-                            </Stack>
-                         </Box>
-                       )}
-                       
-                       {(() => {
-                          const counts: Record<string, number> = {};
-                          nodes.forEach((n) => {
-                            const mid = modIdFromNodeId(n.id);
-                            counts[mid] = (counts[mid] || 0) + 1;
-                          });
-                          const hasDuplicate = Object.values(counts).some((c) => c > 1);
-                          if (!hasDuplicate) return null;
-                          return (
-                            <Box sx={{ bgcolor: alpha(theme.palette.warning.main, 0.08), p: 1.5, borderRadius: 2 }}>
-                              <Typography variant="caption" fontWeight={800} color="warning.main" display="block" mb={0.5}>
-                                CONFLICT DETECTED: Duplicate module instances
-                              </Typography>
-                              <Button
-                                size="small"
-                                variant="outlined"
-                                color="warning"
-                                fullWidth
-                                onClick={() => {
-                                  const seen = new Set<string>();
-                                  setNodes((nds) => nds.filter((n) => {
-                                    const mid = modIdFromNodeId(n.id);
-                                    if (seen.has(mid)) return false;
-                                    seen.add(mid);
-                                    return true;
-                                  }));
-                                }}
-                              >
-                                Fix Conflict (Deduplicate)
-                              </Button>
-                            </Box>
-                          );
-                       })()}
-
-                       <Stack spacing={1.25}>
-                         <Button
-                           variant="contained"
-                           startIcon={<SaveIcon />}
-                           disabled={saving}
-                           onClick={handleSaveNow}
-                         >
-                           {saving ? 'Saving…' : savedNotice ? 'Saved!' : 'Save'}
-                         </Button>
-                         <Button
-                           color="error"
-                           variant="outlined"
-                           startIcon={<DeleteOutlineIcon />}
-                           onClick={() => setConfirmRemoveId(selectedNodeId)}
-                         >
-                           Remove Module
-                         </Button>
-                       </Stack>
-                    </Stack>
-                 )}
-
-                 {selectedEdge && (
-                    <Stack spacing={3}>
-                       <Box>
-                         <Typography variant="subtitle1" fontWeight={800} sx={{ mb: 0.5 }}>Connection Type</Typography>
-                         <Typography variant="body2" color="text.secondary">
-                           {selectedEdge.data?.rel === 'requires' || selectedEdge.data?.rel === 'governs'
-                             ? 'This link is derived automatically from dependencies or permissions and cannot be edited or deleted.'
-                             : 'Choose whether this link passes data (Feeds) or activates an action (Triggers).'}
-                         </Typography>
-                       </Box>
-                       <Box>
-                         <FormControl fullWidth>
-                           <InputLabel>Relationship</InputLabel>
-                           <Select
-                             label="Relationship"
-                             value={selectedEdge.data?.rel || 'feeds'}
-                             disabled={selectedEdge.data?.rel === 'requires' || selectedEdge.data?.rel === 'governs'}
-                             onChange={e => setEdges(eds => eds.map(ed => ed.id === selectedEdgeId ? { ...ed, data: { ...ed.data, rel: e.target.value as EdgeRel } } : ed))}
-                           >
-                             <MenuItem value="requires" disabled><strong>REQUIRES</strong>: derived dependency</MenuItem>
-                             <MenuItem value="feeds"><strong>FEEDS</strong>: passes data to</MenuItem>
-                             <MenuItem value="triggers"><strong>TRIGGERS</strong>: activates or starts</MenuItem>
-                             <MenuItem value="governs" disabled><strong>GOVERNS</strong>: derived from permission matrix</MenuItem>
-                           </Select>
-                         </FormControl>
-                       </Box>
-                       {selectedEdge.data?.rel !== 'requires' && selectedEdge.data?.rel !== 'governs' && (
-                         <Button color="error" variant="outlined" onClick={() => { setEdges(e => e.filter(x => x.id !== selectedEdgeId)); setSelectedEdgeId(null); }}>
-                           Delete Connection
-                         </Button>
-                       )}
-                    </Stack>
-                 )}
-              </ScrollBox>
-           </FloatingIsland>
-         </Box>
-      </Fade>
 
       {/* STU-048: Guided Connection Picker Dialog */}
       <Dialog open={Boolean(pendingConn)} onClose={() => setPendingConn(null)}>

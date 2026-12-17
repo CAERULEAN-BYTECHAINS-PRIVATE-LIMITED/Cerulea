@@ -540,95 +540,7 @@ const CATALOG: IntegrationDef[] = [
 ];
 
 /* ------------------ Styled Components ------------------ */
-
-const FloatingIsland = styled(Paper)(({ theme }) => ({
-  background: theme.palette.mode === 'light' ? 'rgba(255, 255, 255, 0.95)' : 'rgba(20, 20, 23, 0.95)',
-  backdropFilter: 'blur(16px)',
-  border: `1px solid ${theme.palette.divider}`,
-  boxShadow: '0 20px 40px -8px rgba(0, 0, 0, 0.3)',
-  borderRadius: 100,
-  padding: '8px 24px',
-  display: 'flex',
-  alignItems: 'center',
-  gap: 16,
-  zIndex: 1000,
-  pointerEvents: 'auto',
-}));
-
-const StepPill = styled(Paper)(({ theme }) => ({
-  background: theme.palette.mode === 'light' ? 'rgba(255, 255, 255, 0.9)' : 'rgba(20, 20, 23, 0.9)',
-  backdropFilter: 'blur(10px)',
-  border: `1px solid ${theme.palette.divider}`,
-  borderRadius: 100,
-  padding: '8px 20px',
-  display: 'flex',
-  alignItems: 'center',
-  gap: 12,
-  boxShadow: '0 4px 12px rgba(0,0,0,0.1)',
-  pointerEvents: 'auto',
-}));
-
-const CategoryRail = styled(Box)(({ theme }) => ({
-  width: 260,
-  height: '100%',
-  borderRight: `1px solid ${theme.palette.divider}`,
-  display: 'flex',
-  flexDirection: 'column',
-  background: theme.palette.mode === 'light' ? 'rgba(255,255,255,0.5)' : 'rgba(10,10,12,0.5)',
-  backdropFilter: 'blur(20px)',
-  paddingTop: 80, 
-}));
-
-const CategoryItem = styled(Box, { shouldForwardProp: (p) => p !== 'active' })<{ active?: boolean }>(({ theme, active }) => ({
-  padding: '12px 24px',
-  cursor: 'pointer',
-  display: 'flex',
-  alignItems: 'center',
-  gap: 12,
-  borderLeft: `3px solid ${active ? theme.palette.primary.main : 'transparent'}`,
-  background: active ? alpha(theme.palette.primary.main, 0.05) : 'transparent',
-  color: active ? theme.palette.primary.main : theme.palette.text.secondary,
-  transition: 'all 0.2s ease',
-  fontWeight: active ? 700 : 500,
-  '&:hover': {
-    background: active ? alpha(theme.palette.primary.main, 0.08) : alpha(theme.palette.action.hover, 0.5),
-    color: active ? theme.palette.primary.main : theme.palette.text.primary,
-  }
-}));
-
-const ProviderList = styled(Box)(({ theme }) => ({
-  width: 320,
-  height: '100%',
-  borderRight: `1px solid ${theme.palette.divider}`,
-  display: 'flex',
-  flexDirection: 'column',
-  background: theme.palette.mode === 'light' ? '#fff' : '#0a0a0c',
-  paddingTop: 80,
-  overflowY: 'auto',
-}));
-
-const ProviderItem = styled(Box, { shouldForwardProp: (p) => p !== 'active' })<{ active?: boolean }>(({ theme, active }) => ({
-  padding: '20px 24px',
-  cursor: 'pointer',
-  borderBottom: `1px solid ${theme.palette.divider}`,
-  background: active ? alpha(theme.palette.primary.main, 0.04) : 'transparent',
-  transition: 'all 0.2s',
-  '&:hover': {
-    background: active ? alpha(theme.palette.primary.main, 0.06) : alpha(theme.palette.action.hover, 0.5),
-  }
-}));
-
-const ConfigPanel = styled(Box)(({ theme }) => ({
-  flex: 1,
-  height: '100%',
-  paddingTop: 80,
-  paddingBottom: 100,
-  overflowY: 'auto',
-  background: theme.palette.mode === 'light' ? '#f8fafc' : '#121214',
-  display: 'flex',
-  flexDirection: 'column',
-  alignItems: 'center',
-}));
+/* Inline Stitch layout uses CSS variables (--c-surface, --c-surface-lowest, --c-outline-variant, --c-primary) */
 
 /* ------------------ Components ------------------ */
 
@@ -859,7 +771,15 @@ export default function Step4({ goPrev, goNext, projectId }: { goPrev?: () => vo
   };
 
   return (
-    <Box sx={{ width: '100%', position: 'fixed', inset: 0, top: 64, bgcolor: 'background.default', display: 'flex', flexDirection: 'column' }}>
+    <Box
+      sx={{
+        width: '100%',
+        minHeight: 'calc(100vh - 64px)',
+        bgcolor: 'var(--c-surface)',
+        display: 'flex',
+        flexDirection: 'column',
+      }}
+    >
       <StepGuidance
         stepKey="step4"
         title="Integrations"
@@ -872,175 +792,344 @@ export default function Step4({ goPrev, goNext, projectId }: { goPrev?: () => vo
         ]}
         tip="Only enable integrations your app actually uses. Each enabled integration adds to your deployment footprint and monthly costs."
       />
+
+      {/* Stitch Screen 14 Header */}
+      <Box
+        sx={{
+          bgcolor: 'var(--c-surface-lowest)',
+          borderBottom: '1px solid var(--c-outline-variant)',
+          px: { xs: 2, md: 3 },
+          py: 2.5,
+          display: 'flex',
+          flexWrap: 'wrap',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 2,
+        }}
+      >
+        <Box>
+          <Typography variant="h5" fontWeight={700} sx={{ color: 'var(--c-on-surface)', letterSpacing: '-0.2px' }}>
+            Step 5: Integrations ({visibleCatalog.length} Providers)
+          </Typography>
+          <Typography variant="body2" sx={{ color: 'var(--c-on-surface-variant)' }}>
+            Connect enterprise payments, identity, storage, and webhooks without wallet complexity.
+          </Typography>
+        </Box>
+        <Button
+          variant="outlined"
+          onClick={() => setIsHelpOpen(true)}
+          sx={{
+            borderRadius: 2,
+            textTransform: 'none',
+            fontWeight: 600,
+            borderColor: 'var(--c-outline-variant)',
+            color: 'var(--c-on-surface)',
+          }}
+        >
+          Setup Guide
+        </Button>
+      </Box>
+
       {saveError && <Alert severity="error" sx={{ mx: 3, mt: 2 }}>{saveError}</Alert>}
 
-       <Box sx={{ position: 'absolute', inset: 0, opacity: 0.3, zIndex: -1,
-          backgroundImage: theme.palette.mode === 'light' ? 'radial-gradient(#ccc 1px, transparent 1px)' : 'radial-gradient(#333 1px, transparent 1px)',
-          backgroundSize: '24px 24px'
-       }} />
+      {/* Three-Pane Stitch Layout: Categories | Providers | Config */}
+      <Box
+        sx={{
+          flex: 1,
+          display: 'grid',
+          gridTemplateColumns: { xs: '1fr', lg: '240px 320px 1fr' },
+        }}
+      >
+        {/* Pane 1: 7 Categories with counts */}
+        <Box
+          sx={{
+            bgcolor: 'var(--c-surface-lowest)',
+            borderBottom: { xs: '1px solid var(--c-outline-variant)', lg: 'none' },
+            borderRight: { lg: '1px solid var(--c-outline-variant)' },
+            p: 2,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 0.5,
+          }}
+        >
+          <Typography variant="caption" fontWeight={700} sx={{ px: 1, pb: 0.75, color: 'var(--c-on-surface-variant)' }}>
+            Categories (7)
+          </Typography>
+          {(["Payments", "Auth", "Communication", "Storage", "Data", "Analytics", "Webhooks"] as IntegrationCategory[]).map((cat) => {
+            const count = visibleCatalog.filter((c) => c.category === cat).length;
+            const active = activeCat === cat;
+            return (
+              <Button
+                key={cat}
+                onClick={() => {
+                  setActiveCat(cat);
+                  const first = visibleCatalog.find((c) => c.category === cat);
+                  if (first) setSelectedId(first.id);
+                }}
+                sx={{
+                  justifyContent: 'space-between',
+                  px: 1.5,
+                  py: 1,
+                  borderRadius: 1.5,
+                  textTransform: 'none',
+                  fontWeight: 600,
+                  fontSize: '0.8125rem',
+                  bgcolor: active ? 'var(--c-primary)' : 'transparent',
+                  color: active ? '#FFFFFF' : 'var(--c-on-surface)',
+                  '&:hover': {
+                    bgcolor: active ? 'var(--c-primary)' : 'var(--c-surface-container)',
+                  },
+                }}
+              >
+                <Stack direction="row" alignItems="center" spacing={1}>
+                  {getIcon(cat)}
+                  <span>{cat}</span>
+                </Stack>
+                <span style={{ fontVariantNumeric: 'tabular-nums' }}>{count}</span>
+              </Button>
+            );
+          })}
+        </Box>
 
-       <Box sx={{ position: 'absolute', top: 24, left: '50%', transform: 'translateX(-50%)', zIndex: 10, pointerEvents: 'none' }}>
-          <StepPill>
-             <Typography variant="overline" fontWeight={800} color="primary" sx={{ letterSpacing: 1, lineHeight: 1 }}>STEP 5 OF 6</Typography>
-             <Divider orientation="vertical" flexItem sx={{ height: 14, my: 'auto', opacity: 0.5 }} />
-             <Typography variant="subtitle2" fontWeight={700}>Integrations</Typography>
-          </StepPill>
-       </Box>
-
-       <Box sx={{ flex: 1, display: 'flex', overflow: 'hidden' }}>
-          
-          {/* 1. Category Rail */}
-          <CategoryRail>
-             <Box sx={{ px: 3, pb: 2 }}>
-               <Typography variant="overline" fontWeight={800} color="text.disabled" fontSize="0.6rem">STEP 5 OF 6</Typography>
-               <Typography variant="subtitle1" fontWeight={800}>Integrations</Typography>
-               <Typography variant="caption" color="text.secondary">
-                 Connect your app to third-party services. Toggle each integration on and add your API keys. Credentials are stored encrypted and never shared.
-               </Typography>
-             </Box>
-             <Stack spacing={0.5} sx={{ px: 2 }}>
-                {(["Payments", "Auth", "Communication", "Storage", "Data", "Analytics", "Webhooks"] as IntegrationCategory[]).map(cat => {
-                   const count = visibleCatalog.filter(c => c.category === cat).length;
-                   return (
-                     <CategoryItem key={cat} active={activeCat === cat} onClick={() => { setActiveCat(cat); const first = visibleCatalog.find(c => c.category === cat); if (first) setSelectedId(first.id); }}>
-                        {getIcon(cat)}
-                        <Typography variant="subtitle2" fontWeight={700} sx={{ flex: 1 }}>{cat}</Typography>
-                        <Chip label={count} size="small" sx={{ height: 18, fontSize: '0.65rem', fontWeight: 700 }} />
-                     </CategoryItem>
-                   );
-                })}
-             </Stack>
-          </CategoryRail>
-
-          {/* 2. Provider List */}
-          <ProviderList>
-             <Box sx={{ p: 3, pb: 1 }}><Typography variant="overline" fontWeight={800} color="text.secondary">PROVIDERS</Typography></Box>
-             {providers.map(p => {
-               const isEnabled = configs[p.id]?.enabled;
-               return (
-                 <ProviderItem key={p.id} active={selectedId === p.id} onClick={() => setSelectedId(p.id)}>
-                    <Stack direction="row" justifyContent="space-between" alignItems="center">
-                       <Typography variant="body2" fontWeight={700}>{p.name}</Typography>
-                       {isEnabled && <CheckCircleIcon fontSize="small" color="primary" sx={{ width: 16 }} />}
-                    </Stack>
-                    <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.5, lineHeight: 1.4 }}>
-                       {p.description}
+        {/* Pane 2: Provider List */}
+        <Box
+          sx={{
+            borderBottom: { xs: '1px solid var(--c-outline-variant)', lg: 'none' },
+            borderRight: { lg: '1px solid var(--c-outline-variant)' },
+            p: 2,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 1,
+            overflowY: 'auto',
+          }}
+        >
+          <Typography variant="caption" fontWeight={700} sx={{ color: 'var(--c-on-surface-variant)', px: 0.5 }}>
+            {activeCat} Providers
+          </Typography>
+          {providers.map((p) => {
+            const isEnabled = configs[p.id]?.enabled;
+            const selected = selectedId === p.id;
+            return (
+              <Paper
+                key={p.id}
+                variant="outlined"
+                onClick={() => setSelectedId(p.id)}
+                sx={{
+                  p: 1.5,
+                  borderRadius: 2,
+                  cursor: 'pointer',
+                  bgcolor: 'var(--c-surface-lowest)',
+                  borderWidth: selected ? 2 : 1,
+                  borderColor: selected ? 'var(--c-primary)' : 'var(--c-outline-variant)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 1.5,
+                  '&:hover': {
+                    bgcolor: 'var(--c-surface-low)',
+                  },
+                }}
+              >
+                <Stack direction="row" alignItems="center" spacing={1.5} sx={{ minWidth: 0 }}>
+                  <Box
+                    sx={{
+                      width: 32,
+                      height: 32,
+                      borderRadius: 1.5,
+                      flexShrink: 0,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      fontWeight: 700,
+                      fontSize: '0.875rem',
+                      bgcolor: selected ? '#004AAD' : 'var(--c-surface-container)',
+                      color: selected ? '#FFFFFF' : 'var(--c-on-surface)',
+                    }}
+                  >
+                    {p.name.charAt(0).toUpperCase()}
+                  </Box>
+                  <Box sx={{ minWidth: 0 }}>
+                    <Typography variant="body2" fontWeight={700} noWrap sx={{ color: 'var(--c-on-surface)' }}>
+                      {p.name}
                     </Typography>
-                 </ProviderItem>
-               );
-             })}
-          </ProviderList>
+                    <Typography
+                      variant="caption"
+                      fontWeight={600}
+                      sx={{ color: isEnabled ? '#0C4300' : 'var(--c-on-surface-variant)' }}
+                    >
+                      {isEnabled ? 'Connected' : 'Available'}
+                    </Typography>
+                  </Box>
+                </Stack>
+                {selected && <ArrowForwardIcon fontSize="small" sx={{ color: 'var(--c-primary)', flexShrink: 0 }} />}
+              </Paper>
+            );
+          })}
+        </Box>
 
-          {/* 3. Config Panel */}
-          <ConfigPanel>
-             {activeDef && (
-               <Fade in key={activeDef.id}>
-                 <Box sx={{ width: '100%', maxWidth: 700, p: 4 }}>
-                    <Stack direction="row" alignItems="center" justifyContent="space-between" mb={4}>
-                       <Stack direction="row" alignItems="center" spacing={2}>
-                          <Typography variant="h4" fontWeight={900}>{activeDef.name}</Typography>
-                          {activeConfig.enabled && <Chip label="Active" color="success" size="small" />}
-                       </Stack>
-                       <FormControlLabel 
-                          control={<Switch checked={activeConfig.enabled} onChange={e => updateConfig({ enabled: e.target.checked })} />} 
-                          label={<Typography fontWeight={700}>Enable</Typography>} 
-                       />
-                    </Stack>
+        {/* Pane 3: Enable / Environment / Credential Form */}
+        <Box sx={{ p: { xs: 2, md: 4 }, overflowY: 'auto' }}>
+          {activeDef && (
+            <Fade in key={activeDef.id}>
+              <Box sx={{ maxWidth: 640, display: 'flex', flexDirection: 'column', gap: 3 }}>
+                <Stack direction="row" alignItems="center" justifyContent="space-between" gap={2}>
+                  <Box>
+                    <Typography variant="h6" fontWeight={700} sx={{ color: 'var(--c-on-surface)' }}>
+                      {activeDef.name} Configuration
+                    </Typography>
+                    <Typography variant="body2" sx={{ color: 'var(--c-on-surface-variant)' }}>
+                      {activeDef.description}
+                    </Typography>
+                  </Box>
+                  <FormControlLabel
+                    control={
+                      <Switch
+                        checked={activeConfig.enabled}
+                        onChange={(e) => updateConfig({ enabled: e.target.checked })}
+                      />
+                    }
+                    label={<Typography variant="body2" fontWeight={700}>Enabled</Typography>}
+                  />
+                </Stack>
 
-                    <Paper variant="outlined" sx={{ p: 4, borderRadius: 4, opacity: activeConfig.enabled ? 1 : 0.6, pointerEvents: activeConfig.enabled ? 'auto' : 'none', transition: 'opacity 0.2s' }}>
-                       {/* Header Controls */}
-                       <Stack direction="row" justifyContent="space-between" alignItems="center" mb={4}>
-                          <Stack direction="row" spacing={1} bgcolor={alpha(theme.palette.action.hover, 0.5)} p={0.5} borderRadius={2}>
-                             <Button 
-                                size="small" variant={activeConfig.environment === 'dev' ? 'contained' : 'text'} 
-                                onClick={() => updateConfig({ environment: 'dev' })}
-                                sx={{ borderRadius: 1.5, px: 2 }}
-                             >
-                                Test Mode
-                             </Button>
-                             <Button 
-                                size="small" variant={activeConfig.environment === 'prod' ? 'contained' : 'text'} 
-                                onClick={() => updateConfig({ environment: 'prod' })}
-                                color="secondary"
-                                sx={{ borderRadius: 1.5, px: 2 }}
-                             >
-                                Live Mode
-                             </Button>
-                          </Stack>
-                          {activeDef.docsUrl && (
-                             <Link href={activeDef.docsUrl} target="_blank" underline="hover" sx={{ display: 'flex', alignItems: 'center', gap: 0.5, fontSize: 13, fontWeight: 600 }}>
-                                Documentation <OpenInNewIcon sx={{ fontSize: 14 }} />
-                             </Link>
-                          )}
-                       </Stack>
+                <Paper
+                  variant="outlined"
+                  sx={{
+                    p: 3,
+                    borderRadius: 3,
+                    bgcolor: 'var(--c-surface-lowest)',
+                    borderColor: 'var(--c-outline-variant)',
+                    opacity: activeConfig.enabled ? 1 : 0.65,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 2.5,
+                  }}
+                >
+                  <Stack direction="row" justifyContent="space-between" alignItems="center" flexWrap="wrap" gap={1.5}>
+                    <Box component="label" sx={{ display: 'flex', flexDirection: 'column', gap: 0.75, minWidth: 220 }}>
+                      <Typography variant="caption" fontWeight={600} sx={{ color: 'var(--c-on-surface)' }}>
+                        Environment
+                      </Typography>
+                      <Box
+                        component="select"
+                        value={activeConfig.environment}
+                        onChange={(e: React.ChangeEvent<HTMLSelectElement>) =>
+                          updateConfig({ environment: e.target.value as 'dev' | 'prod' })
+                        }
+                        sx={{
+                          borderRadius: 1.5,
+                          border: '1px solid var(--c-outline-variant)',
+                          bgcolor: 'var(--c-surface-lowest)',
+                          color: 'var(--c-on-surface)',
+                          px: 1.5,
+                          py: 1,
+                          fontSize: '0.875rem',
+                          outline: 'none',
+                        }}
+                      >
+                        <option value="dev">Sandbox (Test)</option>
+                        <option value="prod">Production (Live)</option>
+                      </Box>
+                    </Box>
 
-                       <Divider sx={{ mb: 4 }} />
+                    {activeDef.docsUrl && (
+                      <Link
+                        href={activeDef.docsUrl}
+                        target="_blank"
+                        underline="hover"
+                        sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5, fontSize: 13, fontWeight: 600 }}
+                      >
+                        Documentation <OpenInNewIcon sx={{ fontSize: 14 }} />
+                      </Link>
+                    )}
+                  </Stack>
 
-                       {/* Fields */}
-                       <Stack spacing={3}>
-                          {activeDef.fields.map(field => {
-                             // Fix: Access safely with Optional Chaining/Nullish Coalescing
-                             const envKey = `${activeConfig.environment || 'dev'}_${field.key}`;
-                             const val = activeConfig.credentials?.[envKey] ?? '';
-                             const error = val && field.validate ? field.validate(val) : null;
-                             
-                             return (
-                                <IntegrationFieldRow 
-                                  key={field.key}
-                                  field={field}
-                                  value={val}
-                                  onChange={(v) => updateCred(field.key, v)}
-                                  error={error}
-                                  docsUrl={activeDef.docsUrl}
-                                />
-                             );
-                          })}
-                       </Stack>
+                  <Divider />
 
-                       {/* Test Action */}
-                       <Box sx={{ mt: 4, pt: 3, borderTop: `1px solid ${theme.palette.divider}`, display: 'flex', alignItems: 'center', gap: 2 }}>
-                          <Button 
-                             variant="outlined" startIcon={testing ? <CircularProgress size={16} /> : <PlayArrowIcon />}
-                             onClick={handleTest}
-                             disabled={testing}
-                             sx={{ borderRadius: 999, px: 3, fontWeight: 700 }}
-                          >
-                             Test Connection
-                          </Button>
-                          
-                          {testResult === 'success' && (
-                             <Fade in><Chip icon={<CheckCircleIcon />} label="Connected Successfully" color="success" variant="outlined" /></Fade>
-                          )}
-                          {testResult === 'error' && (
-                             <Fade in><Chip icon={<CloseIcon />} label="Connection Failed" color="error" variant="outlined" /></Fade>
-                          )}
-                       </Box>
-                    </Paper>
-                 </Box>
-               </Fade>
-             )}
-          </ConfigPanel>
+                  <Stack spacing={2.5}>
+                    {activeDef.fields.map((field) => {
+                      const envKey = `${activeConfig.environment || 'dev'}_${field.key}`;
+                      const val = activeConfig.credentials?.[envKey] ?? '';
+                      const error = val && field.validate ? field.validate(val) : null;
 
-       </Box>
+                      return (
+                        <IntegrationFieldRow
+                          key={field.key}
+                          field={field}
+                          value={val}
+                          onChange={(v) => updateCred(field.key, v)}
+                          error={error}
+                          docsUrl={activeDef.docsUrl}
+                        />
+                      );
+                    })}
+                  </Stack>
 
-       {/* Dock */}
-       <Box sx={{ position: 'absolute', bottom: 32, left: '50%', transform: 'translateX(-50%)', zIndex: 100 }}>
-          <FloatingIsland elevation={6}>
-             <Tooltip title="Back">
-               <IconButton onClick={goPrev ? goPrev : () => router.back()} size="small" sx={{border: '1px solid', borderColor:'divider'}}>
-                  <ArrowBackIcon />
-               </IconButton>
-             </Tooltip>
-             <Divider orientation="vertical" flexItem sx={{ height: 20, my: 'auto' }} />
-             <Tooltip title="Help">
-                <IconButton size="small" color="primary" onClick={() => setIsHelpOpen(true)}><QuestionMarkIcon fontSize="small" /></IconButton>
-             </Tooltip>
-             <Divider orientation="vertical" flexItem sx={{ height: 20, my: 'auto' }} />
-             <Button variant="contained" onClick={handleSave} endIcon={<ArrowForwardIcon />} sx={{ borderRadius: 100, px: 3, fontWeight: 700 }}>
-                Complete
-             </Button>
-          </FloatingIsland>
-       </Box>
+                  <Stack direction="row" alignItems="center" gap={2} pt={1}>
+                    <Button
+                      variant="contained"
+                      startIcon={testing ? <CircularProgress size={16} color="inherit" /> : <PlayArrowIcon />}
+                      onClick={handleTest}
+                      disabled={testing}
+                      sx={{ borderRadius: 2, px: 2.5, textTransform: 'none', fontWeight: 700 }}
+                    >
+                      Test Connection
+                    </Button>
+
+                    {testResult === 'success' && (
+                      <Typography variant="caption" fontWeight={700} sx={{ color: '#0C4300' }}>
+                        Connected Successfully (200 OK)
+                      </Typography>
+                    )}
+                    {testResult === 'error' && (
+                      <Typography variant="caption" fontWeight={700} color="error">
+                        Connection Failed
+                      </Typography>
+                    )}
+                  </Stack>
+                </Paper>
+              </Box>
+            </Fade>
+          )}
+        </Box>
+      </Box>
+
+      {/* Docked Stitch Footer */}
+      <Box
+        sx={{
+          bgcolor: 'var(--c-surface-lowest)',
+          borderTop: '1px solid var(--c-outline-variant)',
+          px: { xs: 2, md: 3 },
+          py: 1.5,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 2,
+        }}
+      >
+        <Button
+          variant="outlined"
+          startIcon={<ArrowBackIcon />}
+          onClick={goPrev ? goPrev : () => router.back()}
+          sx={{
+            borderRadius: 2,
+            textTransform: 'none',
+            fontWeight: 600,
+            borderColor: 'var(--c-outline-variant)',
+            color: 'var(--c-on-surface)',
+          }}
+        >
+          Back
+        </Button>
+        <Button
+          variant="contained"
+          onClick={handleSave}
+          endIcon={<ArrowForwardIcon />}
+          sx={{ borderRadius: 2, px: 3, textTransform: 'none', fontWeight: 700 }}
+        >
+          Save &amp; Next
+        </Button>
+      </Box>
 
        {/* Help Dialog */}
        <Dialog open={isHelpOpen} onClose={() => setIsHelpOpen(false)} maxWidth="sm" fullWidth PaperProps={{ sx: { borderRadius: 4, bgcolor: 'background.paper', color: 'text.primary' } }}>

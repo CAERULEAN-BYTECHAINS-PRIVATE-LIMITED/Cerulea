@@ -53,6 +53,7 @@ impl pallet_cerulea_state::Config for Test {
     type Schema = Schema;
     type Permissions = TestGate;
     type Time = TestClock;
+    type Privacy = ();
     type MaxRecordSize = ConstU32<8_192>;
     type MaxRangeRead = ConstU32<256>;
     type MaxRecordsPerCollection = ConstU32<1_024>;

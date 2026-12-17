@@ -6,6 +6,7 @@ import { validateBlueprintDocument } from '../schema/blueprint-schema.js';
 import { CATALOGUE_ADDONS, CATALOGUE_TIERS } from '../drivers/payments.js';
 import { CeruleaNodeRpcClient, computeChainMetrics, type RecentBlockSummary } from '../drivers/chain-rpc.js';
 import { ApiError } from '../errors.js';
+import { activeChainDeployment as resolveActiveChainDeployment, loadDeploymentBlueprint } from '../services/deployment-blueprint.js';
 import {
   generateBase32Secret,
   generateRecoveryCodes,
@@ -297,6 +298,16 @@ async function getDep(ctx: ApisContext, depId: string) {
   const dep = await ctx.store.findDeploymentById(depId);
   if (!dep) throw new ApiError(404, 'DEPLOYMENT_NOT_FOUND', 'Deployment not found.', 'Check the deployment identifier.');
   return dep;
+}
+
+async function activeChainDeployment(ctx: ApisContext, dep: Awaited<ReturnType<typeof getDep>>) {
+  return resolveActiveChainDeployment(ctx.store, dep);
+}
+
+function chainBytesHex(value: unknown): string | null {
+  return Array.isArray(value) && value.every((byte) => Number.isInteger(byte) && byte >= 0 && byte <= 255)
+    ? `0x${Buffer.from(value as number[]).toString('hex')}`
+    : null;
 }
 
 export async function handlePlatformRoutes(
@@ -1506,17 +1517,48 @@ export async function handlePlatformRoutes(
     await enforceSurfaceAccessKey(req, url, ctx, dep, sub, requiredScope);
     if (sub === 'health' && method === 'GET') return sendJson(res, 200, { ok: true, deploymentId: dep.id, status: dep.status }), true;
     if (sub === 'metrics' && method === 'GET') return sendJson(res, 200, { ok: true, deploymentId: dep.id, samples: ctx.telemetry?.getSamples(dep.id).length ?? 0 }), true;
+    const chain = (sub === 'records' && method === 'POST') || sub === 'records/query' || sub === 'records/export'
+      ? await activeChainDeployment(ctx, dep) : null;
     if (sub === 'records' && method === 'POST') {
+      if (chain) {
+        throw new ApiError(409, 'CHAIN_RECORD_MUTATION_REQUIRES_ACTION', 'On-chain records change only through declared Blueprint actions.', 'Call a declared action on the generated action endpoint.');
+      }
       const body = parseBody(z.object({ collection: z.string().min(1), key: z.string().min(1), data: z.record(z.string(), z.unknown()).default({}) }), await readJsonBody(req));
       const payload = JSON.stringify(body.data);
       await ctx.store.insertDeploymentRecord({ id: `rec_${nanoid(10)}`, deploymentId: dep.id, collection: body.collection, recordKey: body.key, dataJson: payload, actorId: 'public' });
       return sendJson(res, 201, { ok: true, key: body.key }), true;
     }
     if (sub === 'records/query' && method === 'POST') {
-      const body = parseBody(z.object({ collection: z.string().optional() }), await readJsonBody(req));
+      const body = parseBody(z.object({
+        collection: z.string().optional(),
+        prefix: z.string().optional(),
+        limit: z.number().int().min(1).max(200).optional(),
+      }), await readJsonBody(req));
+      if (chain) {
+        if (!body.collection) throw new ApiError(400, 'CHAIN_COLLECTION_REQUIRED', 'A chain record query needs a collection.', 'Provide the collection name.');
+        try {
+          const records = await new CeruleaNodeRpcClient(chain.rpcUrl).call<Array<Record<string, unknown>>>(
+            'cerulea_getRecords', [body.collection, body.prefix ?? null, body.limit ?? 50, chain.deploymentId],
+          );
+          return sendJson(res, 200, {
+            ok: true,
+            source: 'chain',
+            records: records.map((record) => ({
+              ...record,
+              proofHex: chainBytesHex(record.proof),
+              rootHex: chainBytesHex(record.root),
+            })),
+          }), true;
+        } catch (error) {
+          throw new ApiError(502, 'CHAIN_RECORD_QUERY_FAILED', error instanceof Error ? error.message : 'Chain records could not be read.', 'Check the chain RPC connection.');
+        }
+      }
       return sendJson(res, 200, { ok: true, records: await ctx.store.listDeploymentRecords(dep.id, body.collection) }), true;
     }
     if (sub === 'records/export' && method === 'POST') {
+      if (chain) {
+        throw new ApiError(409, 'CHAIN_EXPORT_UNAVAILABLE', 'This endpoint cannot yet export every on-chain record.', 'Read a named collection through the chain records endpoint.');
+      }
       return sendJson(res, 200, { ok: true, count: (await ctx.store.listDeploymentRecords(dep.id)).length, format: 'json' }), true;
     }
     if (sub === 'actions' && method === 'GET') {
@@ -1530,13 +1572,16 @@ export async function handlePlatformRoutes(
       return sendJson(res, 200, { name: `Cerulea App ${dep.id}`, start_url: `/api/v1/deployments/${dep.id}/app`, display: 'standalone' }), true;
     }
     if (sub === 'sdk.ts' && method === 'GET') {
-      const proj = await ctx.store.findProjectById(dep.projectId);
-      const bpObj = proj ? (JSON.parse(proj.blueprintJson) as { actions?: Array<{ name?: string }>; collections?: Array<{ name?: string }> }) : {};
+      const { blueprint } = await loadDeploymentBlueprint(ctx.store, dep);
+      const bpObj = blueprint as {
+        actions?: Array<{ name?: string; id?: string }>;
+        collections?: Array<{ name?: string; id?: string }>;
+      };
       const actMethods = (bpObj.actions ?? [])
-        .map((a) => `  async ${String(a.name || 'run').replace(/[^a-zA-Z0-9_]/g, '_')}(data: Record<string, unknown>) { return this.request('POST', '/actions/${String(a.name || 'run')}', data); }`)
+        .map((a) => `  async ${String(a.name || a.id || 'run').replace(/[^a-zA-Z0-9_]/g, '_')}(data: Record<string, unknown>) { return this.request('POST', '/actions/${String(a.name || a.id || 'run')}', data); }`)
         .join('\n');
       const colMethods = (bpObj.collections ?? [])
-        .map((c) => `  async list_${String(c.name || 'records').replace(/[^a-zA-Z0-9_]/g, '_')}() { return this.request('GET', '/records?collection=${encodeURIComponent(String(c.name || 'records'))}'); }`)
+        .map((c) => `  async list_${String(c.name || c.id || 'records').replace(/[^a-zA-Z0-9_]/g, '_')}() { return this.request('GET', '/records?collection=${encodeURIComponent(String(c.name || c.id || 'records'))}'); }`)
         .join('\n');
       res.writeHead(200, { 'Content-Type': 'application/typescript; charset=utf-8' });
       res.end([
@@ -1560,6 +1605,24 @@ export async function handlePlatformRoutes(
     const [, depId, collection, key] = v1RecItem;
     const dep = await getDep(ctx, depId);
     await enforceSurfaceAccessKey(req, url, ctx, dep, 'records', method === 'GET' ? 'read' : 'write');
+    const chain = await activeChainDeployment(ctx, dep);
+    if (chain) {
+      if (method !== 'GET') {
+        throw new ApiError(409, 'CHAIN_RECORD_MUTATION_REQUIRES_ACTION', 'On-chain records change only through declared Blueprint actions.', 'Call a declared action on the generated action endpoint.');
+      }
+      try {
+        const record = await new CeruleaNodeRpcClient(chain.rpcUrl).call<Record<string, unknown> | null>(
+          'cerulea_getRecord', [collection, key, chain.deploymentId],
+        );
+        return sendJson(res, 200, {
+          ok: true,
+          source: 'chain',
+          record: record ? { ...record, proofHex: chainBytesHex(record.proof), rootHex: chainBytesHex(record.root) } : null,
+        }), true;
+      } catch (error) {
+        throw new ApiError(502, 'CHAIN_RECORD_QUERY_FAILED', error instanceof Error ? error.message : 'Chain record could not be read.', 'Check the chain RPC connection.');
+      }
+    }
     if (method === 'GET') {
       const rec = (await ctx.store.listDeploymentRecords(dep.id, collection)).find((r) => r.recordKey === key);
       return sendJson(res, 200, { ok: true, record: rec ?? null }), true;
@@ -1580,6 +1643,9 @@ export async function handlePlatformRoutes(
     const [, depId, action] = v1Sim;
     const dep = await getDep(ctx, depId);
     await enforceSurfaceAccessKey(req, url, ctx, dep, 'actions', 'read');
+    if (await activeChainDeployment(ctx, dep)) {
+      throw new ApiError(409, 'CHAIN_SIMULATION_UNAVAILABLE', 'On-chain action simulation is not implemented by this endpoint.', 'Run the action on the chain after checking its declared parameters and access manifest.');
+    }
     return sendJson(res, 200, { ok: true, deploymentId: depId, action, simulated: true, estimatedFeeUnits: 10 }), true;
   }
   const v1WhItem = pathname.match(/^\/api\/v1\/deployments\/([^/]+)\/webhooks\/([^/]+)(\/test)?$/);
@@ -1607,6 +1673,27 @@ export async function handlePlatformRoutes(
     const [, depId, collection, key] = v1ProofGet;
     const dep = await getDep(ctx, depId);
     await enforceSurfaceAccessKey(req, url, ctx, dep, 'proofs', 'read');
+    const chain = await activeChainDeployment(ctx, dep);
+    if (chain) {
+      try {
+        const rpc = new CeruleaNodeRpcClient(chain.rpcUrl);
+        const [record, collectionRoot] = await Promise.all([
+          rpc.call<Record<string, unknown> | null>('cerulea_getRecord', [collection, key, chain.deploymentId]),
+          rpc.call<string | null>('cerulea_getCollectionRoot', [collection, chain.deploymentId]),
+        ]);
+        return sendJson(res, 200, {
+          ok: true,
+          source: 'chain',
+          collection,
+          key,
+          proof: chainBytesHex(record?.proof),
+          stateRoot: collectionRoot,
+          recordCommitment: chainBytesHex(record?.commitment),
+        }), true;
+      } catch (error) {
+        throw new ApiError(502, 'CHAIN_PROOF_QUERY_FAILED', error instanceof Error ? error.message : 'Chain proof could not be read.', 'Check the chain RPC connection.');
+      }
+    }
     const rec = (await ctx.store.listDeploymentRecords(dep.id, collection)).find((r) => r.recordKey === key);
     return sendJson(res, 200, { ok: true, collection, key, dataHash: rec ? sha256Hex(rec.dataJson) : sha256Hex(key) }), true;
   }

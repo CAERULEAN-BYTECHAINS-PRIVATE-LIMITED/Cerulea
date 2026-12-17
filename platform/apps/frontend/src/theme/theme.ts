@@ -3,20 +3,51 @@ import { createTheme, responsiveFontSizes } from '@mui/material/styles';
 import { CERULEA_THEMES } from '../../../../packages/ui-tokens/src';
 
 const commonSettings = {
-  typography: { fontFamily: ['Inter', 'sans-serif'].join(',') },
-  shape: { borderRadius: 16 },
+  typography: {
+    fontFamily: ['"Instrument Sans"', 'Inter', 'sans-serif'].join(','),
+    h1: { fontFamily: ['"Red Hat Text"', 'sans-serif'].join(','), fontWeight: 700, letterSpacing: '-0.5px' },
+    h2: { fontFamily: ['"Red Hat Text"', 'sans-serif'].join(','), fontWeight: 700, letterSpacing: '-0.25px' },
+    h3: { fontFamily: ['"Red Hat Text"', 'sans-serif'].join(','), fontWeight: 700, letterSpacing: '-0.2px' },
+    h4: { fontFamily: ['"Red Hat Text"', 'sans-serif'].join(','), fontWeight: 700, letterSpacing: '-0.15px' },
+    h5: { fontFamily: ['"Red Hat Text"', 'sans-serif'].join(','), fontWeight: 600, letterSpacing: '-0.1px' },
+    h6: { fontFamily: ['"Red Hat Text"', 'sans-serif'].join(','), fontWeight: 600 },
+    subtitle1: { fontFamily: ['"Instrument Sans"', 'sans-serif'].join(','), fontWeight: 600 },
+    subtitle2: { fontFamily: ['"Instrument Sans"', 'sans-serif'].join(','), fontWeight: 600 },
+    button: { fontFamily: ['"Instrument Sans"', 'sans-serif'].join(','), fontWeight: 600, textTransform: 'none' as const },
+  },
+  shape: { borderRadius: 12 },
 };
 
-// --- Light Glass Theme (Primary per SRS §2.7(13) & STU-166) ---
+// --- Stitch Material 3 Light Theme (Primary) ---
 let lightTheme = createTheme({
   palette: {
     mode: 'light',
-    primary: { main: CERULEA_THEMES.light.accent },
-    secondary: { main: CERULEA_THEMES.light.gold },
-    success: { main: CERULEA_THEMES.light.success },
+    primary: {
+      main: '#004AAD',
+      dark: '#00357F',
+      light: '#E2EFFF',
+      contrastText: '#FFFFFF',
+    },
+    secondary: {
+      main: '#EEC000',
+      dark: '#735C00',
+      light: '#FFCF20',
+      contrastText: '#231A00',
+    },
+    success: {
+      main: '#30B700',
+      dark: '#0C4300',
+      contrastText: '#FFFFFF',
+    },
+    error: {
+      main: '#BA1A1A',
+      light: '#FFDAD6',
+      contrastText: '#FFFFFF',
+    },
+    divider: CERULEA_THEMES.light.border,
     background: {
       default: CERULEA_THEMES.light.surface,
-      paper: CERULEA_THEMES.light.background,
+      paper: CERULEA_THEMES.light.surfaceLowest,
     },
     text: {
       primary: CERULEA_THEMES.light.textPrimary,
@@ -28,27 +59,88 @@ let lightTheme = createTheme({
 
 lightTheme = createTheme(lightTheme, {
   components: {
-    MuiAppBar: { styleOverrides: { root: { color: lightTheme.palette.text.primary }}},
-    MuiButton: { styleOverrides: { root: { textTransform: 'none', fontWeight: 600, borderRadius: '999px', boxShadow: 'none' }}},
+    MuiAppBar: {
+      styleOverrides: {
+        root: {
+          backgroundColor: CERULEA_THEMES.light.surfaceLowest,
+          color: CERULEA_THEMES.light.textPrimary,
+          borderBottom: `1px solid ${CERULEA_THEMES.light.border}`,
+          boxShadow: 'none',
+        },
+      },
+    },
+    MuiPaper: {
+      styleOverrides: {
+        root: {
+          backgroundImage: 'none',
+        },
+      },
+    },
+    MuiCard: {
+      styleOverrides: {
+        root: {
+          backgroundColor: CERULEA_THEMES.light.surfaceLowest,
+          border: `1px solid ${CERULEA_THEMES.light.border}`,
+          borderRadius: 12,
+          boxShadow: 'none',
+        },
+      },
+    },
+    MuiButton: {
+      styleOverrides: {
+        root: {
+          textTransform: 'none',
+          fontWeight: 600,
+          borderRadius: 8,
+          boxShadow: 'none',
+          '&:hover': { boxShadow: 'none' },
+        },
+        containedPrimary: {
+          backgroundColor: '#004AAD',
+          color: '#FFFFFF',
+          '&:hover': { backgroundColor: '#00357F' },
+        },
+        outlined: {
+          borderColor: CERULEA_THEMES.light.border,
+        },
+      },
+    },
+    MuiChip: {
+      styleOverrides: {
+        root: {
+          fontWeight: 600,
+          borderRadius: 9999,
+        },
+      },
+    },
+    MuiTab: {
+      styleOverrides: {
+        root: {
+          textTransform: 'none',
+          fontWeight: 600,
+        },
+      },
+    },
     MuiTooltip: {
       styleOverrides: {
         tooltip: {
-          backgroundColor: 'rgba(255,255,255,0.98)',
-          color: '#172b4d',
-          border: '1px solid rgba(0,0,0,0.12)',
-          backdropFilter: 'blur(12px)',
-          boxShadow: '0 8px 32px rgba(0,0,0,0.14)',
+          backgroundColor: '#15334A',
+          color: '#E8F2FF',
+          border: `1px solid ${CERULEA_THEMES.light.border}`,
+          boxShadow: '0 8px 24px rgba(0, 29, 50, 0.16)',
           borderRadius: 8,
           fontSize: '0.78rem',
           padding: '8px 12px',
         },
-        arrow: { color: 'rgba(255,255,255,0.98)' },
+        arrow: { color: '#15334A' },
       },
     },
     MuiDialog: {
       styleOverrides: {
         paper: {
-          backgroundColor: '#ffffff',
+          backgroundColor: CERULEA_THEMES.light.surfaceLowest,
+          border: `1px solid ${CERULEA_THEMES.light.border}`,
+          borderRadius: 16,
           backgroundImage: 'none',
         },
       },
@@ -56,7 +148,8 @@ lightTheme = createTheme(lightTheme, {
     MuiPopover: {
       styleOverrides: {
         paper: {
-          backgroundColor: '#ffffff',
+          backgroundColor: CERULEA_THEMES.light.surfaceLowest,
+          border: `1px solid ${CERULEA_THEMES.light.border}`,
           backgroundImage: 'none',
         },
       },
@@ -64,7 +157,8 @@ lightTheme = createTheme(lightTheme, {
     MuiMenu: {
       styleOverrides: {
         paper: {
-          backgroundColor: '#ffffff',
+          backgroundColor: CERULEA_THEMES.light.surfaceLowest,
+          border: `1px solid ${CERULEA_THEMES.light.border}`,
           backgroundImage: 'none',
         },
       },
@@ -72,16 +166,36 @@ lightTheme = createTheme(lightTheme, {
   },
 });
 
-// --- Dark Glass Theme ---
+// --- Stitch Material 3 Dark Theme ---
 let darkTheme = createTheme({
   palette: {
     mode: 'dark',
-    primary: { main: CERULEA_THEMES.dark.accent },
-    secondary: { main: CERULEA_THEMES.dark.gold },
-    success: { main: CERULEA_THEMES.dark.success },
+    primary: {
+      main: '#B0C6FF',
+      dark: '#004AAD',
+      light: '#0D2C43',
+      contrastText: '#002D6E',
+    },
+    secondary: {
+      main: '#EEC000',
+      dark: '#ECBF00',
+      light: '#FFDD77',
+      contrastText: '#231A00',
+    },
+    success: {
+      main: '#5EE139',
+      dark: '#145D00',
+      contrastText: '#093900',
+    },
+    error: {
+      main: '#FFB4AB',
+      dark: '#93000A',
+      contrastText: '#690005',
+    },
+    divider: CERULEA_THEMES.dark.border,
     background: {
-      default: CERULEA_THEMES.dark.background,
-      paper: CERULEA_THEMES.dark.surface,
+      default: CERULEA_THEMES.dark.surface,
+      paper: CERULEA_THEMES.dark.surfaceLow,
     },
     text: {
       primary: CERULEA_THEMES.dark.textPrimary,
@@ -93,26 +207,88 @@ let darkTheme = createTheme({
 
 darkTheme = createTheme(darkTheme, {
   components: {
-    MuiButton: { ...lightTheme.components?.MuiButton },
+    MuiAppBar: {
+      styleOverrides: {
+        root: {
+          backgroundColor: CERULEA_THEMES.dark.surfaceLow,
+          color: CERULEA_THEMES.dark.textPrimary,
+          borderBottom: `1px solid ${CERULEA_THEMES.dark.border}`,
+          boxShadow: 'none',
+        },
+      },
+    },
+    MuiPaper: {
+      styleOverrides: {
+        root: {
+          backgroundImage: 'none',
+        },
+      },
+    },
+    MuiCard: {
+      styleOverrides: {
+        root: {
+          backgroundColor: CERULEA_THEMES.dark.surfaceLow,
+          border: `1px solid ${CERULEA_THEMES.dark.border}`,
+          borderRadius: 12,
+          boxShadow: 'none',
+        },
+      },
+    },
+    MuiButton: {
+      styleOverrides: {
+        root: {
+          textTransform: 'none',
+          fontWeight: 600,
+          borderRadius: 8,
+          boxShadow: 'none',
+          '&:hover': { boxShadow: 'none' },
+        },
+        containedPrimary: {
+          backgroundColor: '#B0C6FF',
+          color: '#002D6E',
+          '&:hover': { backgroundColor: '#CDE5FF' },
+        },
+        outlined: {
+          borderColor: CERULEA_THEMES.dark.border,
+        },
+      },
+    },
+    MuiChip: {
+      styleOverrides: {
+        root: {
+          fontWeight: 600,
+          borderRadius: 9999,
+        },
+      },
+    },
+    MuiTab: {
+      styleOverrides: {
+        root: {
+          textTransform: 'none',
+          fontWeight: 600,
+        },
+      },
+    },
     MuiTooltip: {
       styleOverrides: {
         tooltip: {
-          backgroundColor: 'rgba(20,20,24,0.98)',
-          color: '#e6edf3',
-          border: '1px solid rgba(255,255,255,0.1)',
-          backdropFilter: 'blur(12px)',
-          boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
+          backgroundColor: CERULEA_THEMES.dark.surfaceHigh,
+          color: CERULEA_THEMES.dark.textPrimary,
+          border: `1px solid ${CERULEA_THEMES.dark.border}`,
+          boxShadow: '0 8px 32px rgba(0, 0, 0, 0.45)',
           borderRadius: 8,
           fontSize: '0.78rem',
           padding: '8px 12px',
         },
-        arrow: { color: 'rgba(20,20,24,0.98)' },
+        arrow: { color: CERULEA_THEMES.dark.surfaceHigh },
       },
     },
     MuiDialog: {
       styleOverrides: {
         paper: {
-          backgroundColor: '#1a1f2e',
+          backgroundColor: CERULEA_THEMES.dark.surfaceLow,
+          border: `1px solid ${CERULEA_THEMES.dark.border}`,
+          borderRadius: 16,
           backgroundImage: 'none',
         },
       },
@@ -120,7 +296,8 @@ darkTheme = createTheme(darkTheme, {
     MuiPopover: {
       styleOverrides: {
         paper: {
-          backgroundColor: '#1a1f2e',
+          backgroundColor: CERULEA_THEMES.dark.surfaceLow,
+          border: `1px solid ${CERULEA_THEMES.dark.border}`,
           backgroundImage: 'none',
         },
       },
@@ -128,7 +305,8 @@ darkTheme = createTheme(darkTheme, {
     MuiMenu: {
       styleOverrides: {
         paper: {
-          backgroundColor: '#1a1f2e',
+          backgroundColor: CERULEA_THEMES.dark.surfaceLow,
+          border: `1px solid ${CERULEA_THEMES.dark.border}`,
           backgroundImage: 'none',
         },
       },

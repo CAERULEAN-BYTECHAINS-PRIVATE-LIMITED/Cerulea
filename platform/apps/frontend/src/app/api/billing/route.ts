@@ -54,7 +54,7 @@ export async function POST(req: Request) {
   const action = String(body?.action || '');
 
   const routeMap: Record<string, string> = {
-    checkout: '/api/stripe/checkout',
+    checkout: '/api/billing/checkout',
     'change-tier': '/api/billing/change-tier',
     'export-charge': '/api/billing/export-charge',
     'attach-pm': '/api/billing/payment-methods',

@@ -18,7 +18,7 @@ export async function POST(req: NextRequest) {
     if (!projectId) {
       return NextResponse.json({ ok: false, error: 'projectId is required.' }, { status: 400 });
     }
-    const projectRes = await proxyToCeruleaApis<{ project?: { name?: string; slug?: string; blueprintJson?: string } }>(
+    const projectRes = await proxyToCeruleaApis<{ project?: { name?: string; slug?: string; blueprintJson?: string; buildStateJson?: string } }>(
       `/api/projects/${encodeURIComponent(projectId)}`,
       {
         method: 'GET',
@@ -33,6 +33,11 @@ export async function POST(req: NextRequest) {
     }
     const project = projectRes.data.project;
     const blueprint = project.blueprintJson ? JSON.parse(project.blueprintJson) : {};
+    const buildState = project.buildStateJson ? JSON.parse(project.buildStateJson) : {};
+    const selectedTarget = typeof buildState.substrate === 'string'
+      ? buildState.substrate
+      : buildState.substrate?.target;
+    const substrate = selectedTarget ?? 'native';
     const faults = validateBlueprintDocument(blueprint);
     if (faults.length > 0) {
       return NextResponse.json({ ok: false, error: 'Saved Blueprint has validation faults.', faults }, { status: 422 });
@@ -42,6 +47,7 @@ export async function POST(req: NextRequest) {
       slug: project.slug,
       selectedModules: Array.isArray(blueprint.modules) ? blueprint.modules : [],
       blueprint,
+      substrate,
     });
 
     return NextResponse.json({ ok: true, ...generated });

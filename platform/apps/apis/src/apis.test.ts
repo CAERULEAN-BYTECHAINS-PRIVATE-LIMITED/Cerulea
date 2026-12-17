@@ -23,7 +23,7 @@ async function invokeHandler(
   method: string,
   url: string,
   opts: { headers?: Record<string, string>; body?: unknown } = {}
-): Promise<{ status: number; json: () => Promise<unknown> }> {
+): Promise<{ status: number; json: () => Promise<unknown>; text: () => Promise<string> }> {
   const payload = opts.body !== undefined ? JSON.stringify(opts.body) : '';
   const reqStream = Readable.from(payload ? [Buffer.from(payload)] : []) as unknown as IncomingMessage;
   reqStream.method = method;
@@ -55,6 +55,7 @@ async function invokeHandler(
   return {
     status: statusCode,
     json: async () => (text ? JSON.parse(text) : null),
+    text: async () => text,
   };
 }
 
@@ -400,6 +401,33 @@ describe('Cerulea APIs control plane', () => {
 
     const i18nRes = await ctx.call('GET', `/api/v1/deployments/${deployment.id}/i18n.json`);
     expect(i18nRes.status).toBe(200);
+
+    // A later project edit must not replace the installed deployment contract.
+    const beforeEdit = await ctx.store.findProjectById(project.id);
+    expect(beforeEdit).not.toBeNull();
+    const editedBlueprint = {
+      ...JSON.parse(beforeEdit!.blueprintJson),
+      actions: [{ name: 'replacement', writes: ['tenders'], transactionClass: 'routine' }],
+    };
+    const edited = await ctx.call('PATCH', `/api/projects/${project.id}/blueprint`, {
+      headers: user.headers,
+      body: { expectedVersion: beforeEdit!.blueprintVersion, blueprint: editedBlueprint },
+    });
+    expect(edited.status).toBe(200);
+    const pinnedSchema = await ctx.call('GET', `/api/v1/deployments/${deployment.id}/schema`);
+    expect(pinnedSchema.status).toBe(200);
+    expect(JSON.stringify(await pinnedSchema.json())).toContain('create');
+    const pinnedSdk = await ctx.call('GET', `/api/v1/deployments/${deployment.id}/sdk.ts`);
+    expect(await pinnedSdk.text()).toContain('async create(');
+    expect(await pinnedSdk.text()).not.toContain('replacement');
+    const pinnedApp = await ctx.call('GET', `/api/v1/deployments/${deployment.id}/app?role=auditor`);
+    expect(await pinnedApp.text()).not.toContain('replacement');
+    expect((await ctx.call('POST', `/api/v1/deployments/${deployment.id}/actions/create`, {
+      headers: user.headers, body: { collection: 'tenders', key: 't-002' },
+    })).status).toBe(200);
+    expect((await ctx.call('POST', `/api/v1/deployments/${deployment.id}/actions/replacement`, {
+      headers: user.headers, body: { collection: 'tenders', key: 't-002' },
+    })).status).toBe(404);
 
     // Telemetry service records samples and raises alerts
     const telemetry = new TelemetryService();
@@ -785,7 +813,7 @@ describe('Cerulea APIs control plane', () => {
     const migSource = {
       schemaVersion: '1.0.0',
       types: [],
-      collections: [{ name: 'citizens', personalData: true, purpose: 'identity', retention: '365d', consentTracking: true, erasureRule: 'anonymise' }],
+      collections: [{ name: 'citizens', personalData: true, lawfulBasis: { legitimateUse: 'LegalFunction' }, purpose: 'identity', retention: '365d', erasureRule: 'anonymise' }],
       identities: [{ name: 'officer' }],
       permissions: [{ role: 'officer', collection: 'citizens', read: true }],
       rules: [],
@@ -825,7 +853,7 @@ describe('Cerulea APIs control plane', () => {
     });
     expect(econFaults.some((f) => f.code === 'ECONOMICS_FORBIDDEN_TOKEN_FIELD')).toBe(true);
     expect(econFaults.some((f) => f.code === 'ECONOMICS_NON_FIAT_CURRENCY')).toBe(true);
-    expect(validateBlueprintDocument({ ...migSource, economics: { currency: 'USD', billingModel: 'subscription' } })).toEqual([]);
+    expect(validateBlueprintDocument({ ...migSource, economics: { currency: 'USD' } })).toEqual([]);
     const decimalField = { name: 'invoice', kind: 'record', fields: [{ name: 'amount', kind: 'decimal' }] };
     expect(validateBlueprintDocument({ ...migSource, types: [decimalField] }).some((fault) => fault.path === '$.types[0].fields[0].scale')).toBe(true);
     expect(validateBlueprintDocument({ ...migSource, types: [{ ...decimalField, fields: [{ name: 'amount', kind: 'decimal', scale: 2 }] }] })).toEqual([]);

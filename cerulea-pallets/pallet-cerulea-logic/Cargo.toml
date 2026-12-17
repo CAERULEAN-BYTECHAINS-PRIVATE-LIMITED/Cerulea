@@ -24,6 +24,7 @@ cerulea-blueprint.workspace = true
 pallet-cerulea-schema.workspace = true
 pallet-cerulea-identity.workspace = true
 pallet-cerulea-state.workspace = true
+pallet-cerulea-collections.workspace = true
 pallet-cerulea-permission.workspace = true
 revm = { workspace = true, default-features = false }
 wasmi = { version = "0.32.3", default-features = false }
@@ -48,6 +49,7 @@ std = [
 	"pallet-cerulea-schema/std",
 	"pallet-cerulea-identity/std",
 	"pallet-cerulea-state/std",
+	"pallet-cerulea-collections/std",
 	"pallet-cerulea-permission/std",
 	"revm/std",
 	"wasmi/std",
@@ -60,6 +62,7 @@ runtime-benchmarks = [
 	"pallet-cerulea-schema/runtime-benchmarks",
 	"pallet-cerulea-identity/runtime-benchmarks",
 	"pallet-cerulea-state/runtime-benchmarks",
+	"pallet-cerulea-collections/runtime-benchmarks",
 	"pallet-cerulea-permission/runtime-benchmarks",
 ]
 try-runtime = [
@@ -69,5 +72,6 @@ try-runtime = [
 	"pallet-cerulea-schema/try-runtime",
 	"pallet-cerulea-identity/try-runtime",
 	"pallet-cerulea-state/try-runtime",
+	"pallet-cerulea-collections/try-runtime",
 	"pallet-cerulea-permission/try-runtime",
 ]

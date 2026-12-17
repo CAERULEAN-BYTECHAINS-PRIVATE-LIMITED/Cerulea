@@ -2,7 +2,8 @@ import { nanoid } from 'nanoid';
 import { ApisStore, DeploymentRow } from '../db/store.js';
 import type { DriverBundle } from '../drivers/integrations.js';
 import { QueueDriver } from '../drivers/queue.js';
-import { compileBlueprint } from './compiler.js';
+import { selectChainSubstrate, type ChainActionDeployment } from './chain-action.js';
+import { compileBlueprint, type SubstrateSelection } from './compiler.js';
 
 export const DEPLOYMENT_STAGES = [
   'verify',
@@ -62,10 +63,12 @@ export async function executeAtomicDeployment(params: {
   domain?: string;
   zoneId?: string;
   placement?: Record<string, number>;
+  substrate?: SubstrateSelection;
+  chain?: ChainActionDeployment;
   failAtStage?: DeploymentStageName;
 }): Promise<DeploymentRow> {
   const startedMs = Date.now();
-  const compiled = compileBlueprint(params.blueprint);
+  const compiled = compileBlueprint(params.blueprint, params.substrate);
   const stages: StageRecord[] = DEPLOYMENT_STAGES.map((stage) => ({
     stage,
     status: 'pending',
@@ -122,7 +125,22 @@ export async function executeAtomicDeployment(params: {
       } else if (stageName === 'start') {
         stages[i].detail = 'Validator peering and block production confirmed.';
       } else if (stageName === 'install') {
-        stages[i].detail = `Installed Blueprint ${compiled.blueprintHash.slice(0, 12)} and seeded permissions.`;
+        const sub = params.substrate?.target ?? 'native';
+        const moduleOverrides = params.substrate?.modules ?? {};
+        const overrideCount = Object.keys(moduleOverrides).length;
+        if (params.chain?.status === 'active' && params.chain.deploymentId && params.chain.rpcUrl) {
+          await selectChainSubstrate(params.chain, sub);
+          const bpObj = (params.blueprint && typeof params.blueprint === 'object' ? params.blueprint : {}) as {
+            actions?: Array<{ name?: string; moduleId?: string; module?: string }>;
+          };
+          for (const act of bpObj.actions ?? []) {
+            const modId = act.moduleId ?? act.module;
+            if (act.name && modId && moduleOverrides[modId]) {
+              await selectChainSubstrate(params.chain, moduleOverrides[modId], act.name);
+            }
+          }
+        }
+        stages[i].detail = `Installed Blueprint ${compiled.blueprintHash.slice(0, 12)} on ${sub} substrate${overrideCount > 0 ? ` (${overrideCount} module override(s))` : ''} and seeded permissions.`;
       } else if (stageName === 'publish') {
         if (params.target === 'live' && params.drivers) {
           const deployDomain = params.domain ?? `${dep.projectId}.cerulea.app`;

@@ -11,7 +11,7 @@ use cerulea_blueprint::{
         Decimal, FieldDef, FieldName, Hash32, RecordDef, RecordValue, RuleId, Timestamp, TypeDef,
         TypeExpr, TypeId, Value,
     },
-    Blueprint, BlueprintMeta, SubstrateTarget,
+    Blueprint, BlueprintMeta,
 };
 use clap::{Parser, ValueEnum};
 use codec::Encode;
@@ -73,8 +73,7 @@ pub fn seed_blueprint(product: SeedProduct) -> Blueprint {
                     "seed_registry",
                     "Canonical Registry seed product schema.",
                     "Cerulea Registry",
-                )
-                .with_substrate(SubstrateTarget::Native),
+                ),
             );
             bp.types = vec![TypeDef::Record(RecordDef {
                 id: TypeId::new("registry_entry"),
@@ -118,8 +117,7 @@ pub fn seed_blueprint(product: SeedProduct) -> Blueprint {
                     "seed_supply_chain",
                     "Canonical Supply Chain seed product schema.",
                     "Cerulea Supply Chain",
-                )
-                .with_substrate(SubstrateTarget::Native),
+                ),
             );
             bp.types = vec![TypeDef::Record(RecordDef {
                 id: TypeId::new("shipment"),
@@ -151,8 +149,7 @@ pub fn seed_blueprint(product: SeedProduct) -> Blueprint {
                     "seed_fintech",
                     "Canonical FinTech seed product schema.",
                     "Cerulea FinTech",
-                )
-                .with_substrate(SubstrateTarget::Native),
+                ),
             );
             bp.types = vec![TypeDef::Record(RecordDef {
                 id: TypeId::new("ledger_account"),

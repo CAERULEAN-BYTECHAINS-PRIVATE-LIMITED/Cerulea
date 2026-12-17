@@ -176,142 +176,124 @@ export default function DashboardPage() {
   const dateStr = now.toLocaleDateString('en-GB', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
 
   return (
-    <Box sx={{ p: { xs: 2.5, md: 4 } }}>
-      <Typography variant="h4" fontWeight={900} sx={{ mb: 2 }}>
-        Overview
-      </Typography>
-
-      {/* ── Hero Header ─────────────────────────────── */}
-      <Paper
-        variant="outlined"
-        sx={{
-          mb: 5,
-          p: { xs: 3, md: 4 },
-          borderRadius: 4,
-          background: theme.palette.mode === 'dark'
-            ? 'linear-gradient(135deg, rgba(99,102,241,0.12) 0%, rgba(16,185,129,0.06) 100%)'
-            : 'linear-gradient(135deg, rgba(99,102,241,0.07) 0%, rgba(16,185,129,0.04) 100%)',
-          borderColor: alpha(theme.palette.primary.main, 0.18),
-          position: 'relative',
-          overflow: 'hidden',
-        }}
+    <Box sx={{ width: '100%', p: { xs: 2, md: 3 }, maxWidth: 1280, mx: 'auto' }}>
+      {/* Screen 19: Greeting + Plan Chip */}
+      <Stack
+        direction={{ xs: 'column', sm: 'row' }}
+        alignItems={{ sm: 'center' }}
+        justifyContent="space-between"
+        gap={2}
+        sx={{ mb: 3 }}
       >
-        <Box
-          sx={{
-            position: 'absolute', top: -60, right: -60,
-            width: 220, height: 220, borderRadius: '50%',
-            background: alpha(theme.palette.primary.main, 0.05),
-            pointerEvents: 'none',
-          }}
-        />
-        <Stack direction={{ xs: 'column', sm: 'row' }} alignItems={{ sm: 'center' }} justifyContent="space-between" gap={2}>
-          <Stack direction="row" alignItems="center" spacing={2}>
-            <Avatar
+        <Box>
+          <Typography variant="caption" sx={{ color: 'var(--c-on-surface-variant)', display: 'block' }}>
+            {dateStr}
+          </Typography>
+          <Typography variant="h4" fontWeight={700} sx={{ color: 'var(--c-on-surface)', letterSpacing: '-0.3px' }}>
+            {greeting}, {firstName}
+          </Typography>
+        </Box>
+        <Stack direction="row" spacing={1.5} alignItems="center">
+          {user?.plan && (
+            <Chip
+              label={`${user.plan.toUpperCase()} Tier · Active`}
+              size="small"
               sx={{
-                width: 52, height: 52,
-                bgcolor: theme.palette.primary.main,
-                fontSize: '1.2rem', fontWeight: 900,
+                fontWeight: 700,
+                fontSize: '0.75rem',
+                bgcolor: '#145D00',
+                color: '#FFFFFF',
               }}
-            >
-              {firstName[0]?.toUpperCase()}
-            </Avatar>
-            <Box>
-              <Typography variant="h5" fontWeight={900} sx={{ mb: 0.25, lineHeight: 1.2 }}>
-                {greeting}, {firstName}
-              </Typography>
-              <Typography variant="body2" color="text.secondary">{dateStr}</Typography>
-              {user?.plan && (
-                <Chip
-                  label={user.plan.toUpperCase()}
-                  size="small"
-                  color={user.plan === 'pro' || user.plan === 'enterprise' ? 'primary' : 'default'}
-                  sx={{ mt: 0.75, height: 20, fontSize: '0.62rem', fontWeight: 700 }}
-                />
-              )}
-            </Box>
-          </Stack>
+            />
+          )}
           <Button
             variant="contained"
             startIcon={<AddIcon />}
-            size="large"
-            sx={{ borderRadius: 999, fontWeight: 700, px: 3, alignSelf: { xs: 'flex-start', sm: 'center' } }}
+            sx={{ borderRadius: 2, fontWeight: 700, px: 2.5, textTransform: 'none' }}
             onClick={() => { window.location.href = getNewProjectUrl(); }}
           >
             New Project
           </Button>
         </Stack>
-      </Paper>
+      </Stack>
 
-      {/* ── KPI Row ──────────────────────────────────── */}
-      <Grid container spacing={3} sx={{ mb: 5 }}>
+      {/* Screen 19: 5 Stat Cards */}
+      <Box
+        sx={{
+          display: 'grid',
+          gridTemplateColumns: { xs: 'repeat(2, 1fr)', md: 'repeat(5, 1fr)' },
+          gap: 2,
+          mb: 3,
+        }}
+      >
         {[
           {
             label: 'Projects',
             value: loading ? '...' : projects.length,
             sub: loading ? undefined : `${dappCount} dApp · ${chainCount} Chain`,
-            color: theme.palette.primary.main,
-            icon: <FolderOpenIcon sx={{ fontSize: 24 }} />,
+            color: 'var(--c-on-surface)',
           },
           {
             label: 'Live',
             value: loading ? '...' : activeCount,
             sub: 'Running in production',
-            color: '#10b981',
-            icon: <RocketLaunchIcon sx={{ fontSize: 24 }} />,
+            color: '#0C4300',
           },
           {
             label: 'Drafts',
             value: loading ? '...' : draftCount,
-            sub: 'Drafts not yet deployed',
-            color: '#f59e0b',
-            icon: <PendingIcon sx={{ fontSize: 24 }} />,
+            sub: 'Not yet deployed',
+            color: 'var(--c-on-surface)',
           },
           {
             label: 'Chains',
             value: loading ? '...' : chainCount,
             sub: blockHeight !== null ? `Height #${blockHeight.toLocaleString()}` : 'Node offline',
-            color: '#8b5cf6',
-            icon: <HexagonOutlinedIcon sx={{ fontSize: 24 }} />,
+            color: 'var(--c-on-surface)',
           },
           {
-            label: 'Requests',
+            label: 'Deployments',
             value: loading ? '...' : deployments.length,
-            sub: 'Recorded deployments',
-            color: '#06b6d4',
-            icon: <SpeedIcon sx={{ fontSize: 24 }} />,
+            sub: 'Recorded rollouts',
+            color: 'var(--c-on-surface)',
           },
         ].map((k) => (
-          <Grid key={k.label} xs={12} sm={6} md={12 / 5}>
-            <Paper
-              variant="outlined"
-              sx={{
-                p: 2.5, borderRadius: 3, height: '100%',
-                borderColor: alpha(k.color, 0.2),
-                background: alpha(k.color, 0.03),
-                transition: 'box-shadow 0.15s, border-color 0.15s',
-                '&:hover': { boxShadow: `0 0 0 1.5px ${alpha(k.color, 0.35)}` },
-              }}
-            >
-              <Stack direction="row" alignItems="flex-start" justifyContent="space-between" mb={1}>
-                <Typography variant="caption" color="text.secondary" fontWeight={700} sx={{ letterSpacing: 0.7, fontSize: '0.65rem' }}>
-                  {k.label.toUpperCase()}
-                </Typography>
-                <Box sx={{ color: k.color, opacity: 0.65 }}>{k.icon}</Box>
-              </Stack>
-              <Typography variant="h4" fontWeight={900} sx={{ color: k.color, lineHeight: 1.1, mb: 0.5 }}>
-                {k.value}
-              </Typography>
-              <Typography variant="caption" color="text.secondary">{k.sub}</Typography>
-            </Paper>
-          </Grid>
+          <Paper
+            key={k.label}
+            variant="outlined"
+            sx={{
+              p: 2,
+              borderRadius: 2.5,
+              height: '100%',
+              bgcolor: 'var(--c-surface-lowest)',
+              borderColor: 'var(--c-outline-variant)',
+            }}
+          >
+            <Typography variant="caption" fontWeight={600} sx={{ color: 'var(--c-on-surface-variant)', display: 'block', mb: 0.5 }}>
+              {k.label}
+            </Typography>
+            <Typography variant="h5" fontWeight={700} sx={{ color: k.color, fontVariantNumeric: 'tabular-nums', mb: 0.25 }}>
+              {k.value}
+            </Typography>
+            <Typography variant="caption" sx={{ color: 'var(--c-on-surface-variant)' }}>
+              {k.sub}
+            </Typography>
+          </Paper>
         ))}
-      </Grid>
+      </Box>
 
       {/* ── Main Content ─────────────────────────────── */}
-      <Grid container spacing={4}>
+      <Box
+        sx={{
+          display: 'grid',
+          gridTemplateColumns: { xs: '1fr', lg: '8fr 4fr' },
+          gap: 3,
+          alignItems: 'start',
+        }}
+      >
 
         {/* Projects Table */}
-        <Grid xs={12} md={8}>
+        <Box>
           <Paper variant="outlined" sx={{ borderRadius: 3, overflow: 'hidden' }}>
             {/* Table header */}
             <Stack
@@ -513,10 +495,10 @@ export default function DashboardPage() {
               )}
             </Box>
           </Paper>
-        </Grid>
+        </Box>
 
         {/* Right column */}
-        <Grid xs={12} md={4}>
+        <Box>
           <Stack spacing={3.5}>
 
             {/* Quick Actions */}
@@ -704,8 +686,8 @@ export default function DashboardPage() {
             </Paper>
 
           </Stack>
-        </Grid>
-      </Grid>
+        </Box>
+      </Box>
 
       {/* Deployment Manifest Dialog (STU-103, STU-107 - STU-123) */}
       <Dialog

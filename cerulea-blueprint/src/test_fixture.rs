@@ -449,6 +449,7 @@ fn integrations() -> Integrations {
             attestation: AttestationRequirement::signed_by(1, &["registrar", "clerk"]),
             summary: "A court order records a parcel.".to_string(),
         }],
+        providers: Vec::new(),
     }
 }
 
@@ -512,6 +513,9 @@ pub fn land_registry() -> Blueprint {
         "The registry records land parcels and their fees.",
         "Kollam District Administration",
     ));
+    // This fixture exercises the legacy encrypted-payload format. Schema 1.2
+    // requires a client-sealed policy for every non-key field instead.
+    blueprint.meta.version.schema.minor = 1;
     blueprint.types = types();
     blueprint.collections = collections();
     blueprint.identities = identities();

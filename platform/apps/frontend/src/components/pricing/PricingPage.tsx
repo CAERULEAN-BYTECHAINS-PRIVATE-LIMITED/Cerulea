@@ -167,7 +167,13 @@ export default function PricingPage() {
     typeof document !== 'undefined'
       ? document.cookie.match(/(?:^|;\s*)cerulea_division=([^;]+)/)?.[1] ?? null
       : null;
-  const activeDivision = divisionFromQuery || (divisionFromCookie ? decodeURIComponent(divisionFromCookie) : null);
+  const initialDiv =
+    divisionFromQuery === 'enterprise' || divisionFromQuery === 'govt' || divisionFromQuery === 'dapps'
+      ? divisionFromQuery
+      : divisionFromCookie && ['dapps', 'enterprise', 'govt'].includes(decodeURIComponent(divisionFromCookie))
+      ? (decodeURIComponent(divisionFromCookie) as 'dapps' | 'enterprise' | 'govt')
+      : 'dapps';
+  const [selectedDivision, setSelectedDivision] = useState<'dapps' | 'enterprise' | 'govt' | 'all'>(initialDiv);
   const [loading, setLoading] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -176,14 +182,14 @@ export default function PricingPage() {
       window.location.href = 'mailto:sales@cerulea.app?subject=Enterprise Plan Inquiry';
       return;
     }
-    const div = activeDivision === 'enterprise' || activeDivision === 'govt' ? activeDivision : 'dapps';
+    const div = selectedDivision === 'enterprise' || selectedDivision === 'govt' ? selectedDivision : 'dapps';
     window.location.href = `/checkout?tier=${encodeURIComponent(plan.key)}&division=${encodeURIComponent(div)}`;
   };
 
   const visiblePlans = PLANS.filter((p) => {
-    if (activeDivision === 'enterprise') return p.division === 'Enterprise Private Chain';
-    if (activeDivision === 'govt') return p.division === 'Governments & Banks';
-    if (activeDivision === 'dapps') return p.division === 'dApps';
+    if (selectedDivision === 'enterprise') return p.division === 'Enterprise Private Chain';
+    if (selectedDivision === 'govt') return p.division === 'Governments & Banks';
+    if (selectedDivision === 'dapps') return p.division === 'dApps';
     return true;
   });
 
@@ -192,178 +198,87 @@ export default function PricingPage() {
   return (
     <Box
       sx={{
-        minHeight: '100vh',
+        minHeight: 'calc(100vh - 64px)',
+        bgcolor: 'var(--c-surface)',
         display: 'flex',
         flexDirection: 'column',
         alignItems: 'center',
-        justifyContent: 'center',
         px: { xs: 2, md: 4 },
-        py: 8,
+        py: 6,
       }}
     >
-      {/* ── Launch Trial Banner ── */}
-      <Box
-        sx={{
-          width: '100%',
-          maxWidth: 1100,
-          mb: 6,
-          borderRadius: 3,
-          position: 'relative',
-          overflow: 'hidden',
-          // layered glow border
-          p: '1.5px',
-          background: `linear-gradient(135deg,
-            ${theme.palette.primary.main} 0%,
-            ${alpha('#10b981', 1)} 50%,
-            ${theme.palette.primary.main} 100%)`,
-          backgroundSize: '200% 200%',
-          animation: `${shimmer} 4s linear infinite`,
-        }}
+      {/* Stitch Screen 30: Header + Division Segmented Switcher */}
+      <Stack
+        direction={{ xs: 'column', md: 'row' }}
+        justifyContent="space-between"
+        alignItems={{ xs: 'flex-start', md: 'flex-end' }}
+        spacing={2.5}
+        sx={{ width: '100%', maxWidth: 1180, mb: 4 }}
       >
-        <Box
+        <Box sx={{ maxWidth: 620 }}>
+          <Typography
+            variant="h3"
+            sx={{
+              fontFamily: '"Red Hat Text", sans-serif',
+              fontWeight: 700,
+              fontSize: { xs: '1.75rem', md: '2.25rem' },
+              color: 'var(--c-on-surface)',
+              mb: 1,
+            }}
+          >
+            Transparent USD Pricing
+          </Typography>
+          <Typography variant="body1" sx={{ color: 'var(--c-on-surface-variant)' }}>
+            Switch divisions below to compare monthly dApps subscriptions vs. Enterprise and Government licenses.
+            {session?.user?.email ? ` Signed in as ${session.user.email}.` : ''}
+          </Typography>
+        </Box>
+
+        <Stack
+          direction="row"
+          spacing={0.5}
           sx={{
-            borderRadius: 'inherit',
-            background: isDark
-              ? 'linear-gradient(135deg, rgba(10,14,26,0.97) 0%, rgba(12,18,30,0.97) 100%)'
-              : 'linear-gradient(135deg, #f0f4ff 0%, #ecfdf5 100%)',
-            px: { xs: 3, md: 5 },
-            py: { xs: 3, md: 3.5 },
+            p: 0.5,
+            borderRadius: '8px',
+            bgcolor: 'var(--c-surface-container)',
+            border: '1px solid var(--c-outline-variant)',
           }}
         >
-          <Stack
-            direction={{ xs: 'column', sm: 'row' }}
-            alignItems={{ xs: 'flex-start', sm: 'center' }}
-            spacing={{ xs: 2, sm: 3 }}
-          >
-            {/* Big day count */}
-            <Box sx={{ flexShrink: 0, textAlign: 'center', minWidth: 88 }}>
-              <Typography
+          {[
+            { key: 'dapps', label: 'dApps (Monthly)' },
+            { key: 'enterprise', label: 'Enterprise' },
+            { key: 'govt', label: 'Government' },
+            { key: 'all', label: 'All Plans' },
+          ].map((tab) => {
+            const active = selectedDivision === tab.key;
+            return (
+              <Button
+                key={tab.key}
+                size="small"
+                onClick={() => setSelectedDivision(tab.key as any)}
                 sx={{
-                  fontSize: { xs: '3.5rem', md: '4.5rem' },
-                  fontWeight: 900,
-                  lineHeight: 1,
-                  background: `linear-gradient(135deg, ${theme.palette.primary.main}, #10b981)`,
-                  WebkitBackgroundClip: 'text',
-                  WebkitTextFillColor: 'transparent',
-                  backgroundClip: 'text',
+                  px: 1.75,
+                  py: 0.75,
+                  borderRadius: '6px',
+                  fontSize: '0.75rem',
+                  fontWeight: 600,
+                  bgcolor: active ? 'var(--c-surface-lowest)' : 'transparent',
+                  color: active ? 'var(--c-on-surface)' : 'var(--c-on-surface-variant)',
+                  boxShadow: active ? '0 1px 2px rgba(0, 29, 50, 0.08)' : 'none',
+                  '&:hover': {
+                    bgcolor: active ? 'var(--c-surface-lowest)' : 'var(--c-surface-high)',
+                  },
                 }}
               >
-                14
-              </Typography>
-              <Typography
-                sx={{
-                  fontSize: '0.65rem',
-                  fontWeight: 800,
-                  letterSpacing: 2,
-                  color: 'text.secondary',
-                  textTransform: 'uppercase',
-                  mt: -0.5,
-                }}
-              >
-                Day Free
-              </Typography>
-            </Box>
-
-            {/* Divider line — desktop only */}
-            <Box
-              sx={{
-                display: { xs: 'none', sm: 'block' },
-                width: '1px',
-                alignSelf: 'stretch',
-                background: isDark ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.1)',
-                flexShrink: 0,
-              }}
-            />
-
-            {/* Copy */}
-            <Box sx={{ flex: 1 }}>
-              <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 0.75 }}>
-                <Chip
-                  label="LAUNCH OFFER"
-                  size="small"
-                  sx={{
-                    height: 20,
-                    fontSize: '0.6rem',
-                    fontWeight: 800,
-                    letterSpacing: 1.5,
-                    background: `linear-gradient(90deg, ${theme.palette.primary.main}, #10b981)`,
-                    color: '#fff',
-                    animation: `${pulse} 2.4s ease-in-out infinite`,
-                  }}
-                />
-                <Typography variant="caption" sx={{ opacity: 0.5 }}>
-                  Developer &amp; Pro plans
-                </Typography>
-              </Stack>
-
-              <Typography
-                variant="h5"
-                sx={{ fontWeight: 800, mb: 0.75, lineHeight: 1.25 }}
-              >
-                Start free. No risk. On us for 14 days.
-              </Typography>
-
-              <Stack
-                direction={{ xs: 'column', sm: 'row' }}
-                spacing={{ xs: 0.5, sm: 2.5 }}
-                sx={{ mb: 1.25 }}
-              >
-                {[
-                  { icon: <CreditCardIcon sx={{ fontSize: 14 }} />, text: 'Card required to start' },
-                  { icon: <CancelIcon sx={{ fontSize: 14 }} />, text: 'Cancel anytime during trial' },
-                  { icon: <AutorenewIcon sx={{ fontSize: 14 }} />, text: 'Auto-converts at trial end' },
-                ].map(({ icon, text }) => (
-                  <Stack key={text} direction="row" alignItems="center" spacing={0.6}>
-                    <Box sx={{ color: '#10b981', display: 'flex' }}>{icon}</Box>
-                    <Typography variant="caption" sx={{ opacity: 0.75, fontWeight: 500 }}>
-                      {text}
-                    </Typography>
-                  </Stack>
-                ))}
-              </Stack>
-
-              <Typography
-                variant="caption"
-                sx={{
-                  opacity: 0.45,
-                  display: 'block',
-                  fontSize: '0.7rem',
-                  borderTop: isDark ? '1px solid rgba(255,255,255,0.07)' : '1px solid rgba(0,0,0,0.07)',
-                  pt: 1,
-                }}
-              >
-                Trial available for new users during the launch window only. After launch, all new plans start at standard full price with no trial. Existing launch users retain their 14-day trial terms.
-              </Typography>
-            </Box>
-          </Stack>
-        </Box>
-      </Box>
-
-      {/* Header */}
-      <Box sx={{ textAlign: 'center', mb: 6, maxWidth: 640 }}>
-        <Typography
-          variant="overline"
-          sx={{ color: 'primary.main', fontWeight: 700, letterSpacing: 3, mb: 1, display: 'block' }}
-        >
-          CERULEA PRICING
-        </Typography>
-        <Typography variant="h3" sx={{ fontWeight: 800, mb: 2, lineHeight: 1.2 }}>
-          Choose your plan
-        </Typography>
-        <Typography variant="body1" sx={{ opacity: 0.7, fontSize: '1.05rem' }}>
-          Start free in the Studio. Upgrade when you're ready to deploy to production.
-          All plans include access to Cerulea AI and the full module library.
-        </Typography>
-
-        {session?.user && (
-          <Typography variant="body2" sx={{ mt: 2, opacity: 0.6 }}>
-            Logged in as <strong>{session.user.email}</strong>
-          </Typography>
-        )}
-      </Box>
+                {tab.label}
+              </Button>
+            );
+          })}
+        </Stack>
+      </Stack>
 
       {error && (
-        <Alert severity="error" sx={{ mb: 4, maxWidth: 900, width: '100%' }} onClose={() => setError(null)}>
+        <Alert severity="error" sx={{ mb: 4, maxWidth: 1180, width: '100%' }} onClose={() => setError(null)}>
           {error}
         </Alert>
       )}
@@ -386,22 +301,16 @@ export default function PricingPage() {
               sx={{
                 flex: '1 1 300px',
                 maxWidth: 360,
-                borderRadius: 3,
+                borderRadius: '12px',
                 border: isPopular
-                  ? `2px solid ${theme.palette.primary.main}`
-                  : `1px solid ${alpha(theme.palette.divider, 0.3)}`,
-                background: isDark
-                  ? alpha(theme.palette.background.paper, 0.6)
-                  : theme.palette.background.paper,
-                backdropFilter: 'blur(12px)',
+                  ? '2px solid var(--c-primary)'
+                  : '1px solid var(--c-outline-variant)',
+                bgcolor: 'var(--c-surface-lowest)',
                 position: 'relative',
                 overflow: 'visible',
-                transition: 'transform 0.2s, box-shadow 0.2s',
+                transition: 'border-color 120ms ease-out',
                 '&:hover': {
-                  transform: 'translateY(-4px)',
-                  boxShadow: isPopular
-                    ? `0 12px 40px ${alpha(theme.palette.primary.main, 0.25)}`
-                    : `0 8px 30px ${alpha(theme.palette.common.black, 0.15)}`,
+                  borderColor: 'var(--c-primary)',
                 },
               }}
             >
@@ -410,7 +319,7 @@ export default function PricingPage() {
                 <Box
                   sx={{
                     position: 'absolute',
-                    top: -14,
+                    top: -12,
                     left: '50%',
                     transform: 'translateX(-50%)',
                     zIndex: 1,
@@ -420,27 +329,26 @@ export default function PricingPage() {
                     label="MOST POPULAR"
                     size="small"
                     sx={{
-                      backgroundColor: isDark ? 'rgba(30,30,40,0.95)' : 'white',
-                      border: `1px solid ${theme.palette.primary.main}`,
-                      color: theme.palette.primary.main,
-                      fontWeight: 700,
+                      bgcolor: 'var(--c-primary)',
+                      color: 'var(--c-on-primary)',
+                      fontWeight: 600,
                       fontSize: '0.65rem',
-                      letterSpacing: 1.5,
+                      letterSpacing: '0.5px',
                       px: 1,
                     }}
                   />
                 </Box>
               )}
 
-              <CardContent sx={{ p: 4, height: '100%', display: 'flex', flexDirection: 'column' }}>
+              <CardContent sx={{ p: 3.5, height: '100%', display: 'flex', flexDirection: 'column' }}>
                 {/* Plan name */}
                 <Typography
                   variant="overline"
                   sx={{
-                    fontWeight: 700,
-                    letterSpacing: 2,
-                    color: isPopular ? 'primary.main' : 'text.secondary',
-                    mb: 1.5,
+                    fontWeight: 600,
+                    letterSpacing: '0.5px',
+                    color: isPopular ? 'var(--c-primary)' : 'var(--c-on-surface-variant)',
+                    mb: 1,
                   }}
                 >
                   {plan.label}
@@ -449,11 +357,18 @@ export default function PricingPage() {
                 {/* Price */}
                 <Typography
                   variant="h3"
-                  sx={{ fontWeight: 800, lineHeight: 1, mb: 0.5 }}
+                  sx={{
+                    fontFamily: '"Red Hat Text", sans-serif',
+                    fontWeight: 700,
+                    fontVariantNumeric: 'tabular-nums',
+                    lineHeight: 1,
+                    mb: 0.5,
+                    color: 'var(--c-on-surface)',
+                  }}
                 >
                   {plan.price}
                 </Typography>
-                <Typography variant="body2" sx={{ opacity: 0.6, mb: 2.5 }}>
+                <Typography variant="body2" sx={{ color: 'var(--c-on-surface-variant)', mb: 2 }}>
                   {plan.period}
                 </Typography>
 
@@ -461,10 +376,10 @@ export default function PricingPage() {
                 <Typography
                   variant="body2"
                   sx={{
-                    color: isPopular ? 'primary.main' : 'text.secondary',
+                    color: 'var(--c-on-surface-variant)',
                     mb: 3,
-                    lineHeight: 1.6,
-                    minHeight: 60,
+                    lineHeight: 1.55,
+                    minHeight: 54,
                   }}
                 >
                   {plan.tagline}
@@ -479,14 +394,10 @@ export default function PricingPage() {
                   onClick={() => handleSelect(plan)}
                   sx={{
                     mb: 3,
-                    py: 1.5,
-                    borderRadius: 2,
-                    fontWeight: 700,
-                    fontSize: '0.95rem',
-                    ...(isPopular && {
-                      background: `linear-gradient(135deg, ${theme.palette.primary.main}, ${theme.palette.primary.dark})`,
-                      boxShadow: `0 4px 20px ${alpha(theme.palette.primary.main, 0.4)}`,
-                    }),
+                    py: 1.25,
+                    borderRadius: '8px',
+                    fontWeight: 600,
+                    fontSize: '0.9rem',
                   }}
                 >
                   {isLoading ? <CircularProgress size={20} color="inherit" /> : plan.cta}
@@ -528,15 +439,15 @@ export default function PricingPage() {
             </Card>
           );
         })}
-        {(!activeDivision || activeDivision === 'dapps') && (
+        {(selectedDivision === 'all' || selectedDivision === 'dapps') && (
           <Card
             elevation={0}
             sx={{
               flex: '1 1 300px',
               maxWidth: 360,
-              borderRadius: 3,
-              border: `1px solid ${alpha(theme.palette.divider, 0.3)}`,
-              background: isDark ? alpha(theme.palette.background.paper, 0.6) : theme.palette.background.paper,
+              borderRadius: '12px',
+              border: '1px solid var(--c-outline-variant)',
+              bgcolor: 'var(--c-surface-low)',
             }}
           >
             <CardContent sx={{ p: 4, display: 'flex', flexDirection: 'column', height: '100%' }}>

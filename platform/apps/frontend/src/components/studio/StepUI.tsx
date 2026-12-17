@@ -22,11 +22,29 @@ export function StepDescription({
 }: StepDescriptionProps) {
   return (
     <Box sx={{ mb: 3 }}>
-      <Typography variant="overline" fontWeight={800} color="primary" sx={{ letterSpacing: 1 }}>
-        STEP {step} OF {total} : {stepName.toUpperCase()}{trackLabel ? ` · ${trackLabel.toUpperCase()}` : ''}
+      <Typography
+        variant="overline"
+        sx={{
+          fontWeight: 600,
+          color: 'var(--c-primary)',
+          letterSpacing: '0.5px',
+          fontSize: '0.75rem',
+        }}
+      >
+        Step {step} of {total} · {stepName}{trackLabel ? ` · ${trackLabel}` : ''}
       </Typography>
-      <Typography variant="h4" fontWeight={900}>{title}</Typography>
-      <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5, maxWidth: 700 }}>
+      <Typography
+        variant="h4"
+        sx={{
+          fontFamily: '"Red Hat Text", sans-serif',
+          fontWeight: 700,
+          color: 'var(--c-on-surface)',
+          mt: 0.25,
+        }}
+      >
+        {title}
+      </Typography>
+      <Typography variant="body2" sx={{ mt: 0.75, maxWidth: 720, color: 'var(--c-on-surface-variant)', lineHeight: 1.6 }}>
         {description}
       </Typography>
     </Box>
@@ -45,9 +63,14 @@ interface SectionLabelProps {
 export function SectionLabel({ title, subtitle }: SectionLabelProps) {
   return (
     <Box sx={{ mb: 3 }}>
-      <Typography variant="h5" fontWeight={800}>{title}</Typography>
+      <Typography
+        variant="h5"
+        sx={{ fontFamily: '"Red Hat Text", sans-serif', fontWeight: 600, color: 'var(--c-on-surface)' }}
+      >
+        {title}
+      </Typography>
       {subtitle && (
-        <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
+        <Typography variant="body2" sx={{ mt: 0.5, color: 'var(--c-on-surface-variant)' }}>
           {subtitle}
         </Typography>
       )}

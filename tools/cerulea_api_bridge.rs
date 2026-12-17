@@ -4,9 +4,26 @@
 use anyhow::{anyhow, Context, Result};
 use cerulea_blueprint::{
     types::{Decimal, Hash32, Identity, ParamName, Timestamp, TypeExpr, Value},
-    Blueprint,
+    Blueprint, SubstrateTarget,
 };
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueEnum};
+
+#[derive(Clone, Copy, ValueEnum)]
+enum SubstrateArg {
+    Native,
+    Wasm,
+    Evm,
+}
+
+impl From<SubstrateArg> for SubstrateTarget {
+    fn from(value: SubstrateArg) -> Self {
+        match value {
+            SubstrateArg::Native => Self::Native,
+            SubstrateArg::Wasm => Self::Wasm,
+            SubstrateArg::Evm => Self::Evm,
+        }
+    }
+}
 use codec::{Decode, Encode};
 use frame_support::BoundedVec;
 use jsonrpsee::core::client::ClientT;
@@ -25,12 +42,113 @@ struct BridgeArgs {
 
 #[derive(Subcommand)]
 enum BridgeCommand {
+    /// Configure a Blueprint-declared field for client-side encryption.
+    ConfigureSecureField {
+        #[arg(long, default_value = "http://127.0.0.1:9944")]
+        rpc: String,
+        #[arg(long)] deployment: String,
+        #[arg(long)] collection: String,
+        #[arg(long)] field: String,
+        #[arg(long = "holder", required = true)] holders: Vec<String>,
+        #[arg(long)] key_commitment: String,
+    },
+    /// Publish a key envelope that was wrapped on the client.
+    PublishSecureFieldKey {
+        #[arg(long, default_value = "http://127.0.0.1:9944")]
+        rpc: String,
+        #[arg(long)] deployment: String,
+        #[arg(long)] collection: String,
+        #[arg(long)] field: String,
+        #[arg(long)] role: String,
+        #[arg(long)] epoch: u32,
+        #[arg(long)] role_key_commitment: String,
+        #[arg(long)] wrapped_key: String,
+    },
+    /// Read finalized ciphertext and its key epoch without opening it.
+    ReadSealedField {
+        #[arg(long, default_value = "http://127.0.0.1:9944")]
+        rpc: String,
+        #[arg(long)] deployment: String,
+        #[arg(long)] collection: String,
+        #[arg(long)] field: String,
+        #[arg(long)] key: Option<String>,
+        #[arg(long)] primary: Option<String>,
+    },
+    /// Read the finalized wrapped content key for one declared role and epoch.
+    ReadWrappedFieldKey {
+        #[arg(long, default_value = "http://127.0.0.1:9944")]
+        rpc: String,
+        #[arg(long)] deployment: String,
+        #[arg(long)] collection: String,
+        #[arg(long)] field: String,
+        #[arg(long)] role: String,
+        #[arg(long)] epoch: u32,
+    },
+    /// Freeze a secure field and declare the next key epoch.
+    BeginSecureRotation {
+        #[arg(long, default_value = "http://127.0.0.1:9944")]
+        rpc: String,
+        #[arg(long)] deployment: String,
+        #[arg(long)] collection: String,
+        #[arg(long)] field: String,
+        #[arg(long)] next_key_commitment: String,
+        #[arg(long = "holder", required = true)] holders: Vec<String>,
+    },
+    /// Stage one client-reencrypted ciphertext for a pending rotation.
+    StageSecureRotationValue {
+        #[arg(long, default_value = "http://127.0.0.1:9944")]
+        rpc: String,
+        #[arg(long)] deployment: String,
+        #[arg(long)] collection: String,
+        #[arg(long)] field: String,
+        #[arg(long)] key: Option<String>,
+        #[arg(long)] primary: Option<String>,
+        #[arg(long)] sealed: String,
+    },
+    /// Activate the staged epoch once every record and holder is ready.
+    FinishSecureRotation {
+        #[arg(long, default_value = "http://127.0.0.1:9944")]
+        rpc: String,
+        #[arg(long)] deployment: String,
+        #[arg(long)] collection: String,
+        #[arg(long)] field: String,
+    },
+    /// Discard a staged rotation and restore writes under the current epoch.
+    AbortSecureRotation {
+        #[arg(long, default_value = "http://127.0.0.1:9944")]
+        rpc: String,
+        #[arg(long)] deployment: String,
+        #[arg(long)] collection: String,
+        #[arg(long)] field: String,
+    },
     /// Validate, encode, sign, and submit a canonical on-chain Blueprint.
     InstallBlueprint {
         #[arg(long, default_value = "http://127.0.0.1:9944")]
         rpc: String,
         #[arg(long)]
         input: String,
+        #[arg(long, value_enum, default_value = "native")]
+        substrate: SubstrateArg,
+    },
+    /// Migrate an installed Blueprint on-chain to a target schema version (`BLP-003`).
+    MigrateBlueprint {
+        #[arg(long, default_value = "http://127.0.0.1:9944")]
+        rpc: String,
+        #[arg(long)]
+        deployment: String,
+        #[arg(long)]
+        target: String,
+    },
+    /// Select a target for an installed deployment or one declared action.
+    SelectSubstrate {
+        #[arg(long, default_value = "http://127.0.0.1:9944")]
+        rpc: String,
+        #[arg(long)]
+        deployment: String,
+        #[arg(long)]
+        action: Option<String>,
+        #[arg(long, value_enum)]
+        substrate: SubstrateArg,
     },
     /// Sign and submit a Blueprint action execution to cerulea-node.
     ExecuteAction {
@@ -42,6 +160,34 @@ enum BridgeCommand {
         action: String,
         #[arg(long, default_value = "{}")]
         args: String,
+        #[arg(long, default_value = "0x")]
+        calldata: String,
+        #[arg(long, default_value_t = 1_000_000)]
+        budget_limit: u64,
+        /// JSON ciphertext list for an atomic native private-field action.
+        #[arg(long)]
+        sealed_values: Option<String>,
+    },
+    /// Read a role-protected view with a proof from the configured account.
+    EvaluateView {
+        #[arg(long, default_value = "http://127.0.0.1:9944")]
+        rpc: String,
+        #[arg(long)] deployment: String,
+        #[arg(long)] view: String,
+    },
+    /// Read open committed records as exact JSON values for generated surfaces.
+    ReadRecords {
+        #[arg(long, default_value = "http://127.0.0.1:9944")]
+        rpc: String,
+        #[arg(long)] deployment: String,
+        #[arg(long = "collection", required = true)] collections: Vec<String>,
+        #[arg(long, default_value_t = 50)] limit: u32,
+    },
+    /// Read the configured account's active roles at the finalised head.
+    ActorRoles {
+        #[arg(long, default_value = "http://127.0.0.1:9944")]
+        rpc: String,
+        #[arg(long)] deployment: String,
     },
 }
 
@@ -61,6 +207,39 @@ fn decode_hex_32(hex_str: &str) -> Result<[u8; 32]> {
     bytes.try_into().map_err(|bytes: Vec<u8>| anyhow!(
         "Expected 32-byte hex string, got {} bytes", bytes.len()
     ))
+}
+
+fn bounded_name(value: &str) -> Result<pallet_cerulea_schema::primitives::BoundedName> {
+    pallet_cerulea_schema::primitives::name_of(value)
+        .map_err(|_| anyhow!("Name '{}' exceeds the chain identifier bound", value))
+}
+
+fn sealed_record_key(
+    blueprint: &Blueprint,
+    collection: &str,
+    key: Option<&str>,
+    primary: Option<&str>,
+) -> Result<pallet_cerulea_schema::primitives::RecordKey> {
+    let bytes = if let Some(key) = key {
+        decode_hex_bytes(key)?
+    } else {
+        let raw = primary.ok_or_else(|| anyhow!("Supply a canonical key or primary value"))?;
+        let declared = blueprint.collections.iter().find(|item| item.id.as_str() == collection)
+            .ok_or_else(|| anyhow!("No collection `{}` exists", collection))?;
+        let [primary_name] = declared.primary_key.0.as_slice() else {
+            return Err(anyhow!("Nested primary keys require a canonical record key"));
+        };
+        let record = blueprint.types.iter().find_map(|item| match item {
+            cerulea_blueprint::types::TypeDef::Record(record) if record.id == declared.record_type => Some(record),
+            _ => None,
+        }).ok_or_else(|| anyhow!("Collection record type is absent"))?;
+        let primary_field = record.field(primary_name).ok_or_else(|| anyhow!("Primary field is absent"))?;
+        let mut value = action_value_with_blueprint(serde_json::from_str(raw)?, &primary_field.ty, blueprint)?;
+        value.canonicalise();
+        value.canonical_bytes()
+    };
+    pallet_cerulea_schema::primitives::RecordKey::try_from(bytes)
+        .map_err(|_| anyhow!("Record key exceeds MaxKeyBytes"))
 }
 
 fn decode_hex_bytes(hex_str: &str) -> Result<Vec<u8>> {
@@ -107,6 +286,62 @@ async fn installed_blueprint(rpc_url: &str, deployment: [u8; 32]) -> Result<Blue
         return Err(anyhow!("The installed Blueprint address does not match the deployment"));
     }
     Ok(blueprint)
+}
+
+async fn selected_deployment_substrate(
+    rpc_url: &str,
+    deployment: [u8; 32],
+) -> Result<Option<SubstrateTarget>> {
+    let client = HttpClientBuilder::default().build(rpc_url)?;
+    let finalized_hash: String = client.request("chain_getFinalizedHead", rpc_params![]).await?;
+    let mut key = sp_core::twox_128(b"Logic").to_vec();
+    key.extend_from_slice(&sp_core::twox_128(b"DeploymentSubstrates"));
+    key.extend_from_slice(&sp_core::blake2_128(&deployment));
+    key.extend_from_slice(&deployment);
+    let encoded: Option<String> = client.request(
+        "state_getStorage",
+        rpc_params![encode_hex(&key), finalized_hash],
+    ).await?;
+    let Some(encoded) = encoded else { return Ok(None) };
+    let bytes = decode_hex_bytes(&encoded)?;
+    let mut cursor = bytes.as_slice();
+    let target = SubstrateTarget::decode(&mut cursor)
+        .context("The chain returned an unreadable deployment target")?;
+    if !cursor.is_empty() {
+        return Err(anyhow!("The chain deployment target contains trailing bytes"));
+    }
+    Ok(Some(target))
+}
+
+async fn action_storage_value(
+    rpc_url: &str,
+    item: &str,
+    deployment: [u8; 32],
+    encoded_action: &[u8],
+) -> Result<Option<Vec<u8>>> {
+    let client = HttpClientBuilder::default().build(rpc_url)?;
+    let finalized_hash: String = client.request("chain_getFinalizedHead", rpc_params![]).await?;
+    let mut key = sp_core::twox_128(b"Logic").to_vec();
+    key.extend_from_slice(&sp_core::twox_128(item.as_bytes()));
+    key.extend_from_slice(&sp_core::blake2_128(&deployment));
+    key.extend_from_slice(&deployment);
+    key.extend_from_slice(&sp_core::blake2_128(encoded_action));
+    key.extend_from_slice(encoded_action);
+    let encoded: Option<String> = client.request(
+        "state_getStorage",
+        rpc_params![encode_hex(&key), finalized_hash],
+    ).await?;
+    encoded.map(|hex| decode_hex_bytes(&hex)).transpose()
+}
+
+fn decode_storage_value<T: Decode>(bytes: Vec<u8>, item: &str) -> Result<T> {
+    let mut cursor = bytes.as_slice();
+    let value = T::decode(&mut cursor)
+        .with_context(|| format!("The chain returned an unreadable {} value", item))?;
+    if !cursor.is_empty() {
+        return Err(anyhow!("The chain {} value contains trailing bytes", item));
+    }
+    Ok(value)
 }
 
 fn exact_decimal(raw: &str, scale: u8) -> Result<Decimal> {
@@ -180,6 +415,127 @@ fn action_value(raw: serde_json::Value, expected: &TypeExpr) -> Result<Value> {
         return Err(anyhow!("Composite parameter is not in canonical field and key order"));
     }
     Ok(value)
+}
+
+fn view_value_json(value: &Value) -> Result<serde_json::Value> {
+    use serde_json::json;
+    Ok(match value {
+        Value::Integer(number) => json!({ "Integer": number.to_string() }),
+        Value::Decimal(number) => json!({ "Decimal": {
+            "units": number.units.to_string(), "scale": number.scale,
+        } }),
+        Value::Timestamp(time) => json!({ "Timestamp": time.0.to_string() }),
+        Value::List(list) => json!({ "List": {
+            "element": &list.element,
+            "items": list.items.iter().map(view_value_json).collect::<Result<Vec<_>>>()?,
+        } }),
+        Value::Map(map) => json!({ "Map": {
+            "key": &map.key, "value": &map.value,
+            "entries": map.entries.iter().map(|(key, value)|
+                Ok((view_value_json(key)?, view_value_json(value)?)))
+                .collect::<Result<Vec<_>>>()?,
+        } }),
+        Value::Optional(optional) => json!({ "Optional": {
+            "element": &optional.element,
+            "item": optional.item.as_deref().map(view_value_json).transpose()?,
+        } }),
+        Value::Record(record) => json!({ "Record": {
+            "type_id": &record.type_id,
+            "fields": record.fields.iter().map(|(name, field)|
+                Ok((name, view_value_json(field)?)))
+                .collect::<Result<Vec<_>>>()?,
+        } }),
+        Value::Sum(sum) => json!({ "Sum": {
+            "type_id": &sum.type_id, "variant": &sum.variant,
+            "payload": sum.payload.as_deref().map(view_value_json).transpose()?,
+        } }),
+        Value::Reference(reference) => json!({ "Reference": {
+            "collection": &reference.collection,
+            "key": view_value_json(&reference.key)?,
+        } }),
+        primitive => serde_json::to_value(primitive)
+            .context("The view returned a value that cannot be represented in JSON")?,
+    })
+}
+
+fn record_value_json(value: &Value) -> Result<serde_json::Value> {
+    use serde_json::{json, Map, Value as Json};
+    Ok(match value {
+        Value::Bool(value) => json!(value),
+        Value::Integer(value) => json!(value.to_string()),
+        Value::Decimal(value) => json!(value.to_string()),
+        Value::Text(value) => json!(value),
+        Value::Bytes(value) => json!(encode_hex(value)),
+        Value::Timestamp(value) => json!(value.0.to_string()),
+        Value::Identity(value) => json!(encode_hex(&value.0)),
+        Value::Hash(value) => json!(encode_hex(&value.0)),
+        Value::List(value) => Json::Array(value.items.iter()
+            .map(record_value_json).collect::<Result<Vec<_>>>()?),
+        Value::Map(value) => Json::Array(value.entries.iter()
+            .map(|(key, item)| Ok(json!([record_value_json(key)?, record_value_json(item)?])))
+            .collect::<Result<Vec<_>>>()?),
+        Value::Optional(value) => value.item.as_deref()
+            .map(record_value_json).transpose()?.unwrap_or(Json::Null),
+        Value::Record(value) => {
+            let fields = value.fields.iter().map(|(name, item)|
+                Ok((name.as_str().to_string(), record_value_json(item)?)))
+                .collect::<Result<Map<_, _>>>()?;
+            Json::Object(fields)
+        },
+        Value::Enumeration(value) => json!(value.variant.as_str()),
+        Value::Sum(value) => json!({ "variant": value.variant.as_str(),
+            "payload": value.payload.as_deref().map(record_value_json).transpose()? }),
+        Value::Reference(value) => json!({ "collection": value.collection.as_str(),
+            "key": record_value_json(&value.key)? }),
+    })
+}
+
+fn action_value_with_blueprint(
+    raw: serde_json::Value,
+    expected: &TypeExpr,
+    blueprint: &Blueprint,
+) -> Result<Value> {
+    match expected {
+        TypeExpr::Record(type_id) => {
+            let mut object = raw.as_object().cloned().ok_or_else(|| anyhow!(
+                "Expected an object for record `{}`", type_id
+            ))?;
+            let declared = blueprint.types.iter().find_map(|definition| match definition {
+                cerulea_blueprint::types::TypeDef::Record(record) if &record.id == type_id => Some(record),
+                _ => None,
+            }).ok_or_else(|| anyhow!("The Blueprint does not declare record `{}`", type_id))?;
+            let mut fields = Vec::with_capacity(declared.fields.len());
+            for field in &declared.fields {
+                let name = field.name.as_str();
+                let raw_field = match object.remove(name) {
+                    Some(value) => value,
+                    None if matches!(&field.ty, TypeExpr::Optional(_)) => serde_json::Value::Null,
+                    None => return Err(anyhow!("Record `{}` is missing field `{}`", type_id, name)),
+                };
+                let value = action_value_with_blueprint(raw_field, &field.ty, blueprint)
+                    .with_context(|| format!("Invalid field `{}` of record `{}`", name, type_id))?;
+                fields.push((field.name.clone(), value));
+            }
+            if !object.is_empty() {
+                return Err(anyhow!("Record `{}` contains undeclared fields: {}", type_id,
+                    object.keys().cloned().collect::<Vec<_>>().join(", ")));
+            }
+            Ok(Value::record(type_id.clone(), fields))
+        }
+        TypeExpr::Optional(element) => match raw {
+            serde_json::Value::Null => Ok(Value::none((**element).clone())),
+            present => Ok(Value::some((**element).clone(),
+                action_value_with_blueprint(present, element, blueprint)?)),
+        },
+        TypeExpr::List(element) => {
+            let items = raw.as_array().ok_or_else(|| anyhow!("Expected an array"))?
+                .iter().cloned()
+                .map(|item| action_value_with_blueprint(item, element, blueprint))
+                .collect::<Result<Vec<_>>>()?;
+            Ok(Value::list((**element).clone(), items))
+        }
+        _ => action_value(raw, expected),
+    }
 }
 
 fn first_json_difference(
@@ -377,13 +733,324 @@ async fn submit_signed_calls(
 async fn main() -> Result<()> {
     let args = BridgeArgs::parse();
     match args.command {
-        BridgeCommand::InstallBlueprint { rpc, input } => {
+        BridgeCommand::ActorRoles { rpc, deployment } => {
+            let dep = decode_hex_32(&deployment)?;
+            let signer_uri = std::env::var("CERULEA_BRIDGE_SIGNER_URI")
+                .context("CERULEA_BRIDGE_SIGNER_URI must identify the role reader")?;
+            let signer = sp_core::ed25519::Pair::from_string(&signer_uri, None)
+                .map_err(|_| anyhow!("CERULEA_BRIDGE_SIGNER_URI is not a valid Ed25519 signer URI"))?;
+            let actor: cerulea_runtime::AccountId = sp_runtime::AccountId32::from(signer.public());
+            let client = HttpClientBuilder::default().build(&rpc)?;
+            let finalised_hash: String = client.request("chain_getFinalizedHead", rpc_params![]).await?;
+            let pinned = decode_hex_32(&finalised_hash)?;
+            let mut message = b"cerulea.roles.v1".to_vec();
+            message.extend_from_slice(&dep);
+            message.extend_from_slice(&pinned);
+            let signature = encode_hex(signer.sign(&message).as_ref());
+            let roles: Vec<String> = client.request("cerulea_actorRoles",
+                rpc_params![actor, signature, finalised_hash, deployment]).await?;
+            println!("{}", serde_json::json!({ "ok": true, "roles": roles }));
+        }
+        BridgeCommand::EvaluateView { rpc, deployment, view } => {
+            let dep = decode_hex_32(&deployment)?;
+            let blueprint = installed_blueprint(&rpc, dep).await?;
+            if !blueprint.views.iter().any(|declared| declared.id.as_str() == view) {
+                return Err(anyhow!("The installed Blueprint does not declare view `{}`", view));
+            }
+            let signer_uri = std::env::var("CERULEA_BRIDGE_SIGNER_URI")
+                .context("CERULEA_BRIDGE_SIGNER_URI must identify the view reader")?;
+            let signer = sp_core::ed25519::Pair::from_string(&signer_uri, None)
+                .map_err(|_| anyhow!("CERULEA_BRIDGE_SIGNER_URI is not a valid Ed25519 signer URI"))?;
+            let actor: cerulea_runtime::AccountId = sp_runtime::AccountId32::from(signer.public());
+            let client = HttpClientBuilder::default().build(&rpc)?;
+            let finalised_hash: String = client.request("chain_getFinalizedHead", rpc_params![]).await?;
+            let pinned = decode_hex_32(&finalised_hash)?;
+            let mut message = b"cerulea.view.v1".to_vec();
+            message.extend_from_slice(&dep);
+            message.extend_from_slice(view.as_bytes());
+            message.extend_from_slice(&pinned);
+            let signature = encode_hex(signer.sign(&message).as_ref());
+            let reply: cerulea_platform_api::ViewReply = client.request("cerulea_evaluateView",
+                rpc_params![view, actor, signature, finalised_hash, deployment]).await?;
+            if !reply.evaluated {
+                return Err(anyhow!("{}", String::from_utf8_lossy(&reply.problem)));
+            }
+            let mut rows = Vec::with_capacity(reply.encoded_rows.len());
+            for encoded in &reply.encoded_rows {
+                let mut cursor = encoded.as_slice();
+                let row = Vec::<(cerulea_blueprint::types::FieldName, Value)>::decode(&mut cursor)
+                    .context("Could not decode a view result row")?;
+                if !cursor.is_empty() { return Err(anyhow!("A view result row has trailing bytes")); }
+                let fields = row.into_iter().map(|(name, value)|
+                    Ok((name.as_str().to_string(), view_value_json(&value)?)))
+                    .collect::<Result<serde_json::Map<_, _>>>()?;
+                rows.push(fields);
+            }
+            println!("{}", serde_json::json!({ "ok": true, "rows": rows,
+                "digest": encode_hex(&reply.digest) }));
+        }
+        BridgeCommand::ReadRecords { rpc, deployment, collections, limit } => {
+            if !(1..=200).contains(&limit) {
+                return Err(anyhow!("The record limit must be between 1 and 200"));
+            }
+            let dep = decode_hex_32(&deployment)?;
+            let blueprint = installed_blueprint(&rpc, dep).await?;
+            let mut seen = std::collections::BTreeSet::new();
+            for collection in &collections {
+                if !seen.insert(collection) || !blueprint.collections.iter().any(|item| item.id.as_str() == collection.as_str()) {
+                    return Err(anyhow!("The installed Blueprint does not declare a unique collection `{}`", collection));
+                }
+            }
+            let client = HttpClientBuilder::default().build(&rpc)?;
+            let mut result = Vec::new();
+            for collection in &collections {
+                let remaining = limit.saturating_sub(result.len() as u32);
+                if remaining == 0 { break; }
+                let records: Vec<cerulea_platform_api::RecordReply> = client.request(
+                    "cerulea_getRecords", rpc_params![collection, Option::<String>::None, remaining, &deployment],
+                ).await.context("Could not read committed records from the chain")?;
+                for record in records {
+                    let data = if let Some(bytes) = record.value {
+                        let mut cursor = bytes.as_slice();
+                        let value = Value::decode(&mut cursor).context("A committed record has invalid typed bytes")?;
+                        if !cursor.is_empty() { return Err(anyhow!("A committed record has trailing typed bytes")); }
+                        record_value_json(&value)?
+                    } else {
+                        serde_json::json!({ "redacted": true, "commitment": encode_hex(&record.commitment) })
+                    };
+                    let key = encode_hex(&record.key);
+                    result.push(serde_json::json!({ "id": format!("{}:{}", collection, key),
+                        "collection": collection, "recordKey": &key, "data": data,
+                        "createdAt": format!("#{}", record.created_block) }));
+                }
+            }
+            println!("{}", serde_json::json!({ "ok": true, "records": result }));
+        }
+        BridgeCommand::ConfigureSecureField { rpc, deployment, collection, field, holders, key_commitment } => {
+            let dep = decode_hex_32(&deployment)?;
+            let blueprint = installed_blueprint(&rpc, dep).await?;
+            let policy = blueprint.encrypted_fields.iter().find(|policy|
+                policy.collection.as_str() == collection && policy.field.as_str() == field)
+                .ok_or_else(|| anyhow!("The installed Blueprint does not declare {}.{} encrypted", collection, field))?;
+            if policy.key_holders.len() != holders.len() || !policy.key_holders.iter()
+                .all(|role| holders.iter().any(|holder| holder == role.as_str())) {
+                return Err(anyhow!("Key holders differ from the installed Blueprint policy"));
+            }
+            let holder_names = holders.iter().map(|holder| bounded_name(holder)).collect::<Result<Vec<_>>>()?;
+            let holder_names = BoundedVec::try_from(holder_names)
+                .map_err(|_| anyhow!("Too many key holders"))?;
+            let call = cerulea_runtime::RuntimeCall::Collections(
+                pallet_cerulea_collections::Call::configure_secure_field {
+                    deployment: dep, collection: bounded_name(&collection)?, field: bounded_name(&field)?,
+                    holders: holder_names, content_key_commitment: decode_hex_32(&key_commitment)?,
+                });
+            let tx_hash = submit_signed_calls(&rpc, vec![call]).await?.remove(0);
+            println!("{}", serde_json::json!({ "ok": true, "txHash": tx_hash, "submissionStatus": "finalized", "epoch": 1 }));
+        }
+        BridgeCommand::PublishSecureFieldKey { rpc, deployment, collection, field, role, epoch, role_key_commitment, wrapped_key } => {
+            let dep = decode_hex_32(&deployment)?;
+            let blueprint = installed_blueprint(&rpc, dep).await?;
+            if !blueprint.encrypted_fields.iter().any(|policy| policy.collection.as_str() == collection
+                && policy.field.as_str() == field && policy.key_holders.iter().any(|held| held.as_str() == role)) {
+                return Err(anyhow!("The role is not a holder of this encrypted Blueprint field"));
+            }
+            let wrapped = BoundedVec::try_from(decode_hex_bytes(&wrapped_key)?)
+                .map_err(|_| anyhow!("Wrapped key exceeds MaxWrappedKeyBytes"))?;
+            let call = cerulea_runtime::RuntimeCall::Collections(
+                pallet_cerulea_collections::Call::publish_secure_field_key {
+                    deployment: dep, collection: bounded_name(&collection)?, field: bounded_name(&field)?,
+                    role: bounded_name(&role)?, epoch, role_key_commitment: decode_hex_32(&role_key_commitment)?,
+                    wrapped_key: wrapped,
+                });
+            let tx_hash = submit_signed_calls(&rpc, vec![call]).await?.remove(0);
+            println!("{}", serde_json::json!({ "ok": true, "txHash": tx_hash, "submissionStatus": "finalized", "epoch": epoch }));
+        }
+        BridgeCommand::ReadSealedField { rpc, deployment, collection, field, key, primary } => {
+            let dep = decode_hex_32(&deployment)?;
+            let blueprint = installed_blueprint(&rpc, dep).await?;
+            if !blueprint.encrypted_fields.iter().any(|policy|
+                policy.collection.as_str() == collection && policy.field.as_str() == field) {
+                return Err(anyhow!("The installed Blueprint does not declare {}.{} encrypted", collection, field));
+            }
+            let record_key = sealed_record_key(&blueprint, &collection, key.as_deref(), primary.as_deref())?;
+            let collection_key = pallet_cerulea_schema::primitives::CollectionKey::new(dep, bounded_name(&collection)?);
+            let field_name = bounded_name(&field)?;
+            let client = HttpClientBuilder::default().build(&rpc)?;
+            let finalized_hash: String = client.request("chain_getFinalizedHead", rpc_params![]).await?;
+            let mut active_key = sp_core::twox_128(b"Collections").to_vec();
+            active_key.extend_from_slice(&sp_core::twox_128(b"ActiveSealedBuffer"));
+            for part in [collection_key.encode(), field_name.encode()] {
+                active_key.extend_from_slice(&sp_core::blake2_128(&part));
+                active_key.extend_from_slice(&part);
+            }
+            let active: Option<String> = client.request("state_getStorage",
+                rpc_params![encode_hex(&active_key), finalized_hash.clone()]).await?;
+            let alternate = active.map(|encoded| decode_storage_value::<bool>(decode_hex_bytes(&encoded)?, "ActiveSealedBuffer"))
+                .transpose()?.unwrap_or(false);
+            let mut storage_key = sp_core::twox_128(b"Collections").to_vec();
+            storage_key.extend_from_slice(&sp_core::twox_128(if alternate { b"AlternateSealedFieldValues".as_slice() } else { b"SealedFieldValues".as_slice() }));
+            for part in [collection_key.encode(), field_name.encode(), record_key.encode()] {
+                storage_key.extend_from_slice(&sp_core::blake2_128(&part));
+                storage_key.extend_from_slice(&part);
+            }
+            let raw: Option<String> = client.request("state_getStorage",
+                rpc_params![encode_hex(&storage_key), finalized_hash]).await?;
+            let raw = raw.ok_or_else(|| anyhow!("No sealed field value exists for this record key"))?;
+            let encoded = decode_hex_bytes(&raw)?;
+            let mut cursor = encoded.as_slice();
+            let (epoch, sealed): (u32, BoundedVec<u8, frame_support::traits::ConstU32<65536>>) =
+                Decode::decode(&mut cursor).context("Could not decode the sealed field value")?;
+            if !cursor.is_empty() { return Err(anyhow!("Sealed field value has trailing bytes")); }
+            println!("{}", serde_json::json!({ "ok": true, "epoch": epoch, "sealed": encode_hex(sealed.as_slice()) }));
+        }
+        BridgeCommand::ReadWrappedFieldKey { rpc, deployment, collection, field, role, epoch } => {
+            let dep = decode_hex_32(&deployment)?;
+            let blueprint = installed_blueprint(&rpc, dep).await?;
+            if !blueprint.encrypted_fields.iter().any(|policy| policy.collection.as_str() == collection
+                && policy.field.as_str() == field && policy.key_holders.iter().any(|held| held.as_str() == role)) {
+                return Err(anyhow!("The role is not a holder of this encrypted Blueprint field"));
+            }
+            let collection_key = pallet_cerulea_schema::primitives::CollectionKey::new(dep, bounded_name(&collection)?);
+            let mut storage_key = sp_core::twox_128(b"Collections").to_vec();
+            storage_key.extend_from_slice(&sp_core::twox_128(b"FieldWrappedKeys"));
+            for part in [collection_key.encode(), bounded_name(&field)?.encode(), bounded_name(&role)?.encode()] {
+                storage_key.extend_from_slice(&sp_core::blake2_128(&part));
+                storage_key.extend_from_slice(&part);
+            }
+            let epoch_part = epoch.encode();
+            storage_key.extend_from_slice(&sp_core::twox_64(&epoch_part));
+            storage_key.extend_from_slice(&epoch_part);
+            let client = HttpClientBuilder::default().build(&rpc)?;
+            let finalized_hash: String = client.request("chain_getFinalizedHead", rpc_params![]).await?;
+            let raw: Option<String> = client.request("state_getStorage",
+                rpc_params![encode_hex(&storage_key), finalized_hash]).await?;
+            let raw = raw.ok_or_else(|| anyhow!("No wrapped key exists for this role and epoch"))?;
+            let encoded = decode_hex_bytes(&raw)?;
+            let mut cursor = encoded.as_slice();
+            let wrapped: BoundedVec<u8, frame_support::traits::ConstU32<128>> =
+                Decode::decode(&mut cursor).context("Could not decode the wrapped field key")?;
+            if !cursor.is_empty() { return Err(anyhow!("Wrapped key has trailing bytes")); }
+            println!("{}", serde_json::json!({ "ok": true, "epoch": epoch, "wrappedKey": encode_hex(wrapped.as_slice()) }));
+        }
+        BridgeCommand::BeginSecureRotation { rpc, deployment, collection, field, next_key_commitment, holders } => {
+            let dep = decode_hex_32(&deployment)?;
+            let blueprint = installed_blueprint(&rpc, dep).await?;
+            let policy = blueprint.encrypted_fields.iter().find(|policy|
+                policy.collection.as_str() == collection && policy.field.as_str() == field)
+                .ok_or_else(|| anyhow!("The installed Blueprint does not declare {}.{} encrypted", collection, field))?;
+            if holders.is_empty() || holders.iter().any(|holder|
+                !policy.key_holders.iter().any(|declared| declared.as_str() == holder)) {
+                return Err(anyhow!("Rotation holders must be declared by the installed Blueprint"));
+            }
+            let names = holders.iter().map(|holder| bounded_name(holder)).collect::<Result<Vec<_>>>()?;
+            let holders = BoundedVec::try_from(names).map_err(|_| anyhow!("Too many rotation holders"))?;
+            let call = cerulea_runtime::RuntimeCall::Collections(
+                pallet_cerulea_collections::Call::begin_secure_rotation {
+                    deployment: dep, collection: bounded_name(&collection)?, field: bounded_name(&field)?,
+                    next_key_commitment: decode_hex_32(&next_key_commitment)?, next_holders: holders,
+                });
+            let tx_hash = submit_signed_calls(&rpc, vec![call]).await?.remove(0);
+            println!("{}", serde_json::json!({ "ok": true, "txHash": tx_hash, "submissionStatus": "finalized" }));
+        }
+        BridgeCommand::StageSecureRotationValue { rpc, deployment, collection, field, key, primary, sealed } => {
+            let dep = decode_hex_32(&deployment)?;
+            let blueprint = installed_blueprint(&rpc, dep).await?;
+            if !blueprint.encrypted_fields.iter().any(|policy|
+                policy.collection.as_str() == collection && policy.field.as_str() == field) {
+                return Err(anyhow!("The installed Blueprint does not declare {}.{} encrypted", collection, field));
+            }
+            let key = sealed_record_key(&blueprint, &collection, key.as_deref(), primary.as_deref())?;
+            let sealed = BoundedVec::try_from(decode_hex_bytes(&sealed)?)
+                .map_err(|_| anyhow!("Ciphertext exceeds MaxPayloadBytes"))?;
+            let call = cerulea_runtime::RuntimeCall::Collections(
+                pallet_cerulea_collections::Call::stage_secure_rotation_value {
+                    deployment: dep, collection: bounded_name(&collection)?, field: bounded_name(&field)?, key, sealed,
+                });
+            let tx_hash = submit_signed_calls(&rpc, vec![call]).await?.remove(0);
+            println!("{}", serde_json::json!({ "ok": true, "txHash": tx_hash, "submissionStatus": "finalized" }));
+        }
+        BridgeCommand::FinishSecureRotation { rpc, deployment, collection, field } => {
+            let dep = decode_hex_32(&deployment)?;
+            let blueprint = installed_blueprint(&rpc, dep).await?;
+            if !blueprint.encrypted_fields.iter().any(|policy|
+                policy.collection.as_str() == collection && policy.field.as_str() == field) {
+                return Err(anyhow!("The installed Blueprint does not declare {}.{} encrypted", collection, field));
+            }
+            let call = cerulea_runtime::RuntimeCall::Collections(
+                pallet_cerulea_collections::Call::finish_secure_rotation {
+                    deployment: dep, collection: bounded_name(&collection)?, field: bounded_name(&field)?,
+                });
+            let tx_hash = submit_signed_calls(&rpc, vec![call]).await?.remove(0);
+            println!("{}", serde_json::json!({ "ok": true, "txHash": tx_hash, "submissionStatus": "finalized" }));
+        }
+        BridgeCommand::AbortSecureRotation { rpc, deployment, collection, field } => {
+            let dep = decode_hex_32(&deployment)?;
+            let blueprint = installed_blueprint(&rpc, dep).await?;
+            if !blueprint.encrypted_fields.iter().any(|policy|
+                policy.collection.as_str() == collection && policy.field.as_str() == field) {
+                return Err(anyhow!("The installed Blueprint does not declare {}.{} encrypted", collection, field));
+            }
+            let call = cerulea_runtime::RuntimeCall::Collections(
+                pallet_cerulea_collections::Call::abort_secure_rotation {
+                    deployment: dep, collection: bounded_name(&collection)?, field: bounded_name(&field)?,
+                });
+            let tx_hash = submit_signed_calls(&rpc, vec![call]).await?.remove(0);
+            println!("{}", serde_json::json!({ "ok": true, "txHash": tx_hash, "submissionStatus": "finalized" }));
+        }
+        BridgeCommand::SelectSubstrate { rpc, deployment, action, substrate } => {
+            let dep_bytes = decode_hex_32(&deployment)?;
+            let blueprint = installed_blueprint(&rpc, dep_bytes).await?;
+            let call = if let Some(ref action_name) = action {
+                if !blueprint.actions.iter().any(|declared| declared.id.as_str() == action_name) {
+                    return Err(anyhow!("The installed Blueprint does not declare action `{}`", action_name));
+                }
+                let bounded_name = BoundedVec::try_from(action_name.as_bytes().to_vec())
+                    .map_err(|_| anyhow!("Action name too long"))?;
+                cerulea_runtime::RuntimeCall::Logic(pallet_cerulea_logic::Call::select_action_substrate {
+                    deployment: dep_bytes,
+                    action: bounded_name,
+                    substrate: substrate.into(),
+                })
+            } else {
+                cerulea_runtime::RuntimeCall::Logic(pallet_cerulea_logic::Call::select_deployment_substrate {
+                    deployment: dep_bytes,
+                    substrate: substrate.into(),
+                })
+            };
+            let tx_hash = submit_signed_calls(&rpc, vec![call]).await?
+                .into_iter().next().unwrap_or_default();
+            if let Some(ref action_name) = action {
+                let encoded_action = action_name.as_bytes().to_vec().encode();
+                let selected = action_storage_value(&rpc, "ActionSubstrates", dep_bytes, &encoded_action).await?
+                    .map(|bytes| decode_storage_value::<SubstrateTarget>(bytes, "ActionSubstrates"))
+                    .transpose()?;
+                if selected != Some(substrate.into()) {
+                    return Err(anyhow!("The finalized action target does not match the requested selection"));
+                }
+            } else if selected_deployment_substrate(&rpc, dep_bytes).await? != Some(substrate.into()) {
+                return Err(anyhow!("The finalized deployment target does not match the requested selection"));
+            }
+            println!("{}", serde_json::json!({
+                "ok": true,
+                "deploymentId": deployment,
+                "action": action,
+                "substrate": SubstrateTarget::from(substrate).label(),
+                "txHash": tx_hash,
+                "submissionStatus": "finalized",
+            }));
+        }
+        BridgeCommand::InstallBlueprint { rpc, input, substrate } => {
             let raw = std::fs::read_to_string(&input)
                 .with_context(|| format!("Failed to read {}", input))?;
             let bp: Blueprint = serde_json::from_str(&raw).context(
                 "The saved Studio document is not yet compatible with the on-chain Blueprint schema; refusing to discard its sections during installation",
             )?;
-            let supplied: serde_json::Value = serde_json::from_str(&raw)?;
+            let mut supplied: serde_json::Value = serde_json::from_str(&raw)?;
+            // v1 metadata has a mandatory SCALE field that older Studio JSON
+            // documents may omit. Its serde default is Native.
+            if let Some(meta) = supplied.get_mut("meta").and_then(|value| value.as_object_mut()) {
+                meta.entry("substrate").or_insert(serde_json::Value::String("Native".into()));
+            }
             let canonical = serde_json::to_value(&bp)?;
             if let Some(path) = first_json_difference(&supplied, &canonical, "blueprint") {
                 return Err(anyhow!(
@@ -401,7 +1068,10 @@ async fn main() -> Result<()> {
                 .map_err(|_| anyhow!("Blueprint exceeds MaxBlueprintBytes"))?;
 
             let calls = vec![cerulea_runtime::RuntimeCall::Logic(
-                pallet_cerulea_logic::Call::install_blueprint { blueprint: bounded },
+                pallet_cerulea_logic::Call::install_blueprint_on {
+                    blueprint: bounded,
+                    substrate: substrate.into(),
+                },
             )];
             let hashes = submit_signed_calls(&rpc, calls).await?;
             let tx_hash = hashes.into_iter().next().unwrap_or_default();
@@ -411,6 +1081,9 @@ async fn main() -> Result<()> {
                 return Err(anyhow!(
                     "The finalized deployment does not contain the exact Blueprint that was submitted"
                 ));
+            }
+            if selected_deployment_substrate(&rpc, dep_bytes).await? != Some(substrate.into()) {
+                return Err(anyhow!("The finalized deployment target does not match the requested substrate"));
             }
 
             let actions_meta: Vec<serde_json::Value> = bp
@@ -435,8 +1108,48 @@ async fn main() -> Result<()> {
                     "deploymentId": deployment_id,
                     "txHash": tx_hash,
                     "submissionStatus": "finalized",
+                    "substrate": SubstrateTarget::from(substrate).label(),
                     "collections": bp.collections.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(),
                     "actions": actions_meta,
+                })
+            );
+        }
+        BridgeCommand::MigrateBlueprint { rpc, deployment, target } => {
+            let dep_bytes = decode_hex_32(&deployment)?;
+            let mut parts = target.trim().split('.');
+            let major = parts.next().and_then(|s| s.parse::<u16>().ok())
+                .ok_or_else(|| anyhow!("Target schema version must be major.minor.patch"))?;
+            let minor = parts.next().and_then(|s| s.parse::<u16>().ok())
+                .ok_or_else(|| anyhow!("Target schema version must be major.minor.patch"))?;
+            let patch = parts.next().and_then(|s| s.parse::<u16>().ok())
+                .ok_or_else(|| anyhow!("Target schema version must be major.minor.patch"))?;
+            if parts.next().is_some() {
+                return Err(anyhow!("Target schema version must be major.minor.patch"));
+            }
+            let target_ver = cerulea_blueprint::SchemaVersion { major, minor, patch };
+            let current = installed_blueprint(&rpc, dep_bytes).await?;
+            let migrated = current
+                .migrate_schema(target_ver)
+                .map_err(|fault| anyhow!("Schema migration rejected: {:?}", fault))?;
+            let new_dep_bytes = migrated.blueprint.id().0;
+            let calls = vec![cerulea_runtime::RuntimeCall::Logic(
+                pallet_cerulea_logic::Call::migrate_blueprint_schema {
+                    deployment: dep_bytes,
+                    target: target_ver,
+                },
+            )];
+            let hashes = submit_signed_calls(&rpc, calls).await?;
+            let tx_hash = hashes.into_iter().next().unwrap_or_default();
+            println!(
+                "{}",
+                serde_json::json!({
+                    "ok": true,
+                    "fromDeploymentId": deployment,
+                    "toDeploymentId": encode_hex(&new_dep_bytes),
+                    "fromSchema": format!("{}", migrated.from),
+                    "toSchema": format!("{}", migrated.to),
+                    "txHash": tx_hash,
+                    "submissionStatus": "finalized",
                 })
             );
         }
@@ -445,6 +1158,9 @@ async fn main() -> Result<()> {
             deployment,
             action,
             args,
+            calldata,
+            budget_limit,
+            sealed_values,
         } => {
             let dep_bytes = decode_hex_32(&deployment)?;
             let mut parsed_args: serde_json::Map<String, serde_json::Value> =
@@ -457,7 +1173,7 @@ async fn main() -> Result<()> {
                 let name = param.name.as_str();
                 let raw = parsed_args.remove(name)
                     .ok_or_else(|| anyhow!("Missing action parameter `{}`", name))?;
-                let value = action_value(raw, &param.ty)
+                let value = action_value_with_blueprint(raw, &param.ty, &blueprint)
                     .with_context(|| format!("Invalid action parameter `{}`", name))?;
                 bindings.push((ParamName::new(name), value));
             }
@@ -470,14 +1186,96 @@ async fn main() -> Result<()> {
                 .map_err(|_| anyhow!("Action name too long"))?;
             let encoded_args = BoundedVec::try_from(bindings.encode())
                 .map_err(|_| anyhow!("Action arguments exceed bound"))?;
-
-            let calls = vec![cerulea_runtime::RuntimeCall::Logic(
-                pallet_cerulea_logic::Call::execute_action {
-                    deployment: dep_bytes,
-                    action: action_name,
-                    arguments: encoded_args,
-                },
-            )];
+            let action_key = action_name.encode();
+            let target = action_storage_value(&rpc, "ActionSubstrates", dep_bytes, &action_key).await?
+                .map(|bytes| decode_storage_value::<SubstrateTarget>(bytes, "ActionSubstrates"))
+                .transpose()?
+                .or(selected_deployment_substrate(&rpc, dep_bytes).await?)
+                .unwrap_or(blueprint.meta.substrate);
+            let sealed_writes: Vec<pallet_cerulea_collections::SealedFieldWrite> = if let Some(raw) = sealed_values {
+                let values: Vec<serde_json::Value> = serde_json::from_str(&raw)
+                    .context("sealed-values must be a JSON array")?;
+                let mut writes = Vec::with_capacity(values.len());
+                for value in values {
+                    let collection = value["collection"].as_str().ok_or_else(|| anyhow!("Sealed value needs a collection"))?;
+                    let field = value["field"].as_str().ok_or_else(|| anyhow!("Sealed value needs a field"))?;
+                    if !blueprint.encrypted_fields.iter().any(|policy|
+                        policy.collection.as_str() == collection && policy.field.as_str() == field) {
+                        return Err(anyhow!("{}.{} is not encrypted in the installed Blueprint", collection, field));
+                    }
+                    let key_bytes = if let Some(key) = value["recordKey"].as_str() {
+                        decode_hex_bytes(key)?
+                    } else {
+                        let parameter = value["recordArgument"].as_str().unwrap_or("record");
+                        let (_, record) = bindings.iter().find(|(name, _)| name.as_str() == parameter)
+                            .ok_or_else(|| anyhow!("No `{}` action argument exists to derive the record key", parameter))?;
+                        let declared = blueprint.collections.iter().find(|item| item.id.as_str() == collection)
+                            .ok_or_else(|| anyhow!("No collection `{}` exists", collection))?;
+                        pallet_cerulea_state::key_bytes_of(declared, record)
+                            .ok_or_else(|| anyhow!("Could not derive the record key from `{}`", parameter))?
+                    };
+                    let key = pallet_cerulea_schema::primitives::RecordKey::try_from(key_bytes)
+                        .map_err(|_| anyhow!("Sealed value record key exceeds MaxKeyBytes"))?;
+                    let epoch = value["epoch"].as_u64().and_then(|held| u32::try_from(held).ok())
+                        .ok_or_else(|| anyhow!("Sealed value needs a u32 key epoch"))?;
+                    let sealed = value["sealed"].as_str().ok_or_else(|| anyhow!("Sealed value needs ciphertext"))?;
+                    writes.push(pallet_cerulea_collections::SealedFieldWrite {
+                        collection: cerulea_blueprint::types::CollectionId::new(collection),
+                        field: cerulea_blueprint::types::FieldName::new(field),
+                        key, epoch, sealed: decode_hex_bytes(sealed)?,
+                    });
+                }
+                writes
+            } else { Vec::new() };
+            let call = match target {
+                SubstrateTarget::Native if !sealed_writes.is_empty() => {
+                    let encoded_sealed = BoundedVec::try_from(sealed_writes.encode())
+                        .map_err(|_| anyhow!("Sealed field values exceed the action payload bound"))?;
+                    cerulea_runtime::RuntimeCall::Logic(pallet_cerulea_logic::Call::execute_action_with_sealed_fields {
+                        deployment: dep_bytes, action: action_name, arguments: encoded_args, sealed_values: encoded_sealed,
+                    })
+                }
+                SubstrateTarget::Native => cerulea_runtime::RuntimeCall::Logic(
+                    pallet_cerulea_logic::Call::execute_action {
+                        deployment: dep_bytes, action: action_name, arguments: encoded_args,
+                    },
+                ),
+                SubstrateTarget::Evm | SubstrateTarget::Wasm => {
+                    if !sealed_writes.is_empty() {
+                        return Err(anyhow!("Atomic private-field actions currently require the native target"));
+                    }
+                    let artifact = action_storage_value(&rpc, "BlueprintActionArtifacts", dep_bytes, &action_key).await?
+                        .ok_or_else(|| anyhow!("Action `{}` has no bound substrate artifact", action))?;
+                    let artifact = decode_storage_value::<pallet_cerulea_logic::SubstrateArtifact>(
+                        artifact, "BlueprintActionArtifacts",
+                    )?;
+                    match (target, artifact) {
+                        (SubstrateTarget::Evm, pallet_cerulea_logic::SubstrateArtifact::Evm(address)) => {
+                            let calldata = BoundedVec::try_from(decode_hex_bytes(&calldata)?)
+                                .map_err(|_| anyhow!("EVM calldata exceeds the runtime bound"))?;
+                            cerulea_runtime::RuntimeCall::Logic(pallet_cerulea_logic::Call::call_evm_action {
+                                deployment: dep_bytes,
+                                action: action_name,
+                                arguments: encoded_args,
+                                address,
+                                calldata,
+                                budget_limit,
+                            })
+                        }
+                        (SubstrateTarget::Wasm, pallet_cerulea_logic::SubstrateArtifact::Wasm(code_hash)) => {
+                            cerulea_runtime::RuntimeCall::Logic(pallet_cerulea_logic::Call::call_wasm_action {
+                                deployment: dep_bytes,
+                                action: action_name,
+                                arguments: encoded_args,
+                                code_hash,
+                                fuel_limit: budget_limit,
+                            })
+                        }
+                        _ => return Err(anyhow!("Action `{}` is bound to an artifact for a different substrate", action)),
+                    }
+                }
+            };
+            let calls = vec![call];
             let hashes = submit_signed_calls(&rpc, calls).await?;
             let tx_hash = hashes.into_iter().last().unwrap_or_default();
             println!(

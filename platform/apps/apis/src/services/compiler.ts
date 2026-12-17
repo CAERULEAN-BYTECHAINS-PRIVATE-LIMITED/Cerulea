@@ -1,6 +1,12 @@
 import { canonicalHash } from '../security/crypto.js';
 
 export type TransactionClass = 'routine' | 'financial' | 'structural' | 'constitutional';
+export type SubstrateTarget = 'native' | 'wasm' | 'evm';
+
+export interface SubstrateSelection {
+  target?: SubstrateTarget;
+  modules?: Record<string, SubstrateTarget>;
+}
 
 export interface CompilerDiagnostic {
   stage: number;
@@ -110,7 +116,11 @@ function inferSpanFromExpr(raw: Record<string, unknown>): 'exact' | 'prefix' | '
   if (kind === 'prefix_scan' || kind === 'prefix' || raw.prefix !== undefined) return 'prefix';
   const sel = extractSelectorExpr(raw)?.expr;
   if (sel && typeof sel === 'object') {
-    const k = String((sel as Record<string, unknown>).kind ?? '').toLowerCase();
+    const selector = sel as Record<string, unknown>;
+    if ('Full' in selector) return 'full';
+    if ('Prefix' in selector) return 'prefix';
+    if ('Exact' in selector) return 'exact';
+    const k = String(selector.kind ?? '').toLowerCase();
     if (k === 'full') return 'full';
     if (k === 'prefix') return 'prefix';
     return 'exact';
@@ -164,6 +174,20 @@ export function deriveActionManifest(
   ) => {
     if (expr && typeof expr === 'object') {
       const sel = expr as Record<string, unknown>;
+      if ('Bound' in sel) {
+        if (!activeParams.has(String(sel.Bound))) diagnostics.push({
+          stage: 2, path: exprPath, severity: 'error', code: 'AMF_DERIVATION_FAULT',
+          message: `Action "${name}" references undeclared parameter "${String(sel.Bound)}".`,
+          fix: 'Declare the parameter on the action or enclosing block.',
+        });
+        return;
+      }
+      if ('Full' in sel) return;
+      if ('Exact' in sel || 'Prefix' in sel) {
+        validateKeyExpr(sel.Exact ?? sel.Prefix, exprPath, activeParams);
+        return;
+      }
+      if (Object.keys(sel).length === 1 && ['Literal', 'Field', 'Unary', 'Binary', 'If', 'Match', 'Let'].some((variant) => variant in sel)) return;
       const selKind = String(sel.kind ?? '').toLowerCase();
       if (selKind !== 'exact' && selKind !== 'prefix' && selKind !== 'full') {
         diagnostics.push({
@@ -343,7 +367,13 @@ export function deriveActionManifest(
         return;
       }
       const rawObj = eff as Record<string, unknown>;
-      const kind = String(rawObj.kind ?? rawObj.op ?? '').toLowerCase();
+      const typedVariant = Object.keys(rawObj).length === 1
+        ? ['Insert', 'Update', 'Delete', 'Read', 'Emit', 'Transition', 'RunBlock'].find((variant) => variant in rawObj)
+        : undefined;
+      const obj: Record<string, unknown> = typedVariant
+        ? { ...((rawObj[typedVariant] && typeof rawObj[typedVariant] === 'object') ? rawObj[typedVariant] as Record<string, unknown> : {}), kind: typedVariant.toLowerCase() }
+        : { ...rawObj };
+      const kind = String(obj.kind ?? obj.op ?? '').toLowerCase();
       if (kind && !KNOWN_EFFECT_KINDS.has(kind)) {
         diagnostics.push({
           stage: 2,
@@ -358,7 +388,7 @@ export function deriveActionManifest(
 
       // Nested composed block traversal with argument substitution & exact nested path (AMF-003)
       if (kind === 'run_block' || kind === 'runblock') {
-        const blockId = String(rawObj.block ?? rawObj.blockId ?? '');
+        const blockId = String(obj.block ?? obj.blockId ?? '');
         const found = composedBlocksById.get(blockId);
         if (!found) {
           diagnostics.push({
@@ -372,7 +402,7 @@ export function deriveActionManifest(
           return;
         }
         const nextSubs = new Map(subs);
-        const callArgs = rawObj.arguments ?? rawObj.args;
+        const callArgs = obj.arguments ?? obj.args;
         if (callArgs && typeof callArgs === 'object' && !Array.isArray(callArgs)) {
           for (const [k, v] of Object.entries(callArgs as Record<string, unknown>)) {
             nextSubs.set(k, substituteExpr(v, subs));
@@ -390,7 +420,7 @@ export function deriveActionManifest(
           }
         }
         const blockParams = new Set(activeParams);
-        for (const p of Array.isArray(found.block.params) ? found.block.params : []) {
+        for (const p of Array.isArray(found.block.inputs) ? found.block.inputs : Array.isArray(found.block.params) ? found.block.params : []) {
           const pName = typeof p === 'string' ? p : String((p as Record<string, unknown>)?.name ?? '');
           if (pName && nextSubs.has(pName)) blockParams.add(pName);
         }
@@ -404,7 +434,7 @@ export function deriveActionManifest(
         return;
       }
 
-      const obj: Record<string, unknown> = { ...rawObj };
+      if (kind === 'emit') return;
       for (const f of ['keySelector', 'keyExpr', 'key', 'prefix']) {
         if (obj[f] !== undefined) obj[f] = substituteExpr(obj[f], subs);
       }
@@ -478,7 +508,7 @@ export function deriveActionManifest(
 /**
  * Pure 7-stage Blueprint compiler (API-028..036).
  */
-export function compileBlueprint(rawBlueprint: unknown): CompileResult {
+export function compileBlueprint(rawBlueprint: unknown, substrateOptions?: SubstrateSelection): CompileResult {
   const bp = (rawBlueprint && typeof rawBlueprint === 'object' ? rawBlueprint : {}) as Record<string, unknown>;
   const diagnostics: CompilerDiagnostic[] = [];
 
@@ -608,7 +638,19 @@ export function compileBlueprint(rawBlueprint: unknown): CompileResult {
   if (composedBlocks.length > 0) {
     const graph = new Map<string, string[]>();
     for (const blk of composedBlocks) {
-      if (blk?.id) graph.set(String(blk.id), Array.isArray(blk.uses) ? blk.uses.map(String) : []);
+      if (!blk?.id) continue;
+      const dependencies = Array.isArray(blk.uses) ? blk.uses.map(String) : [];
+      for (const rawEffect of Array.isArray(blk.effects) ? blk.effects : []) {
+        if (!rawEffect || typeof rawEffect !== 'object') continue;
+        const effect = rawEffect as Record<string, unknown>;
+        if (effect.RunBlock && typeof effect.RunBlock === 'object') {
+          const call = effect.RunBlock as Record<string, unknown>;
+          if (typeof call.block === 'string') dependencies.push(call.block);
+        } else if (String(effect.kind ?? effect.op ?? '').toLowerCase().replace('_', '') === 'runblock') {
+          if (typeof effect.block === 'string') dependencies.push(effect.block);
+        }
+      }
+      graph.set(String(blk.id), dependencies);
     }
     const visiting = new Set<string>();
     const visited = new Set<string>();
@@ -706,6 +748,26 @@ export function compileBlueprint(rawBlueprint: unknown): CompileResult {
 
   const blueprintHash = canonicalHash(bp);
   const hasErrors = diagnostics.some((d) => d.severity === 'error');
+  const projectSubstrate: SubstrateTarget =
+    substrateOptions?.target === 'wasm' || substrateOptions?.target === 'evm'
+      ? substrateOptions.target
+      : 'native';
+  const moduleSubstrates: Record<string, SubstrateTarget> = {};
+  if (substrateOptions?.modules) {
+    for (const [modId, target] of Object.entries(substrateOptions.modules)) {
+      if (target === 'native' || target === 'wasm' || target === 'evm') {
+        moduleSubstrates[modId] = target;
+      }
+    }
+  }
+  const resolvedModules = modules.map((m) => {
+    const rec = (m && typeof m === 'object' ? m : {}) as Record<string, unknown>;
+    const modId = String(rec.id ?? rec.name ?? '');
+    return {
+      ...rec,
+      substrate: (modId && moduleSubstrates[modId]) ? moduleSubstrates[modId] : projectSubstrate,
+    };
+  });
 
   // Stage 6 & 7: Deployment Manifest & Diagnostics
   return {
@@ -741,9 +803,12 @@ export function compileBlueprint(rawBlueprint: unknown): CompileResult {
           classTable: CLASS_THRESHOLDS,
           validatorCount: genesisState.validatorCount,
           governance,
+          substrate: projectSubstrate,
+          moduleSubstrates,
         },
         infrastructure: {
           target: 'local',
+          substrate: projectSubstrate,
           nodeCount: genesisState.validatorCount,
         },
         security: {
@@ -752,7 +817,7 @@ export function compileBlueprint(rawBlueprint: unknown): CompileResult {
             privacyClass: (c as Record<string, unknown>)?.privacyClass ?? 'open',
           })),
         },
-        modules,
+        modules: resolvedModules,
         cost: {
           note: 'Calculated from workspace tier and add-ons.',
         },

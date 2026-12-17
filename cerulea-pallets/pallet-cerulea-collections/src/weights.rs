@@ -29,6 +29,18 @@ pub trait WeightInfo {
     fn rotate_field_key() -> Weight;
     /// Check one field payload against a stored commitment (`BLP-030`).
     fn verify_field_commitment() -> Weight;
+    /// Configure an empty collection's field for client-sealed values.
+    fn configure_secure_field() -> Weight;
+    /// Publish a client-created key envelope.
+    fn publish_secure_field_key() -> Weight;
+    /// Begin a client-side field key rotation.
+    fn begin_secure_rotation() -> Weight;
+    /// Stage one re-encrypted record payload.
+    fn stage_secure_rotation_value() -> Weight;
+    /// Switch to a completely staged key epoch.
+    fn finish_secure_rotation() -> Weight;
+    /// Cancel a pending rotation and unfreeze the current epoch.
+    fn abort_secure_rotation() -> Weight;
 }
 
 /// The measured weight figures.
@@ -96,6 +108,42 @@ impl<T: frame_system::Config> WeightInfo for CeruleaWeight<T> {
     fn verify_field_commitment() -> Weight {
         Weight::from_parts(34_000_000, 4_000).saturating_add(RocksDbWeight::get().reads(2))
     }
+
+    fn configure_secure_field() -> Weight {
+        Weight::from_parts(96_000_000, 12_000)
+            .saturating_add(RocksDbWeight::get().reads(8))
+            .saturating_add(RocksDbWeight::get().writes(5))
+    }
+
+    fn publish_secure_field_key() -> Weight {
+        Weight::from_parts(56_000_000, 6_000)
+            .saturating_add(RocksDbWeight::get().reads(3))
+            .saturating_add(RocksDbWeight::get().writes(2))
+    }
+
+    fn begin_secure_rotation() -> Weight {
+        Weight::from_parts(85_000_000, 11_000)
+            .saturating_add(RocksDbWeight::get().reads(8))
+            .saturating_add(RocksDbWeight::get().writes(6))
+    }
+
+    fn stage_secure_rotation_value() -> Weight {
+        Weight::from_parts(58_000_000, 8_000)
+            .saturating_add(RocksDbWeight::get().reads(5))
+            .saturating_add(RocksDbWeight::get().writes(3))
+    }
+
+    fn finish_secure_rotation() -> Weight {
+        Weight::from_parts(210_000_000, 32_000)
+            .saturating_add(RocksDbWeight::get().reads(80))
+            .saturating_add(RocksDbWeight::get().writes(145))
+    }
+
+    fn abort_secure_rotation() -> Weight {
+        Weight::from_parts(170_000_000, 24_000)
+            .saturating_add(RocksDbWeight::get().reads(8))
+            .saturating_add(RocksDbWeight::get().writes(135))
+    }
 }
 
 /// The figures a test runtime charges.
@@ -142,6 +190,30 @@ impl WeightInfo for () {
 
     fn verify_field_commitment() -> Weight {
         Weight::from_parts(34_000_000, 4_000)
+    }
+
+    fn configure_secure_field() -> Weight {
+        Weight::from_parts(96_000_000, 12_000)
+    }
+
+    fn publish_secure_field_key() -> Weight {
+        Weight::from_parts(56_000_000, 6_000)
+    }
+
+    fn begin_secure_rotation() -> Weight {
+        Weight::from_parts(85_000_000, 11_000)
+    }
+
+    fn stage_secure_rotation_value() -> Weight {
+        Weight::from_parts(58_000_000, 8_000)
+    }
+
+    fn finish_secure_rotation() -> Weight {
+        Weight::from_parts(110_000_000, 16_000)
+    }
+
+    fn abort_secure_rotation() -> Weight {
+        Weight::from_parts(84_000_000, 12_000)
     }
 }
 

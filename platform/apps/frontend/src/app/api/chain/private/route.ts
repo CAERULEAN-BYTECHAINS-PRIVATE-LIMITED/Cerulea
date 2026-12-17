@@ -8,6 +8,7 @@ import { proxyToCeruleaApis } from '@/lib/cerulea-apis';
 import { generateChainDeploymentBundle } from '@/lib/pallet-generator';
 import { runCeruleaBridge, toBridgePosixPath } from '@/lib/chain-bridge';
 import { validateBlueprintDocument } from '@/lib/blueprint-schema';
+import { studioToChainBlueprint } from '@/lib/studio-to-chain-blueprint';
 
 export const dynamic = 'force-dynamic';
 
@@ -98,7 +99,20 @@ export async function POST(req: NextRequest) {
     if (!row) {
       return NextResponse.json({ ok: false, error: 'Project not found.' }, { status: 404 });
     }
+    if (typeof row.blueprintHash !== 'string' || !/^[0-9a-f]{64}$/i.test(row.blueprintHash)) {
+      return NextResponse.json({ ok: false, error: 'The saved Blueprint content address is missing.' }, { status: 422 });
+    }
     const activeProjectId = String(row.id);
+    const savedBuildState = typeof row.buildStateJson === 'string'
+      ? JSON.parse(row.buildStateJson)
+      : row.buildStateJson && typeof row.buildStateJson === 'object' ? row.buildStateJson : {};
+    const selectedTarget = typeof savedBuildState.substrate === 'string'
+      ? savedBuildState.substrate
+      : savedBuildState.substrate?.target;
+    const substrate = selectedTarget ?? 'native';
+    if (!['native', 'wasm', 'evm'].includes(substrate)) {
+      return NextResponse.json({ ok: false, error: 'Saved substrate selection must be native, wasm, or evm.' }, { status: 422 });
+    }
 
     let existingBlueprint: Record<string, any> = {};
     try {
@@ -142,6 +156,7 @@ export async function POST(req: NextRequest) {
       slug: (row as any).slug || undefined,
       selectedModules,
       blueprint: existingBlueprint,
+      substrate,
     });
 
     const dataDir = path.join(process.cwd(), '.data', 'private-chains', generated.projectSlug);
@@ -281,13 +296,23 @@ wsl -e bash -lc "chmod +x '$script' && '$script'"
 
     if (health.online && Array.isArray(existingBlueprint.collections) && existingBlueprint.collections.length > 0) {
       try {
-        const bpInput = toBridgePosixPath(path.join(dataDir, 'blueprint.json'));
+        const chainBlueprint = studioToChainBlueprint(existingBlueprint, {
+          name: String(row.name || row.slug || activeProjectId),
+          summary: String(row.description || row.name || row.slug || activeProjectId),
+          owner: String(row.ownerId || session.user.id),
+          revision: Number(row.blueprintVersion || 1),
+        });
+        const chainBlueprintFile = path.join(dataDir, 'blueprint.chain.json');
+        await fs.writeFile(chainBlueprintFile, JSON.stringify(chainBlueprint), 'utf8');
+        const bpInput = toBridgePosixPath(chainBlueprintFile);
         const { parsed } = await runCeruleaBridge([
           'install-blueprint',
           '--rpc',
           rpcUrl,
           '--input',
           bpInput,
+          '--substrate',
+          substrate,
         ]);
         if (parsed?.deploymentId) {
           deploymentId = String(parsed.deploymentId);
@@ -307,6 +332,7 @@ wsl -e bash -lc "chmod +x '$script' && '$script'"
           expectedVersion: Number(row.blueprintVersion || 1),
           chainDeployment: {
             status: deploymentId ? 'active' : 'draft',
+            substrate,
             mode: 'private-chain',
             chainSlug: generated.projectSlug,
             chainDir: dataDir,
@@ -317,6 +343,8 @@ wsl -e bash -lc "chmod +x '$script' && '$script'"
             privateTrustProfile,
             deploymentId,
             txHash,
+            sourceBlueprintHash: row.blueprintHash,
+            sourceBlueprintVersion: row.blueprintVersion,
             corePallets: generated.corePallets.map((p) => p.crateName),
             optionalPallets: generated.optionalPallets.map((p) => p.crateName),
           },

@@ -614,7 +614,7 @@ fn per_field_privacy_seals_and_rotates_independently_of_collection_class() {
         let col_id = CollectionId::new("parcel");
         let ssn_field = name("ssn");
         let email_field = name("email");
-        let rec_key = RecordKey::from(b"row-1".to_vec());
+        let rec_key = RecordKey::try_from(b"row-1".to_vec()).expect("key fits");
 
         // Collection defaults to Open; email inherits Open, while ssn is set Encrypted.
         assert_eq!(

@@ -166,10 +166,16 @@ export async function middleware(req: NextRequest) {
   const isOperator = (token.role as string) === 'operator';
 
   // STU-008 & STU-009: Per-division subscription gate and planless gate
-  if (!isOperator && pathname !== '/pricing' && pathname !== '/dashboard/billing') {
+  if (
+    !isOperator &&
+    pathname !== '/pricing' &&
+    !pathname.startsWith('/checkout') &&
+    pathname !== '/dashboard/billing'
+  ) {
+    const hasAnyDivisionPlan = Object.values(divisionPlans).some((p) => Boolean(p) && p !== 'free');
     const hasDivisionSub = division
       ? Boolean(divisionPlans[division]) || (Object.keys(divisionPlans).length === 0 && Boolean(plan) && plan !== 'free')
-      : Boolean(plan) && plan !== 'free';
+      : (Boolean(plan) && plan !== 'free') || hasAnyDivisionPlan;
 
     if (!hasDivisionSub) {
       const pricingUrl = req.nextUrl.clone();

@@ -70,24 +70,29 @@ export default function SmartContractsScreen({ onClose, onGoToBlueprint }: Smart
   const evmArtefacts = artefacts.filter((a) => a.kind === 'evm');
 
   return (
-    <Box sx={{ py: 4, minHeight: '100%' }}>
+    <Box sx={{ py: 4, minHeight: '100%', bgcolor: 'var(--c-surface)' }}>
       <Container maxWidth="lg">
         <Stack direction="row" justifyContent="space-between" alignItems="center" mb={3}>
           <Stack spacing={0.5}>
             <Stack direction="row" spacing={1} alignItems="center">
               <MemoryIcon color="primary" />
-              <Typography variant="h5" fontWeight={800}>
-                Execution Substrate
+              <Typography variant="h5" fontWeight={700} sx={{ color: 'var(--c-on-surface)' }}>
+                Execution Substrate &amp; Artefacts
               </Typography>
             </Stack>
-            <Typography variant="body2" color="text.secondary">
+            <Typography variant="body2" sx={{ color: 'var(--c-on-surface-variant)' }}>
               The Blueprint stays the single source of truth across all three execution substrates.
             </Typography>
           </Stack>
           <Stack direction="row" spacing={1.5} alignItems="center">
             {onGoToBlueprint && (
-              <Button variant="outlined" size="small" onClick={onGoToBlueprint}>
-                Open Blueprint
+              <Button
+                variant="outlined"
+                size="small"
+                onClick={onGoToBlueprint}
+                sx={{ borderRadius: 2, textTransform: 'none', fontWeight: 600, borderColor: 'var(--c-outline-variant)', color: 'var(--c-on-surface)' }}
+              >
+                Open Level 4 Blueprint
               </Button>
             )}
             {onClose && (
@@ -99,18 +104,27 @@ export default function SmartContractsScreen({ onClose, onGoToBlueprint }: Smart
         </Stack>
 
         {/* Active project substrate choice and reason */}
-        <Paper variant="outlined" sx={{ p: 3, mb: 4, borderRadius: 3 }}>
-          <Typography variant="overline" fontWeight={800} color="primary">
+        <Paper
+          variant="outlined"
+          sx={{
+            p: 3,
+            mb: 4,
+            borderRadius: 2.5,
+            bgcolor: 'var(--c-surface-lowest)',
+            borderColor: 'var(--c-outline-variant)',
+          }}
+        >
+          <Typography variant="caption" fontWeight={700} sx={{ color: 'var(--c-primary)', letterSpacing: 0.5 }}>
             PROJECT SUBSTRATE CHOICE
           </Typography>
-          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} alignItems={{ sm: 'center' }} mt={0.5}>
+          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} alignItems={{ sm: 'center' }} mt={1}>
             <Chip
               icon={<CheckCircleIcon />}
               label={SUBSTRATES.find((s) => s.id === selectedSubstrate)?.title || 'Native Blueprint Interpreter'}
               color="primary"
               sx={{ fontWeight: 700 }}
             />
-            <Typography variant="body2" color="text.secondary">
+            <Typography variant="body2" sx={{ color: 'var(--c-on-surface-variant)' }}>
               {substrateReason}
             </Typography>
           </Stack>
@@ -135,19 +149,29 @@ export default function SmartContractsScreen({ onClose, onGoToBlueprint }: Smart
                 key={sub.id}
                 variant="outlined"
                 sx={{
-                  borderRadius: 3,
-                  borderColor: active ? 'primary.main' : 'divider',
+                  borderRadius: 2.5,
+                  borderWidth: active ? 2 : 1,
+                  borderColor: active ? 'var(--c-primary)' : 'var(--c-outline-variant)',
+                  bgcolor: active ? 'var(--c-surface-low)' : 'var(--c-surface-lowest)',
                 }}
               >
                 <CardContent sx={{ p: 3 }}>
                   <Stack direction="row" justifyContent="space-between" alignItems="center" mb={1}>
-                    <Chip label={sub.badge} size="small" color={active ? 'primary' : 'default'} variant="outlined" />
+                    <Chip
+                      label={active ? 'Selected' : sub.badge}
+                      size="small"
+                      sx={{
+                        fontWeight: 700,
+                        bgcolor: active ? '#145D00' : 'var(--c-surface-container)',
+                        color: active ? '#FFFFFF' : 'var(--c-on-surface-variant)',
+                      }}
+                    />
                     {active && <CheckCircleIcon color="primary" fontSize="small" />}
                   </Stack>
-                  <Typography variant="h6" fontWeight={800} gutterBottom>
+                  <Typography variant="h6" fontWeight={700} gutterBottom sx={{ color: 'var(--c-on-surface)' }}>
                     {sub.title}
                   </Typography>
-                  <Typography variant="body2" color="text.secondary">
+                  <Typography variant="body2" sx={{ color: 'var(--c-on-surface-variant)' }}>
                     {sub.description}
                   </Typography>
                 </CardContent>

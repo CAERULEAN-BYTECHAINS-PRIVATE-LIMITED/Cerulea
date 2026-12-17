@@ -110,38 +110,23 @@ export default function ProjectsPage() {
   });
 
   return (
-    <Box sx={{ p: { xs: 2.5, md: 4 }, maxWidth: 1240 }}>
-      <Stack direction={{ xs: 'column', sm: 'row' }} alignItems={{ sm: 'center' }} justifyContent="space-between" mb={3} gap={2}>
+    <Box sx={{ width: '100%', p: { xs: 2, md: 3 }, maxWidth: 1280, mx: 'auto' }}>
+      <Stack direction={{ xs: 'column', sm: 'row' }} alignItems={{ sm: 'flex-end' }} justifyContent="space-between" mb={3} gap={2}>
         <Box>
-          <Typography variant="overline" fontWeight={800} color="primary.main" sx={{ letterSpacing: 1 }}>
+          <Typography variant="caption" fontWeight={700} sx={{ color: 'var(--c-primary)', letterSpacing: 0.8 }}>
             WORKSPACE
           </Typography>
-          <Typography variant="h4" fontWeight={900}>
-            Projects
+          <Typography variant="h4" fontWeight={700} sx={{ color: 'var(--c-on-surface)' }}>
+            Projects ({filtered.length})
           </Typography>
         </Box>
-        <Button
-          variant="contained"
-          startIcon={<AddIcon />}
-          onClick={() => {
-            const isLocal = window.location.hostname.includes('localhost');
-            window.location.href = isLocal ? 'http://studio.localhost:3000' : 'https://studio.cerulea.app';
-          }}
-          sx={{ borderRadius: 999, px: 3, fontWeight: 800 }}
-        >
-          New Project
-        </Button>
-      </Stack>
-
-      {/* Filter Bar */}
-      <Paper variant="outlined" sx={{ p: 2, mb: 3, borderRadius: 3 }}>
-        <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} alignItems={{ md: 'center' }}>
+        <Stack direction="row" spacing={1.5} alignItems="center" flexWrap="wrap">
           <TextField
             size="small"
-            placeholder="Search projects..."
+            placeholder="Filter by name..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            sx={{ flex: 1 }}
+            sx={{ width: 200, bgcolor: 'var(--c-surface-lowest)' }}
             InputProps={{
               startAdornment: (
                 <InputAdornment position="start">
@@ -150,26 +135,30 @@ export default function ProjectsPage() {
               ),
             }}
           />
-          <FormControl size="small" sx={{ minWidth: 140 }}>
-            <InputLabel>Type</InputLabel>
-            <Select label="Type" value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)}>
-              <MenuItem value="all">All Types</MenuItem>
-              <MenuItem value="dapp">dApp</MenuItem>
-              <MenuItem value="blockchain">Blockchain</MenuItem>
-            </Select>
-          </FormControl>
-          <FormControl size="small" sx={{ minWidth: 140 }}>
-            <InputLabel>Status</InputLabel>
-            <Select label="Status" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
-              <MenuItem value="all">All Statuses</MenuItem>
-              <MenuItem value="active">Live</MenuItem>
-              <MenuItem value="draft">Draft</MenuItem>
-              <MenuItem value="closed">Closed</MenuItem>
-            </Select>
-          </FormControl>
-          <Chip label={`${filtered.length} shown`} size="small" variant="outlined" />
+          <Select size="small" value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)} sx={{ minWidth: 130, bgcolor: 'var(--c-surface-lowest)' }}>
+            <MenuItem value="all">All Types</MenuItem>
+            <MenuItem value="dapp">dApp</MenuItem>
+            <MenuItem value="blockchain">Private Blockchain</MenuItem>
+          </Select>
+          <Select size="small" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} sx={{ minWidth: 130, bgcolor: 'var(--c-surface-lowest)' }}>
+            <MenuItem value="all">All Statuses</MenuItem>
+            <MenuItem value="active">Live</MenuItem>
+            <MenuItem value="draft">Draft</MenuItem>
+            <MenuItem value="closed">Closed</MenuItem>
+          </Select>
+          <Button
+            variant="contained"
+            startIcon={<AddIcon />}
+            onClick={() => {
+              const isLocal = window.location.hostname.includes('localhost');
+              window.location.href = isLocal ? 'http://studio.localhost:3000' : 'https://studio.cerulea.app';
+            }}
+            sx={{ borderRadius: 2, px: 2.5, fontWeight: 700, textTransform: 'none' }}
+          >
+            New Project
+          </Button>
         </Stack>
-      </Paper>
+      </Stack>
 
       <DashboardStatePanel
         loading={loading}
@@ -192,9 +181,9 @@ export default function ProjectsPage() {
           </Button>
         }
       >
-        <Paper variant="outlined" sx={{ borderRadius: 3, overflow: 'hidden' }}>
+        <Paper variant="outlined" sx={{ borderRadius: 2.5, overflow: 'hidden', bgcolor: 'var(--c-surface-lowest)', borderColor: 'var(--c-outline-variant)' }}>
           <Table>
-            <TableHead>
+            <TableHead sx={{ bgcolor: 'var(--c-surface-low)' }}>
               <TableRow>
                 <TableCell sx={{ fontWeight: 800 }}>Project</TableCell>
                 <TableCell sx={{ fontWeight: 800 }}>Type</TableCell>

@@ -35,6 +35,7 @@ impl frame_system::Config for Test {
 
 impl pallet_cerulea_identity::Config for Test {
     type RuntimeEvent = RuntimeEvent;
+    type Manager = ();
     type WeightInfo = ();
     type Time = TestClock;
     type MaxUnitsPerDeployment = ConstU32<32>;

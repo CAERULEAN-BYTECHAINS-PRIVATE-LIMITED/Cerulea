@@ -14,6 +14,8 @@ import {
   renderOfflineWorkerJs,
 } from '../services/app-engine.js';
 import { compileBlueprint } from '../services/compiler.js';
+import { readChainRecords, type ChainSurfaceRecord } from '../services/chain-action.js';
+import { activeChainDeployment, loadDeploymentBlueprint } from '../services/deployment-blueprint.js';
 import { subscribeDeploymentStream } from '../services/surface-events.js';
 import type { ApisContext, RouteManifestEntry } from './router.js';
 
@@ -531,16 +533,25 @@ export async function handleExtendedRoutes(
       : sub === 'webhooks/deliveries' ? 'webhooks'
       : undefined;
     await enforceSurfaceAccessKey(req, url, ctx, dep, sub, requiredScope);
-    const project = await ctx.store.findProjectById(dep.projectId);
-    const bp = project ? (JSON.parse(project.blueprintJson) as Record<string, unknown>) : {};
+    const { project, blueprint: bp } = await loadDeploymentBlueprint(ctx.store, dep);
     const compiled = compileBlueprint(bp);
     const collections = (Array.isArray(bp.collections) ? bp.collections : []) as Array<{ name?: string; fields?: Array<{ name?: string; kind?: string }> }>;
     const actions = (Array.isArray(bp.actions) ? bp.actions : []) as Array<{ name?: string; transactionClass?: string }>;
     const workflows = (Array.isArray(bp.workflows) ? bp.workflows : []) as Array<{ name?: string; states?: string[] }>;
 
+    const surfaceRecords = async (limit: number, onlyCollection?: string): Promise<ChainSurfaceRecord[]> => {
+      const chain = await activeChainDeployment(ctx.store, dep);
+      if (!chain) return ctx.store.listDeploymentRecords(dep.id, onlyCollection, limit, 0);
+      const declared = collections.map((item) => item.name).filter((name): name is string => Boolean(name));
+      if (onlyCollection && !declared.includes(onlyCollection)) return [];
+      const names = onlyCollection ? [onlyCollection] : declared;
+      return names.length ? readChainRecords(chain, names, limit) : [];
+    };
+
     if (sub === 'graphql' && method === 'POST') {
       const raw = JSON.parse((await h.readRawBody(req)) || '{}') as { query?: string };
-      const records = await ctx.store.listDeploymentRecords(dep.id, undefined, 100, 0);
+      const collection = String(raw.query ?? '').match(/collection\s*:\s*"([^"]+)"/i)?.[1];
+      const records = await surfaceRecords(100, collection);
       h.sendJson(res, 200, { data: executeGraphQuery(String(raw.query ?? ''), records, collections) });
       return true;
     }
@@ -584,7 +595,7 @@ export async function handleExtendedRoutes(
       return true;
     }
     if (sub === 'app' && method === 'GET') {
-      const records = await ctx.store.listDeploymentRecords(dep.id, undefined, 50, 0);
+      const records = await surfaceRecords(50);
       const permissions = (Array.isArray(bp.permissions) ? bp.permissions : []) as Array<{ role?: string; collection?: string; read?: boolean; create?: boolean; update?: boolean }>;
       const rendered = renderGeneratedApplicationHtml({
         deploymentId: dep.id,

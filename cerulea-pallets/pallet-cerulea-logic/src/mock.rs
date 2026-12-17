@@ -48,6 +48,7 @@ impl pallet_cerulea_schema::Config for Test {
 
 impl pallet_cerulea_identity::Config for Test {
     type RuntimeEvent = RuntimeEvent;
+    type Manager = ();
     type WeightInfo = ();
     type Time = TestClock;
     type MaxUnitsPerDeployment = ConstU32<32>;
@@ -64,6 +65,7 @@ impl pallet_cerulea_identity::Config for Test {
 
 impl pallet_cerulea_permission::Config for Test {
     type RuntimeEvent = RuntimeEvent;
+    type Manager = ();
     type WeightInfo = ();
     type Schema = Schema;
     type Identity = Identity;
@@ -78,6 +80,7 @@ impl pallet_cerulea_state::Config for Test {
     type Schema = Schema;
     type Permissions = Permission;
     type Time = TestClock;
+    type Privacy = ();
     type MaxRecordSize = ConstU32<8_192>;
     type MaxRangeRead = ConstU32<256>;
     type MaxRecordsPerCollection = ConstU32<1_024>;
@@ -95,6 +98,7 @@ impl pallet_cerulea_logic::Config for Test {
     type WeightInfo = ();
     type Schema = Schema;
     type Records = State;
+    type SealedFields = ();
     type Permissions = Permission;
     type Identity = Identity;
     type Setup = pallet_cerulea_logic::OnChainSetup<Test>;

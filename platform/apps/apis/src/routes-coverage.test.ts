@@ -243,7 +243,7 @@ describe('Cerulea APIs 246-route gate and coverage suite', () => {
     expect((await ctx.call('GET', `/api/projects/${project.id}/collections`, { headers: user.headers })).status).toBe(200);
     expect((await ctx.call('POST', `/api/projects/${project.id}/collections`, { headers: user.headers, body: { expectedVersion: await blueprintVersion(), name: 'orders', personalData: false } })).status).toBe(201);
     expect((await ctx.call('POST', `/api/projects/${project.id}/collections`, { headers: user.headers, body: { expectedVersion: 1, name: 'stale', personalData: false } })).status).toBe(409);
-    expect((await ctx.call('PATCH', `/api/projects/${project.id}/collections/orders`, { headers: user.headers, body: { expectedVersion: await blueprintVersion(), personalData: true, purpose: 'orders', retention: '365d', consentTracking: true, erasureRule: 'delete' } })).status).toBe(200);
+    expect((await ctx.call('PATCH', `/api/projects/${project.id}/collections/orders`, { headers: user.headers, body: { expectedVersion: await blueprintVersion(), personalData: true, lawfulBasis: { legitimateUse: 'LegalFunction' }, purpose: 'orders', retention: '365d', erasureRule: 'delete' } })).status).toBe(200);
     expect((await ctx.call('DELETE', `/api/projects/${project.id}/collections/orders`, { headers: user.headers, body: { expectedVersion: await blueprintVersion() } })).status).toBe(200);
     expect((await ctx.call('GET', `/api/projects/${project.id}/actions`, { headers: user.headers })).status).toBe(200);
     expect((await ctx.call('POST', `/api/projects/${project.id}/actions`, { headers: user.headers, body: { expectedVersion: await blueprintVersion(), name: 'ship', writes: ['items'] } })).status).toBe(201);

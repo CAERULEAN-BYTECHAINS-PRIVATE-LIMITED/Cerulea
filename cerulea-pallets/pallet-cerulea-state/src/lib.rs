@@ -63,6 +63,18 @@ use pallet_cerulea_schema::{
     registry::SchemaRegistry,
 };
 
+/// Runtime policy that ensures encrypted fields enter typed storage as empty placeholders.
+/// Ciphertext is held by the collections pallet under the same record key.
+pub trait RecordPrivacy {
+    fn allows_record(deployment: &DeploymentId, collection: &CollectionId, record: &Value) -> bool;
+    fn allows_raw_rewrite(_deployment: &DeploymentId, _collection: &CollectionId) -> bool { true }
+    fn on_delete(_deployment: &DeploymentId, _collection: &CollectionId, _key: &RecordKey) -> DispatchResult { Ok(()) }
+}
+
+impl RecordPrivacy for () {
+    fn allows_record(_deployment: &DeploymentId, _collection: &CollectionId, _record: &Value) -> bool { true }
+}
+
 /// The metadata the store keeps beside every record.
 #[derive(
     Clone, Debug, PartialEq, Eq, Encode, Decode, DecodeWithMemTracking, TypeInfo, MaxEncodedLen,
@@ -165,6 +177,17 @@ pub trait RecordStore {
     /// The number of records one collection holds.
     fn count(deployment: &DeploymentId, collection: &CollectionId) -> u32;
 
+    /// Copy one existing record from `from` to `to` during Blueprint schema migration (`BLP-003`).
+    fn migrate_record(
+        _from: &DeploymentId,
+        _to: &DeploymentId,
+        _collection: &CollectionId,
+        _actor: &Self::AccountId,
+        _key: &RecordKey,
+    ) -> DispatchResult {
+        Ok(())
+    }
+
     /// The record keys one index entry reaches, in canonical key order.
     fn by_index(
         deployment: &DeploymentId,
@@ -245,6 +268,9 @@ pub mod pallet {
 
         /// The resolver the store asks before every read and every write.
         type Permissions: PermissionGate<AccountId = Self::AccountId>;
+
+        /// Field-level privacy policy applied to every record write path.
+        type Privacy: RecordPrivacy;
 
         /// The clock a row predicate reads.
         type Time: UnixTime;
@@ -561,6 +587,8 @@ pub mod pallet {
         /// The record carries a shape other than the registered one. Match
         /// the record to the registered type and submit again.
         RecordInvalid,
+        /// An encrypted field was supplied in plaintext instead of an empty placeholder.
+        EncryptedFieldMustBeEmpty,
         /// The record carries no value at the declared primary key. Give
         /// the record a primary key value.
         PrimaryKeyMissing,
@@ -791,6 +819,7 @@ impl<T: Config> Pallet<T> {
 
         // Step two. Validate against the registered schema.
         let definition = Self::definition(deployment, collection)?;
+        ensure!(T::Privacy::allows_record(deployment, collection, record), Error::<T>::EncryptedFieldMustBeEmpty);
         ensure!(
             !T::Schema::is_retired(deployment, collection),
             Error::<T>::CollectionRetired
@@ -913,6 +942,15 @@ impl<T: Config> Pallet<T> {
         actor: &T::AccountId,
         key: &RecordKey,
     ) -> DispatchResult {
+        frame_support::storage::with_storage_layer(|| Self::remove_inner(deployment, collection, actor, key))
+    }
+
+    fn remove_inner(
+        deployment: &DeploymentId,
+        collection: &CollectionId,
+        actor: &T::AccountId,
+        key: &RecordKey,
+    ) -> DispatchResult {
         let slot = Self::storage_key(deployment, collection)?;
         let held = Records::<T>::get(&slot, key).ok_or(Error::<T>::RecordAbsent)?;
         let record = Value::decode(&mut held.as_slice()).ok();
@@ -945,6 +983,7 @@ impl<T: Config> Pallet<T> {
         WrittenAt::<T>::remove(&slot, key);
         RetentionSettled::<T>::remove(&slot, key);
         RecordCount::<T>::mutate(&slot, |count| *count = count.saturating_sub(1));
+        T::Privacy::on_delete(deployment, collection, key)?;
 
         Self::deposit_event(Event::RecordDeleted {
             deployment: *deployment,
@@ -1142,6 +1181,28 @@ impl<T: Config> Pallet<T> {
         found
     }
 
+    /// The keys matching a byte prefix, in canonical order. Apply the
+    /// prefix before the result bound so a later matching key is not hidden
+    /// behind unrelated keys in the first page.
+    pub fn record_keys_with_prefix(
+        deployment: &DeploymentId,
+        collection: &CollectionId,
+        prefix: &[u8],
+        limit: u32,
+    ) -> Vec<RecordKey> {
+        let slot = match Self::storage_key(deployment, collection) {
+            Ok(held) => held,
+            Err(_) => return Vec::new(),
+        };
+        let ceiling = limit.min(T::MaxRangeRead::get()) as usize;
+        let mut found: Vec<RecordKey> = KeyOrder::<T>::iter_key_prefix(&slot)
+            .filter(|key| key.as_slice().starts_with(prefix))
+            .collect();
+        found.sort();
+        found.truncate(ceiling);
+        found
+    }
+
     /// The record keys of one collection that sort above a cursor.
     pub fn record_keys_after(
         deployment: &DeploymentId,
@@ -1331,6 +1392,8 @@ impl<T: Config> RecordStore for Pallet<T> {
         bytes: Vec<u8>,
     ) -> DispatchResult {
         let definition = Pallet::<T>::definition(deployment, collection)?;
+        ensure!(T::Privacy::allows_raw_rewrite(deployment, collection),
+            Error::<T>::EncryptedFieldMustBeEmpty);
         let bounded: BoundedVec<u8, T::MaxRecordSize> =
             BoundedVec::try_from(bytes).map_err(|_| Error::<T>::RecordTooLarge)?;
         Pallet::<T>::store(
@@ -1368,6 +1431,19 @@ impl<T: Config> RecordStore for Pallet<T> {
 
     fn count(deployment: &DeploymentId, collection: &CollectionId) -> u32 {
         Pallet::<T>::record_count(deployment, collection)
+    }
+
+    fn migrate_record(
+        from: &DeploymentId,
+        to: &DeploymentId,
+        collection: &CollectionId,
+        actor: &Self::AccountId,
+        key: &RecordKey,
+    ) -> DispatchResult {
+        let from_slot = Pallet::<T>::storage_key(from, collection)?;
+        let bytes = Records::<T>::get(&from_slot, key).ok_or(Error::<T>::RecordAbsent)?;
+        let definition = Pallet::<T>::definition(to, collection)?;
+        Pallet::<T>::store(to, collection, actor, &definition, key, bytes, WriteMode::Insert)
     }
 
     fn by_index(

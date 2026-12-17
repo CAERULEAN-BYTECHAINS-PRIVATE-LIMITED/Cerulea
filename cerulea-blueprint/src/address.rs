@@ -98,6 +98,10 @@ pub fn canonical_form(blueprint: &Blueprint) -> Blueprint {
 
 /// Sort a Blueprint into canonical order in place.
 pub fn canonicalise(blueprint: &mut Blueprint) {
+    // BLP-031: The delivery substrate is a deployment choice, not part of the
+    // content-addressed model identity.
+    blueprint.meta.substrate = crate::SubstrateTarget::Native;
+
     blueprint
         .types
         .sort_by(|left, right| left.id().cmp(right.id()));
@@ -110,6 +114,12 @@ pub fn canonicalise(blueprint: &mut Blueprint) {
             .indexes
             .sort_by(|left, right| left.name.cmp(&right.name));
     }
+    for policy in blueprint.encrypted_fields.iter_mut() {
+        policy.key_holders.sort();
+    }
+    blueprint.encrypted_fields.sort_by(|left, right| {
+        (&left.collection, &left.field).cmp(&(&right.collection, &right.field))
+    });
 
     blueprint
         .identities
@@ -238,6 +248,7 @@ pub fn canonicalise(blueprint: &mut Blueprint) {
         .integrations
         .triggers
         .sort_by(|left, right| left.id.cmp(&right.id));
+    blueprint.integrations.providers.sort_by(|left, right| left.id.cmp(&right.id));
     for feed in blueprint.integrations.feeds.iter_mut() {
         feed.attestation.roles.sort();
         feed.attestation.credentials.sort();
@@ -272,6 +283,31 @@ pub fn canonicalise(blueprint: &mut Blueprint) {
         }
     }
 
+    if let Some(interface) = blueprint.interface.as_mut() {
+        for screen in interface.screens.iter_mut() {
+            screen.roles.sort();
+            fn sort_node(node: &mut crate::interface::ComponentNode) {
+                node.properties.sort_by(|left, right| left.name.cmp(&right.name));
+                for child in node.children.iter_mut() {
+                    sort_node(child);
+                }
+            }
+            for node in screen.components.iter_mut() {
+                sort_node(node);
+            }
+        }
+        for tokens in [&mut interface.theme.colour_light, &mut interface.theme.colour_dark,
+            &mut interface.theme.type_scale, &mut interface.theme.spacing] {
+            tokens.sort_by(|left, right| left.name.cmp(&right.name));
+        }
+        interface.breakpoints.sort_by(|left, right| left.min_width.cmp(&right.min_width));
+        interface.translations.sort_by(|left, right| left.language.cmp(&right.language));
+        for translation in interface.translations.iter_mut() {
+            translation.entries.sort_by(|left, right| left.0.cmp(&right.0));
+        }
+        interface.conflict_rules.sort_by(|left, right| left.collection.cmp(&right.collection));
+    }
+
     if let Some(economics) = blueprint.economics.as_mut() {
         economics
             .sheets
@@ -283,6 +319,19 @@ pub fn canonicalise(blueprint: &mut Blueprint) {
             .limits
             .sort_by(|left, right| left.role.cmp(&right.role));
     }
+
+    blueprint.composition.outcomes.sort_by(|left, right| left.id.cmp(&right.id));
+    blueprint.composition.modules.sort_by(|left, right| left.id.cmp(&right.id));
+    for module in blueprint.composition.modules.iter_mut() {
+        for value in module.params.values_mut() {
+            value.canonicalise();
+        }
+    }
+    for outcome in blueprint.composition.outcomes.iter_mut() {
+        outcome.module_ids.sort();
+    }
+    blueprint.composition.links.sort();
+    blueprint.composition.contributions.sort();
 }
 
 fn row_predicate_mut(entry: &mut crate::permissions::CapabilityEntry) -> Option<&mut Expr> {
@@ -545,5 +594,17 @@ mod tests {
         let canonical = blueprint.canonical();
         assert_eq!(blueprint.types, before);
         assert_eq!(canonical.types.len(), 2);
+    }
+
+    #[test]
+    fn changing_substrate_target_leaves_blueprint_id_untouched() {
+        let mut native_bp = sample();
+        native_bp.meta.substrate = crate::SubstrateTarget::Native;
+        let mut wasm_bp = sample();
+        wasm_bp.meta.substrate = crate::SubstrateTarget::Wasm;
+        let mut evm_bp = sample();
+        evm_bp.meta.substrate = crate::SubstrateTarget::Evm;
+        assert_eq!(native_bp.id(), wasm_bp.id());
+        assert_eq!(native_bp.id(), evm_bp.id());
     }
 }

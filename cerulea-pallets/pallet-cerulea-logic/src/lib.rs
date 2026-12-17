@@ -203,6 +203,9 @@ pub mod pallet {
         /// The store the effects read and write.
         type Records: RecordStore<AccountId = Self::AccountId>;
 
+        /// Opaque encrypted field values stored beside public typed records.
+        type SealedFields: pallet_cerulea_collections::SecureFieldStore;
+
         /// The resolver the interpreter asks before it runs an action.
         type Permissions: PermissionGate<AccountId = Self::AccountId>
             + PermissionMatrix<AccountId = Self::AccountId>;
@@ -254,6 +257,19 @@ pub mod pallet {
     #[pallet::storage]
     pub type InstalledBy<T: Config> =
         StorageMap<_, Blake2_128Concat, DeploymentId, T::AccountId, OptionQuery>;
+
+    /// Deployment target, stored outside the content-addressed Blueprint.
+    #[pallet::storage]
+    pub type DeploymentSubstrates<T: Config> = StorageMap<
+        _, Blake2_128Concat, DeploymentId, cerulea_blueprint::SubstrateTarget, OptionQuery,
+    >;
+
+    /// An action may override the deployment's target in a mixed-substrate deployment.
+    #[pallet::storage]
+    pub type ActionSubstrates<T: Config> = StorageDoubleMap<
+        _, Blake2_128Concat, DeploymentId, Blake2_128Concat, BoundedName,
+        cerulea_blueprint::SubstrateTarget, OptionQuery,
+    >;
 
     /// The block every deployment installed at.
     #[pallet::storage]
@@ -320,6 +336,11 @@ pub mod pallet {
     #[pallet::storage]
     pub type GuardBreachLatch<T: Config> = StorageValue<_, bool, ValueQuery>;
 
+    /// Temporary scope allowing the state store to accept private-field placeholders.
+    /// The action runner clears it before its storage layer commits.
+    #[pallet::storage]
+    pub type PrivateWriteContext<T: Config> = StorageValue<_, bool, ValueQuery>;
+
     /// The Blueprints a chain specification installs at genesis.
     ///
     /// Each entry is the canonical encoding of one Blueprint. The build
@@ -372,6 +393,28 @@ pub mod pallet {
             actions: u32,
             /// The account that installed the Blueprint.
             installer: T::AccountId,
+        },
+        /// The installer changed the default target for this deployment.
+        DeploymentSubstrateSelected {
+            deployment: DeploymentId,
+            substrate: cerulea_blueprint::SubstrateTarget,
+        },
+        /// The installer changed one action's target.
+        ActionSubstrateSelected {
+            deployment: DeploymentId,
+            action: BoundedName,
+            substrate: cerulea_blueprint::SubstrateTarget,
+        },
+        /// An installed Blueprint migrated its schema version (`BLP-003`).
+        BlueprintSchemaMigrated {
+            /// The source deployment content address.
+            from_deployment: DeploymentId,
+            /// The migrated deployment content address.
+            to_deployment: DeploymentId,
+            /// The schema version before migration.
+            from: cerulea_blueprint::SchemaVersion,
+            /// The schema version after migration.
+            to: cerulea_blueprint::SchemaVersion,
         },
         /// An expression produced a result.
         ExpressionEvaluated {
@@ -510,6 +553,12 @@ pub mod pallet {
         /// A record the effect writes carries another shape. Match the
         /// record to the registered type.
         RecordInvalid,
+        /// A new private record is missing its ciphertext.
+        SealedFieldMissing,
+        /// A ciphertext does not correspond to a record changed by this action.
+        SealedFieldUnexpected,
+        /// A ciphertext is supplied more than once for the same field and record.
+        SealedFieldDuplicate,
         /// The Blueprint runs longer than the Blueprint artefact path admits.
         /// Split the Blueprint into smaller modules.
         BlueprintAboveBound,
@@ -526,43 +575,107 @@ pub mod pallet {
         /// registers every type and every collection it declares.
         #[pallet::call_index(0)]
         #[pallet::weight(T::WeightInfo::install_blueprint().saturating_add(T::Setup::weight(blueprint.as_slice())))]
-        #[frame_support::transactional]
         pub fn install_blueprint(
             origin: OriginFor<T>,
             blueprint: BoundedVec<u8, T::MaxBlueprintBytes>,
         ) -> DispatchResult {
-            let installer = ensure_signed(origin)?;
-            // The Blueprint artefact path carries a hard size bound. The
-            // shared check runs before the decoding.
-            cerulea_primitives::bounds::admit(
-                cerulea_primitives::bounds::MessagePath::BlueprintArtefact,
-                blueprint.len(),
-            )
-            .map_err(|_| Error::<T>::BlueprintAboveBound)?;
-            let parsed = Blueprint::decode_bounded(blueprint.as_slice())
-                .map_err(|_| Error::<T>::PayloadUnreadable)?;
-            parsed
-                .validate()
-                .map_err(|_| Error::<T>::BlueprintInvalid)?;
+            Self::install_for_target(origin, blueprint, None)
+        }
 
-            let deployment = parsed.id().0;
+        /// Install the same Blueprint model under an explicit deployment target.
+        #[pallet::call_index(11)]
+        #[pallet::weight(T::WeightInfo::install_blueprint().saturating_add(T::Setup::weight(blueprint.as_slice())))]
+        pub fn install_blueprint_on(
+            origin: OriginFor<T>,
+            blueprint: BoundedVec<u8, T::MaxBlueprintBytes>,
+            substrate: cerulea_blueprint::SubstrateTarget,
+        ) -> DispatchResult {
+            Self::install_for_target(origin, blueprint, Some(substrate))
+        }
+
+        /// Change the deployment target without changing the Blueprint content address.
+        /// Existing action-specific choices remain explicit overrides.
+        #[pallet::call_index(12)]
+        #[pallet::weight(T::DbWeight::get().reads_writes(2, 1))]
+        pub fn select_deployment_substrate(
+            origin: OriginFor<T>,
+            deployment: DeploymentId,
+            substrate: cerulea_blueprint::SubstrateTarget,
+        ) -> DispatchResult {
+            let who = ensure_signed(origin)?;
+            ensure!(Installed::<T>::contains_key(deployment), Error::<T>::BlueprintAbsent);
+            ensure!(InstalledBy::<T>::get(deployment).as_ref() == Some(&who), Error::<T>::PermissionDenied);
+            DeploymentSubstrates::<T>::insert(deployment, substrate);
+            Self::deposit_event(Event::DeploymentSubstrateSelected { deployment, substrate });
+            Ok(())
+        }
+
+        /// Override one action's substrate without editing its Blueprint declaration.
+        #[pallet::call_index(13)]
+        #[pallet::weight(T::DbWeight::get().reads_writes(6, 2))]
+        pub fn select_action_substrate(
+            origin: OriginFor<T>,
+            deployment: DeploymentId,
+            action: BoundedName,
+            substrate: cerulea_blueprint::SubstrateTarget,
+        ) -> DispatchResult {
+            let who = ensure_signed(origin)?;
+            ensure!(InstalledBy::<T>::get(deployment).as_ref() == Some(&who), Error::<T>::PermissionDenied);
+            let blueprint = Self::installed(&deployment)?;
+            let name = alloc::string::String::from_utf8(action.to_vec()).map_err(|_| Error::<T>::ActionUnknown)?;
+            ensure!(blueprint.actions.iter().any(|declared| declared.id.as_str() == name), Error::<T>::ActionUnknown);
+            if Self::substrate_for_action(&deployment, &action) != substrate {
+                // An artifact bound for an earlier target must be bound again
+                // before the action can execute on its new target.
+                BlueprintActionArtifacts::<T>::remove(deployment, &action);
+            }
+            ActionSubstrates::<T>::insert(deployment, &action, substrate);
+            Self::deposit_event(Event::ActionSubstrateSelected { deployment, action, substrate });
+            Ok(())
+        }
+
+        /// Migrate an installed Blueprint to a target schema version (`BLP-003`)
+        /// and install the resulting content-addressed deployment.
+        #[pallet::call_index(15)]
+        #[pallet::weight(T::WeightInfo::install_blueprint())]
+        pub fn migrate_blueprint_schema(
+            origin: OriginFor<T>,
+            deployment: DeploymentId,
+            target: cerulea_blueprint::SchemaVersion,
+        ) -> DispatchResult {
+            let who = ensure_signed(origin)?;
+            let existing = Self::installed(&deployment)?;
             ensure!(
-                Installed::<T>::get(deployment).is_none(),
+                InstalledBy::<T>::get(deployment).as_ref() == Some(&who),
+                Error::<T>::PermissionDenied
+            );
+            let migrated = existing
+                .migrate_schema(target)
+                .map_err(|_| Error::<T>::BlueprintInvalid)?;
+            let new_deployment = migrated.blueprint.id().0;
+            ensure!(
+                Installed::<T>::get(new_deployment).is_none(),
                 Error::<T>::BlueprintPresent
             );
-            T::Schema::register_blueprint(&deployment, &parsed)?;
-            T::Setup::install(&deployment, &installer, &parsed)?;
-
-            let collections = u32::try_from(parsed.collections.len()).unwrap_or(u32::MAX);
-            let actions = u32::try_from(parsed.actions.len()).unwrap_or(u32::MAX);
-            Installed::<T>::insert(deployment, parsed);
-            InstalledAt::<T>::insert(deployment, frame_system::Pallet::<T>::block_number());
-            InstalledBy::<T>::insert(deployment, &installer);
-            Self::deposit_event(Event::BlueprintInstalled {
-                deployment,
-                collections,
-                actions,
-                installer,
+            T::Schema::register_blueprint(&new_deployment, &migrated.blueprint)?;
+            let substrate = DeploymentSubstrates::<T>::get(deployment)
+                .unwrap_or(migrated.blueprint.meta.substrate);
+            InstalledBy::<T>::insert(new_deployment, &who);
+            DeploymentSubstrates::<T>::insert(new_deployment, substrate);
+            T::Setup::install(&new_deployment, &who, &migrated.blueprint)?;
+            for col in &migrated.blueprint.collections {
+                let keys = T::Records::keys(&deployment, &col.id, T::MaxRowsPerRead::get());
+                for key in keys {
+                    T::Records::migrate_record(&deployment, &new_deployment, &col.id, &who, &key)?;
+                }
+            }
+            Installed::<T>::insert(new_deployment, migrated.blueprint);
+            InstalledAt::<T>::insert(new_deployment, frame_system::Pallet::<T>::block_number());
+            Self::deposit_event(Event::BlueprintSchemaMigrated {
+                from_deployment: deployment,
+                to_deployment: new_deployment,
+                from: migrated.from,
+                to: migrated.to,
             });
             Ok(())
         }
@@ -574,7 +687,7 @@ pub mod pallet {
         /// that declares compensating steps runs those steps in reverse
         /// order and the Blockchain keeps the compensation.
         #[pallet::call_index(2)]
-        #[pallet::weight(T::WeightInfo::execute_action())]
+        #[pallet::weight(T::WeightInfo::execute_action().saturating_add(T::DbWeight::get().reads(3)))]
         pub fn execute_action(
             origin: OriginFor<T>,
             deployment: DeploymentId,
@@ -587,10 +700,39 @@ pub mod pallet {
             let text = alloc::string::String::from_utf8(action.to_vec())
                 .map_err(|_| Error::<T>::ActionUnknown)?;
             ensure!(
-                Self::installed(&deployment)?.meta.substrate == cerulea_blueprint::SubstrateTarget::Native,
+                Self::substrate_for_action(&deployment, &action) == cerulea_blueprint::SubstrateTarget::Native,
                 Error::<T>::ManifestBreach
             );
             Self::run_action(&deployment, &who, &text, &parsed).map(|_| ())
+        }
+
+        /// Run a declared action and write its private field ciphertexts atomically.
+        /// The arguments carry empty typed placeholders for private fields; the
+        /// separately encoded values contain ciphertext only.
+        #[pallet::call_index(14)]
+        #[pallet::weight(T::WeightInfo::execute_action()
+            .saturating_add(T::DbWeight::get().reads_writes(4, 2 * T::MaxEffectsPerAction::get() as u64)))]
+        pub fn execute_action_with_sealed_fields(
+            origin: OriginFor<T>,
+            deployment: DeploymentId,
+            action: BoundedName,
+            arguments: BoundedVec<u8, T::MaxPayloadBytes>,
+            sealed_values: BoundedVec<u8, T::MaxPayloadBytes>,
+        ) -> DispatchResult {
+            let who = ensure_signed(origin)?;
+            let parsed = Bindings::decode(&mut arguments.as_slice())
+                .map_err(|_| Error::<T>::PayloadUnreadable)?;
+            let mut cursor = sealed_values.as_slice();
+            let writes = Vec::<pallet_cerulea_collections::SealedFieldWrite>::decode(&mut cursor)
+                .map_err(|_| Error::<T>::PayloadUnreadable)?;
+            ensure!(cursor.is_empty() && writes.len() <= T::MaxEffectsPerAction::get() as usize,
+                Error::<T>::PayloadUnreadable);
+            let text = alloc::string::String::from_utf8(action.to_vec())
+                .map_err(|_| Error::<T>::ActionUnknown)?;
+            ensure!(Self::substrate_for_action(&deployment, &action) == cerulea_blueprint::SubstrateTarget::Native,
+                Error::<T>::ManifestBreach);
+            frame_support::storage::with_storage_layer(||
+                Self::run_action_with_sealed(&deployment, &who, &text, &parsed, &writes).map(|_| ()))
         }
 
         /// Evaluate one view and write its row count and its digest.
@@ -718,7 +860,7 @@ pub mod pallet {
 
         /// Execute a deployed EVM contract bound to a Blueprint action's derived `AccessManifest` (`AMF-006`).
         #[pallet::call_index(6)]
-        #[pallet::weight(T::DbWeight::get().reads_writes(2, 2))]
+        #[pallet::weight(T::DbWeight::get().reads_writes(5, 2))]
         pub fn call_evm_action(
             origin: OriginFor<T>,
             deployment: DeploymentId,
@@ -734,7 +876,7 @@ pub mod pallet {
             let text = alloc::string::String::from_utf8(action.to_vec())
                 .map_err(|_| Error::<T>::ActionUnknown)?;
             ensure!(
-                Self::installed(&deployment)?.meta.substrate == cerulea_blueprint::SubstrateTarget::Evm,
+                Self::substrate_for_action(&deployment, &action) == cerulea_blueprint::SubstrateTarget::Evm,
                 Error::<T>::ManifestBreach
             );
             ensure!(
@@ -827,7 +969,7 @@ pub mod pallet {
         /// Execute a deployed WebAssembly contract bound to a Blueprint action's derived
         /// `AccessManifest` under `wasmi`, `ManifestGuard`, and `run_guarded_in_domain` (`AMF-005`, `AMF-006`).
         #[pallet::call_index(8)]
-        #[pallet::weight(T::DbWeight::get().reads_writes(2, 2))]
+        #[pallet::weight(T::DbWeight::get().reads_writes(5, 2))]
         pub fn call_wasm_action(
             origin: OriginFor<T>,
             deployment: DeploymentId,
@@ -843,7 +985,7 @@ pub mod pallet {
             let text = alloc::string::String::from_utf8(action.to_vec())
                 .map_err(|_| Error::<T>::ActionUnknown)?;
             ensure!(
-                Self::installed(&deployment)?.meta.substrate == cerulea_blueprint::SubstrateTarget::Wasm,
+                Self::substrate_for_action(&deployment, &action) == cerulea_blueprint::SubstrateTarget::Wasm,
                 Error::<T>::ManifestBreach
             );
             ensure!(
@@ -910,7 +1052,7 @@ pub mod pallet {
 
         /// Associate a deployed EVM or Wasm artifact with a Blueprint action (`BLP-031`).
         #[pallet::call_index(10)]
-        #[pallet::weight(T::DbWeight::get().reads_writes(2, 1))]
+        #[pallet::weight(T::DbWeight::get().reads_writes(5, 1))]
         pub fn bind_action_artifact(
             origin: OriginFor<T>,
             deployment: DeploymentId,
@@ -932,7 +1074,7 @@ pub mod pallet {
             match artifact {
                 SubstrateArtifact::Evm(addr) => {
                     ensure!(
-                        bp.meta.substrate == cerulea_blueprint::SubstrateTarget::Evm,
+                        Self::substrate_for_action(&deployment, &action) == cerulea_blueprint::SubstrateTarget::Evm,
                         Error::<T>::ManifestBreach
                     );
                     ensure!(
@@ -942,7 +1084,7 @@ pub mod pallet {
                 }
                 SubstrateArtifact::Wasm(hash) => {
                     ensure!(
-                        bp.meta.substrate == cerulea_blueprint::SubstrateTarget::Wasm,
+                        Self::substrate_for_action(&deployment, &action) == cerulea_blueprint::SubstrateTarget::Wasm,
                         Error::<T>::ManifestBreach
                     );
                     ensure!(
@@ -958,6 +1100,56 @@ pub mod pallet {
 }
 
 impl<T: Config> Pallet<T> {
+    /// Effective target for one action, with a project-wide default.
+    pub fn substrate_for_action(
+        deployment: &DeploymentId,
+        action: &BoundedName,
+    ) -> cerulea_blueprint::SubstrateTarget {
+        ActionSubstrates::<T>::get(deployment, action)
+            .or_else(|| DeploymentSubstrates::<T>::get(deployment))
+            .or_else(|| Installed::<T>::get(deployment).map(|bp| bp.meta.substrate))
+            .unwrap_or(cerulea_blueprint::SubstrateTarget::Native)
+    }
+
+    #[frame_support::transactional]
+    fn install_for_target(
+        origin: OriginFor<T>,
+        blueprint: BoundedVec<u8, T::MaxBlueprintBytes>,
+        substrate: Option<cerulea_blueprint::SubstrateTarget>,
+    ) -> DispatchResult {
+        let installer = ensure_signed(origin)?;
+        // The Blueprint artefact path carries a hard size bound. The
+        // shared check runs before the decoding.
+        cerulea_primitives::bounds::admit(
+            cerulea_primitives::bounds::MessagePath::BlueprintArtefact,
+            blueprint.len(),
+        )
+        .map_err(|_| Error::<T>::BlueprintAboveBound)?;
+        let parsed = Blueprint::decode_bounded(blueprint.as_slice())
+            .map_err(|_| Error::<T>::PayloadUnreadable)?;
+        parsed.validate().map_err(|_| Error::<T>::BlueprintInvalid)?;
+
+        let deployment = parsed.id().0;
+        ensure!(Installed::<T>::get(deployment).is_none(), Error::<T>::BlueprintPresent);
+        T::Schema::register_blueprint(&deployment, &parsed)?;
+        InstalledBy::<T>::insert(deployment, &installer);
+        DeploymentSubstrates::<T>::insert(deployment, substrate.unwrap_or(parsed.meta.substrate));
+        T::Setup::install(&deployment, &installer, &parsed)?;
+
+        let collections = u32::try_from(parsed.collections.len()).unwrap_or(u32::MAX);
+        let actions = u32::try_from(parsed.actions.len()).unwrap_or(u32::MAX);
+        Installed::<T>::insert(deployment, parsed);
+        InstalledAt::<T>::insert(deployment, frame_system::Pallet::<T>::block_number());
+        Self::deposit_event(Event::BlueprintInstalled {
+            deployment,
+            collections,
+            actions,
+            installer,
+        });
+        Ok(())
+    }
+
+
     /// The moment the interpreter reads.
     pub fn now() -> Timestamp {
         Timestamp::from_millis(T::Identity::now_millis())

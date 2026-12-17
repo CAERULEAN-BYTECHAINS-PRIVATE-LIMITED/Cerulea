@@ -59,12 +59,11 @@ interface DeployFailure {
 }
 
 /* ------------------ Styled Components ------------------ */
-const FloatingIsland = styled(Paper)(({ theme }) => ({
-  background: theme.palette.mode === 'light' ? 'rgba(255, 255, 255, 0.95)' : 'rgba(20, 20, 23, 0.95)',
-  backdropFilter: 'blur(16px)',
-  border: `1px solid ${theme.palette.divider}`,
-  boxShadow: '0 20px 40px -8px rgba(0, 0, 0, 0.3)',
-  borderRadius: 100,
+const FloatingIsland = styled(Paper)(() => ({
+  background: 'var(--c-surface-lowest)',
+  border: '1px solid var(--c-outline-variant)',
+  boxShadow: '0 8px 24px -4px rgba(0, 29, 50, 0.12)',
+  borderRadius: 9999,
   padding: '8px 24px',
   display: 'flex',
   alignItems: 'center',
@@ -73,21 +72,20 @@ const FloatingIsland = styled(Paper)(({ theme }) => ({
   pointerEvents: 'auto',
 }));
 
-const StepPill = styled(Paper)(({ theme }) => ({
-  background: theme.palette.mode === 'light' ? 'rgba(255, 255, 255, 0.9)' : 'rgba(20, 20, 23, 0.9)',
-  backdropFilter: 'blur(10px)',
-  border: `1px solid ${theme.palette.divider}`,
-  borderRadius: 100,
+const StepPill = styled(Paper)(() => ({
+  background: 'var(--c-surface-lowest)',
+  border: '1px solid var(--c-outline-variant)',
+  borderRadius: 9999,
   padding: '8px 20px',
   display: 'flex',
   alignItems: 'center',
   gap: 12,
-  boxShadow: '0 4px 12px rgba(0,0,0,0.1)',
+  boxShadow: '0 2px 8px rgba(0, 29, 50, 0.08)',
   pointerEvents: 'auto',
 }));
 
 const TerminalWindow = styled(Paper)(({ theme }) => ({
-  background: theme.palette.mode === 'light' ? '#f5f5f5' : '#0a0a0c',
+  background: theme.palette.mode === 'light' ? '#EDF4FF' : '#000F1D',
   border: `1px solid ${alpha(theme.palette.divider, 0.1)}`,
   borderRadius: 16,
   overflow: 'hidden',
@@ -185,6 +183,7 @@ export default function Step6({ goPrev, projectId: propProjectId }: { goPrev?: (
   const [stepFlags, setStepFlags] = useState<Record<string, boolean> | undefined>(undefined);
   const [diagnostics, setDiagnostics] = useState<CompilerDiagnosticItem[]>([]);
   const [compiledManifest, setCompiledManifest] = useState<any>(null);
+  const [showManifest, setShowManifest] = useState(false);
   const [checkingReadiness, setCheckingReadiness] = useState(false);
 
   const [simulating, setSimulating] = useState(false);
@@ -258,7 +257,7 @@ export default function Step6({ goPrev, projectId: propProjectId }: { goPrev?: (
     setCheckingReadiness(true);
     try {
       let bp: Record<string, any> = overrideBp || blueprintDoc || {
-        meta: { name: appMetadata?.appName || 'Cerulea Application', version: 1, substrate: 'native' },
+        meta: { name: appMetadata?.appName || 'Cerulea Application', version: 1 },
         collections: Array.isArray(step2Data?.entities) ? step2Data.entities : [],
         identities: [{ name: 'owner', label: 'Owner' }],
         permissions: [],
@@ -541,54 +540,166 @@ export default function Step6({ goPrev, projectId: propProjectId }: { goPrev?: (
   const progressPct = Math.round((completedCount / SEVEN_DEPLOYMENT_STAGES.length) * 100);
 
   return (
-    <Box sx={{ width: '100%', position: 'fixed', inset: 0, top: 64, bgcolor: 'background.default', display: 'flex', flexDirection: 'column' }}>
+    <Box
+      sx={{
+        width: '100%',
+        minHeight: 'calc(100vh - 64px)',
+        bgcolor: 'var(--c-surface)',
+        display: 'flex',
+        flexDirection: 'column',
+      }}
+    >
+      {/* Stitch Screen 16 Header Bar */}
       <Box
         sx={{
-          position: 'absolute',
-          inset: 0,
-          opacity: 0.3,
-          zIndex: -1,
-          backgroundImage: theme.palette.mode === 'light' ? 'radial-gradient(#ccc 1px, transparent 1px)' : 'radial-gradient(#333 1px, transparent 1px)',
-          backgroundSize: '24px 24px',
+          bgcolor: 'var(--c-surface-lowest)',
+          borderBottom: '1px solid var(--c-outline-variant)',
+          px: { xs: 2, md: 3 },
+          py: 2.5,
+          display: 'flex',
+          flexWrap: 'wrap',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 2,
         }}
-      />
-
-      <Box sx={{ position: 'absolute', top: 24, left: '50%', transform: 'translateX(-50%)', zIndex: 10, pointerEvents: 'none' }}>
-        <StepPill>
-          <Typography variant="overline" fontWeight={800} color="primary" sx={{ letterSpacing: 1, lineHeight: 1 }}>
-            STEP 6 OF 6
+      >
+        <Box>
+          <Typography variant="h5" fontWeight={700} sx={{ color: 'var(--c-on-surface)', letterSpacing: '-0.2px' }}>
+            Step 6B: Verify &amp; Deploy Console
           </Typography>
-          <Divider orientation="vertical" flexItem sx={{ height: 14, my: 'auto', opacity: 0.5 }} />
-          <Typography variant="subtitle2" fontWeight={700}>Verify & Deploy</Typography>
-        </StepPill>
+          <Typography variant="body2" sx={{ color: 'var(--c-on-surface-variant)' }}>
+            Pre-deployment readiness checks, simulation metrics, and 7-stage live rollout ·{' '}
+            <strong>{appMetadata?.appName || 'Cerulea Project'}</strong>{' '}
+            ({nodeOnline ? `Node Online (${nodeChain || 'local'})` : 'Node Offline'})
+          </Typography>
+        </Box>
+
+        <Stack direction="row" spacing={1.5} alignItems="center" flexWrap="wrap">
+          <Button
+            size="small"
+            variant="outlined"
+            onClick={() => setShowManifest((s) => !s)}
+            sx={{
+              borderRadius: 2,
+              textTransform: 'none',
+              fontWeight: 600,
+              borderColor: 'var(--c-outline-variant)',
+              color: 'var(--c-on-surface)',
+            }}
+          >
+            {showManifest ? 'Back to Deploy' : 'View Manifest'}
+          </Button>
+          {generatedChain && (
+            <Button
+              size="small"
+              variant="outlined"
+              startIcon={<DownloadIcon />}
+              onClick={downloadChainBundle}
+              sx={{
+                borderRadius: 2,
+                textTransform: 'none',
+                fontWeight: 600,
+                borderColor: 'var(--c-outline-variant)',
+                color: 'var(--c-on-surface)',
+              }}
+            >
+              Export Bundle
+            </Button>
+          )}
+          {!deploying && !deployComplete ? (
+            <Button
+              variant="contained"
+              onClick={startDeployment}
+              startIcon={<RocketLaunchIcon />}
+              sx={{ borderRadius: 2, px: 2.5, textTransform: 'none', fontWeight: 700 }}
+            >
+              Deploy Now
+            </Button>
+          ) : deployComplete ? (
+            <Button
+              variant="contained"
+              color="success"
+              onClick={openDashboard}
+              endIcon={<OpenInNewIcon />}
+              sx={{ borderRadius: 2, px: 2.5, textTransform: 'none', fontWeight: 700 }}
+            >
+              Open Workspace
+            </Button>
+          ) : (
+            <Button
+              variant="outlined"
+              disabled
+              startIcon={<LockIcon />}
+              sx={{ borderRadius: 2, px: 2.5, textTransform: 'none', fontWeight: 700 }}
+            >
+              Deploying…
+            </Button>
+          )}
+        </Stack>
       </Box>
 
-      <Box sx={{ flex: 1, display: 'flex', overflow: 'hidden', pt: 10, px: 4, pb: 14 }}>
-        <Grid container spacing={3} sx={{ height: '100%' }}>
-          {/* Left Column: Summary, Readiness, Manifest, 7-Stage Pipeline */}
-          <Grid xs={12} md={5} sx={{ height: '100%', display: 'flex', flexDirection: 'column', gap: 2, overflowY: 'auto', pr: 1 }}>
-            <SummaryCard>
-              <Stack direction="row" alignItems="center" justifyContent="space-between" mb={1.5}>
-                <Stack direction="row" alignItems="center" spacing={1.5}>
-                  <Box sx={{ p: 1.2, borderRadius: 2, bgcolor: 'primary.main', color: 'white' }}>
-                    <RocketLaunchIcon />
-                  </Box>
-                  <Box>
-                    <Typography variant="h6" fontWeight={900}>{appMetadata?.appName || "Cerulea Project"}</Typography>
-                    <Typography variant="caption" color="text.secondary">
-                      {projectType === 'blockchain' ? 'Layer 1 Network' : 'Full Stack Application'} · {nodeOnline ? `Node Online (${nodeChain || 'local'})` : 'Node Offline'}
-                    </Typography>
-                  </Box>
-                </Stack>
-                {generatedChain && (
-                  <Button size="small" variant="outlined" startIcon={<DownloadIcon />} onClick={downloadChainBundle} sx={{ borderRadius: 999 }}>
-                    Export
-                  </Button>
-                )}
-              </Stack>
+      <Box sx={{ flex: 1, width: '100%', maxWidth: 1180, mx: 'auto', px: { xs: 2, md: 3 }, py: 3, display: 'flex', flexDirection: 'column', gap: 3 }}>
+        {showManifest ? (
+          <DeploymentManifestViewer
+            manifest={unifiedManifest}
+            previousVersions={previousVersionOptions}
+            onBack={() => setShowManifest(false)}
+            onNavigateSource={(step) => {
+              if (activeProjectId) {
+                window.location.href = `/?project=${encodeURIComponent(activeProjectId)}&step=${step}`;
+              }
+            }}
+          />
+        ) : (
+          <>
+        {/* Metrics Strip (Stitch Screen 16) */}
+        <Box
+          sx={{
+            display: 'grid',
+            gridTemplateColumns: { xs: '1fr 1fr', lg: 'repeat(4, 1fr)' },
+            gap: 2,
+          }}
+        >
+          <Paper variant="outlined" sx={{ p: 2, borderRadius: 2.5, bgcolor: 'var(--c-surface-lowest)', borderColor: 'var(--c-outline-variant)' }}>
+            <Typography variant="caption" fontWeight={600} sx={{ color: 'var(--c-on-surface-variant)', display: 'block' }}>
+              Readiness Checks
+            </Typography>
+            <Typography variant="h6" fontWeight={700} sx={{ color: readiness.ready ? '#0C4300' : 'var(--c-on-surface)', fontVariantNumeric: 'tabular-nums' }}>
+              {readiness.ready ? 'All Pass' : `${readiness.items.length} Issue(s)`}
+            </Typography>
+          </Paper>
+          <Paper variant="outlined" sx={{ p: 2, borderRadius: 2.5, bgcolor: 'var(--c-surface-lowest)', borderColor: 'var(--c-outline-variant)' }}>
+            <Typography variant="caption" fontWeight={600} sx={{ color: 'var(--c-on-surface-variant)', display: 'block' }}>
+              Sim Throughput
+            </Typography>
+            <Typography variant="h6" fontWeight={700} sx={{ color: 'var(--c-on-surface)', fontVariantNumeric: 'tabular-nums' }}>
+              {simulation?.ok ? `${simulation.rate}% Included` : 'Ready'}
+            </Typography>
+          </Paper>
+          <Paper variant="outlined" sx={{ p: 2, borderRadius: 2.5, bgcolor: 'var(--c-surface-lowest)', borderColor: 'var(--c-outline-variant)' }}>
+            <Typography variant="caption" fontWeight={600} sx={{ color: 'var(--c-on-surface-variant)', display: 'block' }}>
+              Finality Latency
+            </Typography>
+            <Typography variant="h6" fontWeight={700} sx={{ color: 'var(--c-on-surface)', fontVariantNumeric: 'tabular-nums' }}>
+              {measuredDurationMs !== null ? `${(measuredDurationMs / 1000).toFixed(2)}s` : '—'}
+            </Typography>
+          </Paper>
+          <Paper variant="outlined" sx={{ p: 2, borderRadius: 2.5, bgcolor: 'var(--c-surface-lowest)', borderColor: 'var(--c-outline-variant)' }}>
+            <Typography variant="caption" fontWeight={600} sx={{ color: 'var(--c-on-surface-variant)', display: 'block' }}>
+              Rollout Stage
+            </Typography>
+            <Typography variant="h6" fontWeight={700} sx={{ color: 'var(--c-on-surface)', fontVariantNumeric: 'tabular-nums' }}>
+              {completedCount} / {SEVEN_DEPLOYMENT_STAGES.length}
+            </Typography>
+          </Paper>
+        </Box>
 
+        <Grid container spacing={3}>
+          {/* Left Column: Readiness, Manifest, 7-Stage Pipeline */}
+          <Grid xs={12} md={5} sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+            <SummaryCard sx={{ bgcolor: 'var(--c-surface-lowest)', borderColor: 'var(--c-outline-variant)' }}>
               {/* STU-100 & STU-101: Readiness Checklist & One-Action Fault Fixes */}
-              <Box sx={{ p: 1.5, borderRadius: 2, bgcolor: alpha(theme.palette.background.default, 0.55), border: `1px solid ${theme.palette.divider}`, mb: 2 }}>
+              <Box sx={{ p: 1.5, borderRadius: 2, bgcolor: 'var(--c-surface-low)', border: '1px solid var(--c-outline-variant)', mb: 2 }}>
                 <Stack direction="row" alignItems="center" justifyContent="space-between" mb={1}>
                   <Typography variant="caption" fontWeight={800} color="text.secondary">
                     PRE-DEPLOYMENT READINESS
@@ -839,67 +950,81 @@ export default function Step6({ goPrev, projectId: propProjectId }: { goPrev?: (
             </TerminalWindow>
           </Grid>
         </Grid>
+          </>
+        )}
       </Box>
 
-      {/* Floating Deploy Dock (STU-099) */}
-      <Box sx={{ position: 'absolute', bottom: 32, left: '50%', transform: 'translateX(-50%)', zIndex: 100 }}>
-        <FloatingIsland elevation={6}>
-          <Tooltip title="Back">
-            <IconButton onClick={goPrev} size="small" sx={{ border: '1px solid', borderColor: 'divider' }}>
-              <ArrowBackIcon />
-            </IconButton>
-          </Tooltip>
-          <Divider orientation="vertical" flexItem sx={{ height: 20, my: 'auto' }} />
+      {/* Docked Stitch Footer */}
+      <Box
+        sx={{
+          bgcolor: 'var(--c-surface-lowest)',
+          borderTop: '1px solid var(--c-outline-variant)',
+          px: { xs: 2, md: 3 },
+          py: 1.5,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 2,
+        }}
+      >
+        <Button
+          variant="outlined"
+          startIcon={<ArrowBackIcon />}
+          onClick={goPrev}
+          sx={{
+            borderRadius: 2,
+            textTransform: 'none',
+            fontWeight: 600,
+            borderColor: 'var(--c-outline-variant)',
+            color: 'var(--c-on-surface)',
+          }}
+        >
+          Back
+        </Button>
 
-          {!deploying && !deployComplete ? (
+        {!deploying && !deployComplete ? (
+          <Button
+            variant="contained"
+            onClick={startDeployment}
+            startIcon={<RocketLaunchIcon />}
+            sx={{ borderRadius: 2, px: 3, textTransform: 'none', fontWeight: 700 }}
+          >
+            Deploy Now
+          </Button>
+        ) : deployComplete ? (
+          <Stack direction="row" spacing={1.5}>
+            {liveAddress && (
+              <Button
+                variant="outlined"
+                onClick={() => {
+                  window.open(liveAddress, '_blank', 'noopener,noreferrer');
+                }}
+                endIcon={<RocketLaunchIcon />}
+                sx={{ borderRadius: 2, px: 2.5, textTransform: 'none', fontWeight: 700 }}
+              >
+                Open Live App
+              </Button>
+            )}
             <Button
               variant="contained"
-              size="large"
-              onClick={startDeployment}
-              startIcon={<RocketLaunchIcon />}
-              sx={{ borderRadius: 100, px: 4, fontWeight: 800 }}
+              color="success"
+              onClick={openDashboard}
+              endIcon={<OpenInNewIcon />}
+              sx={{ borderRadius: 2, px: 3, textTransform: 'none', fontWeight: 700 }}
             >
-              Deploy Now
+              Open Workspace
             </Button>
-          ) : deployComplete ? (
-            <Stack direction="row" spacing={1.5}>
-              {liveAddress && (
-                <Button
-                  variant="contained"
-                  size="large"
-                  color="primary"
-                  onClick={() => {
-                    window.open(liveAddress, '_blank', 'noopener,noreferrer');
-                  }}
-                  endIcon={<RocketLaunchIcon />}
-                  sx={{ borderRadius: 100, px: 3.5, fontWeight: 800 }}
-                >
-                  Open Live App
-                </Button>
-              )}
-              <Button
-                variant="contained"
-                size="large"
-                color="success"
-                onClick={openDashboard}
-                endIcon={<OpenInNewIcon />}
-                sx={{ borderRadius: 100, px: 4, fontWeight: 800 }}
-              >
-                Open Workspace
-              </Button>
-            </Stack>
-          ) : (
-            <Button
-              variant="outlined"
-              size="large"
-              disabled
-              startIcon={<LockIcon />}
-              sx={{ borderRadius: 100, px: 4, fontWeight: 700 }}
-            >
-              Deploying…
-            </Button>
-          )}
-        </FloatingIsland>
+          </Stack>
+        ) : (
+          <Button
+            variant="outlined"
+            disabled
+            startIcon={<LockIcon />}
+            sx={{ borderRadius: 2, px: 3, textTransform: 'none', fontWeight: 700 }}
+          >
+            Deploying…
+          </Button>
+        )}
       </Box>
     </Box>
   );

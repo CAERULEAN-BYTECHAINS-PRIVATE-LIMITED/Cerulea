@@ -56,79 +56,12 @@ import {
 } from '@/lib/dcf-solver';
 import { isDivision, resolveDivisionFromPath, type Division } from '@/lib/division';
 
-const FloatingIsland = styled(Paper)(({ theme }) => ({
-  background: theme.palette.mode === 'light' ? 'rgba(255, 255, 255, 0.95)' : 'rgba(20, 20, 23, 0.95)',
-  backdropFilter: 'blur(16px)',
-  border: `1px solid ${theme.palette.divider}`,
-  boxShadow: '0 20px 40px -8px rgba(0, 0, 0, 0.3)',
-  borderRadius: 100,
-  padding: '8px 24px',
-  display: 'flex',
-  alignItems: 'center',
-  gap: 16,
-  zIndex: 1000,
-  pointerEvents: 'auto',
-}));
-
-const StepPill = styled(Paper)(({ theme }) => ({
-  background: theme.palette.mode === 'light' ? 'rgba(255, 255, 255, 0.9)' : 'rgba(20, 20, 23, 0.9)',
-  backdropFilter: 'blur(10px)',
-  border: `1px solid ${theme.palette.divider}`,
-  borderRadius: 100,
-  padding: '8px 20px',
-  display: 'flex',
-  alignItems: 'center',
-  gap: 12,
-  boxShadow: '0 4px 12px rgba(0,0,0,0.1)',
-  pointerEvents: 'auto',
-}));
-
-const PhaseSidebar = styled(Box)(({ theme }) => ({
-  width: 260,
-  height: '100%',
-  borderRight: `1px solid ${theme.palette.divider}`,
-  display: 'flex',
-  flexDirection: 'column',
-  background: theme.palette.mode === 'light' ? 'rgba(255,255,255,0.5)' : 'rgba(10,10,12,0.5)',
-  backdropFilter: 'blur(20px)',
-  paddingTop: 80,
-}));
-
-const PhaseItem = styled(Box, { shouldForwardProp: (p) => p !== 'active' })<{ active?: boolean }>(({ theme, active }) => ({
-  padding: '16px 24px',
-  cursor: 'pointer',
-  display: 'flex',
-  alignItems: 'center',
-  gap: 16,
-  borderLeft: `3px solid ${active ? theme.palette.primary.main : 'transparent'}`,
-  background: active ? alpha(theme.palette.primary.main, 0.05) : 'transparent',
-  color: active ? theme.palette.primary.main : theme.palette.text.secondary,
-  transition: 'all 0.2s ease',
-  '&:hover': {
-    background: active ? alpha(theme.palette.primary.main, 0.08) : alpha(theme.palette.action.hover, 0.5),
-    color: active ? theme.palette.primary.main : theme.palette.text.primary,
-  },
-}));
-
-const Workspace = styled(Box)({
-  flex: 1,
-  height: '100%',
-  position: 'relative',
-  overflow: 'auto',
-  display: 'flex',
-  flexDirection: 'column',
-  paddingTop: 80,
-  paddingBottom: 100,
-  paddingLeft: 40,
-  paddingRight: 40,
-});
-
-const SectionCard = styled(Paper)(({ theme }) => ({
-  padding: 28,
-  borderRadius: 20,
-  border: `1px solid ${theme.palette.divider}`,
-  background: theme.palette.mode === 'light' ? 'rgba(255,255,255,0.7)' : 'rgba(20,20,24,0.7)',
-  backdropFilter: 'blur(12px)',
+const SectionCard = styled(Paper)(() => ({
+  padding: 24,
+  borderRadius: 12,
+  border: '1px solid var(--c-outline-variant)',
+  background: 'var(--c-surface-lowest)',
+  boxShadow: 'none',
   marginBottom: 20,
 }));
 
@@ -136,6 +69,15 @@ const safeNum = (val: string) => {
   const n = Number(val);
   return Number.isNaN(n) ? 0 : n;
 };
+
+function exactMinorUnits(amount: number): number {
+  if (!Number.isFinite(amount) || amount < 0) throw new Error('Fiat prices must be non-negative finite amounts.');
+  const match = /^(\d+)(?:\.(\d{1,2}))?$/.exec(String(amount));
+  if (!match) throw new Error('Fiat prices must have at most two decimal places.');
+  const minor = Number(match[1]) * 100 + Number((match[2] ?? '').padEnd(2, '0') || '0');
+  if (!Number.isSafeInteger(minor)) throw new Error('Fiat price exceeds the exact integer range.');
+  return minor;
+}
 
 const COUNTRIES = [
   { code: 'US', label: 'United States' },
@@ -241,12 +183,12 @@ export default function Step3({ goPrev, goNext, projectId: propProjectId }: { go
     }
   }, [ctxEconomics]);
 
-  // STU-074: Four production tabs
+  // STU-074: Four production tabs (Stitch Screen 13)
   const tabs: Array<{ key: TabKey; label: string; icon: React.ReactNode }> = [
-    { key: 'rev', label: 'Revenue', icon: <MonetizationOnIcon fontSize="small" /> },
+    { key: 'rev', label: 'Revenue (Fiat)', icon: <MonetizationOnIcon fontSize="small" /> },
     { key: 'pay', label: 'Payments', icon: <PaymentIcon fontSize="small" /> },
     { key: 'comp', label: 'Compliance', icon: <GavelIcon fontSize="small" /> },
-    { key: 'gov', label: 'Governance and policies', icon: <AccountBalanceIcon fontSize="small" /> },
+    { key: 'gov', label: 'Governance & Policies', icon: <AccountBalanceIcon fontSize="small" /> },
   ];
 
   const persistEconomics = async (markDone: boolean) => {
@@ -293,15 +235,28 @@ export default function Step3({ goPrev, goNext, projectId: propProjectId }: { go
         return false;
       }
       const { meteredRate, ...fiatRevenue } = revenue;
+      const currentGovernance = current.blueprint.governance ?? {};
+      const typedGovernance = Object.fromEntries(
+        ['authority', 'quorum', 'process']
+          .filter((key) => currentGovernance[key] !== undefined)
+          .map((key) => [key, currentGovernance[key]]),
+      );
+      const exactTiers = revenue.tiers.map(({ name, monthly, annual, limit }) => ({
+        name,
+        monthlyMinorUnits: exactMinorUnits(monthly),
+        annualMinorUnits: exactMinorUnits(annual),
+        scale: 2,
+        limit,
+      }));
       const blueprint = {
         ...current.blueprint,
         economics: {
           ...(current.blueprint.economics ?? {}),
           currency: revenue.currency,
-          revenue: { ...fiatRevenue, meteredRateMinorUnits: Math.round(meteredRate * 100), meteredRateScale: 2 },
+          revenue: { ...fiatRevenue, tiers: exactTiers, meteredRateMinorUnits: exactMinorUnits(meteredRate), meteredRateScale: 2 },
           payments,
         },
-        governance: { ...(current.blueprint.governance ?? {}), ...governancePayload, compliance, dcfDeclarations },
+        governance: typedGovernance,
       };
       const saved = await saveBlueprintWithVersion({ projectId: pid, blueprint, expectedVersion: current.version });
       if (!saved.ok) {
@@ -369,7 +324,16 @@ export default function Step3({ goPrev, goNext, projectId: propProjectId }: { go
   const helpContent = getHelpContent();
 
   return (
-    <Box sx={{ width: '100%', position: 'fixed', inset: 0, top: 64, bgcolor: 'background.default', display: 'flex', flexDirection: 'column' }}>
+    <Box
+      sx={{
+        width: '100%',
+        height: '100%',
+        minHeight: 'calc(100vh - 64px)',
+        bgcolor: 'var(--c-surface)',
+        display: 'flex',
+        flexDirection: 'column',
+      }}
+    >
       <StepGuidance
         stepKey="step3"
         title="Economics & Governance"
@@ -383,119 +347,363 @@ export default function Step3({ goPrev, goNext, projectId: propProjectId }: { go
         tip="Cerulea operates with no token, no gas, and no wallet. All billing runs in fiat currency."
       />
 
-      <Box sx={{ position: 'absolute', top: 24, left: '50%', transform: 'translateX(-50%)', zIndex: 10, pointerEvents: 'none' }}>
-        <StepPill>
-          <Typography variant="overline" fontWeight={800} color="primary" sx={{ letterSpacing: 1, lineHeight: 1 }}>STEP 4 OF 6</Typography>
-          <Divider orientation="vertical" flexItem sx={{ height: 14, my: 'auto', opacity: 0.5 }} />
-          <Typography variant="subtitle2" fontWeight={700}>Economics</Typography>
-        </StepPill>
+      {/* Stitch Screen 13 Header + Horizontal Tab Bar */}
+      <Box
+        sx={{
+          bgcolor: 'var(--c-surface-lowest)',
+          borderBottom: '1px solid var(--c-outline-variant)',
+          px: { xs: 2, md: 4 },
+          pt: 2.5,
+        }}
+      >
+        <Box sx={{ maxWidth: 1040, mx: 'auto' }}>
+          <Stack
+            direction={{ xs: 'column', sm: 'row' }}
+            justifyContent="space-between"
+            alignItems={{ xs: 'flex-start', sm: 'center' }}
+            spacing={1.5}
+            mb={2}
+          >
+            <Box>
+              <Typography variant="h5" fontWeight={700} sx={{ color: 'var(--c-on-surface)', letterSpacing: '-0.2px' }}>
+                Step 4: Economics &amp; Governance
+              </Typography>
+              <Typography variant="body2" sx={{ color: 'var(--c-on-surface-variant)' }}>
+                Fiat-only billing, payment provider routing, compliance controls, and Dynamic Consensus Framework thresholds.
+              </Typography>
+            </Box>
+
+            <Box
+              sx={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 1,
+                px: 1.5,
+                py: 0.75,
+                borderRadius: '9999px',
+                border: '1px solid var(--c-outline-variant)',
+                bgcolor: applyGovtPosture ? 'rgba(48, 183, 0, 0.1)' : 'var(--c-surface-low)',
+              }}
+            >
+              <Box
+                sx={{
+                  width: 8,
+                  height: 8,
+                  borderRadius: '50%',
+                  bgcolor: applyGovtPosture ? '#30B700' : 'var(--c-primary)',
+                }}
+              />
+              <Typography variant="caption" fontWeight={700} sx={{ color: 'var(--c-on-surface)' }}>
+                {applyGovtPosture
+                  ? 'Government Posture Active'
+                  : activeDivision === 'enterprise'
+                  ? 'Enterprise Posture'
+                  : 'dApps Standard Posture'}
+              </Typography>
+            </Box>
+          </Stack>
+
+          <Box
+            role="tablist"
+            aria-label="Economics and Governance sections"
+            sx={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 0.5,
+              overflowX: 'auto',
+            }}
+          >
+            {tabs.map((t) => {
+              const active = activeTab === t.key;
+              return (
+                <Button
+                  key={t.key}
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setActiveTab(t.key)}
+                  startIcon={t.icon}
+                  sx={{
+                    px: 2,
+                    py: 1.25,
+                    borderRadius: '8px 8px 0 0',
+                    textTransform: 'none',
+                    fontWeight: active ? 700 : 600,
+                    fontSize: '0.875rem',
+                    whiteSpace: 'nowrap',
+                    color: active ? 'var(--c-primary)' : 'var(--c-on-surface-variant)',
+                    bgcolor: active ? 'var(--c-surface)' : 'transparent',
+                    borderBottom: active ? '2px solid var(--c-primary)' : '2px solid transparent',
+                    '&:hover': {
+                      bgcolor: active ? 'var(--c-surface)' : 'var(--c-surface-low)',
+                      color: 'var(--c-on-surface)',
+                    },
+                  }}
+                >
+                  {t.label}
+                </Button>
+              );
+            })}
+          </Box>
+        </Box>
       </Box>
 
-      <Box sx={{ flex: 1, display: 'flex', overflow: 'hidden' }}>
-        <PhaseSidebar>
-          <Box sx={{ px: 2.5, pb: 2 }}>
-            <Typography variant="overline" fontWeight={800} color="text.disabled" fontSize="0.6rem">STEP 4 OF 6</Typography>
-            <Typography variant="subtitle1" fontWeight={800}>Economics</Typography>
-            <Typography variant="caption" color="text.secondary">Fiat billing, compliance, and governance.</Typography>
-          </Box>
-          <Stack spacing={0.5} sx={{ px: 1.5 }}>
-            {tabs.map((t) => (
-              <PhaseItem key={t.key} active={activeTab === t.key} onClick={() => setActiveTab(t.key)}>
-                {t.icon}
-                <Typography variant="subtitle2" fontWeight={700}>{t.label}</Typography>
-              </PhaseItem>
-            ))}
-          </Stack>
-        </PhaseSidebar>
-
-        <Workspace>
-          <Fade in key={activeTab} timeout={250}>
-            <Box sx={{ maxWidth: 1040, width: '100%', mx: 'auto' }}>
+      {/* Main Scrollable Workspace */}
+      <Box sx={{ flex: 1, overflowY: 'auto', px: { xs: 2, md: 4 }, py: 3 }}>
+        <Fade in key={activeTab} timeout={200}>
+          <Box sx={{ maxWidth: 1040, width: '100%', mx: 'auto' }}>
               {activeTab === 'rev' && (
                 <Stack spacing={3}>
-                  <Box>
-                    <Typography variant="h4" fontWeight={900}>Revenue</Typography>
-                    <Typography variant="body2" color="text.secondary">
-                      Configure fiat billing models, currency, trial period, metering, and customer tiers.
-                    </Typography>
-                  </Box>
-                  <SectionCard>
-                    <Grid container spacing={3}>
-                      <Grid xs={12} md={4}>
-                        <FormControl fullWidth>
-                          <InputLabel>Billing Model</InputLabel>
-                          <Select
-                            value={revenue.billingModel}
-                            label="Billing Model"
-                            onChange={(e) => setRevenue((p) => ({ ...p, billingModel: e.target.value }))}
-                          >
-                            <MenuItem value="subscription">Subscription</MenuItem>
-                            <MenuItem value="metered">Metered Usage</MenuItem>
-                            <MenuItem value="hybrid">Hybrid (Tier + Overage)</MenuItem>
-                            <MenuItem value="one-time">One-Time Licence</MenuItem>
-                          </Select>
-                        </FormControl>
-                      </Grid>
-                      <Grid xs={12} md={4}>
-                        <FormControl fullWidth>
-                          <InputLabel>Fiat Currency</InputLabel>
-                          <Select
-                            value={revenue.currency}
-                            label="Fiat Currency"
-                            onChange={(e) => setRevenue((p) => ({ ...p, currency: e.target.value }))}
-                          >
-                            <MenuItem value="USD">USD ($)</MenuItem>
-                            <MenuItem value="EUR">EUR (€)</MenuItem>
-                            <MenuItem value="GBP">GBP (£)</MenuItem>
-                            <MenuItem value="INR">INR (₹)</MenuItem>
-                            <MenuItem value="SGD">SGD (S$)</MenuItem>
-                            <MenuItem value="JPY">JPY (¥)</MenuItem>
-                          </Select>
-                        </FormControl>
-                      </Grid>
-                      <Grid xs={12} md={4}>
-                        <TextField
-                          type="number"
-                          label="Trial Period (Days)"
-                          fullWidth
-                          value={revenue.trialDays}
-                          onChange={(e) => setRevenue((p) => ({ ...p, trialDays: safeNum(e.target.value) }))}
-                        />
-                      </Grid>
-                      <Grid xs={12} md={4}>
-                        <TextField
-                          type="number"
-                          label="Metered Rate (per unit)"
-                          fullWidth
-                          value={revenue.meteredRate}
-                          onChange={(e) => setRevenue((p) => ({ ...p, meteredRate: safeNum(e.target.value) }))}
-                          disabled={revenue.billingModel === 'subscription'}
-                        />
-                      </Grid>
-                      <Grid xs={12} md={4}>
-                        <TextField
-                          label="Metered Unit"
-                          fullWidth
-                          value={revenue.meteredUnit}
-                          onChange={(e) => setRevenue((p) => ({ ...p, meteredUnit: e.target.value }))}
-                          disabled={revenue.billingModel === 'subscription'}
-                        />
-                      </Grid>
-                      <Grid xs={12} md={4}>
-                        <TextField
-                          type="number"
-                          label="Monthly Cap (0 = Unlimited)"
-                          fullWidth
-                          value={revenue.meteredCap}
-                          onChange={(e) => setRevenue((p) => ({ ...p, meteredCap: safeNum(e.target.value) }))}
-                        />
-                      </Grid>
-                    </Grid>
-                  </SectionCard>
+                  <Box
+                    sx={{
+                      display: 'grid',
+                      gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' },
+                      gap: 2.5,
+                    }}
+                  >
+                    <SectionCard sx={{ mb: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
+                      <Typography variant="h6" fontWeight={700} sx={{ color: 'var(--c-on-surface)' }}>
+                        Fiat Fee &amp; Pricing Controls
+                      </Typography>
 
-                  <SectionCard>
+                      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: 2 }}>
+                        <Box component="label" sx={{ display: 'flex', flexDirection: 'column', gap: 0.75 }}>
+                          <Typography variant="caption" fontWeight={600} sx={{ color: 'var(--c-on-surface)' }}>
+                            Billing Model
+                          </Typography>
+                          <Box
+                            component="select"
+                            value={revenue.billingModel}
+                            onChange={(e: React.ChangeEvent<HTMLSelectElement>) =>
+                              setRevenue((p) => ({ ...p, billingModel: e.target.value }))
+                            }
+                            sx={{
+                              width: '100%',
+                              borderRadius: 1.5,
+                              border: '1px solid var(--c-outline-variant)',
+                              bgcolor: 'var(--c-surface-lowest)',
+                              color: 'var(--c-on-surface)',
+                              px: 1.5,
+                              py: 1,
+                              fontSize: '0.875rem',
+                              outline: 'none',
+                              '&:focus': { borderColor: 'var(--c-primary)' },
+                            }}
+                          >
+                            <option value="subscription">Subscription</option>
+                            <option value="metered">Metered Usage</option>
+                            <option value="hybrid">Hybrid (Tier + Overage)</option>
+                            <option value="one-time">One-Time Licence</option>
+                          </Box>
+                        </Box>
+
+                        <Box component="label" sx={{ display: 'flex', flexDirection: 'column', gap: 0.75 }}>
+                          <Typography variant="caption" fontWeight={600} sx={{ color: 'var(--c-on-surface)' }}>
+                            Fiat Currency
+                          </Typography>
+                          <Box
+                            component="select"
+                            value={revenue.currency}
+                            onChange={(e: React.ChangeEvent<HTMLSelectElement>) =>
+                              setRevenue((p) => ({ ...p, currency: e.target.value }))
+                            }
+                            sx={{
+                              width: '100%',
+                              borderRadius: 1.5,
+                              border: '1px solid var(--c-outline-variant)',
+                              bgcolor: 'var(--c-surface-lowest)',
+                              color: 'var(--c-on-surface)',
+                              px: 1.5,
+                              py: 1,
+                              fontSize: '0.875rem',
+                              outline: 'none',
+                              '&:focus': { borderColor: 'var(--c-primary)' },
+                            }}
+                          >
+                            <option value="USD">USD ($)</option>
+                            <option value="EUR">EUR (€)</option>
+                            <option value="GBP">GBP (£)</option>
+                            <option value="INR">INR (₹)</option>
+                            <option value="SGD">SGD (S$)</option>
+                            <option value="JPY">JPY (¥)</option>
+                          </Box>
+                        </Box>
+                      </Box>
+
+                      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: 2 }}>
+                        <Box component="label" sx={{ display: 'flex', flexDirection: 'column', gap: 0.75 }}>
+                          <Typography variant="caption" fontWeight={600} sx={{ color: 'var(--c-on-surface)' }}>
+                            Trial / Grace Period (Days)
+                          </Typography>
+                          <Box
+                            component="input"
+                            type="number"
+                            value={revenue.trialDays}
+                            onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                              setRevenue((p) => ({ ...p, trialDays: safeNum(e.target.value) }))
+                            }
+                            sx={{
+                              width: '100%',
+                              borderRadius: 1.5,
+                              border: '1px solid var(--c-outline-variant)',
+                              bgcolor: 'var(--c-surface-lowest)',
+                              color: 'var(--c-on-surface)',
+                              px: 1.5,
+                              py: 1,
+                              fontSize: '0.875rem',
+                              fontFamily: 'var(--font-mono, monospace)',
+                              outline: 'none',
+                              '&:focus': { borderColor: 'var(--c-primary)' },
+                            }}
+                          />
+                        </Box>
+
+                        <Box component="label" sx={{ display: 'flex', flexDirection: 'column', gap: 0.75 }}>
+                          <Typography variant="caption" fontWeight={600} sx={{ color: 'var(--c-on-surface)' }}>
+                            Monthly Cap (0 = Unlimited)
+                          </Typography>
+                          <Box
+                            component="input"
+                            type="number"
+                            value={revenue.meteredCap}
+                            onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                              setRevenue((p) => ({ ...p, meteredCap: safeNum(e.target.value) }))
+                            }
+                            sx={{
+                              width: '100%',
+                              borderRadius: 1.5,
+                              border: '1px solid var(--c-outline-variant)',
+                              bgcolor: 'var(--c-surface-lowest)',
+                              color: 'var(--c-on-surface)',
+                              px: 1.5,
+                              py: 1,
+                              fontSize: '0.875rem',
+                              fontFamily: 'var(--font-mono, monospace)',
+                              outline: 'none',
+                              '&:focus': { borderColor: 'var(--c-primary)' },
+                            }}
+                          />
+                        </Box>
+                      </Box>
+
+                      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: 2 }}>
+                        <Box component="label" sx={{ display: 'flex', flexDirection: 'column', gap: 0.75 }}>
+                          <Typography variant="caption" fontWeight={600} sx={{ color: 'var(--c-on-surface)' }}>
+                            Metered Rate (per unit)
+                          </Typography>
+                          <Box
+                            component="input"
+                            type="number"
+                            step="0.01"
+                            value={revenue.meteredRate}
+                            disabled={revenue.billingModel === 'subscription'}
+                            onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                              setRevenue((p) => ({ ...p, meteredRate: safeNum(e.target.value) }))
+                            }
+                            sx={{
+                              width: '100%',
+                              borderRadius: 1.5,
+                              border: '1px solid var(--c-outline-variant)',
+                              bgcolor: 'var(--c-surface-lowest)',
+                              color: 'var(--c-on-surface)',
+                              px: 1.5,
+                              py: 1,
+                              fontSize: '0.875rem',
+                              fontFamily: 'var(--font-mono, monospace)',
+                              opacity: revenue.billingModel === 'subscription' ? 0.5 : 1,
+                              outline: 'none',
+                              '&:focus': { borderColor: 'var(--c-primary)' },
+                            }}
+                          />
+                        </Box>
+
+                        <Box component="label" sx={{ display: 'flex', flexDirection: 'column', gap: 0.75 }}>
+                          <Typography variant="caption" fontWeight={600} sx={{ color: 'var(--c-on-surface)' }}>
+                            Metered Unit
+                          </Typography>
+                          <Box
+                            component="input"
+                            type="text"
+                            value={revenue.meteredUnit}
+                            disabled={revenue.billingModel === 'subscription'}
+                            onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                              setRevenue((p) => ({ ...p, meteredUnit: e.target.value }))
+                            }
+                            sx={{
+                              width: '100%',
+                              borderRadius: 1.5,
+                              border: '1px solid var(--c-outline-variant)',
+                              bgcolor: 'var(--c-surface-lowest)',
+                              color: 'var(--c-on-surface)',
+                              px: 1.5,
+                              py: 1,
+                              fontSize: '0.875rem',
+                              opacity: revenue.billingModel === 'subscription' ? 0.5 : 1,
+                              outline: 'none',
+                              '&:focus': { borderColor: 'var(--c-primary)' },
+                            }}
+                          />
+                        </Box>
+                      </Box>
+                    </SectionCard>
+
+                    <SectionCard sx={{ mb: 0, display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: 2 }}>
+                      <Box>
+                        <Typography variant="h6" fontWeight={700} sx={{ color: 'var(--c-on-surface)', mb: 1 }}>
+                          {applyGovtPosture ? 'Government Posture Summary' : 'Fiat Settlement Summary'}
+                        </Typography>
+                        <Typography variant="body2" sx={{ color: 'var(--c-on-surface-variant)', lineHeight: 1.6 }}>
+                          All fees settle in {revenue.currency} with automated receipt generation and audit exports. Cerulea operates with no token, no gas, and no wallet.
+                        </Typography>
+                      </Box>
+
+                      <Stack spacing={1.5}>
+                        <Box
+                          sx={{
+                            p: 1.75,
+                            borderRadius: 2,
+                            bgcolor: 'var(--c-surface-low)',
+                            border: '1px solid var(--c-outline-variant)',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: 2,
+                          }}
+                        >
+                          <Typography variant="caption" fontWeight={600} sx={{ color: 'var(--c-on-surface)' }}>
+                            Treasury Settlement
+                          </Typography>
+                          <Typography variant="caption" fontWeight={700} sx={{ fontFamily: 'var(--font-mono, monospace)', color: '#0C4300' }}>
+                            {payments.fiatProvider} · {revenue.currency}
+                          </Typography>
+                        </Box>
+                        <Box
+                          sx={{
+                            p: 1.75,
+                            borderRadius: 2,
+                            bgcolor: 'var(--c-surface-low)',
+                            border: '1px solid var(--c-outline-variant)',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: 2,
+                          }}
+                        >
+                          <Typography variant="caption" fontWeight={600} sx={{ color: 'var(--c-on-surface)' }}>
+                            Active Governance Profile
+                          </Typography>
+                          <Typography variant="caption" fontWeight={700} sx={{ fontFamily: 'var(--font-mono, monospace)', color: 'var(--c-primary)' }}>
+                            {chosenProfile.name}
+                          </Typography>
+                        </Box>
+                      </Stack>
+                    </SectionCard>
+                  </Box>
+
+                  <SectionCard sx={{ mb: 0 }}>
                     <Stack direction="row" justifyContent="space-between" alignItems="center" mb={2}>
-                      <Typography variant="h6" fontWeight={800}>Customer Pricing Tiers</Typography>
+                      <Typography variant="h6" fontWeight={700} sx={{ color: 'var(--c-on-surface)' }}>
+                        Customer Pricing Tiers
+                      </Typography>
                       <Button
                         size="small"
                         variant="outlined"
@@ -506,358 +714,674 @@ export default function Step3({ goPrev, goNext, projectId: propProjectId }: { go
                             tiers: [...p.tiers, { name: 'New Tier', monthly: 0, annual: 0, limit: '' }],
                           }))
                         }
+                        sx={{ borderRadius: 2, textTransform: 'none', fontWeight: 600 }}
                       >
                         Add Tier
                       </Button>
                     </Stack>
-                    <Grid container spacing={2}>
+
+                    <Box
+                      sx={{
+                        display: 'grid',
+                        gridTemplateColumns: { xs: '1fr', md: 'repeat(3, 1fr)' },
+                        gap: 2,
+                      }}
+                    >
                       {revenue.tiers.map((t, i) => (
-                        <Grid xs={12} md={4} key={i}>
-                          <Paper variant="outlined" sx={{ p: 2, borderRadius: 3, position: 'relative' }}>
-                            <IconButton
-                              size="small"
-                              sx={{ position: 'absolute', top: 6, right: 6 }}
-                              onClick={() => setRevenue((p) => ({ ...p, tiers: p.tiers.filter((_, idx) => idx !== i) }))}
-                            >
-                              <CloseIcon fontSize="small" />
-                            </IconButton>
-                            <Stack spacing={1.5}>
-                              <TextField
-                                size="small"
-                                label="Tier Name"
+                        <Paper
+                          key={i}
+                          variant="outlined"
+                          sx={{
+                            p: 2,
+                            borderRadius: 2.5,
+                            position: 'relative',
+                            bgcolor: 'var(--c-surface-low)',
+                            borderColor: 'var(--c-outline-variant)',
+                          }}
+                        >
+                          <IconButton
+                            size="small"
+                            aria-label={`Remove ${t.name}`}
+                            sx={{ position: 'absolute', top: 6, right: 6 }}
+                            onClick={() => setRevenue((p) => ({ ...p, tiers: p.tiers.filter((_, idx) => idx !== i) }))}
+                          >
+                            <CloseIcon fontSize="small" />
+                          </IconButton>
+                          <Stack spacing={1.5}>
+                            <Box component="label" sx={{ display: 'flex', flexDirection: 'column', gap: 0.5 }}>
+                              <Typography variant="caption" fontWeight={600} sx={{ color: 'var(--c-on-surface-variant)' }}>
+                                Tier Name
+                              </Typography>
+                              <Box
+                                component="input"
+                                type="text"
                                 value={t.name}
-                                onChange={(e) =>
+                                onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
                                   setRevenue((p) => ({
                                     ...p,
                                     tiers: p.tiers.map((x, idx) => (idx === i ? { ...x, name: e.target.value } : x)),
                                   }))
                                 }
+                                sx={{
+                                  width: '100%',
+                                  borderRadius: 1.5,
+                                  border: '1px solid var(--c-outline-variant)',
+                                  bgcolor: 'var(--c-surface-lowest)',
+                                  color: 'var(--c-on-surface)',
+                                  px: 1.25,
+                                  py: 0.75,
+                                  fontSize: '0.875rem',
+                                  outline: 'none',
+                                }}
                               />
-                              <TextField
-                                size="small"
+                            </Box>
+                            <Box component="label" sx={{ display: 'flex', flexDirection: 'column', gap: 0.5 }}>
+                              <Typography variant="caption" fontWeight={600} sx={{ color: 'var(--c-on-surface-variant)' }}>
+                                Monthly ({revenue.currency})
+                              </Typography>
+                              <Box
+                                component="input"
                                 type="number"
-                                label={`Monthly (${revenue.currency})`}
                                 value={t.monthly}
-                                onChange={(e) =>
+                                onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
                                   setRevenue((p) => ({
                                     ...p,
                                     tiers: p.tiers.map((x, idx) => (idx === i ? { ...x, monthly: safeNum(e.target.value) } : x)),
                                   }))
                                 }
+                                sx={{
+                                  width: '100%',
+                                  borderRadius: 1.5,
+                                  border: '1px solid var(--c-outline-variant)',
+                                  bgcolor: 'var(--c-surface-lowest)',
+                                  color: 'var(--c-on-surface)',
+                                  px: 1.25,
+                                  py: 0.75,
+                                  fontSize: '0.875rem',
+                                  fontFamily: 'var(--font-mono, monospace)',
+                                  outline: 'none',
+                                }}
                               />
-                              <TextField
-                                size="small"
-                                label="Included Limit"
+                            </Box>
+                            <Box component="label" sx={{ display: 'flex', flexDirection: 'column', gap: 0.5 }}>
+                              <Typography variant="caption" fontWeight={600} sx={{ color: 'var(--c-on-surface-variant)' }}>
+                                Included Limit
+                              </Typography>
+                              <Box
+                                component="input"
+                                type="text"
                                 value={t.limit}
-                                onChange={(e) =>
+                                onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
                                   setRevenue((p) => ({
                                     ...p,
                                     tiers: p.tiers.map((x, idx) => (idx === i ? { ...x, limit: e.target.value } : x)),
                                   }))
                                 }
+                                sx={{
+                                  width: '100%',
+                                  borderRadius: 1.5,
+                                  border: '1px solid var(--c-outline-variant)',
+                                  bgcolor: 'var(--c-surface-lowest)',
+                                  color: 'var(--c-on-surface)',
+                                  px: 1.25,
+                                  py: 0.75,
+                                  fontSize: '0.875rem',
+                                  outline: 'none',
+                                }}
                               />
-                            </Stack>
-                          </Paper>
-                        </Grid>
+                            </Box>
+                          </Stack>
+                        </Paper>
                       ))}
-                    </Grid>
+                    </Box>
                   </SectionCard>
                 </Stack>
               )}
 
               {activeTab === 'pay' && (
-                <Stack spacing={3}>
+                <SectionCard sx={{ mb: 0, display: 'flex', flexDirection: 'column', gap: 2.5 }}>
                   <Box>
-                    <Typography variant="h4" fontWeight={900}>Payments</Typography>
-                    <Typography variant="body2" color="text.secondary">
+                    <Typography variant="h6" fontWeight={700} sx={{ color: 'var(--c-on-surface)' }}>
+                      Payment Provider &amp; Checkout Settings
+                    </Typography>
+                    <Typography variant="body2" sx={{ color: 'var(--c-on-surface-variant)', mt: 0.5 }}>
                       Select your fiat payment provider and checkout mode. Provider credentials are stored in Cerulea APIs and never in the browser.
                     </Typography>
                   </Box>
-                  <Alert severity="info">
-                    No token, gas, staking, slashing, or wallet controls exist in Cerulea. Settlements run in fiat currency.
-                  </Alert>
-                  <SectionCard>
-                    <Grid container spacing={3}>
-                      <Grid xs={12} md={6}>
-                        <FormControl fullWidth>
-                          <InputLabel>Fiat Payment Provider</InputLabel>
-                          <Select
-                            value={payments.fiatProvider}
-                            label="Fiat Payment Provider"
-                            onChange={(e) => setPayments((p) => ({ ...p, fiatProvider: e.target.value }))}
-                          >
-                            <MenuItem value="Stripe">Stripe</MenuItem>
-                            <MenuItem value="PayPal">PayPal</MenuItem>
-                            <MenuItem value="Lemon Squeezy">Lemon Squeezy</MenuItem>
-                            <MenuItem value="Razorpay">Razorpay</MenuItem>
-                          </Select>
-                        </FormControl>
-                      </Grid>
-                      <Grid xs={12} md={6}>
-                        <FormControl fullWidth>
-                          <InputLabel>Checkout Choice</InputLabel>
-                          <Select
-                            value={payments.checkoutChoice}
-                            label="Checkout Choice"
-                            onChange={(e) => setPayments((p) => ({ ...p, checkoutChoice: e.target.value }))}
-                          >
-                            <MenuItem value="hosted">Hosted Payment Page (Recommended)</MenuItem>
-                            <MenuItem value="invoice">Invoice with 30-Day Terms</MenuItem>
-                          </Select>
-                        </FormControl>
-                      </Grid>
-                    </Grid>
-                  </SectionCard>
-                </Stack>
+
+                  <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, gap: 2.5 }}>
+                    <Box component="label" sx={{ display: 'flex', flexDirection: 'column', gap: 0.75 }}>
+                      <Typography variant="caption" fontWeight={600} sx={{ color: 'var(--c-on-surface)' }}>
+                        Primary Processor
+                      </Typography>
+                      <Box
+                        component="select"
+                        value={payments.fiatProvider}
+                        onChange={(e: React.ChangeEvent<HTMLSelectElement>) =>
+                          setPayments((p) => ({ ...p, fiatProvider: e.target.value }))
+                        }
+                        sx={{
+                          width: '100%',
+                          borderRadius: 1.5,
+                          border: '1px solid var(--c-outline-variant)',
+                          bgcolor: 'var(--c-surface-lowest)',
+                          color: 'var(--c-on-surface)',
+                          px: 1.5,
+                          py: 1,
+                          fontSize: '0.875rem',
+                          outline: 'none',
+                        }}
+                      >
+                        <option value="Stripe">Stripe</option>
+                        <option value="PayPal">PayPal</option>
+                        <option value="Lemon Squeezy">Lemon Squeezy</option>
+                        <option value="Razorpay">Razorpay</option>
+                      </Box>
+                    </Box>
+
+                    <Box component="label" sx={{ display: 'flex', flexDirection: 'column', gap: 0.75 }}>
+                      <Typography variant="caption" fontWeight={600} sx={{ color: 'var(--c-on-surface)' }}>
+                        Checkout Choice
+                      </Typography>
+                      <Box
+                        component="select"
+                        value={payments.checkoutChoice}
+                        onChange={(e: React.ChangeEvent<HTMLSelectElement>) =>
+                          setPayments((p) => ({ ...p, checkoutChoice: e.target.value }))
+                        }
+                        sx={{
+                          width: '100%',
+                          borderRadius: 1.5,
+                          border: '1px solid var(--c-outline-variant)',
+                          bgcolor: 'var(--c-surface-lowest)',
+                          color: 'var(--c-on-surface)',
+                          px: 1.5,
+                          py: 1,
+                          fontSize: '0.875rem',
+                          outline: 'none',
+                        }}
+                      >
+                        <option value="hosted">Hosted Payment Page (Recommended)</option>
+                        <option value="invoice">Invoice with 30-Day Terms</option>
+                      </Box>
+                    </Box>
+                  </Box>
+
+                  <Box
+                    sx={{
+                      p: 2,
+                      borderRadius: 2,
+                      bgcolor: 'var(--c-surface-low)',
+                      border: '1px solid var(--c-outline-variant)',
+                    }}
+                  >
+                    <Typography variant="caption" sx={{ color: 'var(--c-on-surface-variant)' }}>
+                      No token, gas, staking, slashing, or wallet controls exist in Cerulea. Settlements run in fiat currency ({revenue.currency}).
+                    </Typography>
+                  </Box>
+                </SectionCard>
               )}
 
               {activeTab === 'comp' && (
-                <Stack spacing={3}>
+                <SectionCard sx={{ mb: 0, display: 'flex', flexDirection: 'column', gap: 2.5 }}>
                   <Box>
-                    <Typography variant="h4" fontWeight={900}>Compliance</Typography>
-                    <Typography variant="body2" color="text.secondary">
+                    <Typography variant="h6" fontWeight={700} sx={{ color: 'var(--c-on-surface)' }}>
+                      Compliance &amp; Audit Controls
+                    </Typography>
+                    <Typography variant="body2" sx={{ color: 'var(--c-on-surface-variant)', mt: 0.5 }}>
                       Configure identity verification, region blocking, data consent, and legal links. Credentials stay in Cerulea APIs.
                     </Typography>
                   </Box>
-                  <SectionCard>
-                    <Grid container spacing={3}>
-                      <Grid xs={12} md={6}>
-                        <FormControl fullWidth>
-                          <InputLabel>Identity Check Provider</InputLabel>
-                          <Select
-                            value={compliance.identityProvider}
-                            label="Identity Check Provider"
-                            onChange={(e) => setCompliance((p) => ({ ...p, identityProvider: e.target.value }))}
+
+                  <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, gap: 2.5 }}>
+                    <Box component="label" sx={{ display: 'flex', flexDirection: 'column', gap: 0.75 }}>
+                      <Typography variant="caption" fontWeight={600} sx={{ color: 'var(--c-on-surface)' }}>
+                        Identity Check Provider
+                      </Typography>
+                      <Box
+                        component="select"
+                        value={compliance.identityProvider}
+                        onChange={(e: React.ChangeEvent<HTMLSelectElement>) =>
+                          setCompliance((p) => ({ ...p, identityProvider: e.target.value }))
+                        }
+                        sx={{
+                          width: '100%',
+                          borderRadius: 1.5,
+                          border: '1px solid var(--c-outline-variant)',
+                          bgcolor: 'var(--c-surface-lowest)',
+                          color: 'var(--c-on-surface)',
+                          px: 1.5,
+                          py: 1,
+                          fontSize: '0.875rem',
+                          outline: 'none',
+                        }}
+                      >
+                        <option value="Sumsub KYC">Sumsub KYC</option>
+                        <option value="Chainalysis KYT">Chainalysis KYT</option>
+                        <option value="DocuSign">DocuSign</option>
+                        <option value="None">None</option>
+                      </Box>
+                    </Box>
+
+                    <Box component="label" sx={{ display: 'flex', flexDirection: 'column', gap: 0.75 }}>
+                      <Typography variant="caption" fontWeight={600} sx={{ color: 'var(--c-on-surface)' }}>
+                        Verification Level
+                      </Typography>
+                      <Box
+                        component="select"
+                        value={compliance.identityLevel}
+                        onChange={(e: React.ChangeEvent<HTMLSelectElement>) =>
+                          setCompliance((p) => ({ ...p, identityLevel: e.target.value }))
+                        }
+                        sx={{
+                          width: '100%',
+                          borderRadius: 1.5,
+                          border: '1px solid var(--c-outline-variant)',
+                          bgcolor: 'var(--c-surface-lowest)',
+                          color: 'var(--c-on-surface)',
+                          px: 1.5,
+                          py: 1,
+                          fontSize: '0.875rem',
+                          outline: 'none',
+                        }}
+                      >
+                        <option value="basic">Basic (Document ID)</option>
+                        <option value="liveness">Liveness Check</option>
+                        <option value="strict">Strict (Proof of Address)</option>
+                      </Box>
+                    </Box>
+                  </Box>
+
+                  <Box>
+                    <Typography variant="caption" fontWeight={600} sx={{ color: 'var(--c-on-surface)', display: 'block', mb: 1 }}>
+                      Region Blocking
+                    </Typography>
+                    <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1 }}>
+                      {COUNTRIES.map((c) => {
+                        const blocked = compliance.geoBlock.some((g) => g.code === c.code);
+                        return (
+                          <Button
+                            key={c.code}
+                            size="small"
+                            variant={blocked ? 'contained' : 'outlined'}
+                            onClick={() =>
+                              setCompliance((p) => ({
+                                ...p,
+                                geoBlock: blocked ? p.geoBlock.filter((g) => g.code !== c.code) : [...p.geoBlock, c],
+                              }))
+                            }
+                            sx={{
+                              borderRadius: '9999px',
+                              textTransform: 'none',
+                              fontSize: '0.75rem',
+                              fontWeight: 600,
+                              borderColor: 'var(--c-outline-variant)',
+                            }}
                           >
-                            <MenuItem value="Sumsub KYC">Sumsub KYC</MenuItem>
-                            <MenuItem value="Chainalysis KYT">Chainalysis KYT</MenuItem>
-                            <MenuItem value="DocuSign">DocuSign</MenuItem>
-                            <MenuItem value="None">None</MenuItem>
-                          </Select>
-                        </FormControl>
-                      </Grid>
-                      <Grid xs={12} md={6}>
-                        <FormControl fullWidth>
-                          <InputLabel>Verification Level</InputLabel>
-                          <Select
-                            value={compliance.identityLevel}
-                            label="Verification Level"
-                            onChange={(e) => setCompliance((p) => ({ ...p, identityLevel: e.target.value }))}
-                          >
-                            <MenuItem value="basic">Basic (Document ID)</MenuItem>
-                            <MenuItem value="liveness">Liveness Check</MenuItem>
-                            <MenuItem value="strict">Strict (Proof of Address)</MenuItem>
-                          </Select>
-                        </FormControl>
-                      </Grid>
-                      <Grid xs={12}>
-                        <Autocomplete
-                          multiple
-                          options={COUNTRIES}
-                          getOptionLabel={(option) => option.label}
-                          value={compliance.geoBlock}
-                          onChange={(_, val) => setCompliance((p) => ({ ...p, geoBlock: val }))}
-                          renderInput={(params) => <TextField {...params} label="Region Blocking" placeholder="Select countries" />}
-                        />
-                      </Grid>
-                      <Grid xs={12}>
-                        <FormControlLabel
-                          control={
-                            <Switch
-                              checked={compliance.gdprConsent}
-                              onChange={(e) => setCompliance((p) => ({ ...p, gdprConsent: e.target.checked }))}
-                            />
-                          }
-                          label="Enforce Data Consent Tracking"
-                        />
-                      </Grid>
-                      <Grid xs={12} md={6}>
-                        <TextField
-                          label="Terms of Service URL"
-                          fullWidth
-                          value={compliance.termsUrl}
-                          onChange={(e) => setCompliance((p) => ({ ...p, termsUrl: e.target.value }))}
-                        />
-                      </Grid>
-                      <Grid xs={12} md={6}>
-                        <TextField
-                          label="Privacy Policy URL"
-                          fullWidth
-                          value={compliance.privacyUrl}
-                          onChange={(e) => setCompliance((p) => ({ ...p, privacyUrl: e.target.value }))}
-                        />
-                      </Grid>
-                    </Grid>
-                  </SectionCard>
-                </Stack>
+                            {c.label}
+                          </Button>
+                        );
+                      })}
+                    </Box>
+                  </Box>
+
+                  <FormControlLabel
+                    control={
+                      <Switch
+                        checked={compliance.gdprConsent}
+                        onChange={(e) => setCompliance((p) => ({ ...p, gdprConsent: e.target.checked }))}
+                      />
+                    }
+                    label="Enforce Data Consent Tracking & Audit Log Export"
+                  />
+
+                  <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, gap: 2.5 }}>
+                    <Box component="label" sx={{ display: 'flex', flexDirection: 'column', gap: 0.75 }}>
+                      <Typography variant="caption" fontWeight={600} sx={{ color: 'var(--c-on-surface)' }}>
+                        Terms of Service URL
+                      </Typography>
+                      <Box
+                        component="input"
+                        type="text"
+                        value={compliance.termsUrl}
+                        onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                          setCompliance((p) => ({ ...p, termsUrl: e.target.value }))
+                        }
+                        sx={{
+                          width: '100%',
+                          borderRadius: 1.5,
+                          border: '1px solid var(--c-outline-variant)',
+                          bgcolor: 'var(--c-surface-lowest)',
+                          color: 'var(--c-on-surface)',
+                          px: 1.5,
+                          py: 1,
+                          fontSize: '0.875rem',
+                          outline: 'none',
+                        }}
+                      />
+                    </Box>
+                    <Box component="label" sx={{ display: 'flex', flexDirection: 'column', gap: 0.75 }}>
+                      <Typography variant="caption" fontWeight={600} sx={{ color: 'var(--c-on-surface)' }}>
+                        Privacy Policy URL
+                      </Typography>
+                      <Box
+                        component="input"
+                        type="text"
+                        value={compliance.privacyUrl}
+                        onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                          setCompliance((p) => ({ ...p, privacyUrl: e.target.value }))
+                        }
+                        sx={{
+                          width: '100%',
+                          borderRadius: 1.5,
+                          border: '1px solid var(--c-outline-variant)',
+                          bgcolor: 'var(--c-surface-lowest)',
+                          color: 'var(--c-on-surface)',
+                          px: 1.5,
+                          py: 1,
+                          fontSize: '0.875rem',
+                          outline: 'none',
+                        }}
+                      />
+                    </Box>
+                  </Box>
+                </SectionCard>
               )}
 
               {activeTab === 'gov' && (
                 <Stack spacing={3}>
-                  <Box>
-                    <Typography variant="h4" fontWeight={900}>Governance and policies</Typography>
-                    <Typography variant="body2" color="text.secondary">
-                      Answer the five plain-language questions to generate valid Dynamic Consensus Framework profiles within fixed safety limits.
+                  {/* 5-Question Governance Profile Solver (STU-079) */}
+                  <SectionCard sx={{ mb: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
+                    <Stack direction="row" flexWrap="wrap" justifyContent="space-between" alignItems="center" gap={1.5}>
+                      <Typography variant="h6" fontWeight={700} sx={{ color: 'var(--c-on-surface)' }}>
+                        5-Question Governance Profile Solver
+                      </Typography>
+                      <Box
+                        sx={{
+                          px: 1.5,
+                          py: 0.5,
+                          borderRadius: '9999px',
+                          bgcolor: 'var(--c-primary)',
+                          color: '#FFFFFF',
+                        }}
+                      >
+                        <Typography variant="caption" fontWeight={700}>
+                          Profile: {chosenProfile.name}
+                        </Typography>
+                      </Box>
+                    </Stack>
+                    <Typography variant="body2" sx={{ color: 'var(--c-on-surface-variant)' }}>
+                      {chosenProfile.summary} Voting period: <strong>{chosenProfile.votingPeriodDays} days</strong> · Constitutional delay:{' '}
+                      <strong>{chosenProfile.constitutionalDelayBlocks} blocks</strong>.
                     </Typography>
-                  </Box>
 
-                  {/* 5 Plain-Language Questions (STU-079) */}
-                  <SectionCard>
-                    <Typography variant="h6" fontWeight={800} mb={2}>1. Five Declarations</Typography>
-                    <Grid container spacing={2.5}>
-                      <Grid xs={12} md={6}>
-                        <FormControl fullWidth size="small">
-                          <InputLabel>Instant confirmation vs maximum certainty</InputLabel>
-                          <Select
-                            label="Instant confirmation vs maximum certainty"
-                            value={dcfDeclarations.confirmationVsCertainty}
-                            onChange={(e) => setDcfDeclarations((p) => ({ ...p, confirmationVsCertainty: e.target.value as any }))}
-                          >
-                            <MenuItem value="instant">Prefer instant confirmation</MenuItem>
-                            <MenuItem value="balanced">Balanced confirmation and certainty</MenuItem>
-                            <MenuItem value="maximum">Prefer maximum certainty</MenuItem>
-                          </Select>
-                        </FormControl>
-                      </Grid>
-                      <Grid xs={12} md={6}>
-                        <FormControl fullWidth size="small">
-                          <InputLabel>How many organisations run infrastructure</InputLabel>
-                          <Select
-                            label="How many organisations run infrastructure"
-                            value={dcfDeclarations.organisationsCount}
-                            onChange={(e) => setDcfDeclarations((p) => ({ ...p, organisationsCount: e.target.value as any }))}
-                          >
-                            <MenuItem value="single">Single organisation</MenuItem>
-                            <MenuItem value="few">A few partner organisations (4–8)</MenuItem>
-                            <MenuItem value="many">Many independent organisations (9+)</MenuItem>
-                          </Select>
-                        </FormControl>
-                      </Grid>
-                      <Grid xs={12} md={6}>
-                        <FormControl fullWidth size="small">
-                          <InputLabel>Cost of one wrong record</InputLabel>
-                          <Select
-                            label="Cost of one wrong record"
-                            value={dcfDeclarations.wrongRecordCost}
-                            onChange={(e) => setDcfDeclarations((p) => ({ ...p, wrongRecordCost: e.target.value as any }))}
-                          >
-                            <MenuItem value="low">Low (recoverable operational data)</MenuItem>
-                            <MenuItem value="high">High (financial or contractual impact)</MenuItem>
-                            <MenuItem value="critical">Critical (national or legal registry)</MenuItem>
-                          </Select>
-                        </FormControl>
-                      </Grid>
-                      <Grid xs={12} md={6}>
-                        <FormControl fullWidth size="small">
-                          <InputLabel>During a network split</InputLabel>
-                          <Select
-                            label="During a network split"
-                            value={dcfDeclarations.partitionBehaviour}
-                            onChange={(e) => setDcfDeclarations((p) => ({ ...p, partitionBehaviour: e.target.value as any }))}
-                          >
-                            <MenuItem value="halt-for-safety">Halt commitment to guarantee safety</MenuItem>
-                            <MenuItem value="keep-serving">Keep serving reads while pausing commits</MenuItem>
-                          </Select>
-                        </FormControl>
-                      </Grid>
-                      <Grid xs={12} md={6}>
-                        <FormControl fullWidth size="small">
-                          <InputLabel>How long records must remain provable</InputLabel>
-                          <Select
-                            label="How long records must remain provable"
-                            value={dcfDeclarations.provabilitySpan}
-                            onChange={(e) => setDcfDeclarations((p) => ({ ...p, provabilitySpan: e.target.value as any }))}
-                          >
-                            <MenuItem value="standard">Standard (1 year)</MenuItem>
-                            <MenuItem value="extended">Extended (5 years)</MenuItem>
-                            <MenuItem value="archival">Archival (10–30 years)</MenuItem>
-                          </Select>
-                        </FormControl>
-                      </Grid>
-                    </Grid>
+                    <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, gap: 2 }}>
+                      <Box component="label" sx={{ display: 'flex', flexDirection: 'column', gap: 0.75 }}>
+                        <Typography variant="caption" fontWeight={600} sx={{ color: 'var(--c-on-surface)' }}>
+                          Instant confirmation vs maximum certainty
+                        </Typography>
+                        <Box
+                          component="select"
+                          value={dcfDeclarations.confirmationVsCertainty}
+                          onChange={(e: React.ChangeEvent<HTMLSelectElement>) =>
+                            setDcfDeclarations((p) => ({ ...p, confirmationVsCertainty: e.target.value as any }))
+                          }
+                          sx={{
+                            width: '100%',
+                            borderRadius: 1.5,
+                            border: '1px solid var(--c-outline-variant)',
+                            bgcolor: 'var(--c-surface-lowest)',
+                            color: 'var(--c-on-surface)',
+                            px: 1.5,
+                            py: 1,
+                            fontSize: '0.875rem',
+                            outline: 'none',
+                          }}
+                        >
+                          <option value="instant">Prefer instant confirmation</option>
+                          <option value="balanced">Balanced confirmation and certainty</option>
+                          <option value="maximum">Prefer maximum certainty</option>
+                        </Box>
+                      </Box>
+
+                      <Box component="label" sx={{ display: 'flex', flexDirection: 'column', gap: 0.75 }}>
+                        <Typography variant="caption" fontWeight={600} sx={{ color: 'var(--c-on-surface)' }}>
+                          How many organisations run infrastructure
+                        </Typography>
+                        <Box
+                          component="select"
+                          value={dcfDeclarations.organisationsCount}
+                          onChange={(e: React.ChangeEvent<HTMLSelectElement>) =>
+                            setDcfDeclarations((p) => ({ ...p, organisationsCount: e.target.value as any }))
+                          }
+                          sx={{
+                            width: '100%',
+                            borderRadius: 1.5,
+                            border: '1px solid var(--c-outline-variant)',
+                            bgcolor: 'var(--c-surface-lowest)',
+                            color: 'var(--c-on-surface)',
+                            px: 1.5,
+                            py: 1,
+                            fontSize: '0.875rem',
+                            outline: 'none',
+                          }}
+                        >
+                          <option value="single">Single organisation</option>
+                          <option value="few">A few partner organisations (4–8)</option>
+                          <option value="many">Many independent organisations (9+)</option>
+                        </Box>
+                      </Box>
+
+                      <Box component="label" sx={{ display: 'flex', flexDirection: 'column', gap: 0.75 }}>
+                        <Typography variant="caption" fontWeight={600} sx={{ color: 'var(--c-on-surface)' }}>
+                          Cost of one wrong record
+                        </Typography>
+                        <Box
+                          component="select"
+                          value={dcfDeclarations.wrongRecordCost}
+                          onChange={(e: React.ChangeEvent<HTMLSelectElement>) =>
+                            setDcfDeclarations((p) => ({ ...p, wrongRecordCost: e.target.value as any }))
+                          }
+                          sx={{
+                            width: '100%',
+                            borderRadius: 1.5,
+                            border: '1px solid var(--c-outline-variant)',
+                            bgcolor: 'var(--c-surface-lowest)',
+                            color: 'var(--c-on-surface)',
+                            px: 1.5,
+                            py: 1,
+                            fontSize: '0.875rem',
+                            outline: 'none',
+                          }}
+                        >
+                          <option value="low">Low (recoverable operational data)</option>
+                          <option value="high">High (financial or contractual impact)</option>
+                          <option value="critical">Critical (national or legal registry)</option>
+                        </Box>
+                      </Box>
+
+                      <Box component="label" sx={{ display: 'flex', flexDirection: 'column', gap: 0.75 }}>
+                        <Typography variant="caption" fontWeight={600} sx={{ color: 'var(--c-on-surface)' }}>
+                          During a network split
+                        </Typography>
+                        <Box
+                          component="select"
+                          value={dcfDeclarations.partitionBehaviour}
+                          onChange={(e: React.ChangeEvent<HTMLSelectElement>) =>
+                            setDcfDeclarations((p) => ({ ...p, partitionBehaviour: e.target.value as any }))
+                          }
+                          sx={{
+                            width: '100%',
+                            borderRadius: 1.5,
+                            border: '1px solid var(--c-outline-variant)',
+                            bgcolor: 'var(--c-surface-lowest)',
+                            color: 'var(--c-on-surface)',
+                            px: 1.5,
+                            py: 1,
+                            fontSize: '0.875rem',
+                            outline: 'none',
+                          }}
+                        >
+                          <option value="halt-for-safety">Halt commitment to guarantee safety</option>
+                          <option value="keep-serving">Keep serving reads while pausing commits</option>
+                        </Box>
+                      </Box>
+
+                      <Box component="label" sx={{ display: 'flex', flexDirection: 'column', gap: 0.75, gridColumn: { md: '1 / -1' } }}>
+                        <Typography variant="caption" fontWeight={600} sx={{ color: 'var(--c-on-surface)' }}>
+                          How long records must remain provable
+                        </Typography>
+                        <Box
+                          component="select"
+                          value={dcfDeclarations.provabilitySpan}
+                          onChange={(e: React.ChangeEvent<HTMLSelectElement>) =>
+                            setDcfDeclarations((p) => ({ ...p, provabilitySpan: e.target.value as any }))
+                          }
+                          sx={{
+                            width: '100%',
+                            borderRadius: 1.5,
+                            border: '1px solid var(--c-outline-variant)',
+                            bgcolor: 'var(--c-surface-lowest)',
+                            color: 'var(--c-on-surface)',
+                            px: 1.5,
+                            py: 1,
+                            fontSize: '0.875rem',
+                            outline: 'none',
+                          }}
+                        >
+                          <option value="standard">Standard (1 year)</option>
+                          <option value="extended">Extended (5 years)</option>
+                          <option value="archival">Archival (10–30 years)</option>
+                        </Box>
+                      </Box>
+                    </Box>
                   </SectionCard>
 
-                  {/* Fixed Safety Limits + What Recedes (STU-079) */}
-                  <Alert severity="info">
-                    <Typography variant="subtitle2" fontWeight={800} gutterBottom>Fixed Safety Limits</Typography>
+                  {/* Fixed Safety Limits (STU-079) */}
+                  <Box
+                    sx={{
+                      p: 2,
+                      borderRadius: 2.5,
+                      bgcolor: 'var(--c-surface-low)',
+                      border: '1px solid var(--c-outline-variant)',
+                    }}
+                  >
+                    <Typography variant="caption" fontWeight={700} sx={{ color: 'var(--c-on-surface)', display: 'block', mb: 0.5 }}>
+                      Fixed Safety Limits
+                    </Typography>
                     {FIXED_SAFETY_LIMITS.map((lim) => (
-                      <Typography key={lim} variant="caption" display="block">• {lim}</Typography>
+                      <Typography key={lim} variant="caption" display="block" sx={{ color: 'var(--c-on-surface-variant)' }}>
+                        • {lim}
+                      </Typography>
                     ))}
-                  </Alert>
+                  </Box>
 
                   {/* 4 Valid Profiles (STU-079) */}
-                  <SectionCard>
-                    <Typography variant="h6" fontWeight={800} mb={2}>2. Valid Deployment Profiles ({validProfiles.length})</Typography>
-                    <Grid container spacing={2}>
+                  <SectionCard sx={{ mb: 0 }}>
+                    <Typography variant="h6" fontWeight={700} mb={2} sx={{ color: 'var(--c-on-surface)' }}>
+                      Valid Deployment Profiles ({validProfiles.length})
+                    </Typography>
+                    <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, gap: 2 }}>
                       {validProfiles.map((prof) => {
                         const selected = chosenProfile.id === prof.id;
                         return (
-                          <Grid xs={12} md={6} key={prof.id}>
-                            <Paper
-                              variant="outlined"
-                              onClick={() => setSelectedProfileId(prof.id)}
-                              sx={{
-                                p: 2,
-                                borderRadius: 3,
-                                cursor: 'pointer',
-                                borderColor: selected ? 'primary.main' : 'divider',
-                                bgcolor: selected ? alpha(theme.palette.primary.main, 0.05) : 'transparent',
-                              }}
-                            >
-                              <Stack direction="row" justifyContent="space-between" alignItems="center" mb={0.5}>
-                                <Typography variant="subtitle1" fontWeight={800}>{prof.name}</Typography>
-                                {selected && <CheckCircleIcon color="primary" fontSize="small" />}
-                              </Stack>
-                              <Typography variant="body2" color="text.secondary" mb={1}>{prof.summary}</Typography>
-                              <Typography variant="caption" color="text.secondary" display="block">
-                                <strong>Partition:</strong> {prof.partitionChoice}
+                          <Paper
+                            key={prof.id}
+                            variant="outlined"
+                            onClick={() => setSelectedProfileId(prof.id)}
+                            sx={{
+                              p: 2,
+                              borderRadius: 2.5,
+                              cursor: 'pointer',
+                              borderColor: selected ? 'var(--c-primary)' : 'var(--c-outline-variant)',
+                              bgcolor: selected ? 'var(--c-surface-low)' : 'var(--c-surface-lowest)',
+                              boxShadow: selected ? '0 0 0 1px var(--c-primary)' : 'none',
+                            }}
+                          >
+                            <Stack direction="row" justifyContent="space-between" alignItems="center" mb={0.5}>
+                              <Typography variant="subtitle2" fontWeight={700} sx={{ color: 'var(--c-on-surface)' }}>
+                                {prof.name}
                               </Typography>
-                              <Typography variant="caption" color="warning.main" display="block" mt={0.5}>
-                                <strong>Trade-off:</strong> {prof.recedesNotice}
-                              </Typography>
-                            </Paper>
-                          </Grid>
+                              {selected && <CheckCircleIcon color="primary" fontSize="small" />}
+                            </Stack>
+                            <Typography variant="caption" sx={{ color: 'var(--c-on-surface-variant)', display: 'block', mb: 0.75 }}>
+                              {prof.summary}
+                            </Typography>
+                            <Typography variant="caption" sx={{ color: 'var(--c-on-surface-variant)', display: 'block' }}>
+                              <strong>Partition:</strong> {prof.partitionChoice}
+                            </Typography>
+                            <Typography variant="caption" color="warning.main" sx={{ display: 'block', mt: 0.5 }}>
+                              <strong>Trade-off:</strong> {prof.recedesNotice}
+                            </Typography>
+                          </Paper>
                         );
                       })}
-                    </Grid>
+                    </Box>
                   </SectionCard>
 
-                  {/* 4 Class Thresholds (STU-080) */}
-                  <SectionCard>
-                    <Typography variant="h6" fontWeight={800} mb={1}>3. Class Thresholds &amp; Consequences</Typography>
-                    <Typography variant="body2" color="text.secondary" mb={2}>
-                      Voting period: <strong>{chosenProfile.votingPeriodDays} days</strong> · Constitutional delay: <strong>{chosenProfile.constitutionalDelayBlocks} blocks</strong> · Custody interval: <strong>{chosenProfile.custodyIntervalBlocks} blocks</strong>
-                    </Typography>
-                    <TableContainer component={Paper} variant="outlined">
+                  {/* 4-Class Threshold Table (STU-080) */}
+                  <Paper
+                    variant="outlined"
+                    sx={{
+                      borderRadius: 3,
+                      overflow: 'hidden',
+                      bgcolor: 'var(--c-surface-lowest)',
+                      borderColor: 'var(--c-outline-variant)',
+                    }}
+                  >
+                    <Box
+                      sx={{
+                        px: 3,
+                        py: 2,
+                        borderBottom: '1px solid var(--c-outline-variant)',
+                        display: 'flex',
+                        flexWrap: 'wrap',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        gap: 1,
+                      }}
+                    >
+                      <Typography variant="h6" fontWeight={700} sx={{ color: 'var(--c-on-surface)' }}>
+                        Class Thresholds &amp; Consequences
+                      </Typography>
+                      <Typography variant="caption" sx={{ color: 'var(--c-on-surface-variant)' }}>
+                        Voting period: <strong>{chosenProfile.votingPeriodDays}d</strong> · Delay:{' '}
+                        <strong>{chosenProfile.constitutionalDelayBlocks} blocks</strong> · Custody:{' '}
+                        <strong>{chosenProfile.custodyIntervalBlocks} blocks</strong>
+                      </Typography>
+                    </Box>
+                    <TableContainer>
                       <Table size="small">
-                        <TableHead>
+                        <TableHead sx={{ bgcolor: 'var(--c-surface-low)' }}>
                           <TableRow>
-                            <TableCell>Transaction Class</TableCell>
-                            <TableCell>Weight Threshold</TableCell>
-                            <TableCell>Quorum</TableCell>
-                            <TableCell>Release Delay</TableCell>
+                            <TableCell sx={{ fontWeight: 700 }}>Transaction Class</TableCell>
+                            <TableCell sx={{ fontWeight: 700 }}>Weight Threshold</TableCell>
+                            <TableCell sx={{ fontWeight: 700 }}>Quorum</TableCell>
+                            <TableCell sx={{ fontWeight: 700 }}>Release Delay</TableCell>
                           </TableRow>
                         </TableHead>
                         <TableBody>
                           {chosenProfile.classTable.map((row) => (
                             <TableRow key={row.txClass}>
                               <TableCell sx={{ fontWeight: 700 }}>{row.txClass}</TableCell>
-                              <TableCell>{row.thresholdPct}%</TableCell>
-                              <TableCell>{row.quorumPct}%</TableCell>
+                              <TableCell sx={{ fontFamily: 'var(--font-mono, monospace)' }}>{row.thresholdPct}%</TableCell>
+                              <TableCell sx={{ fontFamily: 'var(--font-mono, monospace)' }}>{row.quorumPct}%</TableCell>
                               <TableCell>{row.delayBlocks === 0 ? 'None' : `${row.delayBlocks} blocks`}</TableCell>
                             </TableRow>
                           ))}
                         </TableBody>
                       </Table>
                     </TableContainer>
-                  </SectionCard>
+                  </Paper>
 
                   {/* Government Posture Panel (STU-081) */}
-                  <SectionCard>
-                    <Stack direction="row" justifyContent="space-between" alignItems="center" mb={1.5}>
-                      <Box>
-                        <Typography variant="h6" fontWeight={800}>4. Government Posture</Typography>
-                        <Typography variant="caption" color="text.secondary">
+                  <SectionCard sx={{ mb: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
+                    <Stack direction="row" flexWrap="wrap" justifyContent="space-between" alignItems="center" gap={2}>
+                      <Box sx={{ maxWidth: 640 }}>
+                        <Typography variant="h6" fontWeight={700} sx={{ color: 'var(--c-on-surface)' }}>
+                          Government Posture
+                        </Typography>
+                        <Typography variant="caption" sx={{ color: 'var(--c-on-surface-variant)' }}>
                           Standard defaults for Cerulea for Government: multi-organisation governance, 3,650-day retention (10 years grievance, 30 years legal audit), and residency lock.
                         </Typography>
                       </Box>
@@ -873,36 +1397,73 @@ export default function Step3({ goPrev, goNext, projectId: propProjectId }: { go
                       />
                     </Stack>
                     {applyGovtPosture && (
-                      <TextField
-                        fullWidth
-                        size="small"
-                        label="Organisations whose agreement structural changes require (comma-separated)"
-                        value={govtOrganisations}
-                        onChange={(e) => setGovtOrganisations(e.target.value)}
-                      />
+                      <Box component="label" sx={{ display: 'flex', flexDirection: 'column', gap: 0.75 }}>
+                        <Typography variant="caption" fontWeight={600} sx={{ color: 'var(--c-on-surface)' }}>
+                          Organisations whose agreement structural changes require (comma-separated)
+                        </Typography>
+                        <Box
+                          component="input"
+                          type="text"
+                          value={govtOrganisations}
+                          onChange={(e: React.ChangeEvent<HTMLInputElement>) => setGovtOrganisations(e.target.value)}
+                          sx={{
+                            width: '100%',
+                            borderRadius: 1.5,
+                            border: '1px solid var(--c-outline-variant)',
+                            bgcolor: 'var(--c-surface-lowest)',
+                            color: 'var(--c-on-surface)',
+                            px: 1.5,
+                            py: 1,
+                            fontSize: '0.875rem',
+                            outline: 'none',
+                          }}
+                        />
+                      </Box>
                     )}
                   </SectionCard>
                 </Stack>
               )}
-            </Box>
-          </Fade>
-        </Workspace>
+          </Box>
+        </Fade>
       </Box>
 
-      <Box sx={{ position: 'absolute', bottom: 32, left: '50%', transform: 'translateX(-50%)', zIndex: 100 }}>
-        <FloatingIsland elevation={6}>
-          <IconButton onClick={goPrev} size="small" sx={{ border: '1px solid', borderColor: 'divider' }}>
-            <ArrowBackIcon />
-          </IconButton>
-          <Divider orientation="vertical" flexItem sx={{ height: 20, my: 'auto' }} />
-          <IconButton size="small" color="primary" onClick={() => setHelpOpen(true)}>
-            <QuestionMarkIcon fontSize="small" />
-          </IconButton>
-          <Divider orientation="vertical" flexItem sx={{ height: 20, my: 'auto' }} />
-          <Button variant="contained" onClick={handleSaveAndNext} endIcon={<ArrowForwardIcon />} sx={{ borderRadius: 100, px: 3, fontWeight: 700 }}>
-            Save &amp; Next
+      {/* Docked Stitch Action Footer */}
+      <Box
+        sx={{
+          bgcolor: 'var(--c-surface-lowest)',
+          borderTop: '1px solid var(--c-outline-variant)',
+          px: { xs: 2, md: 4 },
+          py: 1.5,
+        }}
+      >
+        <Box sx={{ maxWidth: 1040, mx: 'auto', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 2 }}>
+          <Button
+            variant="outlined"
+            startIcon={<ArrowBackIcon />}
+            onClick={goPrev}
+            sx={{ borderRadius: 2, textTransform: 'none', fontWeight: 600, borderColor: 'var(--c-outline-variant)', color: 'var(--c-on-surface)' }}
+          >
+            Back
           </Button>
-        </FloatingIsland>
+          <Stack direction="row" spacing={1.5} alignItems="center">
+            <Button
+              variant="outlined"
+              startIcon={<QuestionMarkIcon />}
+              onClick={() => setHelpOpen(true)}
+              sx={{ borderRadius: 2, textTransform: 'none', fontWeight: 600, borderColor: 'var(--c-outline-variant)', color: 'var(--c-on-surface)' }}
+            >
+              Help
+            </Button>
+            <Button
+              variant="contained"
+              onClick={handleSaveAndNext}
+              endIcon={<ArrowForwardIcon />}
+              sx={{ borderRadius: 2, px: 3, textTransform: 'none', fontWeight: 700 }}
+            >
+              Save &amp; Next
+            </Button>
+          </Stack>
+        </Box>
       </Box>
 
       <Dialog open={helpOpen} onClose={() => setHelpOpen(false)} maxWidth="sm" fullWidth>

@@ -368,8 +368,8 @@ fn apply(plan: &MigrationPlan) {
         DEPLOYMENT,
         bounded(plan.encode())
     ));
-    assert_ok!(Schema::apply_migration(
-        RuntimeOrigin::signed(STEWARD),
+    assert_ok!(Schema::apply_approved_migration(
+        &STEWARD,
         DEPLOYMENT,
         name_of("permit").expect("the name fits"),
         plan.from_version

@@ -8,6 +8,7 @@ import {
   checkAndEvaluateFormula,
   type FormulaCollectionDef,
   type FormulaType,
+  type FormulaTypeDef,
 } from '@/lib/blueprint-formula';
 
 export function validateFormula(
@@ -63,14 +64,30 @@ export default function FormulaBar({
       }));
   }, [collections, step2Data]);
 
+  const schemaTypes = useMemo<FormulaTypeDef[]>(() => {
+    const rawTypes = (step2Data as { types?: Array<{ name?: string; kind?: string; fields?: Array<{ name?: string; type?: string; kind?: string }> }> } | undefined)?.types;
+    if (!Array.isArray(rawTypes)) return [];
+    return rawTypes
+      .filter((t): t is { name: string; kind?: string; fields?: Array<{ name?: string; type?: string; kind?: string }> } => Boolean(t?.name))
+      .map((t) => ({
+        name: t.name,
+        kind: t.kind,
+        fields: Array.isArray(t.fields)
+          ? t.fields
+              .filter((f): f is { name: string; type?: string; kind?: string } => Boolean(f?.name))
+              .map((f) => ({ name: f.name, type: String(f.type ?? f.kind ?? 'unknown') }))
+          : [],
+      }));
+  }, [step2Data]);
+
   const computedSuggestions = useMemo(
-    () => suggestions ?? buildFormulaSuggestions({ collections: schemaCollections, expectedType }),
-    [suggestions, schemaCollections, expectedType]
+    () => suggestions ?? buildFormulaSuggestions({ collections: schemaCollections, types: schemaTypes, expectedType }),
+    [suggestions, schemaCollections, schemaTypes, expectedType]
   );
 
   const result = useMemo(
-    () => checkAndEvaluateFormula(value, { collections: schemaCollections, expectedType }),
-    [value, schemaCollections, expectedType]
+    () => checkAndEvaluateFormula(value, { collections: schemaCollections, types: schemaTypes, expectedType }),
+    [value, schemaCollections, schemaTypes, expectedType]
   );
 
   const primaryFault = result.faults[0];

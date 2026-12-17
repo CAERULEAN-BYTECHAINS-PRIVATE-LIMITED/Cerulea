@@ -53,18 +53,26 @@ export default function DivisionLanding({ division }: { division: Division }) {
   const studioUrl = studioBase ? `${studioBase}${copy.studioHref}` : `/studio?division=${division}`;
 
   return (
-    <Box sx={{ minHeight: '80vh', display: 'flex', alignItems: 'center', py: 8 }}>
+    <Box sx={{ minHeight: 'calc(100vh - 64px)', display: 'flex', alignItems: 'center', py: 8, bgcolor: 'var(--c-surface)' }}>
       <Container maxWidth="md">
         <Stack spacing={3} alignItems="center" textAlign="center">
           <Chip
             label={copy.badge}
             variant="outlined"
-            sx={{ fontWeight: 800, borderColor: copy.accent, color: copy.accent === '#EEC000' ? 'text.primary' : copy.accent }}
+            sx={{
+              fontWeight: 700,
+              borderColor: copy.accent,
+              color: copy.accent === '#EEC000' ? 'var(--c-on-surface)' : copy.accent,
+              bgcolor: 'var(--c-surface-low)',
+            }}
           />
-          <Typography variant="h3" fontWeight={900}>
+          <Typography
+            variant="h3"
+            sx={{ fontFamily: '"Red Hat Text", sans-serif', fontWeight: 700, color: 'var(--c-on-surface)' }}
+          >
             {copy.title}
           </Typography>
-          <Typography variant="body1" color="text.secondary" maxWidth={680}>
+          <Typography variant="body1" sx={{ color: 'var(--c-on-surface-variant)', maxWidth: 680, lineHeight: 1.6 }}>
             {copy.subtitle}
           </Typography>
           <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} pt={1}>
@@ -77,9 +85,9 @@ export default function DivisionLanding({ division }: { division: Division }) {
                 bgcolor: copy.accent,
                 color: copy.accentText,
                 '&:hover': { bgcolor: copy.accent, opacity: 0.92 },
-                borderRadius: 999,
+                borderRadius: '8px',
                 px: 4,
-                fontWeight: 800,
+                fontWeight: 600,
               }}
             >
               Open in Studio
@@ -89,7 +97,7 @@ export default function DivisionLanding({ division }: { division: Division }) {
               href={copy.pricingHref}
               variant="outlined"
               size="large"
-              sx={{ borderRadius: 999, px: 3, fontWeight: 700 }}
+              sx={{ borderRadius: '8px', px: 3, fontWeight: 600, borderColor: 'var(--c-outline-variant)' }}
             >
               View Plans &amp; Pricing
             </Button>

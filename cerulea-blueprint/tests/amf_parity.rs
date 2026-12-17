@@ -2,21 +2,23 @@ use std::collections::BTreeMap;
 
 use cerulea_blueprint::{
     actions::{
-        AccessEntry, Action, BlockDefinition, BlockSource, Effect, Param, TransactionClass,
+        AccessEntry, Action, BlockBody, BlockOutput, BlockSource, Effect, Param, TransactionClass,
     },
     collections::{KeyRange, KeySelector},
     expression::Expr,
+    fold::{FoldBound, FoldExpr, FoldSource},
     types::{
-        ActionId, BlockId, CollectionId, FieldPath, ParamName, StateId, Timestamp, TypeExpr,
-        Value, WorkflowId,
+        ActionId, BlockId, CollectionId, FieldPath, Identity, ParamName, StateId, Timestamp,
+        TypeExpr, Value, WorkflowId,
     },
-    Identity, Path,
+    Path,
 };
 use serde::Deserialize;
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct GoldenFile {
-    composedBlocks: Vec<GoldenBlock>,
+    composed_blocks: Vec<GoldenBlock>,
     actions: Vec<GoldenAction>,
     expected: Vec<GoldenExpected>,
 }
@@ -72,11 +74,21 @@ struct GoldenAccess {
     span: String,
 }
 
-struct GoldenBlocks(BTreeMap<BlockId, BlockDefinition>);
+struct GoldenBlockDef {
+    inputs: Vec<Param>,
+    outputs: Vec<BlockOutput>,
+    effects: Vec<Effect>,
+}
+
+struct GoldenBlocks(BTreeMap<BlockId, GoldenBlockDef>);
 
 impl BlockSource for GoldenBlocks {
-    fn block(&self, id: &BlockId) -> Option<&BlockDefinition> {
-        self.0.get(id)
+    fn block(&self, id: &BlockId) -> Option<BlockBody<'_>> {
+        self.0.get(id).map(|b| BlockBody {
+            inputs: &b.inputs,
+            outputs: &b.outputs,
+            effects: &b.effects,
+        })
     }
 }
 
@@ -134,18 +146,20 @@ fn to_effect(eff: &GoldenEffect) -> Effect {
         },
         "fold" => Effect::Emit {
             event: cerulea_blueprint::types::EventId::new("folded"),
-            payload: Expr::Fold(cerulea_blueprint::fold::FoldExpr {
-                source: cerulea_blueprint::fold::FoldSource::Collection {
+            payload: Expr::Fold(Box::new(FoldExpr {
+                source: FoldSource::Collection {
                     collection: CollectionId::new(&eff.collection),
                     keys: parse_selector(eff),
                     element: TypeExpr::Text,
                 },
-                binding: ParamName::new("item"),
-                initial: Box::new(Expr::Literal(Value::Int(0))),
+                element: ParamName::new("item"),
                 accumulator: ParamName::new("acc"),
-                step: Box::new(Expr::bound("acc")),
-                limit: 10,
-            }),
+                initial: Expr::Literal(Value::Integer(0)),
+                step: Expr::bound("acc"),
+                bound: FoldBound {
+                    maximum_elements: 10,
+                },
+            })),
         },
         "run_block" => Effect::RunBlock {
             block: BlockId::new(eff.block.as_deref().unwrap_or("")),
@@ -195,13 +209,12 @@ fn rust_blueprint_matches_shared_amf_golden_vectors() {
     let golden: GoldenFile = serde_json::from_str(raw).expect("valid golden JSON");
 
     let mut blocks = BTreeMap::new();
-    for b in &golden.composedBlocks {
+    for b in &golden.composed_blocks {
         blocks.insert(
             BlockId::new(&b.id),
-            BlockDefinition {
-                id: BlockId::new(&b.id),
-                summary: "golden".to_string(),
-                params: vec![],
+            GoldenBlockDef {
+                inputs: vec![],
+                outputs: vec![],
                 effects: b.effects.iter().map(to_effect).collect(),
             },
         );
@@ -225,12 +238,14 @@ fn rust_blueprint_matches_shared_amf_golden_vectors() {
                 .map(|p| Param {
                     name: ParamName::new(&p.name),
                     ty: TypeExpr::Text,
+                    summary: "golden".to_string(),
                 })
                 .collect(),
             roles: vec![],
             preconditions: vec![],
             effects: act.effects.iter().map(to_effect).collect(),
             compensation: act.compensation.iter().map(to_effect).collect(),
+            emits: vec![],
             class,
         };
         let mut args = BTreeMap::new();
@@ -241,8 +256,8 @@ fn rust_blueprint_matches_shared_amf_golden_vectors() {
         let manifest = rust_action
             .derive_manifest(
                 &args,
-                Identity::from_bytes([1u8; 32]),
-                Timestamp::new(1),
+                Identity([1u8; 32]),
+                Timestamp::from_millis(1),
                 &block_source,
                 &Path::root(),
             )

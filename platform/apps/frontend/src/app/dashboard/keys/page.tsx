@@ -133,14 +133,14 @@ export default function KeysPage() {
   };
 
   return (
-    <Box sx={{ p: 4, maxWidth: 1100 }}>
+    <Box sx={{ width: '100%', p: { xs: 2, md: 3 }, maxWidth: 1280, mx: 'auto' }}>
       {/* Header */}
-      <Stack direction="row" alignItems="flex-start" justifyContent="space-between" mb={4}>
+      <Stack direction={{ xs: 'column', sm: 'row' }} alignItems={{ sm: 'center' }} justifyContent="space-between" mb={3} gap={2}>
         <Box>
-          <Typography variant="h4" fontWeight={900} gutterBottom>
-            Keys & Access
+          <Typography variant="h4" fontWeight={700} sx={{ color: 'var(--c-on-surface)' }}>
+            Workspace Access &amp; Signing Keys
           </Typography>
-          <Typography variant="body1" color="text.secondary">
+          <Typography variant="body2" sx={{ color: 'var(--c-on-surface-variant)' }}>
             Manage API keys, validator signing keys, and access credentials.
           </Typography>
         </Box>
@@ -148,15 +148,15 @@ export default function KeysPage() {
           variant="contained"
           startIcon={<AddIcon />}
           onClick={() => { setGeneratedKey(null); setDialogOpen(true); }}
-          sx={{ borderRadius: 999, fontWeight: 700 }}
+          sx={{ borderRadius: 2, fontWeight: 700, textTransform: 'none', px: 2.5 }}
         >
-          Generate API Key
+          Generate Key
         </Button>
       </Stack>
 
       {/* API Keys */}
-      <Paper variant="outlined" sx={{ borderRadius: 3, overflow: 'hidden', mb: 4 }}>
-        <Box sx={{ px: 3, pt: 2.5, pb: 2, borderBottom: `1px solid ${theme.palette.divider}` }}>
+      <Paper variant="outlined" sx={{ borderRadius: 2.5, overflow: 'hidden', mb: 3, bgcolor: 'var(--c-surface-lowest)', borderColor: 'var(--c-outline-variant)' }}>
+        <Box sx={{ px: 3, pt: 2.5, pb: 2, borderBottom: '1px solid var(--c-outline-variant)', bgcolor: 'var(--c-surface-low)' }}>
           <Stack direction="row" alignItems="center" gap={1} mb={0.5}>
             <KeyIcon fontSize="small" sx={{ color: 'primary.main' }} />
             <Typography variant="h6" fontWeight={800}>API Keys</Typography>

@@ -348,10 +348,10 @@ export const FAULT_FIX_CATALOG: Record<string, FaultFixDefinition> = {
   INCOMPLETE_BLUEPRINT_META: {
     code: 'INCOMPLETE_BLUEPRINT_META',
     title: 'Populate Blueprint metadata',
-    fixDescription: 'Ensure blueprint.meta carries name, version, and substrate.',
+    fixDescription: 'Ensure blueprint.meta carries name and version.',
     applyFix: (bp) => ({
       ...bp,
-      meta: { name: bp.meta?.name || 'Cerulea Application', version: bp.meta?.version || 1, substrate: 'native' },
+      meta: { name: bp.meta?.name || 'Cerulea Application', version: bp.meta?.version || 1 },
     }),
   },
 };

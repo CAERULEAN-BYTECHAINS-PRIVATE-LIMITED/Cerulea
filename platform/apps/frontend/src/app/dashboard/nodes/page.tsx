@@ -145,11 +145,13 @@ export default function NodesPage() {
   const faultTolerance = validators.length ? Math.floor((activeValidators.length / validators.length) * 100) : 0;
 
   return (
-    <Box sx={{ p: 4, maxWidth: 1200 }}>
-      <Stack direction="row" alignItems="flex-start" justifyContent="space-between" mb={4}>
+    <Box sx={{ width: '100%', p: { xs: 2, md: 3 }, maxWidth: 1280, mx: 'auto' }}>
+      <Stack direction={{ xs: 'column', sm: 'row' }} alignItems={{ sm: 'center' }} justifyContent="space-between" mb={3} gap={2}>
         <Box>
           <Stack direction="row" alignItems="center" spacing={1.5} mb={0.5}>
-            <Typography variant="h4" fontWeight={900}>Nodes</Typography>
+            <Typography variant="h4" fontWeight={700} sx={{ color: 'var(--c-on-surface)' }}>
+              Validator Nodes
+            </Typography>
             <Chip
               size="small"
               label={nodeOnline ? `Live: ${chainName || 'Cerulea Node'} (${peers ?? 0} peers)` : 'Node RPC Offline'}
@@ -158,7 +160,7 @@ export default function NodesPage() {
               sx={{ fontWeight: 700 }}
             />
           </Stack>
-          <Typography variant="body1" color="text.secondary">
+          <Typography variant="body2" sx={{ color: 'var(--c-on-surface-variant)' }}>
             Manage your validator, RPC, and archival nodes across all networks.
             {profile ? ` Committee: ${profile.committee_size} seats • Block time: ${profile.block_time_millis}ms • Epoch: ${profile.epoch_length} blocks.` : ''}
           </Typography>
@@ -166,12 +168,16 @@ export default function NodesPage() {
         <Stack direction="row" spacing={1.5}>
           <Tooltip title="Available after deployment" arrow>
             <span>
-              <Button variant="contained" startIcon={<AddIcon />} disabled sx={{ borderRadius: 999, fontWeight: 700 }}>
+              <Button variant="contained" startIcon={<AddIcon />} disabled sx={{ borderRadius: 2, fontWeight: 700, textTransform: 'none' }}>
                 Provision Node
               </Button>
             </span>
           </Tooltip>
-          <Button variant="outlined" startIcon={<VpnKeyIcon />} sx={{ borderRadius: 999, fontWeight: 700 }}>
+          <Button
+            variant="outlined"
+            startIcon={<VpnKeyIcon />}
+            sx={{ borderRadius: 2, fontWeight: 600, textTransform: 'none', borderColor: 'var(--c-outline-variant)', color: 'var(--c-on-surface)' }}
+          >
             Rotate Keys
           </Button>
         </Stack>
@@ -187,39 +193,44 @@ export default function NodesPage() {
         </Paper>
       ) : (
         <>
-          <Grid container spacing={2.5} mb={4}>
-            <Grid xs={12} sm={6} md={3}>
-              <FaultCard label="Total Nodes" value={nodes.length} sub="Across all networks" color={theme.palette.primary.main} icon={<HubIcon sx={{ fontSize: 32 }} />} />
-            </Grid>
-            <Grid xs={12} sm={6} md={3}>
-              <FaultCard label="Active" value={activeNodes.length} sub="Healthy and reachable" color={theme.palette.success.main} icon={<CheckCircleIcon sx={{ fontSize: 32 }} />} />
-            </Grid>
-            <Grid xs={12} sm={6} md={3}>
-              <FaultCard label="Down / Degraded" value={downNodes.length} sub="Require attention" color={theme.palette.error.main} icon={<ErrorIcon sx={{ fontSize: 32 }} />} />
-            </Grid>
-            <Grid xs={12} sm={6} md={3}>
-              <Paper variant="outlined" sx={{ p: 2.5, borderRadius: 3, background: alpha(theme.palette.warning.main, 0.05), borderColor: alpha(theme.palette.warning.main, 0.2) }}>
-                <Typography variant="caption" color="text.secondary" fontWeight={700} sx={{ letterSpacing: 0.5 }}>FAULT TOLERANCE</Typography>
-                <Typography variant="h4" fontWeight={900} sx={{ color: theme.palette.warning.main, mt: 0.5 }}>{faultTolerance}%</Typography>
-                <LinearProgress variant="determinate" value={faultTolerance} color={faultTolerance >= 90 ? 'success' : faultTolerance >= 66 ? 'warning' : 'error'} sx={{ mt: 1, borderRadius: 999, height: 6 }} />
-                <Stack direction="row" alignItems="center" gap={0.5} mt={0.5}>
-                  <ShieldIcon sx={{ fontSize: 12, color: 'text.secondary' }} />
-                  <Typography variant="caption" color="text.secondary">{activeValidators.length}/{validators.length} validators active</Typography>
-                </Stack>
+          <Box
+            sx={{
+              display: 'grid',
+              gridTemplateColumns: { xs: 'repeat(2, 1fr)', md: 'repeat(4, 1fr)' },
+              gap: 2,
+              mb: 3,
+            }}
+          >
+            {[
+              { label: 'Total Nodes', value: nodes.length, color: 'var(--c-on-surface)' },
+              { label: 'Active', value: activeNodes.length, color: '#0C4300' },
+              { label: 'Down / Degraded', value: downNodes.length, color: '#735C00' },
+              { label: 'Fault Tolerance', value: `${faultTolerance}% (${activeValidators.length}/${validators.length})`, color: 'var(--c-on-surface)' },
+            ].map((m) => (
+              <Paper
+                key={m.label}
+                variant="outlined"
+                sx={{
+                  p: 2,
+                  borderRadius: 2.5,
+                  bgcolor: 'var(--c-surface-lowest)',
+                  borderColor: 'var(--c-outline-variant)',
+                }}
+              >
+                <Typography variant="caption" fontWeight={600} sx={{ color: 'var(--c-on-surface-variant)', display: 'block', mb: 0.5 }}>
+                  {m.label}
+                </Typography>
+                <Typography variant="h5" fontWeight={700} sx={{ color: m.color, fontVariantNumeric: 'tabular-nums' }}>
+                  {m.value}
+                </Typography>
               </Paper>
-            </Grid>
-          </Grid>
+            ))}
+          </Box>
 
-          <Paper variant="outlined" sx={{ borderRadius: 3, overflow: 'hidden' }}>
-            <Box sx={{ px: 3, py: 2, borderBottom: `1px solid ${theme.palette.divider}` }}>
-              <Stack direction="row" alignItems="center" justifyContent="space-between">
-                <Typography variant="h6" fontWeight={800}>Node Roster</Typography>
-                <DeviceHubIcon sx={{ color: 'text.disabled' }} fontSize="small" />
-              </Stack>
-            </Box>
+          <Paper variant="outlined" sx={{ borderRadius: 2.5, overflow: 'hidden', bgcolor: 'var(--c-surface-lowest)', borderColor: 'var(--c-outline-variant)' }}>
             <TableContainer>
               <Table>
-                <TableHead>
+                <TableHead sx={{ bgcolor: 'var(--c-surface-low)' }}>
                   <TableRow>
                     {['Node ID', 'Network', 'Role', 'Status', 'Region', 'CPU', 'Memory', 'Uptime', 'Actions'].map((h) => (
                       <TableCell key={h} sx={{ fontWeight: 700, color: 'text.secondary', fontSize: '0.75rem', letterSpacing: 0.5 }}>{h.toUpperCase()}</TableCell>

@@ -94,6 +94,7 @@ fn clean() -> Integrations {
             attestation: attestation(),
             summary: "The bank posts a rate.".to_string(),
         }],
+        providers: Vec::new(),
     }
 }
 

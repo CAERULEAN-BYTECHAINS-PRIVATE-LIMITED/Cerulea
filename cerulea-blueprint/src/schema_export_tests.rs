@@ -57,7 +57,7 @@ fn the_document_carries_every_section_the_interface_layer_reads() {
     assert_eq!(document["title"], "land registry");
     assert_eq!(document["x-cerulea"]["carriesEconomics"], true);
     assert_eq!(document["x-cerulea"]["revision"], 1);
-    assert_eq!(document["x-cerulea"]["schemaVersion"], "1.0.0");
+    assert_eq!(document["x-cerulea"]["schemaVersion"], "1.1.0");
     let stage = &document["$defs"]["stage"];
     assert_eq!(stage["enum"], serde_json::json!(["draft", "recorded"]));
     assert_eq!(
@@ -123,4 +123,37 @@ fn the_view_and_event_schemas_stand_alone() {
         "encrypted payload"
     );
     assert!(collections.contains(&CollectionId::new("ledger")));
+}
+
+#[test]
+fn the_static_blueprint_json_schema_matches_rust_blueprint_definitions() {
+    let raw = include_str!("../schema/blueprint.schema.json");
+    let doc: Parsed = serde_json::from_str(raw).expect("valid blueprint.schema.json");
+    assert_eq!(
+        doc["x-cerulea"]["schemaVersion"].as_str(),
+        Some(crate::BLUEPRINT_SCHEMA_VERSION.to_string().as_str()),
+        "blueprint.schema.json x-cerulea.schemaVersion must match BLUEPRINT_SCHEMA_VERSION"
+    );
+    let props = doc["properties"]
+        .as_object()
+        .expect("blueprint.schema.json has top-level properties");
+    assert!(props.contains_key("meta"));
+    let sections = doc["x-cerulea"]["sections"]
+        .as_array()
+        .expect("blueprint.schema.json x-cerulea.sections is an array");
+    for section in sections {
+        let name = section.as_str().expect("section name string");
+        assert!(
+            props.contains_key(name),
+            "top-level properties missing declared section `{name}`"
+        );
+    }
+    let schema_components = doc["$defs"]["ComponentKind"]["enum"]
+        .as_array()
+        .expect("$defs.ComponentKind.enum is an array");
+    assert_eq!(
+        schema_components.len(),
+        crate::interface::ComponentKind::every().len(),
+        "blueprint.schema.json ComponentKind enum count must match ComponentKind::every()"
+    );
 }

@@ -101,6 +101,13 @@ pub fn deployments() -> Vec<DeploymentId> {
     pallet_cerulea_logic::Installed::<Runtime>::iter_keys().collect()
 }
 
+/// The active delivery substrate label (`"native"`, `"wasm"`, or `"evm"`) for one deployment (`BLP-031`).
+pub fn deployment_substrate(deployment: DeploymentId) -> Option<Vec<u8>> {
+    pallet_cerulea_logic::DeploymentSubstrates::<Runtime>::get(deployment)
+        .or_else(|| pallet_cerulea_logic::Installed::<Runtime>::get(deployment).map(|bp| bp.meta.substrate))
+        .map(|s| s.label().as_bytes().to_vec())
+}
+
 /// The content address of the Blueprint one deployment runs.
 pub fn blueprint_address(deployment: DeploymentId) -> Option<[u8; 32]> {
     pallet_cerulea_logic::Installed::<Runtime>::get(deployment).map(|held| held.id().0)
@@ -173,10 +180,13 @@ pub fn records(
         None => return Vec::new(),
     };
     let ceiling = bounded_limit(limit);
-    pallet_cerulea_state::Pallet::<Runtime>::record_keys(&deployment, &id, READ_CEILING)
+    pallet_cerulea_state::Pallet::<Runtime>::record_keys_with_prefix(
+        &deployment,
+        &id,
+        &prefix,
+        ceiling,
+    )
         .into_iter()
-        .filter(|held| held.as_slice().starts_with(prefix.as_slice()))
-        .take(ceiling as usize)
         .filter_map(|held| record_at(deployment, &id, &collection, &held))
         .collect()
 }
@@ -310,6 +320,15 @@ pub fn resolve_permission(
             fix: denial.fix.clone().into_bytes(),
         },
     }
+}
+
+/// The active roles of one actor at the state being queried.
+pub fn actor_roles(deployment: DeploymentId, actor: AccountId) -> Vec<Vec<u8>> {
+    let now = pallet_cerulea_state::Pallet::<Runtime>::now_millis();
+    pallet_cerulea_identity::Pallet::<Runtime>::active_roles(&deployment, &actor, now)
+        .iter()
+        .map(name_bytes)
+        .collect()
 }
 
 /// What one role reaches in one collection.

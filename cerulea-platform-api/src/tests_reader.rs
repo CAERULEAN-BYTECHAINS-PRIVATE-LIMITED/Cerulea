@@ -404,6 +404,15 @@ impl LocalRuntime {
                 }
                 .encode()
             }
+            "CeruleaPlatformApi_actor_roles" => {
+                let (deployment, actor): (DeploymentId, u64) = args(name, params)?;
+                let mut roles: Vec<Vec<u8>> = self.grants.iter()
+                    .filter(|held| Self::held(&deployment) && held.0 == actor)
+                    .map(|held| held.3.clone()).collect();
+                roles.sort();
+                roles.dedup();
+                roles.encode()
+            }
             "CeruleaPlatformApi_simulate_as_role" => {
                 let (deployment, role, collection): (DeploymentId, Vec<u8>, Vec<u8>) =
                     args(name, params)?;

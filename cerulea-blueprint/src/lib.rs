@@ -31,6 +31,7 @@ pub mod governance;
 pub mod identities;
 pub mod integrations;
 pub mod interface;
+pub mod migrate;
 pub mod permissions;
 pub mod rules;
 #[cfg(feature = "std")]
@@ -85,21 +86,21 @@ use alloc::{
     string::{String, ToString},
     vec::Vec,
 };
-use codec::{Decode, Encode};
+use codec::{Decode, DecodeWithMemTracking, Encode, MaxEncodedLen};
 use scale_info::TypeInfo;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    actions::Action, collections::Collection, compose::Block, economics::Economics,
+    actions::Action, collections::{Collection, EncryptedField}, compose::Block, economics::Economics,
     events::EventDef, governance::Governance, identities::Identities, integrations::Integrations,
-    interface::Interface, permissions::Permissions, rules::Rules, types::TypeDef, views::View,
+    interface::Interface, permissions::Permissions, rules::Rules, types::{TypeDef, Value}, views::View,
     workflows::Workflow,
 };
 
 /// The schema version of the Blueprint type set carried by this crate.
 pub const BLUEPRINT_SCHEMA_VERSION: SchemaVersion = SchemaVersion {
     major: 1,
-    minor: 0,
+    minor: 2,
     patch: 0,
 };
 
@@ -121,6 +122,7 @@ pub const BLUEPRINT_DOMAIN: &[u8] = b"cerulea.blueprint.v1";
     Hash,
     Encode,
     Decode,
+    DecodeWithMemTracking,
     TypeInfo,
     Serialize,
     Deserialize,
@@ -196,6 +198,8 @@ impl Default for VersionStamp {
     Hash,
     Encode,
     Decode,
+    DecodeWithMemTracking,
+    MaxEncodedLen,
     TypeInfo,
     Serialize,
     Deserialize,
@@ -245,7 +249,7 @@ pub struct BlueprintMeta {
     pub owner: String,
     /// The version stamp.
     pub version: VersionStamp,
-    /// Explicit deployment target substrate (`Native`, `Wasm`, or `Evm`).
+    /// Legacy SCALE field. New deployment choices live in runtime selection storage.
     #[serde(default)]
     pub substrate: SubstrateTarget,
 }
@@ -262,10 +266,95 @@ impl BlueprintMeta {
         }
     }
 
-    /// Return a copy of this header targeting the given execution substrate.
+    /// Preserve the legacy metadata constructor for stored v1 Blueprints.
     pub fn with_substrate(mut self, substrate: SubstrateTarget) -> Self {
         self.substrate = substrate;
         self
+    }
+}
+
+/// One selected outcome in the Studio composition graph.
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Encode, Decode, TypeInfo, Serialize, Deserialize)]
+pub struct SelectedOutcome {
+    /// Stable identifier of the selected outcome.
+    pub id: String,
+    /// Optional display title chosen in Studio.
+    pub title: Option<String>,
+    #[serde(default, rename = "moduleIds")]
+    /// Module identifiers that realize this outcome.
+    pub module_ids: Vec<String>,
+}
+
+/// One installed module and its typed configuration.
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Encode, Decode, TypeInfo, Serialize, Deserialize)]
+pub struct SelectedModule {
+    /// Stable module identifier.
+    pub id: String,
+    /// Optional display name.
+    pub name: Option<String>,
+    #[serde(default)]
+    /// Typed configuration values supplied to the module.
+    pub params: alloc::collections::BTreeMap<String, Value>,
+}
+
+/// A typed link between named elements of the composition graph.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Encode, Decode, TypeInfo, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CompositionLinkKind {
+    /// The source depends on the target.
+    Requires,
+    /// The source sends data to the target.
+    Feeds,
+    /// The source starts the target.
+    Triggers,
+    /// The source controls the target.
+    Governs,
+}
+
+/// One directed relationship between selected composition elements.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Encode, Decode, TypeInfo, Serialize, Deserialize)]
+pub struct CompositionLink {
+    /// Identifier of the upstream element.
+    pub source: String,
+    /// Identifier of the downstream element.
+    pub target: String,
+    /// Relationship carried by this link.
+    pub kind: CompositionLinkKind,
+}
+
+/// Records which selected module supplied an element in a Blueprint section.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Encode, Decode, TypeInfo, Serialize, Deserialize)]
+pub struct ModuleContribution {
+    /// Identifier of the module that supplied the element.
+    pub module_id: String,
+    /// Blueprint section containing the element.
+    pub section: String,
+    /// Identifier of the supplied element.
+    pub element_id: String,
+}
+
+/// Studio selections carried by the same content-addressed Blueprint.
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Encode, Decode, TypeInfo, Serialize, Deserialize)]
+pub struct BlueprintComposition {
+    #[serde(default)]
+    /// Outcomes selected for this deployment.
+    pub outcomes: Vec<SelectedOutcome>,
+    #[serde(default)]
+    /// Installed modules and their typed settings.
+    pub modules: Vec<SelectedModule>,
+    #[serde(default)]
+    /// Directed links between the selected elements.
+    pub links: Vec<CompositionLink>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    /// Provenance of each module-supplied Blueprint element.
+    pub contributions: Vec<ModuleContribution>,
+}
+
+impl BlueprintComposition {
+    /// Whether the composition carries no selected elements or links.
+    pub fn is_empty(&self) -> bool {
+        self.outcomes.is_empty() && self.modules.is_empty() && self.links.is_empty()
+            && self.contributions.is_empty()
     }
 }
 
@@ -281,8 +370,6 @@ impl BlueprintMeta {
     Eq,
     PartialOrd,
     Ord,
-    Encode,
-    Decode,
     TypeInfo,
     Serialize,
     Deserialize,
@@ -326,6 +413,98 @@ pub struct Blueprint {
     /// deployment that publishes no application leaves this section out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub interface: Option<Interface>,
+    /// The selected outcomes, modules and links of this Blueprint.
+    #[serde(default, skip_serializing_if = "BlueprintComposition::is_empty")]
+    pub composition: BlueprintComposition,
+    /// Field-level encryption declarations introduced in schema 1.2.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub encrypted_fields: Vec<EncryptedField>,
+}
+
+// Version 1.0 ended after `interface`. Version 1.1 appends composition.
+// Keeping that prefix byte-identical lets nodes decode already stored v1.0
+// Blueprints while making new selections part of the content address.
+impl Encode for Blueprint {
+    fn size_hint(&self) -> usize { 0 }
+
+    fn encode_to<O: codec::Output + ?Sized>(&self, dest: &mut O) {
+        self.meta.encode_to(dest);
+        self.types.encode_to(dest);
+        self.collections.encode_to(dest);
+        self.identities.encode_to(dest);
+        self.permissions.encode_to(dest);
+        self.rules.encode_to(dest);
+        self.actions.encode_to(dest);
+        self.workflows.encode_to(dest);
+        self.events.encode_to(dest);
+        self.views.encode_to(dest);
+        if self.meta.version.schema.minor == 0 {
+            integrations::LegacyIntegrations::from(&self.integrations).encode_to(dest);
+        } else {
+            self.integrations.encode_to(dest);
+        }
+        self.governance.encode_to(dest);
+        if self.meta.version.schema.minor == 0 {
+            self.economics.as_ref().map(economics::LegacyEconomics::from).encode_to(dest);
+        } else {
+            self.economics.encode_to(dest);
+        }
+        self.blocks.encode_to(dest);
+        self.interface.encode_to(dest);
+        if self.meta.version.schema.minor >= 1 || !self.composition.is_empty() {
+            self.composition.encode_to(dest);
+        }
+        if self.meta.version.schema.minor >= 2 || !self.encrypted_fields.is_empty() {
+            self.encrypted_fields.encode_to(dest);
+        }
+    }
+}
+
+// The version-aware encoder writes the same bytes for a Blueprint value and
+// for a reference to that value, as required by FRAME storage codecs.
+impl codec::EncodeLike for Blueprint {}
+
+impl Decode for Blueprint {
+    fn decode<I: codec::Input>(input: &mut I) -> Result<Self, codec::Error> {
+        let meta = BlueprintMeta::decode(input)?;
+        let types = Vec::<TypeDef>::decode(input)?;
+        let collections = Vec::<Collection>::decode(input)?;
+        let identities = Identities::decode(input)?;
+        let permissions = Permissions::decode(input)?;
+        let rules = Rules::decode(input)?;
+        let actions = Vec::<Action>::decode(input)?;
+        let workflows = Vec::<Workflow>::decode(input)?;
+        let events = Vec::<EventDef>::decode(input)?;
+        let views = Vec::<View>::decode(input)?;
+        let integrations = if meta.version.schema.minor == 0 {
+            Integrations::from(integrations::LegacyIntegrations::decode(input)?)
+        } else {
+            Integrations::decode(input)?
+        };
+        let governance = Governance::decode(input)?;
+        let economics = if meta.version.schema.minor == 0 {
+            Option::<economics::LegacyEconomics>::decode(input)?.map(Economics::from)
+        } else {
+            Option::<Economics>::decode(input)?
+        };
+        let blocks = Vec::<Block>::decode(input)?;
+        let interface = Option::<Interface>::decode(input)?;
+        let composition = if meta.version.schema.minor >= 1 {
+            BlueprintComposition::decode(input)?
+        } else {
+            BlueprintComposition::default()
+        };
+        let encrypted_fields = if meta.version.schema.minor >= 2 {
+            Vec::<EncryptedField>::decode(input)?
+        } else {
+            Vec::new()
+        };
+        Ok(Self {
+            meta, types, collections, identities, permissions, rules, actions,
+            workflows, events, views, integrations, governance, economics,
+            blocks, interface, composition, encrypted_fields,
+        })
+    }
 }
 
 /// Maximum permitted serialized Blueprint size in bytes (4 MiB).
@@ -391,6 +570,8 @@ impl Blueprint {
             economics: None,
             blocks: Vec::new(),
             interface: None,
+            composition: BlueprintComposition::default(),
+            encrypted_fields: Vec::new(),
         }
     }
 
@@ -413,7 +594,7 @@ impl Blueprint {
                 format!("Reduce the Blueprint below {MAX_BLUEPRINT_BYTES} bytes."),
             ));
         }
-        let section_counts: [(&str, usize); 7] = [
+        let section_counts: [(&str, usize); 12] = [
             ("types", self.types.len()),
             ("collections", self.collections.len()),
             ("actions", self.actions.len()),
@@ -421,6 +602,11 @@ impl Blueprint {
             ("events", self.events.len()),
             ("views", self.views.len()),
             ("blocks", self.blocks.len()),
+            ("composition.outcomes", self.composition.outcomes.len()),
+            ("composition.modules", self.composition.modules.len()),
+            ("composition.links", self.composition.links.len()),
+            ("composition.contributions", self.composition.contributions.len()),
+            ("encrypted_fields", self.encrypted_fields.len()),
         ];
         for (section, count) in section_counts {
             if count > MAX_BLUEPRINT_COLLECTION_ITEMS {
@@ -438,6 +624,25 @@ impl Blueprint {
         }
 
         self.validate_meta(&root.field("meta"), &mut report);
+        self.validate_composition(&root.field("composition"), &mut report);
+        self.validate_encrypted_fields(&root.field("encrypted_fields"), &mut report);
+        if self.meta.version.schema.minor == 0
+            && self.economics.as_ref().is_some_and(|section| section.commercial.is_some()) {
+            report.push(Diagnostic::new(
+                DiagnosticCode::SchemaVersionMismatch,
+                root.field("economics").field("commercial"),
+                "Fiat revenue and payment terms require Blueprint schema 1.1 or later.",
+                "Migrate this Blueprint to schema 1.1 before declaring commercial terms.",
+            ));
+        }
+        if self.meta.version.schema.minor == 0 && !self.integrations.providers.is_empty() {
+            report.push(Diagnostic::new(
+                DiagnosticCode::SchemaVersionMismatch,
+                root.field("integrations").field("providers"),
+                "Provider selections require Blueprint schema 1.1 or later.",
+                "Migrate this Blueprint to schema 1.1 before selecting providers.",
+            ));
+        }
 
         // The registry pass and the section pass report the same repeated
         // names. The section pass owns the report, so this copy stays quiet.
@@ -684,6 +889,196 @@ impl Blueprint {
                 "The Blueprint was written for a schema version this runtime cannot read.",
                 "Run the Studio migration for this Blueprint before deployment.",
             ));
+        }
+    }
+
+    fn validate_composition(&self, path: &Path, report: &mut Report) {
+        if !self.composition.is_empty() && self.meta.version.schema.minor < 1 {
+            report.push(Diagnostic::new(
+                DiagnosticCode::SchemaVersionMismatch,
+                path.clone(),
+                "Composition selections require Blueprint schema 1.1 or later.",
+                "Migrate the Blueprint to schema 1.1 before selecting outcomes, modules or links.",
+            ));
+        }
+        let mut names = alloc::collections::BTreeSet::new();
+        let mut module_names = alloc::collections::BTreeSet::new();
+        for (index, module) in self.composition.modules.iter().enumerate() {
+            let here = path.field("modules").index(index).field("id");
+            if module.id.trim().is_empty() {
+                report.push(Diagnostic::new(DiagnosticCode::MissingValue, here, "The selected module has no identifier.", "Name the module."));
+            } else if !names.insert(module.id.as_str()) {
+                report.push(Diagnostic::new(DiagnosticCode::DuplicateIdentifier, here, "Two composition entries share an identifier.", "Give each entry a distinct identifier."));
+            }
+            module_names.insert(module.id.as_str());
+        }
+        for (index, outcome) in self.composition.outcomes.iter().enumerate() {
+            let here = path.field("outcomes").index(index);
+            if outcome.id.trim().is_empty() {
+                report.push(Diagnostic::new(DiagnosticCode::MissingValue, here.field("id"), "The selected outcome has no identifier.", "Name the outcome."));
+            } else if !names.insert(outcome.id.as_str()) {
+                report.push(Diagnostic::new(DiagnosticCode::DuplicateIdentifier, here.field("id"), "Two composition entries share an identifier.", "Give each entry a distinct identifier."));
+            }
+            for (position, module_id) in outcome.module_ids.iter().enumerate() {
+                if !module_names.contains(module_id.as_str()) {
+                    report.push(Diagnostic::new(DiagnosticCode::DanglingReference, here.field("moduleIds").index(position), "The outcome names a module that is not selected.", "Select the named module or remove it from this outcome."));
+                }
+            }
+        }
+        let mut link_targets = names.clone();
+        for id in self.types.iter().map(|item| item.id().as_str())
+            .chain(self.collections.iter().map(|item| item.id.as_str()))
+            .chain(self.actions.iter().map(|item| item.id.as_str()))
+            .chain(self.workflows.iter().map(|item| item.id.as_str()))
+            .chain(self.events.iter().map(|item| item.id.as_str()))
+            .chain(self.views.iter().map(|item| item.id.as_str()))
+            .chain(self.blocks.iter().map(|item| item.id.as_str())) {
+            link_targets.insert(id);
+        }
+        for (index, link) in self.composition.links.iter().enumerate() {
+            let here = path.field("links").index(index);
+            if !link_targets.contains(link.source.as_str()) {
+                report.push(Diagnostic::new(DiagnosticCode::DanglingReference, here.field("source"), "The link source is absent from this Blueprint.", "Point the link at a declared Blueprint element."));
+            }
+            if !link_targets.contains(link.target.as_str()) {
+                report.push(Diagnostic::new(DiagnosticCode::DanglingReference, here.field("target"), "The link target is absent from this Blueprint.", "Point the link at a declared Blueprint element."));
+            }
+        }
+        let mut seen_contributions = alloc::collections::BTreeSet::new();
+        for (index, contribution) in self.composition.contributions.iter().enumerate() {
+            let here = path.field("contributions").index(index);
+            if !module_names.contains(contribution.module_id.as_str()) {
+                report.push(Diagnostic::new(DiagnosticCode::DanglingReference, here.field("module_id"), "The contributor module is not selected.", "Select the module or remove this contribution."));
+            }
+            if !seen_contributions.insert((contribution.section.as_str(), contribution.element_id.as_str(), contribution.module_id.as_str())) {
+                report.push(Diagnostic::new(DiagnosticCode::DuplicateIdentifier, here.clone(), "The same module contribution is declared twice.", "Keep one contribution for this element and module."));
+            }
+            let declared = match contribution.section.as_str() {
+                "types" => self.types.iter().any(|item| item.id().as_str() == contribution.element_id),
+                "collections" => self.collections.iter().any(|item| item.id.as_str() == contribution.element_id),
+                "rules" => self.rules.invariants.iter().any(|item| item.id.as_str() == contribution.element_id)
+                    || self.rules.preconditions.iter().any(|item| item.id.as_str() == contribution.element_id),
+                "actions" => self.actions.iter().any(|item| item.id.as_str() == contribution.element_id),
+                "workflows" => self.workflows.iter().any(|item| item.id.as_str() == contribution.element_id),
+                "events" => self.events.iter().any(|item| item.id.as_str() == contribution.element_id),
+                "views" => self.views.iter().any(|item| item.id.as_str() == contribution.element_id),
+                "blocks" => self.blocks.iter().any(|item| item.id.as_str() == contribution.element_id),
+                _ => false,
+            };
+            if !declared {
+                report.push(Diagnostic::new(DiagnosticCode::DanglingReference, here.field("element_id"), "The contributed element is absent from the named section.", "Point the contribution at a declared Blueprint element."));
+            }
+        }
+        let mut requires = alloc::collections::BTreeMap::<String, Vec<String>>::new();
+        for link in &self.composition.links {
+            if link.kind == CompositionLinkKind::Requires {
+                requires.entry(link.source.clone()).or_default().push(link.target.clone());
+            }
+        }
+        if let Some(cycle) = find_cycle(&requires) {
+            report.push(Diagnostic::new(DiagnosticCode::CycleDetected, path.field("links"),
+                &format!("The composition requirements form a cycle: {}.", cycle.join(" → ")),
+                "Remove one requires link in the cycle."));
+        }
+    }
+
+    fn validate_encrypted_fields(&self, path: &Path, report: &mut Report) {
+        if !self.encrypted_fields.is_empty() && self.meta.version.schema.minor < 2 {
+            report.push(Diagnostic::new(
+                DiagnosticCode::SchemaVersionMismatch, path.clone(),
+                "Field encryption declarations require Blueprint schema 1.2 or later.",
+                "Migrate this Blueprint to schema 1.2 before declaring encrypted fields.",
+            ));
+        }
+        let mut seen = alloc::collections::BTreeSet::new();
+        for (position, policy) in self.encrypted_fields.iter().enumerate() {
+            let here = path.index(position);
+            if let Err(error) = policy.collection.validate(&here.field("collection")) { report.push(error); }
+            if let Err(error) = policy.field.validate(&here.field("field")) { report.push(error); }
+            if !seen.insert((&policy.collection, &policy.field)) {
+                report.push(Diagnostic::new(DiagnosticCode::DuplicateIdentifier, here.clone(),
+                    "The same field is declared encrypted twice.", "Keep one encryption policy per field."));
+            }
+            let Some(collection) = self.collections.iter().find(|item| item.id == policy.collection) else {
+                report.push(Diagnostic::new(DiagnosticCode::DanglingReference, here.field("collection"),
+                    "The encrypted field names an absent collection.", "Choose a declared collection."));
+                continue;
+            };
+            if !matches!(&collection.privacy,
+                crate::collections::PrivacyClass::Open | crate::collections::PrivacyClass::Encrypted { .. }) {
+                report.push(Diagnostic::new(DiagnosticCode::ValueOutOfRange, here.field("collection"),
+                    "Client-sealed fields require an open or encrypted collection.",
+                    "Choose an open or encrypted collection for this field."));
+            }
+            let Some(crate::types::TypeDef::Record(record)) = self.types.iter()
+                .find(|item| item.id() == &collection.record_type) else {
+                continue;
+            };
+            if record.field(&policy.field).is_none() {
+                report.push(Diagnostic::new(DiagnosticCode::DanglingReference, here.field("field"),
+                    "The encrypted field is absent from the collection record type.", "Choose a declared record field."));
+            } else if !matches!(record.field(&policy.field).map(|field| &field.ty), Some(crate::types::TypeExpr::Optional(_))) {
+                report.push(Diagnostic::new(DiagnosticCode::ValueOutOfRange, here.field("field"),
+                    "An encrypted field needs an optional typed placeholder in the public record.",
+                    "Declare the field as Optional and store its ciphertext separately."));
+            }
+            if collection.primary_key.0.first() == Some(&policy.field)
+                || collection.indexes.iter().any(|index| index.fields.iter().any(|path| path.0.first() == Some(&policy.field))) {
+                report.push(Diagnostic::new(DiagnosticCode::ValueOutOfRange, here.field("field"),
+                    "An encrypted field cannot be a primary or secondary index key.",
+                    "Choose a non-indexed field; ciphertext cannot preserve index ordering."));
+            }
+            if policy.key_holders.is_empty() {
+                report.push(Diagnostic::new(DiagnosticCode::MissingValue, here.field("key_holders"),
+                    "The encrypted field has no key-holder role.", "Name at least one declared role."));
+            }
+            let mut roles = alloc::collections::BTreeSet::new();
+            for (role_index, role) in policy.key_holders.iter().enumerate() {
+                let role_path = here.field("key_holders").index(role_index);
+                if let Err(error) = role.validate(&role_path) { report.push(error); }
+                if !self.identities.has_role(role) {
+                    report.push(self.identities.missing_role(role, role_path.clone().location()));
+                }
+                if !roles.insert(role) {
+                    report.push(Diagnostic::new(DiagnosticCode::DuplicateIdentifier, role_path,
+                        "The same key-holder role is listed twice.", "Keep each role once."));
+                }
+            }
+        }
+        for collection in self.collections.iter() {
+            let crate::collections::PrivacyClass::Encrypted { key_holders } = &collection.privacy else { continue };
+            if self.meta.version.schema.minor < 2 { continue; }
+            let here = path.field(collection.id.as_str());
+            if collection.primary_key.0.len() != 1 || !collection.indexes.is_empty() {
+                report.push(Diagnostic::new(DiagnosticCode::ValueOutOfRange, here.clone(),
+                    "An encrypted collection needs one public primary key and no secondary indexes.",
+                    "Keep one direct primary field and remove secondary indexes before encryption."));
+            }
+            let Some(crate::types::TypeDef::Record(record)) = self.types.iter()
+                .find(|item| item.id() == &collection.record_type) else { continue };
+            if record.fields.len() <= 1 {
+                report.push(Diagnostic::new(DiagnosticCode::MissingValue, here.clone(),
+                    "An encrypted collection has no value field to seal.",
+                    "Declare a value field apart from the public primary key."));
+            }
+            let primary = collection.primary_key.0.first();
+            for field in record.fields.iter().filter(|field| Some(&field.name) != primary) {
+                let policy = self.encrypted_fields.iter().find(|policy|
+                    policy.collection == collection.id && policy.field == field.name);
+                let Some(policy) = policy else {
+                    report.push(Diagnostic::new(DiagnosticCode::MissingValue, here.field(field.name.as_str()),
+                        "An encrypted collection has a field without a client-sealed policy.",
+                        "Declare this field encrypted so its value never enters public record storage."));
+                    continue;
+                };
+                let declared: alloc::collections::BTreeSet<_> = key_holders.iter().collect();
+                let supplied: alloc::collections::BTreeSet<_> = policy.key_holders.iter().collect();
+                if declared != supplied {
+                    report.push(Diagnostic::new(DiagnosticCode::ValueOutOfRange, here.field(field.name.as_str()),
+                        "The field's key holders differ from the encrypted collection roles.",
+                        "Use the collection's exact key-holder roles for every encrypted field."));
+                }
+            }
         }
     }
 }
@@ -1274,7 +1669,7 @@ mod tests {
     }
 
     #[test]
-    fn substrate_target_round_trips_and_defaults_on_legacy_json() {
+    fn substrate_target_round_trips_and_legacy_meta_remains_readable() {
         for target in [
             SubstrateTarget::Native,
             SubstrateTarget::Wasm,
@@ -1286,7 +1681,6 @@ mod tests {
             let encoded = meta.encode();
             let decoded = BlueprintMeta::decode(&mut &encoded[..]).expect("SCALE decode");
             assert_eq!(decoded, meta);
-
             let json = serde_json::to_string(&meta).expect("JSON serialize");
             let from_json: BlueprintMeta = serde_json::from_str(&json).expect("JSON deserialize");
             assert_eq!(from_json, meta);
@@ -1296,16 +1690,51 @@ mod tests {
         assert_eq!(SubstrateTarget::Wasm.label(), "wasm");
         assert_eq!(SubstrateTarget::Evm.label(), "evm");
 
-        // Legacy JSON missing `substrate` defaults to `SubstrateTarget::Native`.
         let mut legacy = serde_json::to_value(BlueprintMeta::new(
             "registry",
             "A test registry.",
             "Authority",
-        ))
-        .unwrap();
+        )).expect("BlueprintMeta JSON");
         legacy.as_object_mut().unwrap().remove("substrate");
-        let parsed: BlueprintMeta =
-            serde_json::from_value(legacy).expect("legacy BlueprintMeta JSON must deserialize");
+        let parsed: BlueprintMeta = serde_json::from_value(legacy).expect("legacy metadata");
         assert_eq!(parsed.substrate, SubstrateTarget::Native);
+    }
+
+    #[test]
+    fn version_one_zero_encoding_remains_readable_and_composition_changes_the_address() {
+        let mut legacy = sample();
+        legacy.meta.version.schema.minor = 0;
+        let legacy_bytes = legacy.encode();
+        let mut v1_bytes = Vec::new();
+        v1_bytes.extend(legacy.meta.encode());
+        v1_bytes.extend(legacy.types.encode());
+        v1_bytes.extend(legacy.collections.encode());
+        v1_bytes.extend(legacy.identities.encode());
+        v1_bytes.extend(legacy.permissions.encode());
+        v1_bytes.extend(legacy.rules.encode());
+        v1_bytes.extend(legacy.actions.encode());
+        v1_bytes.extend(legacy.workflows.encode());
+        v1_bytes.extend(legacy.events.encode());
+        v1_bytes.extend(legacy.views.encode());
+        v1_bytes.extend(crate::integrations::LegacyIntegrations::from(&legacy.integrations).encode());
+        v1_bytes.extend(legacy.governance.encode());
+        v1_bytes.extend(legacy.economics.encode());
+        v1_bytes.extend(legacy.blocks.encode());
+        v1_bytes.extend(legacy.interface.encode());
+        assert_eq!(legacy_bytes, v1_bytes, "v1.0 bytes must keep the original field order");
+        let decoded = Blueprint::decode_bounded(&legacy_bytes).expect("legacy Blueprint decodes");
+        assert_eq!(decoded, legacy);
+        assert!(decoded.composition.is_empty());
+
+        let mut selected = sample();
+        let base_address = selected.id();
+        selected.composition.modules.push(SelectedModule {
+            id: "registry".into(),
+            name: None,
+            params: alloc::collections::BTreeMap::new(),
+        });
+        assert_ne!(selected.id(), base_address);
+        let bytes = selected.encode();
+        assert_eq!(Blueprint::decode_bounded(&bytes).expect("v1.1 Blueprint decodes"), selected);
     }
 }

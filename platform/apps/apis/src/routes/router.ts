@@ -28,7 +28,9 @@ import {
 } from '../security/crypto.js';
 import { enforceSurfaceAccessKey } from '../security/surface-auth.js';
 import { compileBlueprint } from '../services/compiler.js';
+import { executeChainAction } from '../services/chain-action.js';
 import { executeAtomicDeployment } from '../services/deployment.js';
+import { loadDeploymentBlueprint } from '../services/deployment-blueprint.js';
 import {
   buildRecordInclusionProof,
   computeDeploymentStateRoot,
@@ -40,6 +42,19 @@ import { deliverSignedWebhooks, ensureExplorerChainWatcher, publishDeploymentEve
 import { TelemetryService } from '../services/telemetry.js';
 import { EXTENDED_ROUTE_MANIFEST, handleExtendedRoutes } from './extended-routes.js';
 import { PLATFORM_ROUTE_MANIFEST, handlePlatformRoutes } from './platform-routes.js';
+
+async function listAllDeploymentRecords(store: ApisStore, deploymentId: string) {
+  const pageSize = 1000;
+  const out: Awaited<ReturnType<ApisStore['listDeploymentRecords']>> = [];
+  let offset = 0;
+  while (true) {
+    const batch = await store.listDeploymentRecords(deploymentId, undefined, pageSize, offset);
+    out.push(...batch);
+    if (batch.length < pageSize) break;
+    offset += batch.length;
+  }
+  return out;
+}
 
 export interface RouteManifestEntry {
   method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
@@ -1210,6 +1225,14 @@ export function createRequestHandler(ctx: ApisContext) {
         if (!project || project.userId !== claims.sub) {
           throw new ApiError(404, 'PROJECT_NOT_FOUND', 'Project not found in your workspace.', 'Select an owned project and try again.');
         }
+        const buildState = JSON.parse(project.buildStateJson || '{}') as {
+          substrate?: { target?: 'native' | 'wasm' | 'evm'; modules?: Record<string, 'native' | 'wasm' | 'evm'> } | 'native' | 'wasm' | 'evm';
+          chain?: { status?: string; deploymentId?: string; rpcUrl?: string };
+        };
+        const substrate =
+          typeof buildState.substrate === 'string'
+            ? { target: buildState.substrate }
+            : buildState.substrate;
         const dep = await executeAtomicDeployment({
           store: ctx.store,
           queue: ctx.queue,
@@ -1222,6 +1245,8 @@ export function createRequestHandler(ctx: ApisContext) {
           domain: body.domain,
           zoneId: body.zoneId,
           placement: body.placement,
+          substrate,
+          chain: buildState.chain,
           failAtStage: body.failAtStage,
         });
         return sendJson(res, dep.status === 'deployed' ? 201 : 422, { ok: dep.status === 'deployed', deployment: dep });
@@ -1563,7 +1588,7 @@ export function createRequestHandler(ctx: ApisContext) {
               const name = c.name ?? 'records';
               if (!collectionMap.has(name)) collectionMap.set(name, { name, privacyClass: c.privacyClass ?? 'open', count: 0 });
             }
-            const allDepRecs = await ctx.store.listDeploymentRecords(d.id, undefined, 1000, 0);
+            const allDepRecs = await listAllDeploymentRecords(ctx.store, d.id);
             const recs = collectionFilter ? allDepRecs.filter((r) => r.collection === collectionFilter).slice(0, 25) : allDepRecs.slice(0, 25);
             for (const r of recs) {
               const pClass = privacyMap.get(r.collection) ?? 'open';
@@ -1767,16 +1792,18 @@ export function createRequestHandler(ctx: ApisContext) {
           const contracts: Array<Record<string, unknown>> = [];
           for (const d of deps.slice(0, 10)) {
             const proj = await ctx.store.findProjectById(d.projectId);
-            const bs = proj ? (JSON.parse(proj.buildStateJson || '{}') as { substrate?: { target?: string } | string }) : {};
+            const bs = proj ? (JSON.parse(proj.buildStateJson || '{}') as { substrate?: { target?: string; modules?: Record<string, string> } | string }) : {};
             const selectedSubstrate = typeof bs.substrate === 'string'
               ? bs.substrate
               : bs.substrate?.target;
+            const moduleSubstrates = typeof bs.substrate === 'object' && bs.substrate?.modules ? bs.substrate.modules : {};
             const bp = proj ? (JSON.parse(proj.blueprintJson) as { collections?: Array<{ name?: string }>; actions?: Array<{ name?: string }> }) : {};
             contracts.push({
               id: `ctr_${d.id}`,
               deploymentId: d.id,
               name: proj?.name ?? d.id,
               substrate: selectedSubstrate === 'evm' || selectedSubstrate === 'wasm' ? selectedSubstrate : 'native',
+              moduleSubstrates,
               blueprintHash: d.blueprintHash,
               status: d.status,
               artefacts: {
@@ -1797,11 +1824,16 @@ export function createRequestHandler(ctx: ApisContext) {
               const chainDeps = chainDepsRes.status === 'fulfilled' && Array.isArray(chainDepsRes.value) ? chainDepsRes.value : [];
               const cols = colsRes.status === 'fulfilled' && Array.isArray(colsRes.value) ? colsRes.value : [];
               for (const depHash of chainDeps) {
+                let chainSubstrate: 'native' | 'wasm' | 'evm' = 'native';
+                try {
+                  const sub = await rpc.call<string | null>('cerulea_getDeploymentSubstrate', [depHash], 1000);
+                  if (sub === 'wasm' || sub === 'evm' || sub === 'native') chainSubstrate = sub;
+                } catch { /* older node without cerulea_getDeploymentSubstrate */ }
                 contracts.push({
                   id: `ctr_${depHash}`,
                   deploymentId: depHash,
                   name: `Blueprint ${depHash.slice(0, 12)}...`,
-                  substrate: 'native',
+                  substrate: chainSubstrate,
                   blueprintHash: depHash,
                   status: 'active',
                   artefacts: {
@@ -1843,8 +1875,15 @@ export function createRequestHandler(ctx: ApisContext) {
           : resource === 'records' || resource === 'proofs' ? 'read'
           : undefined;
         await enforceSurfaceAccessKey(req, url, ctx, dep, resource, requiredScope);
-        const project = await ctx.store.findProjectById(dep.projectId);
-        const bp = project ? (JSON.parse(project.blueprintJson) as Record<string, unknown>) : {};
+        const { project, blueprint: bp } = await loadDeploymentBlueprint(ctx.store, dep);
+        const buildState = JSON.parse(project.buildStateJson || '{}') as {
+          chainDeployment?: { status?: string; deploymentId?: string; rpcUrl?: string; sourceBlueprintHash?: string };
+        };
+        const chainDeployment = buildState.chainDeployment;
+        if (['records', 'actions', 'proofs'].includes(resource) && chainDeployment?.status === 'active'
+          && (chainDeployment.sourceBlueprintHash ?? project.blueprintHash).toLowerCase() !== dep.blueprintHash.toLowerCase()) {
+          throw new ApiError(409, 'DEPLOYMENT_VERSION_MISMATCH', 'The project chain reference belongs to another Blueprint version.', 'Use the matching deployment reference.');
+        }
         const compiled = compileBlueprint(bp);
 
         if (resource === 'description' && method === 'GET') {
@@ -1883,8 +1922,45 @@ export function createRequestHandler(ctx: ApisContext) {
           const col = url.searchParams.get('collection') || undefined;
           const limit = Math.min(Number(url.searchParams.get('limit') || 50), 200);
           const offset = Math.max(Number(url.searchParams.get('offset') || 0), 0);
+          if (chainDeployment?.status === 'active') {
+            if (!col || !Number.isInteger(limit) || limit < 1 || offset !== 0) {
+              throw new ApiError(400, 'CHAIN_RECORD_QUERY_INVALID', 'Chain record queries need one collection and a limit from 1 to 200; offset is unavailable.', 'Choose a collection and use a key prefix to page chain records.');
+            }
+            if (!/^https?:\/\/(127\.0\.0\.1|localhost):\d{2,5}$/.test(chainDeployment.rpcUrl || '')
+              || !/^0x[0-9a-fA-F]{64}$/.test(chainDeployment.deploymentId || '')) {
+              throw new ApiError(503, 'CHAIN_DEPLOYMENT_INVALID', 'The saved on-chain deployment reference is invalid.', 'Check the project chain deployment.');
+            }
+            try {
+              const rpc = new CeruleaNodeRpcClient(chainDeployment.rpcUrl);
+              const prefix = url.searchParams.get('prefix');
+              const [chainRecords, collectionRoot] = await Promise.all([
+                rpc.call<Array<Record<string, unknown>>>('cerulea_getRecords', [col, prefix, limit, chainDeployment.deploymentId]),
+                rpc.call<string | null>('cerulea_getCollectionRoot', [col, chainDeployment.deploymentId]),
+              ]);
+              const hexOfBytes = (value: unknown) => Array.isArray(value)
+                && value.every((byte) => Number.isInteger(byte) && byte >= 0 && byte <= 255)
+                  ? `0x${Buffer.from(value as number[]).toString('hex')}`
+                  : null;
+              const records = chainRecords.map((record) => ({
+                ...record,
+                proofHex: hexOfBytes(record.proof),
+                rootHex: hexOfBytes(record.root),
+              }));
+              return sendJson(res, 200, {
+                ok: true,
+                source: 'chain',
+                deploymentId: chainDeployment.deploymentId,
+                collection: col,
+                stateRoot: collectionRoot,
+                rootScope: 'collection',
+                records,
+              });
+            } catch (error) {
+              throw new ApiError(502, 'CHAIN_RECORD_QUERY_FAILED', error instanceof Error ? error.message : 'Chain records could not be read.', 'Check the chain RPC connection.');
+            }
+          }
           const rawRecords = await ctx.store.listDeploymentRecords(dep.id, col, limit, offset);
-          const allDeploymentRecords = await ctx.store.listDeploymentRecords(dep.id, undefined, 10_000, 0);
+          const allDeploymentRecords = await listAllDeploymentRecords(ctx.store, dep.id);
           const stateRoot = computeDeploymentStateRoot(allDeploymentRecords);
           const bpCols = Array.isArray(bp.collections) ? (bp.collections as Array<{ name?: string; privacyClass?: string }>) : [];
           const privacyByCol = new Map(bpCols.map((c) => [String(c.name ?? 'records'), String(c.privacyClass ?? 'open')]));
@@ -1947,7 +2023,34 @@ export function createRequestHandler(ctx: ApisContext) {
           if (ctx.licensing.isSuspended(dep.id)) {
             throw new ApiError(403, 'LICENCE_SUSPENDED', 'Block production is suspended for this deployment due to a lapsed licence.', 'Renew the workspace subscription to resume writes; existing records remain readable and exportable.');
           }
+          if (!Array.isArray(bp.actions) || !bp.actions.some((action: { name?: string; id?: string }) =>
+            action.name === subName || action.id === subName)) {
+            throw new ApiError(404, 'ACTION_NOT_DECLARED', `The Blueprint does not declare action "${subName}".`, 'Use an action declared in the installed Blueprint.');
+          }
           const rawBody = (await readJsonBody(req)) as Record<string, unknown> | null;
+          if (chainDeployment?.status === 'active') {
+            const wrappedArgs = rawBody?.args;
+            const hasWrapper = Boolean(wrappedArgs && typeof wrappedArgs === 'object' && !Array.isArray(wrappedArgs));
+            const args = hasWrapper
+              ? wrappedArgs as Record<string, unknown>
+              : rawBody ?? {};
+            try {
+              const result = await executeChainAction(chainDeployment, subName, args, {
+                calldata: hasWrapper && typeof rawBody?.calldata === 'string' ? rawBody.calldata : undefined,
+                budgetLimit: hasWrapper && typeof rawBody?.budgetLimit === 'number' ? rawBody.budgetLimit : undefined,
+              });
+              ctx.licensing.recordUsage(dep.workspaceId, { transactions: 1, requests: 1 });
+              return sendJson(res, 200, {
+                ok: true,
+                deploymentId: chainDeployment.deploymentId,
+                action: subName,
+                txHash: result.txHash,
+                status: result.submissionStatus,
+              });
+            } catch (error) {
+              throw new ApiError(502, 'CHAIN_ACTION_FAILED', error instanceof Error ? error.message : 'On-chain action failed.', 'Check the chain deployment, signer, and action arguments.');
+            }
+          }
           const collection = String(rawBody?.collection ?? 'records');
           const recordKey = String(rawBody?.key ?? `rec_${nanoid(10)}`);
           const recId = `rec_${nanoid(12)}`;
@@ -2048,6 +2151,39 @@ export function createRequestHandler(ctx: ApisContext) {
         }
         if (resource === 'proofs' && subName === 'verify' && method === 'POST') {
           ctx.licensing.recordUsage(dep.workspaceId, { requests: 1 });
+          if (chainDeployment?.status === 'active') {
+            const body = parseBody(z.object({
+              collection: z.string().min(1),
+              proof: z.string().regex(/^0x(?:[0-9a-fA-F]{2})+$/),
+              root: z.string().regex(/^0x[0-9a-fA-F]{64}$/),
+            }), await readJsonBody(req));
+            if (!/^https?:\/\/(127\.0\.0\.1|localhost):\d{2,5}$/.test(chainDeployment.rpcUrl || '')
+              || !/^0x[0-9a-fA-F]{64}$/.test(chainDeployment.deploymentId || '')) {
+              throw new ApiError(503, 'CHAIN_DEPLOYMENT_INVALID', 'The saved on-chain deployment reference is invalid.', 'Check the project chain deployment.');
+            }
+            try {
+              const rpc = new CeruleaNodeRpcClient(chainDeployment.rpcUrl);
+              const chainRoot = await rpc.call<string | null>('cerulea_getCollectionRoot', [body.collection, chainDeployment.deploymentId]);
+              if (!chainRoot || chainRoot.toLowerCase() !== body.root.toLowerCase()) {
+                throw new ApiError(400, 'CHAIN_ROOT_MISMATCH', 'The proof root is not the collection root on-chain.', 'Fetch the current root for this collection.');
+              }
+              const valid = await rpc.call<boolean>('cerulea_verifyRecordProof', [body.proof, body.root]);
+              if (!valid) {
+                throw new ApiError(400, 'PROOF_VERIFICATION_FAILED', 'The proof does not fold to the on-chain collection root.', 'Fetch a fresh proof from the chain records endpoint.');
+              }
+              return sendJson(res, 200, {
+                ok: true,
+                valid: true,
+                source: 'chain',
+                deploymentId: chainDeployment.deploymentId,
+                collection: body.collection,
+                stateRoot: chainRoot,
+              });
+            } catch (error) {
+              if (error instanceof ApiError) throw error;
+              throw new ApiError(502, 'CHAIN_PROOF_QUERY_FAILED', error instanceof Error ? error.message : 'Chain proof could not be checked.', 'Check the chain RPC connection.');
+            }
+          }
           const proofShape = z.object({
             recordHash: z.string().min(1),
             stateRoot: z.string().min(1),
@@ -2063,7 +2199,7 @@ export function createRequestHandler(ctx: ApisContext) {
             await readJsonBody(req)
           );
           const inclusionProof = 'inclusionProof' in body ? body.inclusionProof : body;
-          const allDeploymentRecords = await ctx.store.listDeploymentRecords(dep.id, undefined, 10_000, 0);
+          const allDeploymentRecords = await listAllDeploymentRecords(ctx.store, dep.id);
           const expectedStateRoot = computeDeploymentStateRoot(allDeploymentRecords);
           const check = verifyRecordInclusionProof(inclusionProof, expectedStateRoot);
           if (!check.valid) {

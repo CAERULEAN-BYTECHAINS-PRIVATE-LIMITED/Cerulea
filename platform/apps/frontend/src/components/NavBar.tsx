@@ -47,35 +47,118 @@ export default function NavBar() {
       position="sticky"
       elevation={0}
       sx={{
-        backgroundColor: alpha(theme.palette.background.paper, 0.85),
-        backdropFilter: 'blur(16px) saturate(180%)',
-        WebkitBackdropFilter: 'blur(16px) saturate(180%)',
-        borderBottom: `1px solid ${theme.palette.divider}`,
-        color: theme.palette.text.primary,
+        height: 64,
+        justifyContent: 'center',
+        backgroundColor: 'var(--c-surface-lowest)',
+        borderBottom: '1px solid var(--c-outline-variant)',
+        color: 'var(--c-on-surface)',
       }}
     >
-      <Toolbar sx={{ gap: 0.5 }}>
-        {/* Logo */}
-        <Typography
+      <Toolbar sx={{ gap: 1.5, minHeight: '64px !important', px: { xs: 2, md: 3 } }}>
+        {/* Brand Mark + Logo (Stitch 64px Masthead) */}
+        <Box
           component={Link}
           href="/"
-          variant="h6"
           sx={{
-            flexGrow: 1,
-            fontWeight: 800,
+            display: 'flex',
+            alignItems: 'center',
+            gap: 1.25,
             textDecoration: 'none',
             color: 'inherit',
-            letterSpacing: -0.5,
+            flexGrow: 1,
+            minWidth: 0,
           }}
         >
-          Cerulea Studio
-        </Typography>
+          <Box
+            sx={{
+              position: 'relative',
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              width: 36,
+              height: 36,
+              borderRadius: '8px',
+              bgcolor: '#004AAD',
+              color: '#FFFFFF',
+              fontFamily: '"Red Hat Text", sans-serif',
+              fontWeight: 700,
+              fontSize: '1rem',
+              flexShrink: 0,
+            }}
+          >
+            C
+            {theme.palette.mode === 'dark' && (
+              <Box
+                sx={{
+                  position: 'absolute',
+                  bottom: -3,
+                  right: -3,
+                  width: 12,
+                  height: 12,
+                  borderRadius: '9999px',
+                  bgcolor: 'var(--c-surface-high)',
+                  border: '1px solid var(--c-outline-variant)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                <Box sx={{ width: 6, height: 6, borderRadius: '9999px', bgcolor: '#EEC000' }} />
+              </Box>
+            )}
+          </Box>
+          <Box sx={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+            <Typography
+              variant="subtitle1"
+              noWrap
+              sx={{
+                fontFamily: '"Red Hat Text", sans-serif',
+                fontWeight: 700,
+                fontSize: '1rem',
+                lineHeight: 1.2,
+                color: 'var(--c-on-surface)',
+              }}
+            >
+              Cerulea Studio
+            </Typography>
+            <Typography
+              variant="caption"
+              noWrap
+              sx={{
+                display: { xs: 'none', sm: 'block' },
+                fontSize: '0.6875rem',
+                fontWeight: 600,
+                color: 'var(--c-on-surface-variant)',
+                lineHeight: 1.2,
+              }}
+            >
+              AI Layer 1 Platform
+            </Typography>
+          </Box>
+        </Box>
 
-        {/* Theme toggle */}
+        {/* Theme toggle (Stitch pill button) */}
         <Tooltip title={theme.palette.mode === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}>
-          <IconButton onClick={toggleTheme} color="inherit" size="small" sx={{ ml: 0.5 }}>
-            {theme.palette.mode === 'dark' ? <Brightness7Icon fontSize="small" /> : <Brightness4Icon fontSize="small" />}
-          </IconButton>
+          <Button
+            onClick={toggleTheme}
+            size="small"
+            variant="outlined"
+            startIcon={theme.palette.mode === 'dark' ? <Brightness7Icon sx={{ fontSize: 16 }} /> : <Brightness4Icon sx={{ fontSize: 16 }} />}
+            sx={{
+              borderRadius: '8px',
+              borderColor: 'var(--c-outline-variant)',
+              bgcolor: 'var(--c-surface-low)',
+              color: 'var(--c-on-surface)',
+              fontSize: '0.75rem',
+              px: 1.5,
+              py: 0.65,
+              '&:hover': { bgcolor: 'var(--c-surface-container)', borderColor: 'var(--c-outline)' },
+            }}
+          >
+            <Box component="span" sx={{ display: { xs: 'none', sm: 'inline' } }}>
+              {theme.palette.mode === 'dark' ? 'Light Mode' : 'Dark Mode'}
+            </Box>
+          </Button>
         </Tooltip>
 
         {/* Auth state */}
@@ -86,9 +169,18 @@ export default function NavBar() {
               href="/dashboard"
               onClick={navigateToDashboard}
               size="small"
-              startIcon={<DashboardIcon />}
-              sx={{ ml: 0.5 }}
-              color="inherit"
+              variant="outlined"
+              startIcon={<DashboardIcon sx={{ fontSize: 16 }} />}
+              sx={{
+                borderRadius: '8px',
+                borderColor: 'var(--c-outline-variant)',
+                bgcolor: 'var(--c-surface-lowest)',
+                color: 'var(--c-on-surface)',
+                fontSize: '0.75rem',
+                px: 1.5,
+                py: 0.65,
+                '&:hover': { bgcolor: 'var(--c-surface-container)', borderColor: 'var(--c-outline)' },
+              }}
             >
               Dashboard
             </Button>

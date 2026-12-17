@@ -74,6 +74,9 @@ export interface StudioState {
     entities?: any[];
     accessManifests?: Record<string, { reads: string[]; writes: string[]; txClass: string }>;
     permissions?: Record<string, any>;
+    roles?: string[];
+    workflows?: any[];
+    customRules?: Array<{ id: string; modId: string; when: string; then: string; why: string; kind: 'invariant' | 'precondition'; collection?: string; formal: Record<string, unknown>; inputs?: Array<{ name: string; kind: string }> }>;
   };
   step3Economics?: Record<string, any>;
   dcfAnswers?: Record<string, any>;
@@ -299,8 +302,12 @@ export const StudioProvider = ({ children }: { children: ReactNode }) => {
               purpose: collection.purpose,
               retentionDays: typeof collection.retention === 'string' ? Number.parseInt(collection.retention, 10) || undefined : undefined,
               personalData: collection.personalData === true,
-              consentTracking: collection.consentTracking === true,
+              lawfulBasis: collection.lawfulBasis,
+              consentTracking: typeof collection.consentTracking === 'string' ? collection.consentTracking : '',
               erasureRule: collection.erasureRule,
+              keyHolders: Array.isArray(collection.keyHolders) ? collection.keyHolders : [],
+              commitmentField: collection.commitmentField,
+              locatorField: collection.locatorField,
             });
           }
           patch.step2Data = { ...patch.step2Data, moduleEntities, entities: Object.values(moduleEntities).flat() };

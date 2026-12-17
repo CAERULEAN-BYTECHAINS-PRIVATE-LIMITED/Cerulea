@@ -399,6 +399,44 @@ pub enum ComponentKind {
     Confirmation,
     /// A short message that appears and clears itself.
     Toast,
+    /// Studio text and presentation components.
+    Heading,
+    /// A paragraph of text.
+    Text,
+    /// An interactive action button.
+    Button,
+    /// A multiline text input.
+    Textarea,
+    /// A checked or unchecked input.
+    Checkbox,
+    /// A toggle input.
+    Switch,
+    /// A choice from a set of options.
+    Select,
+    /// A content panel.
+    Card,
+    /// A visual separator.
+    Divider,
+    /// A compact status label.
+    Chip,
+    /// A notice or warning.
+    Alert,
+    /// A displayed metric.
+    Stat,
+    /// A group of editable inputs.
+    Form,
+    /// A sign-in panel.
+    LoginBox,
+    /// A prominent introductory panel.
+    Hero,
+    /// A navigation bar.
+    Navbar,
+    /// A closing page band.
+    Footer,
+    /// A price tier panel.
+    PricingCard,
+    /// A list of product features.
+    FeatureList,
 }
 
 impl ComponentKind {
@@ -458,6 +496,25 @@ impl ComponentKind {
             ErrorState,
             Confirmation,
             Toast,
+            Heading,
+            Text,
+            Button,
+            Textarea,
+            Checkbox,
+            Switch,
+            Select,
+            Card,
+            Divider,
+            Chip,
+            Alert,
+            Stat,
+            Form,
+            LoginBox,
+            Hero,
+            Navbar,
+            Footer,
+            PricingCard,
+            FeatureList,
         ]
     }
 
@@ -465,25 +522,28 @@ impl ComponentKind {
     pub fn group(&self) -> ComponentGroup {
         use ComponentKind::*;
         match self {
-            Page | Section | Grid | Stack | Split | Tabs | Accordion | Modal | Drawer => {
+            Page | Section | Grid | Stack | Split | Tabs | Accordion | Modal | Drawer
+            | Card | Form | Hero | Footer | PricingCard | FeatureList => {
                 ComponentGroup::Layout
             }
-            Table | List | CardGrid | DetailPanel | Chart | Timeline | Map | Calendar | Kanban => {
+            Table | List | CardGrid | DetailPanel | Chart | Timeline | Map | Calendar | Kanban
+            | Stat => {
                 ComponentGroup::Data
             }
             TextInput | NumberInput | DecimalInput | BooleanInput | TimestampInput
             | IdentityInput | HashInput | BytesInput | ReferenceInput | EnumerationInput
             | SumInput | ListInput | MapInput | OptionalInput | FileUpload | SignatureCapture
-            | CameraCapture | BarcodeScan => ComponentGroup::Input,
+            | CameraCapture | BarcodeScan | Textarea | Checkbox | Switch | Select => ComponentGroup::Input,
             ProofViewer | AuditTrail | TransactionStatus | VerificationBadge | HistoryDiff => {
                 ComponentGroup::Chain
             }
-            Navigation | Header | Search | Notifications | Profile | LanguageSwitch => {
+            Navigation | Header | Search | Notifications | Profile | LanguageSwitch | Navbar => {
                 ComponentGroup::Chrome
             }
-            EmptyState | LoadingState | ErrorState | Confirmation | Toast => {
+            EmptyState | LoadingState | ErrorState | Confirmation | Toast | Alert => {
                 ComponentGroup::Feedback
             }
+            Heading | Text | Button | Divider | Chip | LoginBox => ComponentGroup::Chrome,
         }
     }
 
@@ -543,6 +603,25 @@ impl ComponentKind {
             ErrorState => "error_state",
             Confirmation => "confirmation",
             Toast => "toast",
+            Heading => "heading",
+            Text => "text",
+            Button => "button",
+            Textarea => "textarea",
+            Checkbox => "checkbox",
+            Switch => "switch",
+            Select => "select",
+            Card => "card",
+            Divider => "divider",
+            Chip => "chip",
+            Alert => "alert",
+            Stat => "stat",
+            Form => "form",
+            LoginBox => "login_box",
+            Hero => "hero",
+            Navbar => "navbar",
+            Footer => "footer",
+            PricingCard => "pricing_card",
+            FeatureList => "feature_list",
         }
     }
 
@@ -568,7 +647,8 @@ impl ComponentKind {
             Kanban => BindingNeed::Workflow,
             TextInput | NumberInput | DecimalInput | BooleanInput | TimestampInput
             | IdentityInput | HashInput | BytesInput | ReferenceInput | EnumerationInput
-            | SumInput | ListInput | MapInput | OptionalInput => BindingNeed::Field,
+            | SumInput | ListInput | MapInput | OptionalInput | Textarea | Checkbox
+            | Switch | Select => BindingNeed::Field,
             // The four capture components attach evidence to the write the
             // screen runs rather than to one field of the record.
             TransactionStatus | Confirmation | FileUpload | SignatureCapture | CameraCapture
@@ -1941,7 +2021,16 @@ impl Interface {
         }
 
         match (node.component.binds(), &node.binding) {
-            (BindingNeed::Nothing, _) => {}
+            (BindingNeed::Nothing, Some(binding)) => report.merge(binding.validate(
+                types,
+                collections,
+                actions,
+                workflows,
+                views,
+                events,
+                &path.field("binding"),
+            )),
+            (BindingNeed::Nothing, None) => {}
             (_, None) => report.push(Diagnostic::at(
                 DiagnosticCode::MissingValue,
                 path.field("binding").location(),
@@ -2546,7 +2635,7 @@ mod tests {
             assert!(labels.insert(component.label()), "{}", component.label());
             let _ = component.group();
         }
-        assert_eq!(labels.len(), 52);
+        assert_eq!(labels.len(), 71);
     }
 
     #[test]

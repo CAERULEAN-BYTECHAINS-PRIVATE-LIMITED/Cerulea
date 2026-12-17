@@ -1,52 +1,100 @@
-/* Remove all previous styles and replace with this */
+/* Cerulea Studio — Stitch Material 3 Design System */
 
-/* This is the class that creates the "real glass" effect. */
-.glass-panel {
-  /* --- The "Real Glass" Effect --- */
-  background-color: rgba(40, 50, 70, 0.55) !important; /* Base dark transparent color */
-  backdrop-filter: blur(8px) !important;
-  -webkit-backdrop-filter: blur(8px) !important;
-  border: 1px solid rgba(255, 255, 255, 0.2) !important; /* Sharp, bright border */
-  box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.3) !important; /* Softer shadow */
+:root,
+html.light {
+  --c-brand-blue: #004AAD;
+  --c-brand-gold: #EEC000;
+  --c-brand-green: #30B700;
+  --c-brand-panel: #9BB7D4;
+
+  --c-primary: #00357F;
+  --c-on-primary: #FFFFFF;
+  --c-surface: #F7F9FF;
+  --c-surface-lowest: #FFFFFF;
+  --c-surface-low: #EDF4FF;
+  --c-surface-container: #E2EFFF;
+  --c-surface-high: #D8EAFF;
+  --c-surface-highest: #CDE5FF;
+  --c-on-surface: #001D32;
+  --c-on-surface-variant: #434653;
+  --c-outline: #737784;
+  --c-outline-variant: #C3C6D5;
+  --c-error: #BA1A1A;
+  --c-error-container: #FFDAD6;
+
+  --glass-bg-color: #FFFFFF;
+  --glass-border-color: #C3C6D5;
+  --glass-blur-effect: none;
+  --primary-text-color: #001D32;
 }
 
-/* This is the light theme version of the glass panel. */
-.light .glass-panel {
-  background-color: rgba(255, 255, 255, 0.45) !important; /* Base light transparent color */
-  border: 1px solid rgba(255, 255, 255, 0.6) !important; /* Brighter border for light mode */
-  box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.15) !important;
+html.dark {
+  --c-primary: #B0C6FF;
+  --c-on-primary: #002D6E;
+  --c-surface: #001525;
+  --c-surface-lowest: #000F1D;
+  --c-surface-low: #001D32;
+  --c-surface-container: #002238;
+  --c-surface-high: #0D2C43;
+  --c-surface-highest: #1A374F;
+  --c-on-surface: #CDE5FF;
+  --c-on-surface-variant: #C3C6D5;
+  --c-outline: #8D909E;
+  --c-outline-variant: #434653;
+  --c-error: #FFB4AB;
+  --c-error-container: #93000A;
+
+  --glass-bg-color: #001D32;
+  --glass-border-color: #434653;
+  --glass-blur-effect: none;
+  --primary-text-color: #CDE5FF;
 }
 
-/* --- Root Background Styles --- */
 html {
   height: 100%;
-  background-color: #0d1117; /* Dark theme background */
-  background-image: radial-gradient(at 27% 37%, hsla(215, 98%, 62%, 0.15) 0px, transparent 50%),
-                    radial-gradient(at 97% 21%, hsla(125, 98%, 72%, 0.1) 0px, transparent 50%),
-                    radial-gradient(at 52% 99%, hsla(355, 98%, 76%, 0.15) 0px, transparent 50%);
-}
-
-html.light {
-  background-color: #f4f6f8; /* Light theme background */
-  background-image: radial-gradient(at 27% 37%, hsla(215, 98%, 62%, 0.1) 0px, transparent 50%),
-                    radial-gradient(at 97% 21%, hsla(125, 98%, 72%, 0.05) 0px, transparent 50%),
-                    radial-gradient(at 52% 99%, hsla(355, 98%, 76%, 0.1) 0px, transparent 50%);
+  background-color: var(--c-surface);
+  color: var(--c-on-surface);
+  font-family: 'Instrument Sans', Inter, sans-serif;
 }
 
 body {
   min-height: 100%;
   background-color: transparent !important;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* Stitch surface cards */
+.glass-panel,
+.cerulea-card {
+  background-color: var(--c-surface-lowest) !important;
+  border: 1px solid var(--c-outline-variant) !important;
+  box-shadow: 0 1px 2px rgba(0, 29, 50, 0.04) !important;
+}
+
+.cerulea-surface-low {
+  background-color: var(--c-surface-low);
+  border: 1px solid var(--c-outline-variant);
+}
+
+.cerulea-mono {
+  font-family: 'Source Code Pro', ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
 /* Custom scrollbar styles */
-::-webkit-scrollbar { width: 8px; }
+::-webkit-scrollbar { width: 8px; height: 8px; }
 ::-webkit-scrollbar-track { background: transparent; }
-::-webkit-scrollbar-thumb { background-color: rgba(255, 255, 255, 0.2); border-radius: 4px; }
+::-webkit-scrollbar-thumb { background-color: rgba(115, 119, 132, 0.3); border-radius: 4px; }
+::-webkit-scrollbar-thumb:hover { background-color: rgba(115, 119, 132, 0.5); }
 
 /* Accessibility focus ring and reduced motion (STU-166) */
 :focus-visible {
   outline: 2px solid #004AAD;
   outline-offset: 2px;
+}
+
+html.dark :focus-visible {
+  outline: 2px solid #EEC000;
 }
 
 @media (prefers-reduced-motion: reduce) {

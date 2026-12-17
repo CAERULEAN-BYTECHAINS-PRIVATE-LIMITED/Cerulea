@@ -182,11 +182,12 @@ fn an_insert_with_an_undeclared_primary_key_rolls_back() {
         insert.params = vec![record_param()];
         let deployment = staged_with(vec![insert]);
 
-        assert_noop!(
+        assert_eq!(
             run(deployment, "wrong_key", &parcel("44/9", "Anitha", 400)),
-            Error::<Test>::ManifestBreach
+            Err(Error::<Test>::ManifestBreach.into())
         );
         assert_eq!(<State as RecordStore>::count(&deployment, &parcel_id()), 0);
+        assert!(crate::GuardBreachLatch::<Test>::get());
     });
 }
 

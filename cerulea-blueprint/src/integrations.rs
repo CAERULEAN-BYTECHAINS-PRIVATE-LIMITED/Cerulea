@@ -237,6 +237,61 @@ pub struct ExternalTrigger {
     pub summary: String,
 }
 
+/// An external provider chosen for a feed, bridge endpoint or trigger.
+/// Authentication material is stored by the API, never in the Blueprint.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Encode, Decode, TypeInfo, Serialize, Deserialize)]
+pub enum ProviderEnvironment {
+    /// A provider sandbox or test connection.
+    Test,
+    /// A provider production connection.
+    Live,
+}
+
+/// One selected provider, with credentials kept outside the Blueprint.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Encode, Decode, TypeInfo, Serialize, Deserialize)]
+pub struct ProviderSelection {
+    /// Stable provider identifier.
+    pub id: IntegrationId,
+    /// Optional provider category shown in Studio.
+    pub category: Option<String>,
+    /// Selected test or live environment.
+    pub environment: ProviderEnvironment,
+    /// Whether the provider connection is enabled.
+    pub enabled: bool,
+    /// Reference to a credential held outside the Blueprint.
+    pub credential_ref: Option<String>,
+    /// Oracle feed served by this provider, when selected.
+    pub oracle_feed: Option<String>,
+    /// Bridge endpoint served by this provider, when selected.
+    pub bridge_endpoint: Option<String>,
+    /// External trigger served by this provider, when selected.
+    pub trigger: Option<String>,
+    /// Whether data from this provider needs attestation.
+    pub attestation_required: bool,
+    /// Required attestation policy, when enabled.
+    pub attestation: Option<AttestationRequirement>,
+}
+
+/// SCALE layout of the Integrations section in Blueprint schema 1.0.
+#[derive(Clone, Debug, Encode, Decode)]
+pub(crate) struct LegacyIntegrations {
+    pub feeds: Vec<Feed>,
+    pub bridges: Vec<BridgeEndpoint>,
+    pub triggers: Vec<ExternalTrigger>,
+}
+
+impl From<LegacyIntegrations> for Integrations {
+    fn from(old: LegacyIntegrations) -> Self {
+        Self { feeds: old.feeds, bridges: old.bridges, triggers: old.triggers, providers: Vec::new() }
+    }
+}
+
+impl From<&Integrations> for LegacyIntegrations {
+    fn from(value: &Integrations) -> Self {
+        Self { feeds: value.feeds.clone(), bridges: value.bridges.clone(), triggers: value.triggers.clone() }
+    }
+}
+
 /// The integrations section.
 #[derive(
     Clone,
@@ -260,6 +315,9 @@ pub struct Integrations {
     pub bridges: Vec<BridgeEndpoint>,
     /// The external triggers.
     pub triggers: Vec<ExternalTrigger>,
+    /// The selected provider connections, without credentials.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub providers: Vec<ProviderSelection>,
 }
 
 impl Integrations {
@@ -268,6 +326,7 @@ impl Integrations {
         self.feeds.iter().any(|feed| &feed.id == id)
             || self.bridges.iter().any(|bridge| &bridge.id == id)
             || self.triggers.iter().any(|trigger| &trigger.id == id)
+            || self.providers.iter().any(|provider| &provider.id == id)
     }
 
     /// The integration names, in declaration order.
@@ -277,6 +336,7 @@ impl Integrations {
             .map(|feed| feed.id.as_str())
             .chain(self.bridges.iter().map(|bridge| bridge.id.as_str()))
             .chain(self.triggers.iter().map(|trigger| trigger.id.as_str()))
+            .chain(self.providers.iter().map(|provider| provider.id.as_str()))
             .collect()
     }
 
@@ -408,6 +468,50 @@ impl Integrations {
             );
         }
 
+        for (position, provider) in self.providers.iter().enumerate() {
+            let here = path.field("providers").index(position);
+            report.absorb(provider.id.validate(&here.field("id")));
+            if !seen.insert(provider.id.as_str()) {
+                report.push(repeated(&provider.id, here.field("id").location()));
+            }
+            if let Some(category) = &provider.category {
+                if category.trim().is_empty() {
+                    report.push(Diagnostic::new(DiagnosticCode::MissingValue, here.field("category"),
+                        "The provider category is empty.", "Name a provider category or leave it absent."));
+                }
+            }
+            if provider.credential_ref.as_ref().is_some_and(|reference| reference.trim().is_empty()) {
+                report.push(Diagnostic::new(DiagnosticCode::MissingValue, here.field("credential_ref"),
+                    "The credential reference is empty.", "Remove it or name the API vault reference."));
+            }
+            if let Some(feed) = &provider.oracle_feed {
+                if !self.feeds.iter().any(|declared| declared.id.as_str() == feed.as_str()) {
+                    report.push(Diagnostic::new(DiagnosticCode::DanglingReference, here.field("oracle_feed"),
+                        "The provider points to an undeclared oracle feed.", "Declare the feed or correct its name."));
+                }
+            }
+            if let Some(bridge) = &provider.bridge_endpoint {
+                if !self.bridges.iter().any(|declared| declared.id.as_str() == bridge.as_str()) {
+                    report.push(Diagnostic::new(DiagnosticCode::DanglingReference, here.field("bridge_endpoint"),
+                        "The provider points to an undeclared bridge endpoint.", "Declare the bridge endpoint or correct its name."));
+                }
+            }
+            if let Some(trigger) = &provider.trigger {
+                if !self.triggers.iter().any(|declared| declared.id.as_str() == trigger.as_str()) {
+                    report.push(Diagnostic::new(DiagnosticCode::DanglingReference, here.field("trigger"),
+                        "The provider points to an undeclared external trigger.", "Declare the trigger or correct its name."));
+                }
+            }
+            if provider.attestation_required && provider.attestation.is_none() {
+                report.push(Diagnostic::new(DiagnosticCode::MissingValue, here.field("attestation"),
+                    "The provider requires attestation but declares no signer policy.",
+                    "Declare the required signer count and roles."));
+            }
+            if let Some(attestation) = &provider.attestation {
+                report.merge(attestation.validate(identities, &here.field("attestation")));
+            }
+        }
+
         report
     }
 }
@@ -525,6 +629,7 @@ mod tests {
                 attestation: AttestationRequirement::signed_by(1, &["feed_signer"]),
                 summary: "The trigger refreshes the rates on request.".to_string(),
             }],
+            providers: Vec::new(),
         }
     }
 

@@ -48,23 +48,20 @@ export default function StepGuidance({ stepKey, title, subtitle, description, st
       fullWidth
       PaperProps={{
         sx: {
-          borderRadius: 3,
-          background: theme.palette.mode === 'dark'
-            ? 'rgba(16,16,20,0.97)'
-            : 'rgba(255,255,255,0.97)',
-          backdropFilter: 'blur(20px)',
-          border: `1px solid ${alpha(theme.palette.primary.main, 0.2)}`,
-          boxShadow: `0 24px 64px ${alpha(theme.palette.common.black, 0.4)}`,
+          borderRadius: '16px',
+          bgcolor: 'var(--c-surface-lowest)',
+          border: '1px solid var(--c-outline-variant)',
+          boxShadow: '0 16px 40px rgba(0, 29, 50, 0.14)',
           overflow: 'hidden',
         },
       }}
     >
-      {/* Gradient header bar */}
+      {/* Stitch header bar */}
       <Box
         sx={{
           px: 3, pt: 3, pb: 2,
-          background: `linear-gradient(135deg, ${alpha(theme.palette.primary.main, 0.12)}, ${alpha(theme.palette.secondary.main, 0.06)})`,
-          borderBottom: `1px solid ${alpha(theme.palette.divider, 0.5)}`,
+          bgcolor: 'var(--c-surface-low)',
+          borderBottom: '1px solid var(--c-outline-variant)',
         }}
       >
         <Chip
@@ -72,17 +69,19 @@ export default function StepGuidance({ stepKey, title, subtitle, description, st
           size="small"
           sx={{
             mb: 1.5,
-            bgcolor: alpha(theme.palette.primary.main, 0.12),
-            color: 'primary.main',
-            fontWeight: 700,
-            fontSize: '0.65rem',
-            letterSpacing: 1,
+            bgcolor: 'var(--c-surface-container)',
+            color: 'var(--c-primary)',
+            fontWeight: 600,
+            fontSize: '0.6875rem',
           }}
         />
-        <Typography variant="h6" fontWeight={800} sx={{ lineHeight: 1.2 }}>
+        <Typography
+          variant="h6"
+          sx={{ fontFamily: '"Red Hat Text", sans-serif', fontWeight: 700, lineHeight: 1.2, color: 'var(--c-on-surface)' }}
+        >
           {title}
         </Typography>
-        <Typography variant="body2" color="text.secondary" sx={{ mt: 0.75, lineHeight: 1.6 }}>
+        <Typography variant="body2" sx={{ mt: 0.75, lineHeight: 1.6, color: 'var(--c-on-surface-variant)' }}>
           {description}
         </Typography>
       </Box>

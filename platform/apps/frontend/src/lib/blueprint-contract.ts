@@ -3,7 +3,7 @@
  *
  * Enforces:
  * - BLP-019: 4 MiB serialized Blueprint limit & 10,000 section item limit
- * - BLP-031: Explicit `substrate` target (`native` | `wasm` | `evm`)
+ * - BLP-031: Substrate selection is deployment state, outside the Blueprint model
  * - BLP-006: DPDP Act 2023 personal-data, lawful basis, consent tracking, & erasure rule checks
  * - BLP-011: Workflow non-terminal dead-end state detection
  * - BLP-015/GOV-009: Multi-organisation governance threshold & member validation
@@ -52,18 +52,16 @@ export function validateBlueprintContract(raw: unknown): BlueprintDiagnostic[] {
 
   const bp = raw as Record<string, any>;
 
-  // BLP-031: Validate explicit substrate target when provided.
+  // Stored v1 Blueprints contain this field in their SCALE layout. New
+  // deployment choices are kept separately in project and runtime state.
   const substrate = bp.meta?.substrate;
-  if (substrate !== undefined) {
-    const normalized = typeof substrate === 'string' ? substrate.toLowerCase() : '';
-    if (!['native', 'wasm', 'evm'].includes(normalized)) {
-      diagnostics.push({
-        code: 'InvalidSubstrate',
-        location: 'meta.substrate',
-        problem: `Unsupported substrate target "${String(substrate)}".`,
-        fix: 'Set meta.substrate to "native", "wasm", or "evm".',
-      });
-    }
+  if (substrate !== undefined && !['native', 'wasm', 'evm', 'Native', 'Wasm', 'Evm'].includes(substrate)) {
+    diagnostics.push({
+      code: 'InvalidSubstrate',
+      location: 'meta.substrate',
+      problem: 'The legacy substrate value must be native, wasm, or evm.',
+      fix: 'Use a valid legacy target and save new deployment choices in project build state.',
+    });
   }
 
   // BLP-019: Section collection bounds.

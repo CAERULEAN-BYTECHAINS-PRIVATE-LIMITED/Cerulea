@@ -381,9 +381,9 @@ fn a_language_tag_accepts_a_language_and_an_optional_region() {
 #[test]
 fn the_component_set_covers_six_groups_with_fixed_needs() {
     let every = ComponentKind::every();
-    assert_eq!(every.len(), 52);
+    assert_eq!(every.len(), 71);
     let labels: BTreeSet<&str> = every.iter().map(|kind| kind.label()).collect();
-    assert_eq!(labels.len(), 52);
+    assert_eq!(labels.len(), 71);
     let groups: Vec<(ComponentGroup, &str)> = [
         ComponentGroup::Layout,
         ComponentGroup::Data,

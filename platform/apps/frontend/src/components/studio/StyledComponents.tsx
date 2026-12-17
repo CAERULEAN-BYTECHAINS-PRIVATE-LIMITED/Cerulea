@@ -4,13 +4,9 @@ import { styled } from '@mui/material/styles';
 
 export const GlassPaper = styled(Paper)(({ theme }) => ({
   padding: theme.spacing(3),
-  borderRadius: Number(theme.shape.borderRadius) * 2.5,
-  // Glassmorphism styles from our theme
-  backdropFilter: 'var(--glass-blur-effect)',
-  backgroundColor: 'var(--glass-bg-color)',
-  border: '1px solid var(--glass-border-color)',
-  // A subtle shadow for depth
-  boxShadow: '0 8px 32px 0 rgba(0, 0, 0, 0.15)',
-  // Ensure text inside is readable
-  color: 'var(--primary-text-color)',
+  borderRadius: 12,
+  backgroundColor: 'var(--c-surface-lowest)',
+  border: '1px solid var(--c-outline-variant)',
+  boxShadow: '0 1px 2px rgba(0, 29, 50, 0.04)',
+  color: 'var(--c-on-surface)',
 }));

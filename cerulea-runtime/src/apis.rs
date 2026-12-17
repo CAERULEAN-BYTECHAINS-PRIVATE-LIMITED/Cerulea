@@ -1500,6 +1500,10 @@ impl_runtime_apis! {
             crate::platform_api::deployments()
         }
 
+        fn deployment_substrate(deployment: cerulea_platform_api::DeploymentId) -> Option<Vec<u8>> {
+            crate::platform_api::deployment_substrate(deployment)
+        }
+
         fn blueprint_address(deployment: cerulea_platform_api::DeploymentId) -> Option<[u8; 32]> {
             crate::platform_api::blueprint_address(deployment)
         }
@@ -1552,6 +1556,13 @@ impl_runtime_apis! {
             action: Vec<u8>,
         ) -> cerulea_platform_api::PermissionReply {
             crate::platform_api::resolve_permission(deployment, actor, collection, action)
+        }
+
+        fn actor_roles(
+            deployment: cerulea_platform_api::DeploymentId,
+            actor: AccountId,
+        ) -> Vec<Vec<u8>> {
+            crate::platform_api::actor_roles(deployment, actor)
         }
 
         fn simulate_as_role(

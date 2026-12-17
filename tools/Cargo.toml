@@ -16,8 +16,12 @@ rand = "0.8.5"
 csv = "1.1.6"
 env_logger = "0.10"
 cerulea-blueprint = { path = "../cerulea-blueprint" }
+cerulea-platform-api = { workspace = true, features = ["std"] }
 cerulea-runtime = { workspace = true, default-features = true }
 pallet-cerulea-logic = { workspace = true, default-features = true }
+pallet-cerulea-collections = { workspace = true, default-features = true }
+pallet-cerulea-schema = { workspace = true, default-features = true }
+pallet-cerulea-state = { workspace = true, default-features = true }
 pallet-cerulea-identity = { workspace = true, default-features = true }
 pallet-cerulea-permission = { workspace = true, default-features = true }
 frame-system = { workspace = true, default-features = true }

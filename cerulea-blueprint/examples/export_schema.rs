@@ -1,12 +1,9 @@
-//! Write the Blueprint fragment schema, and the interface document of the
-//! reference fragment, into the content repository.
+//! Write one Blueprint schema to the chain, Studio, API, and content copies.
 //!
 //! Two documents leave this program.
 //!
-//! 1. `content/schema/blueprint.schema.json`. A JSON Schema describing the
-//!    serde form of the Blueprint type set. Every module fragment in the
-//!    content repository is one instance of that schema. The fragment
-//!    validator reads this document.
+//! 1. Three identical Blueprint schemas for the chain crate, Studio and APIs,
+//!    plus a separate module-fragment schema for the content catalogue.
 //! 2. `content/schema/reference.interface.json`. The document
 //!    `schema_export` emits for one Blueprint. Cerulea Studio and Cerulea
 //!    APIs read a document of that shape to draw forms. The program writes
@@ -15,7 +12,7 @@
 //! Both documents leave through the writer in `schema_export`, so the bytes
 //! stay the same on every run.
 //!
-//! Run from the chain directory:
+//! Run from the workspace root:
 //!
 //! ```text
 //! cargo run --release -p cerulea-blueprint --example export_schema
@@ -28,34 +25,67 @@ use cerulea_blueprint::{
 use std::{fs, path::PathBuf};
 
 fn main() {
-    let root = content_root();
-    let schema_dir = root.join("schema");
-    fs::create_dir_all(&schema_dir).expect("the schema directory opens");
+    let root = workspace_root();
+    let check = std::env::args().skip(1).any(|arg| arg == "--check");
+    let schema = pretty(&blueprint_document());
+    let copies = [
+        root.join("cerulea-blueprint/schema/blueprint.schema.json"),
+        root.join("platform/apps/frontend/src/schema/blueprint.schema.json"),
+        root.join("platform/apps/apis/src/schema/blueprint.schema.json"),
+    ];
+    for target in copies {
+        if check {
+            let saved = fs::read_to_string(&target).unwrap_or_else(|_| {
+                panic!("{} is missing; regenerate the Blueprint schema", target.display())
+            });
+            assert_eq!(saved, schema, "{} differs from the chain schema", target.display());
+        } else {
+            fs::create_dir_all(target.parent().expect("schema file has a directory"))
+                .expect("the schema directory opens");
+            fs::write(&target, &schema).expect("the schema document writes");
+            println!("wrote {}", target.display());
+        }
+    }
 
-    let fragment_schema = schema_dir.join("blueprint.schema.json");
-    fs::write(&fragment_schema, pretty(&fragment_document())).expect("the schema document writes");
-    println!("wrote {}", fragment_schema.display());
+    let fragment = pretty(&fragment_document());
+    let fragment_target = root.join("content/schema/blueprint.schema.json");
+    if check {
+        let saved = fs::read_to_string(&fragment_target).unwrap_or_else(|_| {
+            panic!("{} is missing; regenerate the module schema", fragment_target.display())
+        });
+        assert_eq!(saved, fragment, "{} differs from the module schema", fragment_target.display());
+    } else {
+        fs::create_dir_all(fragment_target.parent().expect("schema file has a directory"))
+            .expect("the module schema directory opens");
+        fs::write(&fragment_target, &fragment).expect("the module schema document writes");
+        println!("wrote {}", fragment_target.display());
+    }
 
-    let reference = root.join("modules").join("_reference.json");
+    let reference = root.join("content/modules/_reference.json");
     if reference.exists() {
         let text = fs::read_to_string(&reference).expect("the reference fragment reads");
         let blueprint: Blueprint =
             serde_json::from_str(&text).expect("the reference fragment parses");
-        let target = schema_dir.join("reference.interface.json");
-        fs::write(&target, export(&blueprint)).expect("the interface document writes");
-        println!("wrote {}", target.display());
+        let target = root.join("content/schema/reference.interface.json");
+        let expected = export(&blueprint);
+        if check {
+            assert_eq!(fs::read_to_string(&target).expect("the interface document exists"), expected,
+                "{} differs from the chain interface document", target.display());
+        } else {
+            fs::write(&target, expected).expect("the interface document writes");
+            println!("wrote {}", target.display());
+        }
     } else {
         println!("the reference fragment is absent, so the interface document stays unwritten");
     }
 }
 
 /// The content repository, beside the chain repository.
-fn content_root() -> PathBuf {
+fn workspace_root() -> PathBuf {
     let here = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     here.parent()
-        .and_then(|chain| chain.parent())
-        .expect("the workspace root sits two levels above the crate")
-        .join("content")
+        .expect("the workspace root contains the Blueprint crate")
+        .to_path_buf()
 }
 
 // ---------------------------------------------------------------------------
@@ -215,15 +245,59 @@ fn byte_run(note: &str, length: Option<i128>) -> Json {
 // The fragment schema
 // ---------------------------------------------------------------------------
 
+fn blueprint_document() -> Json {
+    schema_document(false)
+}
+
 fn fragment_document() -> Json {
+    schema_document(true)
+}
+
+fn schema_document(fragment: bool) -> Json {
     let version = BLUEPRINT_SCHEMA_VERSION;
+    let mut properties = vec![
+        ("meta", r("BlueprintMeta")),
+        ("types", arr(r("TypeDef"))),
+        ("collections", arr(r("Collection"))),
+        ("identities", r("Identities")),
+        ("permissions", r("Permissions")),
+        ("rules", r("Rules")),
+        ("actions", arr(r("Action"))),
+        ("workflows", arr(r("Workflow"))),
+        ("events", arr(r("EventDef"))),
+        ("views", arr(r("View"))),
+        ("integrations", r("Integrations")),
+        ("governance", r("Governance")),
+        ("economics", nullable(r("Economics"))),
+        ("blocks", arr(r("Block"))),
+        ("interface", nullable(r("Interface"))),
+        ("composition", r("BlueprintComposition")),
+        ("encrypted_fields", arr(r("EncryptedField"))),
+    ];
+    if fragment {
+        properties.insert(0, ("dependencies", arr(r("Dependency"))));
+        properties.insert(0, ("module", r("ModuleEntry")));
+    }
+    let mut required = vec![
+        "meta", "types", "collections", "identities", "permissions", "rules",
+        "actions", "workflows", "events", "views", "integrations", "governance",
+        "economics", "blocks",
+    ];
+    if fragment {
+        required.insert(0, "dependencies");
+        required.insert(0, "module");
+    }
     obj(vec![
         ("$schema", s(SCHEMA_DIALECT)),
-        ("$id", s("cerulea:blueprint:fragment:1")),
-        ("title", s("Cerulea Blueprint fragment")),
+        ("$id", s(if fragment { "cerulea:blueprint:fragment:1" } else { "cerulea:blueprint:1" })),
+        ("title", s(if fragment { "Cerulea Blueprint fragment" } else { "Cerulea Blueprint" })),
         (
             "description",
-            s("One module fragment of the Cerulea module catalogue. A fragment is the serde form of the Blueprint type set, with the catalogue entry and the declared module dependencies beside it."),
+            s(if fragment {
+                "One module fragment of the Cerulea module catalogue. A fragment is the serde form of the Blueprint type set, with the catalogue entry and the declared module dependencies beside it."
+            } else {
+                "One complete Cerulea Blueprint in the canonical serde form."
+            }),
         ),
         (
             "x-cerulea",
@@ -246,52 +320,19 @@ fn fragment_document() -> Json {
                     "governance",
                     "economics",
                     "interface",
+                    "composition",
+                    "encrypted_fields",
                 ])),
             ]),
         ),
         ("type", s("object")),
         (
             "properties",
-            Json::object(vec![
-                ("module", r("ModuleEntry")),
-                ("dependencies", arr(r("Dependency"))),
-                ("meta", r("BlueprintMeta")),
-                ("types", arr(r("TypeDef"))),
-                ("collections", arr(r("Collection"))),
-                ("identities", r("Identities")),
-                ("permissions", r("Permissions")),
-                ("rules", r("Rules")),
-                ("actions", arr(r("Action"))),
-                ("workflows", arr(r("Workflow"))),
-                ("events", arr(r("EventDef"))),
-                ("views", arr(r("View"))),
-                ("integrations", r("Integrations")),
-                ("governance", r("Governance")),
-                ("economics", nullable(r("Economics"))),
-                ("blocks", arr(r("Block"))),
-                ("interface", nullable(r("Interface"))),
-            ]),
+            Json::object(properties),
         ),
         (
             "required",
-            words(&[
-                "module",
-                "dependencies",
-                "meta",
-                "types",
-                "collections",
-                "identities",
-                "permissions",
-                "rules",
-                "actions",
-                "workflows",
-                "events",
-                "views",
-                "integrations",
-                "governance",
-                "economics",
-                "blocks",
-            ]),
+            words(&required),
         ),
         ("additionalProperties", Json::Bool(false)),
         ("$defs", Json::Object(definitions())),
@@ -313,6 +354,50 @@ fn definitions() -> Vec<(String, Json)> {
             ("pattern", s("^[a-z][a-z0-9_]*$")),
             ("minLength", n(1)),
             ("maxLength", n(64)),
+        ]),
+    );
+    push(
+        "SelectedOutcome",
+        record("One selected outcome.", vec![
+            ("id", sentence("The selected outcome identifier.")),
+            ("title", nullable(s("A title for the outcome."))),
+            ("moduleIds", arr(sentence("A selected module identifier."))),
+        ]),
+    );
+    push(
+        "SelectedModule",
+        record("One installed module and its typed parameters.", vec![
+            ("id", sentence("The selected module identifier.")),
+            ("name", nullable(s("A display name for the module."))),
+            ("params", obj(vec![
+                ("type", s("object")),
+                ("additionalProperties", r("Value")),
+            ])),
+        ]),
+    );
+    push(
+        "CompositionLink",
+        record("A link between two selected composition entries.", vec![
+            ("source", sentence("The source entry identifier.")),
+            ("target", sentence("The target entry identifier.")),
+            ("kind", names("The link relation.", &["requires", "feeds", "triggers", "governs"])),
+        ]),
+    );
+    push(
+        "ModuleContribution",
+        record("The selected module that supplied a declared element.", vec![
+            ("module_id", sentence("The selected module identifier.")),
+            ("section", names("The Blueprint section.", &["types", "collections", "actions", "workflows", "events", "views", "blocks"])),
+            ("element_id", sentence("The identifier in that section.")),
+        ]),
+    );
+    push(
+        "BlueprintComposition",
+        record("The selected outcomes, modules and links of one Blueprint.", vec![
+            ("outcomes", arr(r("SelectedOutcome"))),
+            ("modules", arr(r("SelectedModule"))),
+            ("links", arr(r("CompositionLink"))),
+            ("contributions", arr(r("ModuleContribution"))),
         ]),
     );
     push(
@@ -1115,6 +1200,18 @@ fn definitions() -> Vec<(String, Json)> {
     );
 
     push(
+        "EncryptedField",
+        record(
+            "One field encrypted by the client before a transaction is submitted.",
+            vec![
+                ("collection", r("Identifier")),
+                ("field", r("Identifier")),
+                ("key_holders", arr(r("Identifier"))),
+            ],
+        ),
+    );
+
+    push(
         "OrganisationUnit",
         record_with_optional(
             "One part of an organisation.",
@@ -1847,14 +1944,31 @@ fn definitions() -> Vec<(String, Json)> {
         ),
     );
     push(
+        "ProviderSelection",
+        record("An external provider selection without credentials.", vec![
+            ("id", r("Identifier")),
+            ("category", nullable(s("string"))),
+            ("environment", names("The provider environment.", &["Test", "Live"])),
+            ("enabled", obj(vec![("type", s("boolean"))])),
+            ("credential_ref", nullable(s("string"))),
+            ("oracle_feed", nullable(s("string"))),
+            ("bridge_endpoint", nullable(s("string"))),
+            ("trigger", nullable(s("string"))),
+            ("attestation_required", obj(vec![("type", s("boolean"))])),
+            ("attestation", nullable(r("AttestationRequirement"))),
+        ]),
+    );
+    push(
         "Integrations",
-        record(
-            "The feeds, the bridge endpoints and the external triggers.",
+        record_with_optional(
+            "The feeds, bridge endpoints, external triggers and selected providers.",
             vec![
                 ("feeds", arr(r("Feed"))),
                 ("bridges", arr(r("BridgeEndpoint"))),
                 ("triggers", arr(r("ExternalTrigger"))),
+                ("providers", arr(r("ProviderSelection"))),
             ],
+            &["feeds", "bridges", "triggers"],
         ),
     );
 
@@ -2031,15 +2145,55 @@ fn definitions() -> Vec<(String, Json)> {
         ),
     );
     push(
+        "BillingModel",
+        names("The fiat billing model.", &["Subscription", "Metered", "Hybrid", "OneTime"]),
+    );
+    push(
+        "PricingTier",
+        record("A named fiat pricing tier.", vec![
+            ("name", sentence("The tier name.")),
+            ("monthly", r("Decimal")),
+            ("annual", r("Decimal")),
+            ("limit", s("string")),
+        ]),
+    );
+    push(
+        "RevenueTerms",
+        record("The fiat revenue terms.", vec![
+            ("billing_model", r("BillingModel")),
+            ("trial_days", obj(vec![("type", s("integer")), ("minimum", n(0))])),
+            ("metered_rate", r("Decimal")),
+            ("metered_unit", s("string")),
+            ("metered_cap", obj(vec![("type", s("integer")), ("minimum", n(0))])),
+            ("tiers", arr(r("PricingTier"))),
+        ]),
+    );
+    push(
+        "PaymentTerms",
+        record("The payment provider choice, without credentials.", vec![
+            ("fiat_provider", sentence("The fiat provider.")),
+            ("checkout_choice", names("The checkout flow.", &["Hosted", "Invoice"])),
+        ]),
+    );
+    push(
+        "CommercialTerms",
+        record("Fiat revenue and payment declarations.", vec![
+            ("revenue", r("RevenueTerms")),
+            ("payments", r("PaymentTerms")),
+        ]),
+    );
+    push(
         "Economics",
-        record(
+        record_with_optional(
             "The unit of account. A deployment that records no amounts leaves this section out.",
             vec![
                 ("unit", r("UnitOfAccount")),
                 ("sheets", arr(r("BalanceSheet"))),
                 ("amounts", arr(r("StandardAmount"))),
                 ("limits", arr(r("AmountLimit"))),
+                ("commercial", r("CommercialTerms")),
             ],
+            &["unit", "sheets", "amounts", "limits"],
         ),
     );
 
@@ -2152,6 +2306,25 @@ fn definitions() -> Vec<(String, Json)> {
                 "ErrorState",
                 "Confirmation",
                 "Toast",
+                "Heading",
+                "Text",
+                "Button",
+                "Textarea",
+                "Checkbox",
+                "Switch",
+                "Select",
+                "Card",
+                "Divider",
+                "Chip",
+                "Alert",
+                "Stat",
+                "Form",
+                "LoginBox",
+                "Hero",
+                "Navbar",
+                "Footer",
+                "PricingCard",
+                "FeatureList",
             ],
         ),
     );

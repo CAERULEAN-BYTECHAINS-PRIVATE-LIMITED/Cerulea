@@ -11,7 +11,7 @@
 use crate::{
     expression::{Env, Expr, Meter},
     types::{
-        CollectionId, FieldPath, IndexName, PurposeTag, RoleId, RuleId, TypeExpr, TypeId,
+        CollectionId, FieldName, FieldPath, IndexName, PurposeTag, RoleId, RuleId, TypeExpr, TypeId,
         TypeRegistry, Value,
     },
     Diagnostic, DiagnosticCode, Location, Path, Report,
@@ -60,6 +60,18 @@ pub enum PrivacyClass {
         /// The field carrying the locator of the external store.
         locator: FieldPath,
     },
+}
+
+/// A field whose value is encrypted by its writer before any transaction is signed.
+/// This is separate from collection-wide privacy so public fields remain queryable.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Encode, Decode, TypeInfo, Serialize, Deserialize)]
+pub struct EncryptedField {
+    /// The collection containing the field.
+    pub collection: CollectionId,
+    /// A direct field of the collection's record type.
+    pub field: FieldName,
+    /// Roles permitted to receive a client-created content-key envelope.
+    pub key_holders: Vec<RoleId>,
 }
 
 impl PrivacyClass {

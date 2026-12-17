@@ -43,6 +43,7 @@ use pallet_cerulea_registry::{CeruleaAuthoringApi, CommitApi};
 use sc_client_api::BlockBackend;
 use sp_api::ProvideRuntimeApi;
 use sp_blockchain::HeaderBackend;
+use sp_core::Pair;
 use sp_runtime::traits::{Block as BlockT, Header as HeaderT};
 
 use crate::rpc::RpcSecurityConfig;
@@ -196,6 +197,10 @@ pub trait CeruleaPlatformRpcApi {
     #[method(name = "cerulea_getDeployments")]
     fn get_deployments(&self) -> RpcResult<Vec<String>>;
 
+    /// The active delivery substrate (`"native"`, `"wasm"`, or `"evm"`) for one deployment (`BLP-031`).
+    #[method(name = "cerulea_getDeploymentSubstrate")]
+    fn get_deployment_substrate(&self, deployment: String) -> RpcResult<Option<String>>;
+
     /// One block with its slot rank, its committee, its domain roots and
     /// its commit weight.
     #[method(name = "cerulea_getBlockDetail")]
@@ -346,6 +351,16 @@ pub trait CeruleaPlatformRpcApi {
         deployment: Option<String>,
     ) -> RpcResult<PermissionReply>;
 
+    /// Read the caller's current roles with a proof pinned to the finalised head.
+    #[method(name = "cerulea_actorRoles")]
+    fn actor_roles(
+        &self,
+        actor: AccountId,
+        signature: String,
+        finalised_hash: String,
+        deployment: Option<String>,
+    ) -> RpcResult<Vec<String>>;
+
     /// What one role reaches in one collection.
     #[method(name = "cerulea_simulateAsRole")]
     fn simulate_as_role(
@@ -355,12 +370,14 @@ pub trait CeruleaPlatformRpcApi {
         deployment: Option<String>,
     ) -> RpcResult<RoleReply>;
 
-    /// Evaluate one view as one caller.
+    /// Evaluate one view with a short-lived proof from the caller's account.
     #[method(name = "cerulea_evaluateView")]
     fn evaluate_view(
         &self,
         view: String,
         actor: AccountId,
+        signature: String,
+        finalised_hash: String,
         deployment: Option<String>,
     ) -> RpcResult<ViewReply>;
 
@@ -808,6 +825,16 @@ where
         Ok(held.iter().map(|id| hex_of(id)).collect())
     }
 
+    fn get_deployment_substrate(&self, deployment: String) -> RpcResult<Option<String>> {
+        self.extensions_open()?;
+        let dep_bytes = parse_deployment(&deployment)?;
+        let api = self.client.runtime_api();
+        let held = api
+            .deployment_substrate(self.best(), dep_bytes)
+            .map_err(|_| problem("The deployment substrate failed to load. Check that the node runtime matches the chain specification."))?;
+        Ok(held.and_then(|bytes| String::from_utf8(bytes).ok()))
+    }
+
     fn get_block_detail(&self, block_number: u32) -> RpcResult<BlockDetail> {
         self.extensions_open()?;
         self.detail_of(block_number)
@@ -1144,6 +1171,44 @@ where
             .map_err(|_| problem("The capability matrix failed to load. Check that the node runtime matches the chain specification."))
     }
 
+    fn actor_roles(
+        &self,
+        actor: AccountId,
+        signature: String,
+        finalised_hash: String,
+        deployment: Option<String>,
+    ) -> RpcResult<Vec<String>> {
+        self.extensions_open()?;
+        let held = self.deployment_of(deployment)?;
+        let proof = bytes_of(&signature).ok_or_else(|| problem("The role signature is not hexadecimal."))?;
+        let proof: [u8; 64] = proof.as_slice().try_into()
+            .map_err(|_| problem("The role signature must contain 64 bytes."))?;
+        let pinned = bytes_of(&finalised_hash).ok_or_else(|| problem("The finalised hash is not hexadecimal."))?;
+        let pinned: [u8; 32] = pinned.as_slice().try_into()
+            .map_err(|_| problem("The finalised hash must contain 32 bytes."))?;
+        let current = self.client.info().finalized_hash;
+        if current.as_ref() != pinned.as_slice() {
+            return Err(problem("The role proof has expired; sign again at the current finalised head."));
+        }
+        let mut message = b"cerulea.roles.v1".to_vec();
+        message.extend_from_slice(&held);
+        message.extend_from_slice(&pinned);
+        let actor_bytes: &[u8] = actor.as_ref();
+        let public: [u8; 32] = actor_bytes.try_into()
+            .map_err(|_| problem("The role actor must be a 32-byte Ed25519 account."))?;
+        if !sp_core::ed25519::Pair::verify(
+            &sp_core::ed25519::Signature::from_raw(proof),
+            &message,
+            &sp_core::ed25519::Public::from_raw(public),
+        ) {
+            return Err(problem("The role proof is not signed by the claimed actor."));
+        }
+        let names = self.client.runtime_api().actor_roles(current, held, actor)
+            .map_err(|_| problem("The role list failed to load. Check that the node runtime matches the chain specification."))?;
+        names.into_iter().map(|bytes| String::from_utf8(bytes)
+            .map_err(|_| problem("A role name contains invalid UTF-8."))).collect()
+    }
+
     fn simulate_as_role(
         &self,
         role: String,
@@ -1162,13 +1227,39 @@ where
         &self,
         view: String,
         actor: AccountId,
+        signature: String,
+        finalised_hash: String,
         deployment: Option<String>,
     ) -> RpcResult<ViewReply> {
         self.extensions_open()?;
         let held = self.deployment_of(deployment)?;
+        let proof = bytes_of(&signature).ok_or_else(|| problem("The view signature is not hexadecimal."))?;
+        let proof: [u8; 64] = proof.as_slice().try_into()
+            .map_err(|_| problem("The view signature must contain 64 bytes."))?;
+        let pinned = bytes_of(&finalised_hash).ok_or_else(|| problem("The finalised hash is not hexadecimal."))?;
+        let pinned: [u8; 32] = pinned.as_slice().try_into()
+            .map_err(|_| problem("The finalised hash must contain 32 bytes."))?;
+        let current = self.client.info().finalized_hash;
+        if current.as_ref() != pinned.as_slice() {
+            return Err(problem("The view proof has expired; sign again at the current finalised head."));
+        }
+        let mut message = b"cerulea.view.v1".to_vec();
+        message.extend_from_slice(&held);
+        message.extend_from_slice(view.as_bytes());
+        message.extend_from_slice(&pinned);
+        let actor_bytes: &[u8] = actor.as_ref();
+        let public: [u8; 32] = actor_bytes.try_into()
+            .map_err(|_| problem("The view actor must be a 32-byte Ed25519 account."))?;
+        if !sp_core::ed25519::Pair::verify(
+            &sp_core::ed25519::Signature::from_raw(proof),
+            &message,
+            &sp_core::ed25519::Public::from_raw(public),
+        ) {
+            return Err(problem("The view proof is not signed by the claimed actor."));
+        }
         self.client
             .runtime_api()
-            .evaluate_view(self.best(), held, actor, view.into_bytes())
+            .evaluate_view(current, held, actor, view.into_bytes())
             .map_err(|_| problem("The view failed to evaluate. Check that the node runtime matches the chain specification."))
     }
 

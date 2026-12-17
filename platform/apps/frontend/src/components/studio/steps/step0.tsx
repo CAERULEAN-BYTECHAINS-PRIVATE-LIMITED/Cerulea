@@ -59,7 +59,7 @@ type AiProposal = {
   outcomes: string[];
 };
 
-type Step0Phase = 'choose-type' | 'dapps-visibility' | 'legacy-question' | 'gallery' | 'details';
+type Step0Phase = 'choose-type' | 'dapps-visibility' | 'legacy-question' | 'gallery' | 'questions' | 'details';
 type LegacyMode = 'none' | 'connect' | 'port';
 
 /* ---------- Utils ---------- */
@@ -71,18 +71,15 @@ function slugify(raw: string) {
 
 // 1. The Floating Dock (Now behaves as a static footer item in flex)
 const FloatingIsland = styled(Paper)(({ theme }) => ({
-  background: theme.palette.mode === 'light' 
-    ? 'rgba(255, 255, 255, 0.95)' 
-    : 'rgba(20, 20, 23, 0.95)',
-  backdropFilter: 'blur(16px) saturate(180%)',
-  border: `1px solid ${theme.palette.divider}`,
-  boxShadow: '0 20px 40px -8px rgba(0, 0, 0, 0.3)',
-  borderRadius: 100,
+  background: 'var(--c-surface-lowest)',
+  border: '1px solid var(--c-outline-variant)',
+  boxShadow: '0 8px 24px -4px rgba(0, 29, 50, 0.12)',
+  borderRadius: 9999,
   padding: '8px 24px',
   display: 'flex',
   alignItems: 'center',
   gap: 16,
-  transition: 'all 0.3s ease',
+  transition: 'all 150ms ease-out',
 }));
 
 // 2. Phase 1: Portal Card
@@ -96,18 +93,17 @@ const PortalCard = styled(Paper, { shouldForwardProp: (p) => p !== 'selected' })
   justifyContent: 'center',
   cursor: 'pointer',
   position: 'relative',
-  borderRadius: 32,
-  background: theme.palette.mode === 'light' ? 'rgba(255,255,255,0.8)' : 'rgba(30,30,35,0.6)',
-  backdropFilter: 'blur(12px)',
-  border: `2px solid ${selected ? theme.palette.primary.main : 'transparent'}`,
-  boxShadow: selected 
-    ? `0 0 0 4px ${alpha(theme.palette.primary.main, 0.2)}` 
-    : '0 24px 48px -12px rgba(0,0,0,0.1)',
-  transition: 'all 0.3s ease',
+  borderRadius: 16,
+  background: selected ? 'var(--c-surface-low)' : 'var(--c-surface-lowest)',
+  border: `2px solid ${selected ? '#004AAD' : 'var(--c-outline-variant)'}`,
+  boxShadow: selected
+    ? '0 0 0 4px rgba(0, 74, 173, 0.14)'
+    : '0 2px 6px rgba(0, 29, 50, 0.04)',
+  transition: 'all 150ms ease-out',
   '&:hover': {
-    transform: 'translateY(-8px)',
-    boxShadow: '0 32px 64px -12px rgba(0,0,0,0.15)',
-    borderColor: theme.palette.divider,
+    transform: 'translateY(-4px)',
+    boxShadow: '0 12px 24px -8px rgba(0, 29, 50, 0.12)',
+    borderColor: '#004AAD',
   }
 }));
 
@@ -115,43 +111,37 @@ const PortalCard = styled(Paper, { shouldForwardProp: (p) => p !== 'selected' })
 const StackRow = styled(Paper, { shouldForwardProp: (p) => p !== 'selected' })<{ selected?: boolean }>(({ theme, selected }) => ({
   position: 'relative',
   padding: '20px 24px',
-  borderRadius: 16,
+  borderRadius: 12,
   cursor: 'pointer',
-  background: selected 
-    ? alpha(theme.palette.primary.main, 0.04)
-    : (theme.palette.mode === 'light' ? '#fff' : '#18181b'),
-  border: `1px solid ${selected ? theme.palette.primary.main : theme.palette.divider}`,
-  boxShadow: selected 
-    ? `0 0 0 2px ${theme.palette.primary.main}` 
-    : '0 2px 4px rgba(0,0,0,0.02)',
-  transition: 'all 0.2s cubic-bezier(0.4, 0, 0.2, 1)',
+  background: selected ? 'var(--c-surface-low)' : 'var(--c-surface-lowest)',
+  border: `1px solid ${selected ? '#004AAD' : 'var(--c-outline-variant)'}`,
+  boxShadow: selected
+    ? '0 0 0 2px #004AAD'
+    : '0 1px 2px rgba(0, 29, 50, 0.04)',
+  transition: 'all 120ms ease-out',
   display: 'flex',
   alignItems: 'center',
   gap: 24,
   '&:hover': {
-    borderColor: theme.palette.primary.main,
+    borderColor: '#004AAD',
     transform: 'translateX(4px)',
-    boxShadow: '0 4px 12px rgba(0,0,0,0.05)',
+    boxShadow: '0 4px 12px rgba(0, 29, 50, 0.08)',
   }
 }));
 
-// 4. Phase 3: Split Glass Panel
+// 4. Phase 3: Split Surface Panel
 const SplitGlassPanel = styled(Paper)(({ theme }) => ({
-  background: theme.palette.mode === 'light' 
-    ? 'rgba(255, 255, 255, 0.95)' 
-    : 'rgba(20, 20, 23, 0.95)',
-  backdropFilter: 'blur(20px) saturate(180%)',
-  border: `1px solid ${theme.palette.divider}`,
-  boxShadow: '0 32px 64px -16px rgba(0, 0, 0, 0.4)',
-  borderRadius: 24,
+  background: 'var(--c-surface-lowest)',
+  border: '1px solid var(--c-outline-variant)',
+  boxShadow: '0 8px 24px -4px rgba(0, 29, 50, 0.1)',
+  borderRadius: 16,
   overflow: 'hidden',
   display: 'flex',
   flexDirection: 'column',
   width: '100%',
   maxWidth: 1100,
-  // FLEXIBLE HEIGHT: It will fill the available space in the flex container
-  flex: 1, 
-  minHeight: 0, 
+  flex: 1,
+  minHeight: 0,
   [theme.breakpoints.up('md')]: {
     flexDirection: 'row',
   },
@@ -206,7 +196,7 @@ function getClientActiveDivision(): Division | null {
 }
 export default function Step0({ goNext }: { goNext: () => void }) {
   const theme = useTheme();
-  const { projectType, templateId, appMetadata, workspaceId, dcfAnswers, disclosureLevel, setStudioState, saveDraftToApi } = useStudio();
+  const { projectType, projectId, templateId, appMetadata, workspaceId, dcfAnswers, disclosureLevel, setStudioState, saveDraftToApi } = useStudio();
   const createdProjectRef = React.useRef<{ id: string; slug: string; blueprintVersion: number } | null>(null);
   const { data: session } = useSession();
 
@@ -246,8 +236,17 @@ export default function Step0({ goNext }: { goNext: () => void }) {
   const [wsDialogOpen, setWsDialogOpen] = React.useState(false);
   const [wsNewName, setWsNewName] = React.useState('');
   const [wsNewKind, setWsNewKind] = React.useState<'personal' | 'team'>('personal');
-  const [entryIntent, setEntryIntent] = React.useState<'browse' | 'compare' | 'describe'>('browse');
+  const [entryIntent, setEntryIntent] = React.useState<'browse' | 'compare' | 'describe'>('describe');
   const [describePrompt, setDescribePrompt] = React.useState('');
+  const [postureAnswers, setPostureAnswers] = React.useState<{
+    visibility: 'public_portal' | 'private_org';
+    confidential: 'encrypted' | 'public_ref';
+    approval: 'two_person' | 'single_admin';
+  }>({
+    visibility: 'public_portal',
+    confidential: 'encrypted',
+    approval: 'two_person',
+  });
 
   // Deep Config (STU-040: no token, decimals, gas, or agreement protocol fields)
   const [dappDetails, setDappDetails] = React.useState({
@@ -256,6 +255,29 @@ export default function Step0({ goNext }: { goNext: () => void }) {
   const [chainDetails, setChainDetails] = React.useState({
     blockIntervalMs: 6000, historyRetentionBlocks: 10000, region: 'apac-south', initialValidators: 3,
   });
+  const [substrate, setSubstrate] = React.useState<'native' | 'wasm' | 'evm'>('native');
+  const [moduleSubstrates, setModuleSubstrates] = React.useState<Record<string, 'native' | 'wasm' | 'evm'>>({});
+
+  React.useEffect(() => {
+    if (!projectId) return;
+    let active = true;
+    fetch(`/api/projects/${encodeURIComponent(projectId)}/build-state`, { cache: 'no-store' })
+      .then((response) => response.ok ? response.json() : null)
+      .then((result) => {
+        const saved = result?.buildState?.substrate;
+        const target = typeof saved === 'string' ? saved : saved?.target;
+        if (active && (target === 'native' || target === 'wasm' || target === 'evm')) setSubstrate(target);
+        if (active && saved && typeof saved === 'object' && saved.modules && typeof saved.modules === 'object') {
+          const clean: Record<string, 'native' | 'wasm' | 'evm'> = {};
+          for (const [k, v] of Object.entries(saved.modules as Record<string, unknown>)) {
+            if (v === 'native' || v === 'wasm' || v === 'evm') clean[k] = v;
+          }
+          setModuleSubstrates(clean);
+        }
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [projectId]);
 
   const activeDivision = React.useMemo(() => getClientActiveDivision(), []);
 
@@ -450,7 +472,7 @@ export default function Step0({ goNext }: { goNext: () => void }) {
   const onConfirmTemplate = () => {
     if (!selectedTemplate) return;
     setStudioState({ templateId: selectedTemplate });
-    setPhase('details');
+    setPhase('questions');
   };
 
   const onInitialize = async () => {
@@ -482,7 +504,6 @@ export default function Step0({ goNext }: { goNext: () => void }) {
           summary: description,
           owner: name,
           version: { schema: { major: 1, minor: 0, patch: 0 }, revision: 1 },
-          substrate: 'native',
         },
         types: [], collections: [], identities: [], permissions: [], rules: [], actions: [],
         workflows: [], events: [], views: [], integrations: [], governance: {},
@@ -535,6 +556,7 @@ export default function Step0({ goNext }: { goNext: () => void }) {
             chainDetails: dType === 'blockchain' ? chainDetails : undefined,
           },
           stepFlags: { foundation: true },
+          substrate: { target: substrate, modules: moduleSubstrates },
         }),
       });
       if (!stateSave.ok) throw new Error('The project foundation could not be saved.');
@@ -616,108 +638,14 @@ export default function Step0({ goNext }: { goNext: () => void }) {
     [templates, selectedTemplate, templateId],
   );
 
-  if (disclosureLevel === 'template' && (selectedTemplate || templateId)) {
-    return (
-      <Box sx={{ p: { xs: 2, md: 4 }, maxWidth: 760, mx: 'auto', width: '100%' }}>
-        <Paper variant="outlined" sx={{ p: 4, borderRadius: 4 }}>
-          <Typography variant="overline" color="primary" fontWeight={800}>
-            LEVEL 1 · TEMPLATE POSTURE QUESTIONS
-          </Typography>
-          <Typography variant="h5" fontWeight={900} sx={{ mt: 0.5, mb: 1 }}>
-            {activeTemplateObj?.title || appMetadata?.appName || 'Configure your template'}
-          </Typography>
-          <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
-            Answer these plain-language questions from your template posture. Cerulea builds the underlying system and sends you directly to Deploy.
-          </Typography>
-
-          <Stack spacing={2.25}>
-            <TextField
-              label="What should your application be called?"
-              value={name}
-              onChange={(e) => {
-                setName(e.target.value);
-                setNameDirty(true);
-              }}
-              fullWidth
-            />
-            <TextField
-              label="Who will use this system?"
-              value={templatePostureAnswers.audience}
-              onChange={(e) => setTemplatePostureAnswers((p) => ({ ...p, audience: e.target.value }))}
-              fullWidth
-            />
-            <TextField
-              select
-              label="Who should be able to access records?"
-              value={templatePostureAnswers.accessModel}
-              onChange={(e) => setTemplatePostureAnswers((p) => ({ ...p, accessModel: e.target.value }))}
-              fullWidth
-            >
-              <MenuItem value="Public read, authenticated write">Public read, authenticated write</MenuItem>
-              <MenuItem value="Authenticated accounts">Authenticated accounts only</MenuItem>
-              <MenuItem value="Role-restricted internal team">Role-restricted internal team</MenuItem>
-            </TextField>
-            <TextField
-              select
-              label="How should users be notified?"
-              value={templatePostureAnswers.notifications}
-              onChange={(e) => setTemplatePostureAnswers((p) => ({ ...p, notifications: e.target.value }))}
-              fullWidth
-            >
-              <MenuItem value="Email receipts">Email receipts</MenuItem>
-              <MenuItem value="In-app alerts only">In-app alerts only</MenuItem>
-              <MenuItem value="Email and webhook notifications">Email and webhook notifications</MenuItem>
-            </TextField>
-            <TextField
-              select
-              label="How should policy decisions be approved?"
-              value={templatePostureAnswers.approvalSpeed}
-              onChange={(e) => setTemplatePostureAnswers((p) => ({ ...p, approvalSpeed: e.target.value }))}
-              fullWidth
-            >
-              <MenuItem value="Fast (51% routine)">Fast (51% routine)</MenuItem>
-              <MenuItem value="Standard (67% majority)">Standard (67% majority)</MenuItem>
-              <MenuItem value="Strict (80% structural)">Strict (80% structural)</MenuItem>
-            </TextField>
-
-            <Stack direction="row" justifyContent="flex-end" spacing={1.5} pt={1}>
-              <Button
-                variant="contained"
-                size="large"
-                onClick={() => {
-                  setStudioState({
-                    appMetadata: {
-                      ...appMetadata,
-                      appName: name.trim() || activeTemplateObj?.title || 'Cerulea App',
-                      appDescription: templatePostureAnswers.audience,
-                    },
-                    dcfAnswers: {
-                      ...(dcfAnswers || {}),
-                      templatePosture: templatePostureAnswers,
-                    },
-                  });
-                  goNext();
-                }}
-                sx={{ borderRadius: 999, px: 4, fontWeight: 800 }}
-              >
-                Build &amp; Go to Deploy
-              </Button>
-            </Stack>
-          </Stack>
-        </Paper>
-      </Box>
-    );
-  }
-
   return (
-    // MAIN LAYOUT: Flex Column
+    // MAIN LAYOUT: Flex Column inside StudioShell
     <Box sx={{
       width: '100%',
-      position: 'fixed', inset: 0, top: 64,
-      overflow: 'hidden',
-      bgcolor: 'background.default',
+      flex: 1,
+      bgcolor: 'var(--c-surface)',
       display: 'flex',
-      flexDirection: 'column'
+      flexDirection: 'column',
     }}>
 
       <StepGuidance
@@ -925,77 +853,215 @@ export default function Step0({ goNext }: { goNext: () => void }) {
         {phase === 'gallery' && (
            <Fade in mountOnEnter unmountOnExit timeout={400}>
              <Box sx={{ width: '100%', maxWidth: 900, px: 4 }}>
-                {/* Header */}
-                <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ mb: 2 }}>
+                {/* Header (Screen 5: New Project Doors vs Screen 6: Template Gallery) */}
+                <Stack direction={{ xs: 'column', md: 'row' }} alignItems={{ md: 'flex-end' }} justifyContent="space-between" spacing={2} sx={{ mb: 3 }}>
                    <Box>
-                      <Typography variant="overline" fontWeight={800} color="primary">
-                        STEP 1 OF 6: {dType === 'blockchain' ? 'PRIVATE BLOCKCHAIN' : 'DAPP'}{legacyMode !== 'none' ? ` · LEGACY ${legacyMode.toUpperCase()}` : ''}
+                      <Typography variant="overline" sx={{ fontWeight: 600, color: 'var(--c-primary)', letterSpacing: '0.4px' }}>
+                        {entryIntent === 'describe' ? 'New Project' : 'Browse Templates'}
                       </Typography>
-                      <Typography variant="h4" fontWeight={900}>Choose a Starting Template</Typography>
-                      <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
-                        Templates pre-install relevant modules so you don't start from zero. You can add or remove modules in the next step.
+                      <Typography variant="h4" sx={{ fontFamily: '"Red Hat Text", sans-serif', fontWeight: 700 }}>
+                        {entryIntent === 'describe' ? 'How would you like to start?' : 'Template Gallery'}
+                      </Typography>
+                      <Typography variant="body2" sx={{ color: 'var(--c-on-surface-variant)', mt: 0.5 }}>
+                        {entryIntent === 'describe'
+                          ? 'Pick one of the three entry doors below. You can switch paths or adjust any recommendation before creating your project.'
+                          : 'Filter by category, area, or network posture. Select up to 3 templates to compare side by side.'}
                       </Typography>
                    </Box>
-                   <Stack direction="row" alignItems="center" spacing={3}>
-                      <Tabs value={categoryFilter} onChange={(_, v) => setCategoryFilter(v)} sx={{ minHeight: 0 }}>
-                         {categories.map(c => <Tab key={c} value={c} label={c} sx={{ minHeight: 0, fontWeight: 600 }} />)}
-                      </Tabs>
-                      <TextField 
-                         placeholder="Search..." size="small" value={search} onChange={e => setSearch(e.target.value)}
-                         InputProps={{ startAdornment: <SearchIcon sx={{ mr: 1, color: 'text.secondary' }} /> }}
-                         sx={{ width: 220 }}
-                      />
-                   </Stack>
+                   {(entryIntent === 'browse' || entryIntent === 'compare') && (
+                     <Stack direction="row" alignItems="center" spacing={1.5}>
+                       <Typography variant="body2" sx={{ color: 'var(--c-on-surface-variant)', fontVariantNumeric: 'tabular-nums', fontWeight: 600 }}>
+                         Showing {filteredTemplates.length} of {templates.length} templates
+                       </Typography>
+                       <Button
+                         size="small"
+                         variant="outlined"
+                         onClick={() => setEntryIntent('describe')}
+                         sx={{ borderRadius: '8px', fontWeight: 600 }}
+                       >
+                         Back to Doors
+                       </Button>
+                     </Stack>
+                   )}
                 </Stack>
 
-                {/* Entry by Intent Bar (STU-015 - STU-019) */}
-                <Stack direction="row" spacing={1.5} alignItems="center" flexWrap="wrap" mb={2.5}>
-                   <Button
-                      size="small"
-                      variant={entryIntent === 'describe' ? 'contained' : 'outlined'}
-                      startIcon={<AutoAwesomeIcon fontSize="small" />}
-                      onClick={() => setEntryIntent('describe')}
-                      sx={{ borderRadius: 999, fontWeight: 700 }}
-                   >
-                      Describe it
-                   </Button>
-                   <Button
-                      size="small"
-                      variant={entryIntent === 'browse' ? 'contained' : 'outlined'}
-                      onClick={() => setEntryIntent('browse')}
-                      sx={{ borderRadius: 999, fontWeight: 700 }}
-                   >
-                      Browse it
-                   </Button>
-                   <Button
-                      size="small"
-                      variant={entryIntent === 'compare' ? 'contained' : 'outlined'}
-                      startIcon={<CompareArrowsIcon fontSize="small" />}
-                      onClick={() => setEntryIntent('compare')}
-                      sx={{ borderRadius: 999, fontWeight: 700 }}
-                   >
-                      Compare ({compareIds.length}/3)
-                   </Button>
-                   <Button
-                      size="small"
-                      variant="outlined"
-                      onClick={() => {
-                        const candidates = templates.filter((t) => !t.gated && (t.preinstalledModules?.length ?? 0) > 0);
-                        const smallest =
-                          [...(candidates.length ? candidates : templates.filter((t) => !t.gated))].sort(
-                            (a, b) => (a.preinstalledModules?.length ?? 0) - (b.preinstalledModules?.length ?? 0),
-                          )[0] || templates[0];
-                        if (smallest) {
-                          selectTemplate(smallest);
-                          setStudioState({ templateId: smallest.id });
-                          setPhase('details');
-                        }
-                      }}
-                      sx={{ borderRadius: 999, fontWeight: 700 }}
-                   >
-                      Start fresh
-                   </Button>
-                </Stack>
+                {/* Stitch Screen 5: Three-Door Chooser (Describe it / Browse it / Start fresh) */}
+                <Box
+                  sx={{
+                    display: 'grid',
+                    gridTemplateColumns: { xs: '1fr', md: 'repeat(3, 1fr)' },
+                    gap: 2,
+                    mb: 2.5,
+                  }}
+                >
+                  {/* Door 1: Describe it */}
+                  <Paper
+                    variant="outlined"
+                    onClick={() => setEntryIntent('describe')}
+                    sx={{
+                      p: 2.5,
+                      borderRadius: '12px',
+                      cursor: 'pointer',
+                      bgcolor: entryIntent === 'describe' ? 'var(--c-surface-low)' : 'var(--c-surface-lowest)',
+                      border: entryIntent === 'describe' ? '2px solid #004AAD' : '1px solid var(--c-outline-variant)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      justifyContent: 'space-between',
+                      gap: 1.5,
+                      transition: 'border-color 120ms ease-out',
+                      '&:hover': { borderColor: '#004AAD' },
+                    }}
+                  >
+                    <Box>
+                      <Stack direction="row" justifyContent="space-between" alignItems="center" mb={1.25}>
+                        <Box
+                          sx={{
+                            width: 36,
+                            height: 36,
+                            borderRadius: '8px',
+                            bgcolor: entryIntent === 'describe' ? '#004AAD' : 'var(--c-surface-container)',
+                            color: entryIntent === 'describe' ? '#FFFFFF' : 'var(--c-primary)',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                          }}
+                        >
+                          <AutoAwesomeIcon sx={{ fontSize: 18 }} />
+                        </Box>
+                        {entryIntent === 'describe' && (
+                          <Chip label="Selected" size="small" color="primary" sx={{ height: 22, fontSize: '0.6875rem' }} />
+                        )}
+                      </Stack>
+                      <Typography variant="subtitle1" sx={{ fontFamily: '"Red Hat Text", sans-serif', fontWeight: 700 }}>
+                        Describe it
+                      </Typography>
+                      <Typography variant="body2" sx={{ color: 'var(--c-on-surface-variant)', mt: 0.5, fontSize: '0.8125rem' }}>
+                        Write what you need in plain language and let Cerulea propose the right track, template, and outcomes.
+                      </Typography>
+                    </Box>
+                  </Paper>
+
+                  {/* Door 2: Browse it */}
+                  <Paper
+                    variant="outlined"
+                    onClick={() => setEntryIntent('browse')}
+                    sx={{
+                      p: 2.5,
+                      borderRadius: '12px',
+                      cursor: 'pointer',
+                      bgcolor: entryIntent === 'browse' || entryIntent === 'compare' ? 'var(--c-surface-low)' : 'var(--c-surface-lowest)',
+                      border: entryIntent === 'browse' || entryIntent === 'compare' ? '2px solid #004AAD' : '1px solid var(--c-outline-variant)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      justifyContent: 'space-between',
+                      gap: 1.5,
+                      transition: 'border-color 120ms ease-out',
+                      '&:hover': { borderColor: '#004AAD' },
+                    }}
+                  >
+                    <Box>
+                      <Stack direction="row" justifyContent="space-between" alignItems="center" mb={1.25}>
+                        <Box
+                          sx={{
+                            width: 36,
+                            height: 36,
+                            borderRadius: '8px',
+                            bgcolor: entryIntent === 'browse' || entryIntent === 'compare' ? '#004AAD' : 'var(--c-surface-container)',
+                            color: entryIntent === 'browse' || entryIntent === 'compare' ? '#FFFFFF' : 'var(--c-primary)',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                          }}
+                        >
+                          <AutoAwesomeMosaicIcon sx={{ fontSize: 18 }} />
+                        </Box>
+                        {(entryIntent === 'browse' || entryIntent === 'compare') && (
+                          <Chip label="Selected" size="small" color="primary" sx={{ height: 22, fontSize: '0.6875rem' }} />
+                        )}
+                      </Stack>
+                      <Typography variant="subtitle1" sx={{ fontFamily: '"Red Hat Text", sans-serif', fontWeight: 700 }}>
+                        Browse it
+                      </Typography>
+                      <Typography variant="body2" sx={{ color: 'var(--c-on-surface-variant)', mt: 0.5, fontSize: '0.8125rem' }}>
+                        Search verified templates by industry, difficulty, and network type, and compare them side by side.
+                      </Typography>
+                    </Box>
+                    <Stack direction="row" justifyContent="space-between" alignItems="center">
+                      <Button
+                        size="small"
+                        variant={entryIntent === 'compare' ? 'contained' : 'text'}
+                        startIcon={<CompareArrowsIcon fontSize="small" />}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setEntryIntent((prev) => (prev === 'compare' ? 'browse' : 'compare'));
+                        }}
+                        sx={{ px: 1, fontSize: '0.75rem', fontWeight: 600 }}
+                      >
+                        Compare ({compareIds.length}/3)
+                      </Button>
+                    </Stack>
+                  </Paper>
+
+                  {/* Door 3: Start fresh */}
+                  <Paper
+                    variant="outlined"
+                    onClick={() => {
+                      const candidates = templates.filter((t) => !t.gated && (t.preinstalledModules?.length ?? 0) > 0);
+                      const smallest =
+                        [...(candidates.length ? candidates : templates.filter((t) => !t.gated))].sort(
+                          (a, b) => (a.preinstalledModules?.length ?? 0) - (b.preinstalledModules?.length ?? 0),
+                        )[0] || templates[0];
+                      if (smallest) {
+                        selectTemplate(smallest);
+                        setStudioState({ templateId: smallest.id });
+                      } else {
+                        setStudioState({ templateId: null, selectedModules: [] });
+                      }
+                      setPhase('details');
+                    }}
+                    sx={{
+                      p: 2.5,
+                      borderRadius: '12px',
+                      cursor: 'pointer',
+                      bgcolor: 'var(--c-surface-lowest)',
+                      border: '1px solid var(--c-outline-variant)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      justifyContent: 'space-between',
+                      gap: 1.5,
+                      transition: 'border-color 120ms ease-out',
+                      '&:hover': { borderColor: '#004AAD' },
+                    }}
+                  >
+                    <Box>
+                      <Stack direction="row" justifyContent="space-between" alignItems="center" mb={1.25}>
+                        <Box
+                          sx={{
+                            width: 36,
+                            height: 36,
+                            borderRadius: '8px',
+                            bgcolor: 'var(--c-surface-container)',
+                            color: 'var(--c-on-surface-variant)',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                          }}
+                        >
+                          <AddIcon sx={{ fontSize: 18 }} />
+                        </Box>
+                      </Stack>
+                      <Typography variant="subtitle1" sx={{ fontFamily: '"Red Hat Text", sans-serif', fontWeight: 700 }}>
+                        Start fresh
+                      </Typography>
+                      <Typography variant="body2" sx={{ color: 'var(--c-on-surface-variant)', mt: 0.5, fontSize: '0.8125rem' }}>
+                        Open a blank Studio workspace at Step 1 (Foundation) and configure every setting yourself.
+                      </Typography>
+                    </Box>
+                    <Typography variant="caption" sx={{ color: 'var(--c-primary)', fontWeight: 600 }}>
+                      Go to Foundation details →
+                    </Typography>
+                  </Paper>
+                </Box>
 
                 {/* STU-019: Derived Track & Division Network Options (never shown for Government) */}
                 {activeDivision !== 'govt' && (
@@ -1044,288 +1110,934 @@ export default function Step0({ goNext }: { goNext: () => void }) {
                 )}
 
                 {entryIntent === 'describe' && (
-                   <Paper variant="outlined" sx={{ p: 2.5, mb: 3, borderRadius: 3 }}>
-                      <Typography variant="subtitle2" fontWeight={800} mb={1}>
-                         Describe what you want to build
+                  <Box
+                    sx={{
+                      display: 'grid',
+                      gridTemplateColumns: { xs: '1fr', lg: '5fr 7fr' },
+                      gap: 3,
+                      mb: 3,
+                      alignItems: 'start',
+                    }}
+                  >
+                    {/* Left (5 cols): Describe your application */}
+                    <Paper
+                      variant="outlined"
+                      sx={{
+                        p: 3,
+                        borderRadius: '12px',
+                        bgcolor: 'var(--c-surface-lowest)',
+                        borderColor: 'var(--c-outline-variant)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 2,
+                      }}
+                    >
+                      <Typography variant="subtitle1" sx={{ fontFamily: '"Red Hat Text", sans-serif', fontWeight: 700 }}>
+                        Describe your application
                       </Typography>
-                      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
-                         <TextField
-                            fullWidth
-                            size="small"
-                            placeholder="e.g. supply chain ledger, registry, governance portal..."
-                            value={describePrompt}
-                            onChange={(e) => setDescribePrompt(e.target.value)}
-                         />
-                         <Button
-                            variant="contained"
-                            disabled={!describePrompt.trim() || aiLoading}
-                            onClick={handleDescribeSubmit}
-                         >
-                            {aiLoading ? 'Analyzing...' : 'Propose with Cerulea AI'}
-                         </Button>
+                      <TextField
+                        fullWidth
+                        multiline
+                        rows={5}
+                        label="What should it do and who uses it?"
+                        placeholder="e.g. We need a municipal building permit portal where contractors upload plans, city inspectors record sign-offs, and residents verify permit status..."
+                        value={describePrompt}
+                        onChange={(e) => setDescribePrompt(e.target.value)}
+                      />
+                      <Button
+                        variant="contained"
+                        size="large"
+                        startIcon={<AutoAwesomeIcon />}
+                        disabled={!describePrompt.trim() || aiLoading}
+                        onClick={handleDescribeSubmit}
+                        sx={{ borderRadius: '8px', fontWeight: 600 }}
+                      >
+                        {aiLoading ? 'Analyzing...' : 'Analyze & Propose'}
+                      </Button>
+                      {aiError && <Alert severity="error">{aiError}</Alert>}
+                    </Paper>
+
+                    {/* Right (7 cols): Proposed Studio Setup */}
+                    <Paper
+                      variant="outlined"
+                      sx={{
+                        p: 3,
+                        borderRadius: '12px',
+                        bgcolor: 'var(--c-surface-lowest)',
+                        borderColor: 'var(--c-outline-variant)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 2,
+                      }}
+                    >
+                      <Stack direction="row" justifyContent="space-between" alignItems="center">
+                        <Typography variant="subtitle1" sx={{ fontFamily: '"Red Hat Text", sans-serif', fontWeight: 700 }}>
+                          Proposed Studio Setup
+                        </Typography>
+                        <Chip
+                          label={aiProposal ? 'Ready to confirm' : 'Awaiting description'}
+                          size="small"
+                          color={aiProposal ? 'success' : 'default'}
+                          sx={{ fontWeight: 600 }}
+                        />
                       </Stack>
-                      {aiError && <Alert severity="error" sx={{ mt: 1.5 }}>{aiError}</Alert>}
-                      {aiProposal && (
-                        <Box sx={{ mt: 2, p: 2, borderRadius: 2, bgcolor: alpha(theme.palette.primary.main, 0.05) }}>
-                          <Typography variant="subtitle2" fontWeight={800} gutterBottom>
-                            Cerulea Intelligence Proposal
-                          </Typography>
-                          <Typography variant="body2" color="text.secondary" mb={1}>
-                            <strong>Track:</strong> {aiProposal.track === 'blockchain' ? 'Private Blockchain' : 'dApp'} — {aiProposal.reason}
-                          </Typography>
-                          <Typography variant="body2" color="text.secondary" mb={1}>
-                            <strong>Suggested Template:</strong> {aiProposal.suggestedTemplate}
-                          </Typography>
-                          <Stack direction="row" spacing={1} flexWrap="wrap" mb={1.5}>
-                            {aiProposal.outcomes.map((out) => (
-                              <Chip key={out} label={out} size="small" color="primary" variant="outlined" />
-                            ))}
+
+                      {aiProposal ? (
+                        <>
+                          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: 2 }}>
+                            <Box sx={{ p: 2, borderRadius: '8px', bgcolor: 'var(--c-surface-low)', border: '1px solid var(--c-outline-variant)' }}>
+                              <Typography variant="caption" sx={{ color: 'var(--c-on-surface-variant)', fontWeight: 600 }}>
+                                Proposed Track
+                              </Typography>
+                              <Typography variant="subtitle2" sx={{ fontFamily: '"Red Hat Text", sans-serif', fontWeight: 700, mt: 0.25, color: 'var(--c-primary)' }}>
+                                {aiProposal.track === 'blockchain' ? 'Private Blockchain' : 'dApp'}
+                              </Typography>
+                              <Typography variant="caption" sx={{ color: 'var(--c-on-surface-variant)', display: 'block', mt: 0.5 }}>
+                                {aiProposal.reason}
+                              </Typography>
+                            </Box>
+                            <Box sx={{ p: 2, borderRadius: '8px', bgcolor: 'var(--c-surface-low)', border: '1px solid var(--c-outline-variant)' }}>
+                              <Typography variant="caption" sx={{ color: 'var(--c-on-surface-variant)', fontWeight: 600 }}>
+                                Proposed Template
+                              </Typography>
+                              <Typography variant="subtitle2" sx={{ fontFamily: '"Red Hat Text", sans-serif', fontWeight: 700, mt: 0.25 }}>
+                                {aiProposal.suggestedTemplate}
+                              </Typography>
+                            </Box>
+                          </Box>
+
+                          <Box>
+                            <Typography variant="caption" sx={{ fontWeight: 600, color: 'var(--c-on-surface-variant)', display: 'block', mb: 1 }}>
+                              Proposed Outcomes
+                            </Typography>
+                            <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+                              {aiProposal.outcomes.map((out) => (
+                                <Chip key={out} label={out} size="small" color="primary" variant="outlined" />
+                              ))}
+                            </Stack>
+                          </Box>
+
+                          <Stack
+                            direction="row"
+                            justifyContent="flex-end"
+                            spacing={1.5}
+                            sx={{ pt: 2, borderTop: '1px solid var(--c-outline-variant)' }}
+                          >
+                            <Button variant="outlined" onClick={() => setEntryIntent('browse')} sx={{ borderRadius: '8px', fontWeight: 600 }}>
+                              Switch Template
+                            </Button>
+                            <Button variant="contained" onClick={() => setEntryIntent('browse')} sx={{ borderRadius: '8px', fontWeight: 600 }}>
+                              Confirm &amp; Review in Gallery
+                            </Button>
                           </Stack>
-                          <Button size="small" variant="contained" onClick={() => setEntryIntent('browse')}>
-                            Confirm &amp; Review in Gallery
-                          </Button>
+                        </>
+                      ) : (
+                        <Box sx={{ p: 3, borderRadius: '8px', bgcolor: 'var(--c-surface-low)', border: '1px dashed var(--c-outline-variant)' }}>
+                          <Typography variant="body2" sx={{ color: 'var(--c-on-surface-variant)' }}>
+                            Describe your application on the left and click <strong>Analyze &amp; Propose</strong>. Cerulea AI will recommend the best track, starting template, and outcomes here.
+                          </Typography>
                         </Box>
                       )}
-                   </Paper>
+                    </Paper>
+                  </Box>
                 )}
 
-                {/* STU-017: Area & Network Filters */}
-                <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} mb={2.5}>
-                  <FormControl size="small" sx={{ minWidth: 160 }}>
-                    <InputLabel>Area</InputLabel>
-                    <Select label="Area" value={areaFilter} onChange={(e) => setAreaFilter(e.target.value)}>
-                      {areas.map((a) => (
-                        <MenuItem key={a} value={a}>{a}</MenuItem>
-                      ))}
-                    </Select>
-                  </FormControl>
-                  {activeDivision !== 'govt' && (
-                    <FormControl size="small" sx={{ minWidth: 160 }}>
-                      <InputLabel>Network</InputLabel>
-                      <Select label="Network" value={networkFilter} onChange={(e) => setNetworkFilter(e.target.value as any)}>
-                        <MenuItem value="all">All Networks</MenuItem>
-                        <MenuItem value="public">Public-Access</MenuItem>
-                        <MenuItem value="private">Private Network</MenuItem>
-                      </Select>
-                    </FormControl>
-                  )}
-                </Stack>
+                {(entryIntent === 'browse' || entryIntent === 'compare') && (
+                  <Stack spacing={3} pb={4}>
+                    {/* Screen 6: Search + Filters + Category Pills */}
+                    <Paper
+                      variant="outlined"
+                      sx={{
+                        p: 2.5,
+                        borderRadius: '12px',
+                        bgcolor: 'var(--c-surface-lowest)',
+                        borderColor: 'var(--c-outline-variant)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 2,
+                      }}
+                    >
+                      <Box
+                        sx={{
+                          display: 'grid',
+                          gridTemplateColumns: { xs: '1fr', md: '6fr 3fr 3fr' },
+                          gap: 2,
+                        }}
+                      >
+                        <TextField
+                          placeholder="Search templates (e.g., permits, supply chain, royalty)..."
+                          size="small"
+                          fullWidth
+                          value={search}
+                          onChange={(e) => setSearch(e.target.value)}
+                          InputProps={{ startAdornment: <SearchIcon sx={{ mr: 1, color: 'var(--c-on-surface-variant)' }} /> }}
+                        />
+                        <FormControl size="small" fullWidth>
+                          <InputLabel>Area</InputLabel>
+                          <Select label="Area" value={areaFilter} onChange={(e) => setAreaFilter(e.target.value)}>
+                            {areas.map((a) => (
+                              <MenuItem key={a} value={a}>{a === 'All' ? 'All Areas' : a}</MenuItem>
+                            ))}
+                          </Select>
+                        </FormControl>
+                        {activeDivision !== 'govt' && (
+                          <FormControl size="small" fullWidth>
+                            <InputLabel>Network</InputLabel>
+                            <Select label="Network" value={networkFilter} onChange={(e) => setNetworkFilter(e.target.value as any)}>
+                              <MenuItem value="all">All Networks</MenuItem>
+                              <MenuItem value="public">Public dApp</MenuItem>
+                              <MenuItem value="private">Private Blockchain</MenuItem>
+                            </Select>
+                          </FormControl>
+                        )}
+                      </Box>
 
-                {/* STU-017: Compare Mode with Module Matrix (2 or 3 templates) */}
-                {entryIntent === 'compare' && (
-                   <Paper variant="outlined" sx={{ p: 2.5, mb: 3, borderRadius: 3, overflowX: 'auto' }}>
-                      <Typography variant="subtitle2" fontWeight={800} mb={1}>
-                         Template Comparison &amp; Module Matrix
-                      </Typography>
-                      <Typography variant="caption" color="text.secondary" display="block" mb={1.5}>
-                         Select 2 or 3 templates from the gallery below to compare them side by side.
-                      </Typography>
-                      {(() => {
-                        const compared =
-                          compareIds.length >= 2
-                            ? templates.filter((t) => compareIds.includes(t.id))
-                            : filteredTemplates.slice(0, 3);
-                        const allMods = Array.from(
-                          new Set(compared.flatMap((t) => t.preinstalledModules || [])),
-                        );
-                        if (compared.length < 2) {
-                          return <Typography variant="body2" color="text.secondary">At least 2 templates are needed to compare.</Typography>;
-                        }
+                      <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+                        {categories.map((c) => {
+                          const active = categoryFilter === c;
+                          return (
+                            <Button
+                              key={c}
+                              size="small"
+                              onClick={() => setCategoryFilter(c)}
+                              sx={{
+                                px: 1.75,
+                                py: 0.5,
+                                borderRadius: '9999px',
+                                fontSize: '0.75rem',
+                                fontWeight: 600,
+                                bgcolor: active ? 'var(--c-primary)' : 'var(--c-surface-container)',
+                                color: active ? 'var(--c-on-primary)' : 'var(--c-on-surface)',
+                                '&:hover': {
+                                  bgcolor: active ? 'var(--c-primary)' : 'var(--c-surface-high)',
+                                },
+                              }}
+                            >
+                              {c === 'All' ? 'All Categories' : c}
+                            </Button>
+                          );
+                        })}
+                      </Stack>
+                    </Paper>
+
+                    {/* Screen 6: Two-Column Template Grid */}
+                    <Box
+                      sx={{
+                        display: 'grid',
+                        gridTemplateColumns: { xs: '1fr', md: 'repeat(2, 1fr)' },
+                        gap: 3,
+                        alignItems: 'stretch',
+                      }}
+                    >
+                      {filteredTemplates.map((t) => {
+                        const isSelected = selectedTemplate === t.id;
+                        const diffLabel = t.difficulty || 'Standard';
+                        const diffColors =
+                          diffLabel === 'Starter'
+                            ? { bg: '#145D00', fg: '#FFFFFF' }
+                            : diffLabel === 'Advanced'
+                            ? { bg: '#FFDAD6', fg: '#93000A' }
+                            : { bg: '#FFCF20', fg: '#231A00' };
+                        const netLabel =
+                          t.projectType === 'blockchain' ? 'Private Blockchain' : 'Public dApp';
+
                         return (
-                          <Table size="small">
-                            <TableHead>
-                              <TableRow>
-                                <TableCell sx={{ fontWeight: 800 }}>Module / Property</TableCell>
-                                {compared.map((t) => (
-                                  <TableCell key={t.id} sx={{ fontWeight: 800 }}>
-                                    <Stack spacing={0.5}>
-                                      <span>{t.title}</span>
-                                      <Chip label={t.difficulty || 'Standard'} size="small" sx={{ width: 'fit-content' }} />
-                                      <Button
-                                        size="small"
-                                        variant={selectedTemplate === t.id ? 'contained' : 'outlined'}
-                                        disabled={Boolean(t.gated)}
-                                        onClick={() => selectTemplate(t)}
-                                      >
-                                        {t.gated ? 'Gated' : selectedTemplate === t.id ? 'Selected' : 'Select'}
-                                      </Button>
-                                    </Stack>
-                                  </TableCell>
-                                ))}
-                              </TableRow>
-                            </TableHead>
-                            <TableBody>
-                              {allMods.map((mod) => (
-                                <TableRow key={mod}>
-                                  <TableCell sx={{ fontFamily: 'monospace', fontSize: '0.78rem' }}>{mod}</TableCell>
+                          <Paper
+                            key={t.id}
+                            variant="outlined"
+                            onClick={() => selectTemplate(t)}
+                            sx={{
+                              p: 3,
+                              borderRadius: '12px',
+                              bgcolor: 'var(--c-surface-lowest)',
+                              border: isSelected ? '2px solid var(--c-primary)' : '1px solid var(--c-outline-variant)',
+                              display: 'flex',
+                              flexDirection: 'column',
+                              justifyContent: 'space-between',
+                              gap: 2.5,
+                              cursor: 'pointer',
+                              opacity: t.gated ? 0.85 : 1,
+                              transition: 'border-color 120ms ease-out',
+                              '&:hover': { borderColor: 'var(--c-primary)' },
+                            }}
+                          >
+                            <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+                              <Stack direction="row" justifyContent="space-between" alignItems="center" flexWrap="wrap" gap={1}>
+                                <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap">
+                                  <Box
+                                    component="span"
+                                    sx={{
+                                      px: 1.25,
+                                      py: 0.35,
+                                      borderRadius: '9999px',
+                                      bgcolor: diffColors.bg,
+                                      color: diffColors.fg,
+                                      fontSize: '0.6875rem',
+                                      fontWeight: 600,
+                                    }}
+                                  >
+                                    {diffLabel}
+                                  </Box>
+                                  <Box
+                                    component="span"
+                                    sx={{
+                                      px: 1.25,
+                                      py: 0.35,
+                                      borderRadius: '6px',
+                                      bgcolor: 'var(--c-surface-container)',
+                                      color: 'var(--c-on-surface)',
+                                      fontSize: '0.6875rem',
+                                      fontWeight: 600,
+                                    }}
+                                  >
+                                    {netLabel}
+                                  </Box>
+                                  {t.gated && (
+                                    <Chip
+                                      icon={<LockOutlinedIcon sx={{ fontSize: 13 }} />}
+                                      label="Sales-Gated"
+                                      size="small"
+                                      sx={{ height: 22, fontSize: '0.6875rem', fontWeight: 600 }}
+                                    />
+                                  )}
+                                </Stack>
+
+                                <Stack
+                                  direction="row"
+                                  spacing={0.5}
+                                  alignItems="center"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    toggleCompareTemplate(t.id);
+                                  }}
+                                >
+                                  <Checkbox
+                                    size="small"
+                                    checked={compareIds.includes(t.id)}
+                                    sx={{ p: 0.25 }}
+                                    inputProps={{ 'aria-label': `Compare ${t.title}` }}
+                                  />
+                                  <Typography variant="caption" sx={{ fontWeight: 600 }}>Compare</Typography>
+                                </Stack>
+                              </Stack>
+
+                              <Typography variant="h6" sx={{ fontFamily: '"Red Hat Text", sans-serif', fontWeight: 600 }}>
+                                {t.title}
+                              </Typography>
+                              <Typography variant="body2" sx={{ color: 'var(--c-on-surface-variant)', lineHeight: 1.55 }}>
+                                {t.description}
+                              </Typography>
+                            </Box>
+
+                            <Stack
+                              direction="row"
+                              justifyContent="space-between"
+                              alignItems="center"
+                              sx={{ pt: 2, borderTop: '1px solid var(--c-outline-variant)' }}
+                            >
+                              <Typography variant="caption" sx={{ color: 'var(--c-on-surface-variant)' }}>
+                                {(t.preinstalledModules || []).length} modules · {t.area || t.category}
+                              </Typography>
+                              {!t.gated ? (
+                                <Button
+                                  size="small"
+                                  variant="contained"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    selectTemplate(t);
+                                    setStudioState({ templateId: t.id });
+                                    setPhase('questions');
+                                  }}
+                                  sx={{ borderRadius: '8px', fontWeight: 600, px: 2 }}
+                                >
+                                  Use Template
+                                </Button>
+                              ) : (
+                                <Button
+                                  size="small"
+                                  variant="outlined"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    selectTemplate(t);
+                                  }}
+                                  sx={{ borderRadius: '8px', fontWeight: 600 }}
+                                >
+                                  Request Access
+                                </Button>
+                              )}
+                            </Stack>
+                          </Paper>
+                        );
+                      })}
+                    </Box>
+
+                    {/* Screen 6: Side-by-Side Comparison Matrix */}
+                    {(entryIntent === 'compare' || compareIds.length >= 2) && (
+                      <Paper
+                        variant="outlined"
+                        sx={{
+                          p: 3,
+                          borderRadius: '12px',
+                          bgcolor: 'var(--c-surface-lowest)',
+                          borderColor: 'var(--c-outline-variant)',
+                          overflowX: 'auto',
+                        }}
+                      >
+                        <Stack direction="row" justifyContent="space-between" alignItems="center" mb={2}>
+                          <Typography variant="subtitle1" sx={{ fontFamily: '"Red Hat Text", sans-serif', fontWeight: 700 }}>
+                            Side-by-Side Comparison ({compareIds.length} Selected)
+                          </Typography>
+                          <Typography variant="caption" sx={{ color: 'var(--c-primary)', fontWeight: 600 }}>
+                            Select 2–3 templates above
+                          </Typography>
+                        </Stack>
+                        {(() => {
+                          const compared =
+                            compareIds.length >= 2
+                              ? templates.filter((t) => compareIds.includes(t.id))
+                              : filteredTemplates.slice(0, 3);
+                          const allMods = Array.from(
+                            new Set(compared.flatMap((t) => t.preinstalledModules || [])),
+                          );
+                          if (compared.length < 2) {
+                            return <Typography variant="body2" sx={{ color: 'var(--c-on-surface-variant)' }}>Select at least 2 templates to compare.</Typography>;
+                          }
+                          return (
+                            <Table size="small">
+                              <TableHead>
+                                <TableRow>
+                                  <TableCell sx={{ fontWeight: 600, color: 'var(--c-on-surface-variant)' }}>Attribute / Module</TableCell>
                                   {compared.map((t) => (
-                                    <TableCell key={t.id}>
-                                      {(t.preinstalledModules || []).includes(mod) ? 'Included' : '—'}
+                                    <TableCell key={t.id} sx={{ fontFamily: '"Red Hat Text", sans-serif', fontWeight: 700 }}>
+                                      {t.title}
                                     </TableCell>
                                   ))}
                                 </TableRow>
-                              ))}
-                            </TableBody>
-                          </Table>
-                        );
-                      })()}
-                   </Paper>
+                              </TableHead>
+                              <TableBody>
+                                <TableRow>
+                                  <TableCell sx={{ fontWeight: 600 }}>Difficulty</TableCell>
+                                  {compared.map((t) => (
+                                    <TableCell key={t.id}>{t.difficulty || 'Standard'}</TableCell>
+                                  ))}
+                                </TableRow>
+                                <TableRow>
+                                  <TableCell sx={{ fontWeight: 600 }}>Network Posture</TableCell>
+                                  {compared.map((t) => (
+                                    <TableCell key={t.id}>{t.projectType === 'blockchain' ? 'Private Blockchain' : 'Public dApp'}</TableCell>
+                                  ))}
+                                </TableRow>
+                                {allMods.map((mod) => (
+                                  <TableRow key={mod}>
+                                    <TableCell sx={{ fontFamily: '"Source Code Pro", monospace', fontSize: '0.78rem' }}>{mod}</TableCell>
+                                    {compared.map((t) => (
+                                      <TableCell key={t.id}>
+                                        {(t.preinstalledModules || []).includes(mod) ? 'Included' : '—'}
+                                      </TableCell>
+                                    ))}
+                                  </TableRow>
+                                ))}
+                              </TableBody>
+                            </Table>
+                          );
+                        })()}
+                      </Paper>
+                    )}
+                  </Stack>
                 )}
-
-                {/* STU-017 & STU-021: Two-Column Template Grid with Difficulty Badge & Gate */}
-                <Box
-                  sx={{
-                    display: 'grid',
-                    gridTemplateColumns: { xs: '1fr', md: 'repeat(2, 1fr)' },
-                    gap: 2,
-                    pb: 4,
-                  }}
-                >
-                   {filteredTemplates.map(t => (
-                      <StackRow
-                         key={t.id}
-                         selected={selectedTemplate === t.id}
-                         onClick={() => selectTemplate(t)}
-                         sx={{
-                           opacity: t.gated ? 0.78 : 1,
-                           alignItems: 'flex-start',
-                         }}
-                      >
-                         <Box sx={{ width: 42, height: 42, borderRadius: 2.5, bgcolor: alpha(theme.palette.primary.main, 0.1), display:'flex', alignItems:'center', justifyContent:'center', color:'primary.main', flexShrink: 0 }}>
-                            {t.gated ? <LockOutlinedIcon /> : <BoltIcon />}
-                         </Box>
-                         <Box sx={{ flex: 1, minWidth: 0 }}>
-                            <Stack direction="row" alignItems="center" spacing={1} flexWrap="wrap" mb={0.5}>
-                               <Typography variant="subtitle1" fontWeight={800}>{t.title}</Typography>
-                               <Chip label={t.difficulty || 'Standard'} size="small" color={t.difficulty === 'Advanced' ? 'warning' : t.difficulty === 'Starter' ? 'success' : 'default'} sx={{ height: 20, fontSize: '0.65rem', fontWeight: 700 }} />
-                               <Chip label={t.area || t.category} size="small" variant="outlined" sx={{ height: 20, fontSize: '0.65rem', fontWeight: 700 }} />
-                               {t.gated && (
-                                 <Chip label="Gated · Sales Review" size="small" color="warning" sx={{ height: 20, fontSize: '0.65rem', fontWeight: 700 }} />
-                               )}
-                            </Stack>
-                            <Typography variant="body2" color="text.secondary">{t.description}</Typography>
-                            <Stack direction="row" spacing={1} alignItems="center" justifyContent="space-between" mt={1}>
-                               <Stack direction="row" spacing={1}>
-                                 {t.tags.slice(0, 3).map(tag => (
-                                    <Typography key={tag} variant="caption" sx={{ opacity: 0.6, fontFamily: 'monospace' }}>#{tag}</Typography>
-                                 ))}
-                               </Stack>
-                               <Checkbox
-                                 size="small"
-                                 checked={compareIds.includes(t.id)}
-                                 onClick={(e) => {
-                                   e.stopPropagation();
-                                   toggleCompareTemplate(t.id);
-                                 }}
-                                 inputProps={{ 'aria-label': `Compare ${t.title}` }}
-                               />
-                            </Stack>
-                         </Box>
-                         {t.gated ? (
-                           <LockOutlinedIcon color="warning" fontSize="small" />
-                         ) : selectedTemplate === t.id ? (
-                           <CheckCircleIcon color="primary" />
-                         ) : (
-                           <RadioButtonUncheckedIcon color="disabled" />
-                         )}
-                      </StackRow>
-                   ))}
-                </Box>
              </Box>
            </Fade>
         )}
 
-        {/* PHASE 3: CONFIGURATION (Split Glass Panel - Fits in content area) */}
+        {/* SCREEN 7: LEVEL 1 PLAIN-QUESTION FLOW (After template selection) */}
+        {phase === 'questions' && (
+          <Fade in mountOnEnter unmountOnExit timeout={300}>
+            <Box sx={{ width: '100%', maxWidth: 820, px: { xs: 2, md: 4 }, pb: 4 }}>
+              <Stack
+                direction={{ xs: 'column', sm: 'row' }}
+                alignItems={{ sm: 'center' }}
+                justifyContent="space-between"
+                spacing={1.5}
+                sx={{
+                  pb: 2,
+                  mb: 3,
+                  borderBottom: '1px solid var(--c-outline-variant)',
+                }}
+              >
+                <Stack direction="row" alignItems="center" spacing={1.5}>
+                  <Typography variant="h5" sx={{ fontFamily: '"Red Hat Text", sans-serif', fontWeight: 700 }}>
+                    Quick Posture Questions
+                  </Typography>
+                  <Chip
+                    label="Template Mode"
+                    size="small"
+                    sx={{
+                      bgcolor: '#145D00',
+                      color: '#FFFFFF',
+                      fontWeight: 600,
+                      fontSize: '0.7rem',
+                    }}
+                  />
+                </Stack>
+              </Stack>
+
+              <Typography variant="body1" sx={{ color: 'var(--c-on-surface-variant)', mb: 3 }}>
+                Answer three everyday questions about how your team works. When you finish, we configure your workspace automatically.
+              </Typography>
+
+              <Stack spacing={3}>
+                {/* Question 1 */}
+                <Paper
+                  component="fieldset"
+                  variant="outlined"
+                  sx={{
+                    p: 3,
+                    borderRadius: '12px',
+                    bgcolor: 'var(--c-surface-lowest)',
+                    borderColor: 'var(--c-outline-variant)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 1.5,
+                  }}
+                >
+                  <Typography component="legend" variant="subtitle1" sx={{ fontFamily: '"Red Hat Text", sans-serif', fontWeight: 600, px: 0.5 }}>
+                    1. Who should be able to view your records?
+                  </Typography>
+                  {[
+                    {
+                      value: 'public_portal' as const,
+                      title: 'Public verification portal + staff workspace',
+                      desc: 'Anyone can check if a record is valid; only staff can edit or upload files.',
+                    },
+                    {
+                      value: 'private_org' as const,
+                      title: 'Only invited staff and partner organizations',
+                      desc: 'All records stay private inside your approved workspace members.',
+                    },
+                  ].map((opt) => {
+                    const selected = postureAnswers.visibility === opt.value;
+                    return (
+                      <Box
+                        key={opt.value}
+                        onClick={() => setPostureAnswers((p) => ({ ...p, visibility: opt.value }))}
+                        sx={{
+                          p: 2,
+                          borderRadius: '8px',
+                          cursor: 'pointer',
+                          bgcolor: selected ? 'var(--c-surface-low)' : 'transparent',
+                          border: selected ? '1px solid #004AAD' : '1px solid var(--c-outline-variant)',
+                          display: 'flex',
+                          alignItems: 'flex-start',
+                          gap: 1.5,
+                        }}
+                      >
+                        <input
+                          type="radio"
+                          name="posture-q1"
+                          checked={selected}
+                          onChange={() => setPostureAnswers((p) => ({ ...p, visibility: opt.value }))}
+                          style={{ marginTop: 4 }}
+                        />
+                        <Box>
+                          <Typography variant="subtitle2" fontWeight={600}>{opt.title}</Typography>
+                          <Typography variant="body2" sx={{ color: 'var(--c-on-surface-variant)', fontSize: '0.8125rem' }}>
+                            {opt.desc}
+                          </Typography>
+                        </Box>
+                      </Box>
+                    );
+                  })}
+                </Paper>
+
+                {/* Question 2 */}
+                <Paper
+                  component="fieldset"
+                  variant="outlined"
+                  sx={{
+                    p: 3,
+                    borderRadius: '12px',
+                    bgcolor: 'var(--c-surface-lowest)',
+                    borderColor: 'var(--c-outline-variant)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 1.5,
+                  }}
+                >
+                  <Typography component="legend" variant="subtitle1" sx={{ fontFamily: '"Red Hat Text", sans-serif', fontWeight: 600, px: 0.5 }}>
+                    2. Do records include personal or confidential documents?
+                  </Typography>
+                  {[
+                    {
+                      value: 'encrypted' as const,
+                      title: 'Yes, keep files private and encrypted',
+                      desc: 'Uploaded files and applicant details are encrypted and hidden from public view.',
+                    },
+                    {
+                      value: 'public_ref' as const,
+                      title: 'No, standard public reference data',
+                      desc: 'Only non-sensitive reference numbers and status dates are stored.',
+                    },
+                  ].map((opt) => {
+                    const selected = postureAnswers.confidential === opt.value;
+                    return (
+                      <Box
+                        key={opt.value}
+                        onClick={() => setPostureAnswers((p) => ({ ...p, confidential: opt.value }))}
+                        sx={{
+                          p: 2,
+                          borderRadius: '8px',
+                          cursor: 'pointer',
+                          bgcolor: selected ? 'var(--c-surface-low)' : 'transparent',
+                          border: selected ? '1px solid #004AAD' : '1px solid var(--c-outline-variant)',
+                          display: 'flex',
+                          alignItems: 'flex-start',
+                          gap: 1.5,
+                        }}
+                      >
+                        <input
+                          type="radio"
+                          name="posture-q2"
+                          checked={selected}
+                          onChange={() => setPostureAnswers((p) => ({ ...p, confidential: opt.value }))}
+                          style={{ marginTop: 4 }}
+                        />
+                        <Box>
+                          <Typography variant="subtitle2" fontWeight={600}>{opt.title}</Typography>
+                          <Typography variant="body2" sx={{ color: 'var(--c-on-surface-variant)', fontSize: '0.8125rem' }}>
+                            {opt.desc}
+                          </Typography>
+                        </Box>
+                      </Box>
+                    );
+                  })}
+                </Paper>
+
+                {/* Question 3 */}
+                <Paper
+                  component="fieldset"
+                  variant="outlined"
+                  sx={{
+                    p: 3,
+                    borderRadius: '12px',
+                    bgcolor: 'var(--c-surface-lowest)',
+                    borderColor: 'var(--c-outline-variant)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 1.5,
+                  }}
+                >
+                  <Typography component="legend" variant="subtitle1" sx={{ fontFamily: '"Red Hat Text", sans-serif', fontWeight: 600, px: 0.5 }}>
+                    3. How should important changes be approved?
+                  </Typography>
+                  {[
+                    {
+                      value: 'two_person' as const,
+                      title: 'Require two-person or department sign-off',
+                      desc: 'Prevents accidental approvals by requiring a second reviewer.',
+                    },
+                    {
+                      value: 'single_admin' as const,
+                      title: 'Single administrator approval',
+                      desc: 'Fastest workflow for small teams with one designated lead.',
+                    },
+                  ].map((opt) => {
+                    const selected = postureAnswers.approval === opt.value;
+                    return (
+                      <Box
+                        key={opt.value}
+                        onClick={() => setPostureAnswers((p) => ({ ...p, approval: opt.value }))}
+                        sx={{
+                          p: 2,
+                          borderRadius: '8px',
+                          cursor: 'pointer',
+                          bgcolor: selected ? 'var(--c-surface-low)' : 'transparent',
+                          border: selected ? '1px solid #004AAD' : '1px solid var(--c-outline-variant)',
+                          display: 'flex',
+                          alignItems: 'flex-start',
+                          gap: 1.5,
+                        }}
+                      >
+                        <input
+                          type="radio"
+                          name="posture-q3"
+                          checked={selected}
+                          onChange={() => setPostureAnswers((p) => ({ ...p, approval: opt.value }))}
+                          style={{ marginTop: 4 }}
+                        />
+                        <Box>
+                          <Typography variant="subtitle2" fontWeight={600}>{opt.title}</Typography>
+                          <Typography variant="body2" sx={{ color: 'var(--c-on-surface-variant)', fontSize: '0.8125rem' }}>
+                            {opt.desc}
+                          </Typography>
+                        </Box>
+                      </Box>
+                    );
+                  })}
+                </Paper>
+              </Stack>
+
+              <Stack
+                direction="row"
+                justifyContent="space-between"
+                alignItems="center"
+                sx={{ mt: 4, pt: 2.5, borderTop: '1px solid var(--c-outline-variant)' }}
+              >
+                <Button
+                  variant="outlined"
+                  onClick={() => setPhase('gallery')}
+                  sx={{ borderRadius: '8px', fontWeight: 600 }}
+                >
+                  Back to Templates
+                </Button>
+                <Button
+                  variant="contained"
+                  endIcon={<ArrowForwardIcon />}
+                  onClick={() => {
+                    setStudioState({
+                      dcfAnswers: {
+                        participantTrust: postureAnswers.visibility === 'private_org' ? 'permissioned' : 'consortium',
+                        auditability: postureAnswers.confidential === 'encrypted' ? 'selective' : 'public',
+                        upgradeControl: postureAnswers.approval === 'two_person' ? 'council' : 'admin',
+                        finalityTarget: 'fast',
+                        throughputProfile: 'balanced',
+                      },
+                    });
+                    setPhase('details');
+                  }}
+                  sx={{ borderRadius: '8px', fontWeight: 600 }}
+                >
+                  Continue to Project Setup
+                </Button>
+              </Stack>
+            </Box>
+          </Fade>
+        )}
+
+        {/* SCREEN 8: STEP 1 — FOUNDATION (Project Details & Network Properties) */}
         {phase === 'details' && (
-           <Fade in mountOnEnter unmountOnExit timeout={400}>
-             <Box sx={{ width: '100%', height: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', px: 4 }}>
-                <Box sx={{ width: '100%', maxWidth: 1100, mb: 2 }}>
-                   <Stack direction="row" spacing={1.5} alignItems="center" mb={0.5}>
-                     <Typography variant="overline" fontWeight={800} color="primary">STEP 1 OF 6: PROJECT DETAILS</Typography>
-                     {/* STU-041: Read-only division badge from the address */}
-                     <Chip
-                       label={`Division: ${activeDivision === 'govt' ? 'Government' : activeDivision === 'enterprise' ? 'Enterprise' : 'dApps'}`}
-                       size="small"
-                       variant="outlined"
-                       sx={{ fontWeight: 700, fontSize: '0.7rem' }}
-                     />
-                   </Stack>
-                   <Typography variant="h4" fontWeight={900}>Configure Your Project</Typography>
-                   <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
-                     Give your project a name and configure the core parameters for your {dType === 'blockchain' ? 'private Blockchain network' : 'dApp'}.
-                   </Typography>
+           <Fade in mountOnEnter unmountOnExit timeout={300}>
+             <Box sx={{ width: '100%', maxWidth: 1100, px: { xs: 2, md: 4 }, pb: 4, display: 'flex', flexDirection: 'column', gap: 3 }}>
+                <Stack direction="row" spacing={1.5} alignItems="center" flexWrap="wrap">
+                  <Typography variant="h4" sx={{ fontFamily: '"Red Hat Text", sans-serif', fontWeight: 700 }}>
+                    Step 1: Foundation
+                  </Typography>
+                  <Chip
+                    label={activeDivision === 'govt' ? 'Government Division' : activeDivision === 'enterprise' ? 'Enterprise Division' : 'dApps Division'}
+                    size="small"
+                    sx={{
+                      bgcolor: activeDivision === 'govt' ? '#145D00' : activeDivision === 'enterprise' ? '#FFCF20' : '#004AAD',
+                      color: activeDivision === 'enterprise' ? '#231A00' : '#FFFFFF',
+                      fontWeight: 600,
+                      fontSize: '0.7rem',
+                    }}
+                  />
+                </Stack>
+
+                {/* 1. Visibility & Port Mode */}
+                <Box>
+                  <Typography variant="subtitle1" sx={{ fontFamily: '"Red Hat Text", sans-serif', fontWeight: 700, mb: 0.5 }}>
+                    1. Visibility &amp; Port Mode
+                  </Typography>
+                  <Typography variant="body2" sx={{ color: 'var(--c-on-surface-variant)', mb: 2 }}>
+                    Choose who can read your ledger and whether to connect to an existing network or provision a dedicated chain.
+                  </Typography>
+                  <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, gap: 2 }}>
+                    <Paper
+                      variant="outlined"
+                      onClick={() => {
+                        setLegacyMode('connect');
+                        setDappPrivateOption(false);
+                      }}
+                      sx={{
+                        p: 2.5,
+                        borderRadius: '12px',
+                        cursor: 'pointer',
+                        bgcolor: legacyMode !== 'port' ? 'var(--c-surface-low)' : 'var(--c-surface-lowest)',
+                        border: legacyMode !== 'port' ? '2px solid var(--c-primary)' : '1px solid var(--c-outline-variant)',
+                      }}
+                    >
+                      <Stack direction="row" justifyContent="space-between" alignItems="center" mb={0.75}>
+                        <Typography variant="subtitle2" sx={{ fontFamily: '"Red Hat Text", sans-serif', fontWeight: 700 }}>
+                          Connect
+                        </Typography>
+                        {legacyMode !== 'port' && <CheckCircleIcon color="primary" fontSize="small" />}
+                      </Stack>
+                      <Typography variant="body2" sx={{ color: 'var(--c-on-surface-variant)', fontSize: '0.8125rem' }}>
+                        Attach your application to an existing public or consortium network without managing validators.
+                      </Typography>
+                    </Paper>
+
+                    <Paper
+                      variant="outlined"
+                      onClick={() => {
+                        setLegacyMode('port');
+                        setDappPrivateOption(true);
+                      }}
+                      sx={{
+                        p: 2.5,
+                        borderRadius: '12px',
+                        cursor: 'pointer',
+                        bgcolor: legacyMode === 'port' ? 'var(--c-surface-low)' : 'var(--c-surface-lowest)',
+                        border: legacyMode === 'port' ? '2px solid var(--c-primary)' : '1px solid var(--c-outline-variant)',
+                      }}
+                    >
+                      <Stack direction="row" justifyContent="space-between" alignItems="center" mb={0.75}>
+                        <Typography variant="subtitle2" sx={{ fontFamily: '"Red Hat Text", sans-serif', fontWeight: 700 }}>
+                          Full Port
+                        </Typography>
+                        {legacyMode === 'port' && <CheckCircleIcon color="primary" fontSize="small" />}
+                      </Stack>
+                      <Typography variant="body2" sx={{ color: 'var(--c-on-surface-variant)', fontSize: '0.8125rem' }}>
+                        Provision a sovereign private blockchain with custom block timing, retention, and validator quorum.
+                      </Typography>
+                    </Paper>
+                  </Box>
                 </Box>
 
-                <SplitGlassPanel elevation={0}>
-                   {/* Left: Identity */}
-                   <ConfigSection sx={{ borderRight: { md: `1px solid ${theme.palette.divider}` }, bgcolor: alpha(theme.palette.background.default, 0.4) }}>
-                      <Stack direction="row" alignItems="center" spacing={2} mb={4}>
-                         <DomainIcon color="primary" fontSize="large" />
-                         <Box>
-                            <Typography variant="h5" fontWeight={800}>Identity</Typography>
-                            <Typography variant="caption" color="text.secondary">Naming &amp; Workspace</Typography>
-                         </Box>
+                {/* 12-column split: Project Details (7 cols) + Network Properties (5 cols) */}
+                <Box
+                  sx={{
+                    display: 'grid',
+                    gridTemplateColumns: { xs: '1fr', lg: '7fr 5fr' },
+                    gap: 3,
+                    alignItems: 'start',
+                  }}
+                >
+                  {/* 2. Project Details (7 cols) */}
+                  <Paper
+                    variant="outlined"
+                    sx={{
+                      p: 3,
+                      borderRadius: '12px',
+                      bgcolor: 'var(--c-surface-lowest)',
+                      borderColor: 'var(--c-outline-variant)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 2.5,
+                    }}
+                  >
+                    <Typography variant="subtitle1" sx={{ fontFamily: '"Red Hat Text", sans-serif', fontWeight: 700 }}>
+                      2. Project Details
+                    </Typography>
+                    <TextField
+                      label="Project Name"
+                      fullWidth
+                      value={name}
+                      onChange={(e) => {
+                        setName(e.target.value);
+                        setNameDirty(true);
+                        if (!slugDirty) setSlug(slugify(e.target.value));
+                      }}
+                      error={name.length > 0 && name.trim().length < 3}
+                      helperText={name.length > 0 && name.trim().length < 3 ? 'Project name must be at least 3 characters.' : 'Human-readable name displayed across Studio and portals.'}
+                    />
+                    <TextField
+                      label="Project Slug"
+                      fullWidth
+                      value={slug}
+                      onChange={(e) => { setSlug(e.target.value); setSlugDirty(true); }}
+                      helperText={`Deployed address: cerulea.studio/${slug || 'your-project'}`}
+                      InputProps={{ sx: { fontFamily: '"Source Code Pro", monospace' } }}
+                    />
+                    <Box>
+                      <Stack direction="row" alignItems="center" justifyContent="space-between" mb={0.75}>
+                        <InputLabel sx={{ fontSize: '0.8125rem', fontWeight: 600 }}>Workspace</InputLabel>
+                        <Button size="small" onClick={() => { setWsDialogOpen(true); setWsNewName(''); }} startIcon={<AddIcon />}>
+                          New workspace
+                        </Button>
                       </Stack>
-                      
-                      <Stack spacing={4}>
-                         <TextField
-                           label="Project Name"
-                           fullWidth
-                           value={name}
-                           onChange={(e) => {
-                             setName(e.target.value);
-                             setNameDirty(true);
-                             if (!slugDirty) setSlug(slugify(e.target.value));
-                           }}
-                           error={name.length > 0 && name.trim().length < 3}
-                           helperText={name.length > 0 && name.trim().length < 3 ? 'Project name must be at least 3 characters.' : 'Three characters or more.'}
-                           variant="outlined"
-                         />
-                         <TextField
-                           label="Slug"
-                           fullWidth
-                           value={slug}
-                           onChange={(e) => { setSlug(e.target.value); setSlugDirty(true); }}
-                           helperText={`Deployed address: cerulea.studio/${slug || 'your-project'}`}
-                         />
-                         <Box>
-                            <Stack direction="row" alignItems="center" justifyContent="space-between" mb={1}>
-                               <InputLabel>Workspace</InputLabel>
-                               <Button size="small" onClick={() => {setWsDialogOpen(true); setWsNewName('');}} startIcon={<AddIcon />}>New</Button>
-                            </Stack>
-                            <Select fullWidth value={wsId} onChange={e => {setWsId(e.target.value); setStudioState({workspaceId: e.target.value});}} displayEmpty MenuProps={OPAQUE_MENU_PROPS as any}>
-                               <MenuItem value="">Personal Workspace</MenuItem>
-                               {workspaces.map(w => <MenuItem key={w.id} value={w.id}>{w.name}</MenuItem>)}
-                            </Select>
-                         </Box>
-                         <TextField
-                           label="Description"
-                           multiline
-                           rows={3}
-                           fullWidth
-                           value={description}
-                           onChange={(e) => { setDescription(e.target.value); setDescriptionDirty(true); }}
-                           placeholder="Describe what this system does (feeds intent reconciliation)..."
-                         />
-                      </Stack>
-                   </ConfigSection>
+                      <Select fullWidth size="small" value={wsId} onChange={e => { setWsId(e.target.value); setStudioState({ workspaceId: e.target.value }); }} displayEmpty MenuProps={OPAQUE_MENU_PROPS as any}>
+                        <MenuItem value="">Personal Workspace</MenuItem>
+                        {workspaces.map(w => <MenuItem key={w.id} value={w.id}>{w.name}</MenuItem>)}
+                      </Select>
+                    </Box>
+                    <TextField
+                      label="Description"
+                      multiline
+                      rows={3}
+                      fullWidth
+                      value={description}
+                      onChange={(e) => { setDescription(e.target.value); setDescriptionDirty(true); }}
+                      placeholder="Plain summary included in your Deployment Manifest and audit exports..."
+                    />
+                  </Paper>
 
-                   {/* Right: Technical */}
-                   <ConfigSection>
-                      <Stack direction="row" alignItems="center" spacing={2} mb={4}>
-                         {dType === 'dapp' ? <DnsIcon color="secondary" fontSize="large" /> : <BoltIcon color="secondary" fontSize="large" />}
-                         <Box>
-                            <Typography variant="h5" fontWeight={800}>{dType === 'dapp' ? 'Network Specs' : 'Genesis Params'}</Typography>
-                            <Typography variant="caption" color="text.secondary">Technical Configuration</Typography>
-                         </Box>
-                      </Stack>
+                  {/* 3. Network Properties (5 cols) */}
+                  <Paper
+                    variant="outlined"
+                    sx={{
+                      p: 3,
+                      borderRadius: '12px',
+                      bgcolor: 'var(--c-surface-container)',
+                      borderColor: 'var(--c-outline-variant)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 2.5,
+                    }}
+                  >
+                    <Stack direction="row" justifyContent="space-between" alignItems="center">
+                      <Typography variant="subtitle1" sx={{ fontFamily: '"Red Hat Text", sans-serif', fontWeight: 700 }}>
+                        3. Network Properties
+                      </Typography>
+                      <DnsIcon sx={{ color: 'var(--c-primary)', fontSize: 20 }} />
+                    </Stack>
 
-                      {dType === 'dapp' 
-                         ? <DappDetails value={dappDetails} onChange={setDappDetails} />
-                         : <ChainDetails value={chainDetails} onChange={setChainDetails} />
-                      }
-                   </ConfigSection>
-                </SplitGlassPanel>
+                    {dType === 'dapp'
+                      ? <DappDetails value={dappDetails} onChange={setDappDetails} />
+                      : <ChainDetails value={chainDetails} onChange={setChainDetails} />
+                    }
+
+                    <FormControl fullWidth size="small">
+                      <InputLabel id="execution-substrate-label">Execution target</InputLabel>
+                      <Select
+                        labelId="execution-substrate-label"
+                        label="Execution target"
+                        value={substrate}
+                        onChange={(event) => setSubstrate(event.target.value as 'native' | 'wasm' | 'evm')}
+                        MenuProps={OPAQUE_MENU_PROPS as any}
+                      >
+                        <MenuItem value="native">Native runtime</MenuItem>
+                        <MenuItem value="wasm">WebAssembly</MenuItem>
+                        <MenuItem value="evm">EVM</MenuItem>
+                      </Select>
+                    </FormControl>
+
+                    {selectedModules.length > 0 && (
+                      <Box sx={{ mt: 2 }}>
+                        <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1 }}>
+                          Advanced: Per-module execution substrate overrides (BLP-031)
+                        </Typography>
+                        <Stack spacing={1}>
+                          {selectedModules.map((modId) => (
+                            <FormControl key={modId} fullWidth size="small">
+                              <InputLabel id={`module-substrate-${modId}`}>{modId}</InputLabel>
+                              <Select
+                                labelId={`module-substrate-${modId}`}
+                                label={modId}
+                                value={moduleSubstrates[modId] ?? 'inherit'}
+                                onChange={(event) => {
+                                  const val = event.target.value as 'inherit' | 'native' | 'wasm' | 'evm';
+                                  setModuleSubstrates((prev) => {
+                                    const next = { ...prev };
+                                    if (val === 'inherit') delete next[modId];
+                                    else next[modId] = val;
+                                    return next;
+                                  });
+                                }}
+                                MenuProps={OPAQUE_MENU_PROPS as any}
+                              >
+                                <MenuItem value="inherit">Inherit project target ({substrate})</MenuItem>
+                                <MenuItem value="native">Native runtime</MenuItem>
+                                <MenuItem value="wasm">WebAssembly</MenuItem>
+                                <MenuItem value="evm">EVM</MenuItem>
+                              </Select>
+                            </FormControl>
+                          ))}
+                        </Stack>
+                      </Box>
+                    )}
+                  </Paper>
+                </Box>
              </Box>
            </Fade>
         )}
@@ -1333,13 +2045,13 @@ export default function Step0({ goNext }: { goNext: () => void }) {
       </Box>
 
       {/* FOOTER DOCK (Separate Flex Item - Cannot Overlap) */}
-      {phase !== 'choose-type' && (
+      {phase !== 'choose-type' && phase !== 'questions' && (
          <Box sx={{ height: 100, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
            <FloatingIsland elevation={4}>
               <Tooltip title="Back">
                 <span>
-                   <IconButton 
-                      onClick={() => setPhase(prev => prev === 'details' ? 'gallery' : 'choose-type')}
+                   <IconButton
+                      onClick={() => setPhase(prev => prev === 'details' ? (selectedTemplate ? 'questions' : 'gallery') : 'choose-type')}
                       sx={{ border: '1px solid', borderColor: 'divider' }}
                    >
                       <ArrowBackIcon />

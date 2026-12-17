@@ -1,6 +1,9 @@
 //! The tests of the logic module.
 
-use crate::{mock::*, Bindings, Error, Installed, LogicInterpreter, Pallet, StateView, SubstrateArtifact};
+use crate::{
+    mock::*, Bindings, BlueprintActionArtifacts, Error, Installed, LogicInterpreter, Pallet,
+    StateView, SubstrateArtifact,
+};
 use cerulea_blueprint::{
     collections::{Collection, PurposeDeclaration},
     expression::{BinaryOp, Expr},
@@ -136,7 +139,8 @@ fn installation_applies_only_declared_roles_and_grants() {
         let mut blueprint = base_blueprint();
         blueprint.permissions.entries.push(
             CapabilityEntry::grant("registrar", "parcel", Capability::Read)
-                .only_fields(&["holder"]),
+                .only_fields(&["holder"])
+                .for_purposes(&["registration"]),
         );
         let deployment = install(&blueprint);
         let role = BoundedVec::try_from(b"registrar".to_vec()).unwrap();
@@ -424,9 +428,13 @@ fn an_action_call_writes_the_execution_event() {
 #[test]
 fn an_evm_blueprint_rejects_native_and_unbound_artifact_calls() {
     new_test_ext().execute_with(|| {
-        let mut blueprint = action_blueprint();
-        blueprint.meta.substrate = SubstrateTarget::Evm;
-        let deployment = install(&blueprint);
+        let blueprint = action_blueprint();
+        assert_ok!(Logic::install_blueprint_on(
+            RuntimeOrigin::signed(STEWARD),
+            bounded(blueprint.encode()),
+            SubstrateTarget::Evm,
+        ));
+        let deployment = blueprint.id().0;
         let action = crate::tests_support::name("record_transfer");
         let arguments = bounded(arguments(&parcel("12/3", "Anitha", 400)).encode());
         assert_noop!(
@@ -503,6 +511,46 @@ fn an_evm_blueprint_rejects_native_and_unbound_artifact_calls() {
             ),
             Error::<Test>::ManifestBreach
         );
+    });
+}
+
+#[test]
+fn target_selection_is_installer_owned_and_rebinds_changed_actions() {
+    new_test_ext().execute_with(|| {
+        let blueprint = action_blueprint();
+        assert_ok!(Logic::install_blueprint_on(
+            RuntimeOrigin::signed(STEWARD),
+            bounded(blueprint.encode()),
+            SubstrateTarget::Evm,
+        ));
+        let deployment = blueprint.id().0;
+        let action = crate::tests_support::name("record_transfer");
+        let code = vec![0u8];
+        let hash = sp_crypto_hashing::blake2_256(&code);
+        let mut address = [0u8; 20];
+        address.copy_from_slice(&hash[..20]);
+        assert_ok!(Logic::deploy_evm_contract(RuntimeOrigin::signed(STEWARD), bounded(code)));
+        assert_ok!(Logic::bind_action_artifact(
+            RuntimeOrigin::signed(STEWARD),
+            deployment,
+            action.clone(),
+            SubstrateArtifact::Evm(address),
+        ));
+        assert_noop!(
+            Logic::select_action_substrate(
+                RuntimeOrigin::signed(2), deployment, action.clone(), SubstrateTarget::Wasm,
+            ),
+            Error::<Test>::PermissionDenied
+        );
+        assert_ok!(Logic::select_action_substrate(
+            RuntimeOrigin::signed(STEWARD), deployment, action.clone(), SubstrateTarget::Wasm,
+        ));
+        assert_eq!(Logic::substrate_for_action(&deployment, &action), SubstrateTarget::Wasm);
+        assert!(BlueprintActionArtifacts::<Test>::get(deployment, &action).is_none());
+        assert_ok!(Logic::select_deployment_substrate(
+            RuntimeOrigin::signed(STEWARD), deployment, SubstrateTarget::Native,
+        ));
+        assert_eq!(Logic::substrate_for_action(&deployment, &action), SubstrateTarget::Wasm);
     });
 }
 
@@ -1122,9 +1170,68 @@ fn two_numeric_values_add_and_a_mixed_pair_declines() {
         crate::view::add_values(&Value::Integer(2), &Value::Text("three".into())),
         None
     );
-    assert_eq!(
-        crate::view::zero_like(&Value::Integer(9)),
-        Some(Value::Integer(0))
-    );
+    assert_eq!(crate::view::zero_like(&Value::Integer(9)), Some(Value::Integer(0)));
     assert_eq!(crate::view::zero_like(&Value::Bool(true)), None);
+}
+
+#[test]
+fn installed_blueprint_migrates_forward_and_rolls_back_on_chain() {
+    new_test_ext().execute_with(|| {
+        use pallet_cerulea_state::RecordStore;
+        let mut bp = action_blueprint();
+        bp.meta.version.schema = cerulea_blueprint::migrate::SCHEMA_VERSION_1_0;
+        let v1_0_deployment = install(&bp);
+        crate::tests_support::grant_everything(v1_0_deployment);
+
+        // Execute an action under v1.0.0 to populate a collection record.
+        let record = parcel("12/3", "Anitha", 400);
+        assert_ok!(Logic::execute_action(
+            RuntimeOrigin::signed(crate::tests_support::ACTOR),
+            v1_0_deployment,
+            crate::tests_support::name("record_transfer"),
+            bounded(arguments(&record).encode())
+        ));
+        let keys_before = <State as RecordStore>::keys(&v1_0_deployment, &CollectionId::new("parcel"), 16);
+        assert_eq!(keys_before.len(), 1);
+
+        // Unauthorized caller cannot migrate.
+        assert_noop!(
+            Logic::migrate_blueprint_schema(
+                RuntimeOrigin::signed(STEWARD + 1),
+                v1_0_deployment,
+                cerulea_blueprint::migrate::SCHEMA_VERSION_1_1,
+            ),
+            Error::<Test>::PermissionDenied
+        );
+
+        // Installer migrates forward 1.0.0 -> 1.1.0.
+        assert_ok!(Logic::migrate_blueprint_schema(
+            RuntimeOrigin::signed(STEWARD),
+            v1_0_deployment,
+            cerulea_blueprint::migrate::SCHEMA_VERSION_1_1,
+        ));
+        let mut expected_v1_1 = bp.clone();
+        expected_v1_1.meta.version.schema = cerulea_blueprint::migrate::SCHEMA_VERSION_1_1;
+        let v1_1_deployment = expected_v1_1.id().0;
+        assert_eq!(
+            Logic::installed(&v1_1_deployment).expect("v1.1 installed"),
+            expected_v1_1
+        );
+        let keys_after = <State as RecordStore>::keys(&v1_1_deployment, &CollectionId::new("parcel"), 16);
+        assert_eq!(keys_after, keys_before);
+
+        // Unsupported schema version is rejected.
+        assert_noop!(
+            Logic::migrate_blueprint_schema(
+                RuntimeOrigin::signed(STEWARD),
+                v1_1_deployment,
+                cerulea_blueprint::SchemaVersion {
+                    major: 2,
+                    minor: 0,
+                    patch: 0,
+                },
+            ),
+            Error::<Test>::BlueprintInvalid
+        );
+    });
 }
