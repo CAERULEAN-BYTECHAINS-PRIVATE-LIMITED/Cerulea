@@ -827,7 +827,7 @@ where
 
     fn get_deployment_substrate(&self, deployment: String) -> RpcResult<Option<String>> {
         self.extensions_open()?;
-        let dep_bytes = parse_deployment(&deployment)?;
+        let dep_bytes = self.deployment_of(Some(deployment))?;
         let api = self.client.runtime_api();
         let held = api
             .deployment_substrate(self.best(), dep_bytes)
