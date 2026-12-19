@@ -68,6 +68,7 @@ export async function executeAtomicDeployment(params: {
   placement?: Record<string, number>;
   substrate?: SubstrateSelection;
   division?: 'dapps' | 'enterprise' | 'govt' | string;
+  tierId?: string;
   residency?: string;
   expectedResidency?: string;
   airGap?: boolean;
@@ -80,6 +81,7 @@ export async function executeAtomicDeployment(params: {
   const compiled = compileBlueprint(params.blueprint, params.substrate, {
     division: params.division,
     residency: effectiveResidency,
+    tierId: params.tierId,
   });
   const stages: StageRecord[] = DEPLOYMENT_STAGES.map((stage) => ({
     stage,

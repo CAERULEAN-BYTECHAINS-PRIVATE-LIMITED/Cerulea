@@ -32,6 +32,7 @@ export default function PanelViews({
   const [keyName, setKeyName] = useState('');
   const [keyScope, setKeyScope] = useState('read,write');
   const [createdSecret, setCreatedSecret] = useState<string | null>(null);
+  const [copiedSecret, setCopiedSecret] = useState(false);
 
   // Audit filter
   const [auditSearch, setAuditSearch] = useState('');
@@ -156,14 +157,8 @@ export default function PanelViews({
   }
 
   if (panelId === 'networks') {
-    const deployments = (data.deployments ?? []) as Array<Record<string, unknown>>;
+    const rows = (data.deployments ?? []) as Array<Record<string, unknown>>;
     const stats = (data.stats ?? {}) as Record<string, unknown>;
-    const hasLiveChain = typeof stats.blockHeight === 'number' && stats.blockHeight > 0;
-    const rows = deployments.length > 0
-      ? deployments
-      : hasLiveChain
-        ? [{ id: 'cerulea-local-chain', status: 'active', target: 'local', liveAddress: '127.0.0.1:9944', height: stats.blockHeight, isNodeOnly: true }]
-        : [];
     if (rows.length === 0) return <EmptyNotice />;
     return (
       <div style={{ overflowX: 'auto' }}>
@@ -220,14 +215,7 @@ export default function PanelViews({
   }
 
   if (panelId === 'nodes') {
-    const depNodes = (data.nodes ?? []) as Array<Record<string, unknown>>;
-    const stats = (data.stats ?? {}) as Record<string, unknown>;
-    const hasLiveChain = typeof stats.blockHeight === 'number' && stats.blockHeight > 0;
-    const nodes = depNodes.length > 0
-      ? depNodes
-      : hasLiveChain
-        ? [{ id: 'cerulea-node-1', status: 'running', region: 'local', peers: stats.validators ?? 1, version: '0.1.0', memoryMb: 140, cpuTimeMs: 420, isLiveNode: true }]
-        : [];
+    const nodes = (data.nodes ?? []) as Array<Record<string, unknown>>;
     return (
       <div>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem', gap: '0.5rem', flexWrap: 'wrap' }}>
@@ -678,9 +666,22 @@ export default function PanelViews({
           </form>
         )}
         {createdSecret && (
-          <div style={{ padding: '0.85rem 1rem', borderRadius: 8, border: `1px solid ${tokens.success}`, background: tokens.background, marginBottom: '1rem' }}>
-            <strong>{tDashboard('dashboard.keys.secretNotice')}</strong>{' '}
+          <div style={{ padding: '0.85rem 1rem', borderRadius: 8, border: `1px solid ${tokens.success}`, background: tokens.background, marginBottom: '1rem', display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+            <strong>{tDashboard('dashboard.keys.secretNotice')}</strong>
             <code>{createdSecret}</code>
+            <button
+              type="button"
+              style={btnStyle}
+              onClick={() => {
+                if (typeof navigator !== 'undefined' && navigator.clipboard) {
+                  void navigator.clipboard.writeText(createdSecret);
+                }
+                setCopiedSecret(true);
+                window.setTimeout(() => setCopiedSecret(false), 2000);
+              }}
+            >
+              {copiedSecret ? tDashboard('dashboard.keys.copied') : tDashboard('dashboard.keys.copy')}
+            </button>
           </div>
         )}
         {actionMsg && <p style={{ color: tokens.accent }}>{actionMsg}</p>}

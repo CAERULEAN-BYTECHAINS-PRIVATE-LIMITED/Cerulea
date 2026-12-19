@@ -196,7 +196,7 @@ function getClientActiveDivision(): Division | null {
 }
 export default function Step0({ goNext }: { goNext: () => void }) {
   const theme = useTheme();
-  const { projectType, projectId, templateId, appMetadata, workspaceId, dcfAnswers, disclosureLevel, setStudioState, saveDraftToApi } = useStudio();
+  const { projectType, projectId, templateId, appMetadata, workspaceId, dcfAnswers, disclosureLevel, selectedModules = [], setStudioState, saveDraftToApi } = useStudio();
   const createdProjectRef = React.useRef<{ id: string; slug: string; blueprintVersion: number } | null>(null);
   const { data: session } = useSession();
 

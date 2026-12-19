@@ -68,10 +68,11 @@ fn deterministic_consensus_weight_calculations_work() {
         assert_eq!(weights1, weights2);
         assert_eq!(weights2, weights3);
 
-        // Sum should always be 10000
-        assert_eq!(weights1.0 + weights1.1, 10000);
-        assert_eq!(weights2.0 + weights2.1, 10000);
-        assert_eq!(weights3.0 + weights3.1, 10000);
+        // Retired PoS/PoI weights are (0, 0); Trust Score governs weight deterministically.
+        assert_eq!(weights1, (0, 0));
+        let tw1 = DcfPallet::trust_weight(&1);
+        let tw2 = DcfPallet::trust_weight(&1);
+        assert_eq!(tw1, tw2);
     });
 }
 

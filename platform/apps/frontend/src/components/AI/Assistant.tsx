@@ -23,8 +23,19 @@ const fabVariants = {
   },
 };
 
+type AiCardType = 'diff' | 'form' | 'choice' | 'preview' | 'data' | 'progress' | 'artefact';
 type ChatRole = 'user' | 'assistant';
-type ChatMessage = { id: string; role: ChatRole; text: string; createdAt: Date };
+type ChatMessage = {
+  id: string;
+  role: ChatRole;
+  text: string;
+  createdAt: Date;
+  cardType?: AiCardType;
+  turnId?: string;
+  patchSummary?: string;
+  outcomes?: string[];
+  suggestedTemplate?: string;
+};
 
 function makeId(prefix = 'msg') {
   return `${prefix}_${Math.random().toString(36).slice(2, 10)}_${Date.now().toString(36)}`;
@@ -54,6 +65,14 @@ export default function Assistant() {
 
   const [open, setOpen] = useState(false);
   const [aiMode, setAiMode] = useState<'project' | 'discovery'>('project');
+  const [hasAgenticAi, setHasAgenticAi] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [threadsLoading, setThreadsLoading] = useState(false);
+  const [guestUnauthorized, setGuestUnauthorized] = useState(false);
+  const [threadsError, setThreadsError] = useState<string | null>(null);
+  const [threads, setThreads] = useState<
+    Array<{ turnId: string; prompt: string; operation: string; createdAt: string; summary?: string }>
+  >([]);
   const [input, setInput] = useState('');
   const [messages, setMessages] = useState<ChatMessage[]>(() => [
     {
@@ -67,6 +86,91 @@ export default function Assistant() {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const typingTimerRef = useRef<number | null>(null);
   const streamTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (window.localStorage.getItem('cerulea_ai_first_visit_closed') !== '1') {
+      setOpen(true);
+    }
+    fetch('/api/entitlements', { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        const feats: string[] = Array.isArray(data?.features) ? data.features : Array.isArray(data?.entitlements?.features) ? data.entitlements.features : [];
+        setHasAgenticAi(Boolean(data?.isOperator || feats.includes('agentic_cerulea_ai') || feats.includes('*')));
+      })
+      .catch(() => {});
+  }, []);
+
+  const handleCloseDrawer = () => {
+    setOpen(false);
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem('cerulea_ai_first_visit_closed', '1');
+    }
+  };
+
+  async function loadThreads() {
+    setThreadsLoading(true);
+    setThreadsError(null);
+    try {
+      const projectId = encodeURIComponent(studio.projectId || 'default');
+      const res = await fetch(`/api/ai/threads?projectId=${projectId}`, { cache: 'no-store' });
+      if (res.status === 401) {
+        setGuestUnauthorized(true);
+        setThreads([]);
+        return;
+      }
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setThreadsError(data?.error?.message || data?.error || 'Could not load saved threads.');
+        return;
+      }
+      setGuestUnauthorized(false);
+      const turns = Array.isArray(data?.turns) ? data.turns : [];
+      setThreads(
+        turns.map((t: Record<string, unknown>) => ({
+          turnId: String(t.turnId || t.id || ''),
+          prompt: String(t.prompt || ''),
+          operation: String(t.operation || 'describe'),
+          createdAt: String(t.createdAt || ''),
+          summary: typeof t.summary === 'string' ? t.summary : undefined,
+        })).filter((t: { turnId: string }) => t.turnId)
+      );
+    } catch {
+      setThreadsError('Could not reach Cerulea APIs to load saved threads.');
+    } finally {
+      setThreadsLoading(false);
+    }
+  }
+
+  async function deleteThread(turnId: string) {
+    try {
+      const res = await fetch('/api/ai/threads', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ projectId: studio.projectId || 'default', turnId }),
+      });
+      if (res.status === 401) {
+        setGuestUnauthorized(true);
+        setThreads([]);
+        return;
+      }
+      if (res.ok) {
+        setThreads((prev) => prev.filter((t) => t.turnId !== turnId));
+      }
+    } catch {
+      setThreadsError('Could not delete thread.');
+    }
+  }
+
+  function resolveDivisionClient(): 'dapps' | 'enterprise' | 'govt' {
+    if (typeof window === 'undefined') return 'dapps';
+    const p = window.location.pathname;
+    if (p.startsWith('/govt')) return 'govt';
+    if (p.startsWith('/enterprise')) return 'enterprise';
+    const m = document.cookie.match(/(?:^|;\s*)cerulea_division=([^;]+)/);
+    if (m?.[1] === 'govt' || m?.[1] === 'enterprise') return m[1];
+    return studio.projectType === 'blockchain' ? 'enterprise' : 'dapps';
+  }
 
   useEffect(() => {
     if (scrollRef.current) {
@@ -143,16 +247,41 @@ export default function Assistant() {
     setIsTyping(true);
     typingTimerRef.current = window.setTimeout(async () => {
       try {
-        const res = await api<{ reply: string }>(`/api/ceruleai`, {
+        const division = resolveDivisionClient();
+        const res = await api<{
+          reply?: string;
+          cardType?: AiCardType;
+          turnId?: string;
+          artefact?: { patch?: { summary?: string } | null; patchValid?: boolean };
+          proposal?: { reason?: string; suggestedTemplate?: string; outcomes?: string[] };
+        }>(`/api/ceruleai`, {
           method: 'POST',
           body: JSON.stringify({
             message: msg,
+            division,
+            projectId: studio.projectId || undefined,
             history: toHistoryPayload(messages),
             studioSnapshot: buildStudioSnapshot(),
             projectMemory: buildProjectMemory(),
           }),
         });
-        streamAssistantMessage(res.reply || "I couldn't generate a response right now.");
+        const text = res.reply || res.proposal?.reason || "I couldn't generate a response right now.";
+        const hasPatch = Boolean(res.artefact?.patch && res.artefact?.patchValid);
+        setIsTyping(false);
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: makeId('assistant'),
+            role: 'assistant',
+            text,
+            createdAt: new Date(),
+            cardType: hasPatch ? 'diff' : (res.cardType ?? 'choice'),
+            turnId: res.turnId,
+            patchSummary: res.artefact?.patch?.summary,
+            outcomes: res.proposal?.outcomes,
+            suggestedTemplate: res.proposal?.suggestedTemplate,
+          },
+        ]);
       } catch (e: any) {
         setIsTyping(false);
         streamAssistantMessage(typeof e?.message === 'string' ? `Something went wrong: ${e.message}` : 'Something went wrong generating the response.');
@@ -199,7 +328,7 @@ export default function Assistant() {
       <Drawer
         anchor="right"
         open={open}
-        onClose={() => setOpen(false)}
+        onClose={handleCloseDrawer}
         PaperProps={{
           sx: {
             width: { xs: '92%', sm: 420 },
@@ -255,8 +384,12 @@ export default function Assistant() {
             <Stack direction="row" alignItems="center" spacing={0.75}>
               <Button
                 size="small"
-                variant="outlined"
-                onClick={() => setAiMode('discovery')}
+                variant={historyOpen ? 'contained' : 'outlined'}
+                onClick={() => {
+                  const next = !historyOpen;
+                  setHistoryOpen(next);
+                  if (next) void loadThreads();
+                }}
                 sx={{
                   px: 1.25,
                   py: 0.35,
@@ -265,7 +398,7 @@ export default function Assistant() {
                   textTransform: 'none',
                   borderRadius: '6px',
                   borderColor: 'var(--c-outline-variant)',
-                  color: 'var(--c-on-surface)',
+                  color: historyOpen ? '#FFFFFF' : 'var(--c-on-surface)',
                 }}
               >
                 Past
@@ -274,6 +407,7 @@ export default function Assistant() {
                 size="small"
                 variant="outlined"
                 onClick={() => {
+                  setHistoryOpen(false);
                   setMessages([
                     {
                       id: makeId('assistant'),
@@ -298,7 +432,7 @@ export default function Assistant() {
                 New Chat
               </Button>
               <IconButton
-                onClick={() => setOpen(false)}
+                onClick={handleCloseDrawer}
                 size="small"
                 aria-label="Close Cerulea AI"
                 sx={{
@@ -375,6 +509,98 @@ export default function Assistant() {
           </Stack>
         </Box>
 
+        {historyOpen && (
+          <Box
+            sx={{
+              px: 2.5,
+              py: 1.5,
+              borderBottom: '1px solid var(--c-outline-variant)',
+              bgcolor: 'var(--c-surface-container)',
+              maxHeight: 220,
+              overflowY: 'auto',
+            }}
+          >
+            {guestUnauthorized ? (
+              <Stack direction="row" alignItems="center" justifyContent="space-between" spacing={1}>
+                <Typography variant="caption" sx={{ color: 'var(--c-on-surface-variant)' }}>
+                  Sign in to view and manage saved Cerulea AI threads.
+                </Typography>
+                <Button
+                  component="a"
+                  href="/auth/login"
+                  size="small"
+                  variant="contained"
+                  sx={{ textTransform: 'none', fontSize: '0.72rem', flexShrink: 0 }}
+                >
+                  Sign in
+                </Button>
+              </Stack>
+            ) : threadsLoading ? (
+              <Typography variant="caption" sx={{ color: 'var(--c-on-surface-variant)' }}>
+                Loading saved threads...
+              </Typography>
+            ) : threadsError ? (
+              <Typography variant="caption" sx={{ color: 'var(--c-error)' }}>
+                {threadsError}
+              </Typography>
+            ) : threads.length === 0 ? (
+              <Typography variant="caption" sx={{ color: 'var(--c-on-surface-variant)' }}>
+                No saved threads for this project yet.
+              </Typography>
+            ) : (
+              <Stack spacing={1}>
+                {threads.map((t) => (
+                  <Stack
+                    key={t.turnId}
+                    direction="row"
+                    alignItems="center"
+                    justifyContent="space-between"
+                    spacing={1}
+                    sx={{
+                      px: 1.25,
+                      py: 0.75,
+                      borderRadius: '8px',
+                      bgcolor: 'var(--c-surface-lowest)',
+                      border: '1px solid var(--c-outline-variant)',
+                    }}
+                  >
+                    <Box sx={{ minWidth: 0, flex: 1 }}>
+                      <Typography variant="caption" noWrap sx={{ display: 'block', fontWeight: 600, color: 'var(--c-on-surface)' }}>
+                        {t.prompt || t.operation}
+                      </Typography>
+                      <Typography variant="caption" sx={{ fontSize: '0.65rem', color: 'var(--c-on-surface-variant)' }}>
+                        {t.operation}
+                      </Typography>
+                    </Box>
+                    <Button
+                      size="small"
+                      onClick={() => {
+                        setMessages((prev) => [
+                          ...prev,
+                          { id: makeId('user'), role: 'user', text: t.prompt, createdAt: new Date(t.createdAt || Date.now()) },
+                          { id: makeId('assistant'), role: 'assistant', text: t.summary || `Restored ${t.operation} turn.`, createdAt: new Date(t.createdAt || Date.now()) },
+                        ]);
+                        setHistoryOpen(false);
+                      }}
+                      sx={{ minWidth: 0, px: 1, fontSize: '0.68rem', textTransform: 'none' }}
+                    >
+                      Open
+                    </Button>
+                    <Button
+                      size="small"
+                      color="error"
+                      onClick={() => void deleteThread(t.turnId)}
+                      sx={{ minWidth: 0, px: 1, fontSize: '0.68rem', textTransform: 'none' }}
+                    >
+                      Delete
+                    </Button>
+                  </Stack>
+                ))}
+              </Stack>
+            )}
+          </Box>
+        )}
+
         {/* Messages */}
         <Box
           ref={scrollRef}
@@ -417,6 +643,49 @@ export default function Assistant() {
                     >
                       {m.text}
                     </Typography>
+                    {!isUser && m.cardType === 'diff' && m.turnId && (
+                      <Box sx={{ mt: 1.25, pt: 1, borderTop: '1px solid var(--c-outline-variant)' }}>
+                        <Typography variant="caption" fontWeight={700} display="block" mb={0.75}>
+                          Proposed Blueprint Diff: {m.patchSummary || 'Blueprint update'}
+                        </Typography>
+                        <Stack direction="row" spacing={1}>
+                          <Button
+                            size="small"
+                            variant="contained"
+                            disabled={!hasAgenticAi || !studio.projectId}
+                            onClick={async () => {
+                              await api('/api/ceruleai', {
+                                method: 'POST',
+                                body: JSON.stringify({ message: 'apply', action: 'apply', projectId: studio.projectId, turnId: m.turnId, division: resolveDivisionClient() }),
+                              });
+                            }}
+                          >
+                            {hasAgenticAi ? 'Apply' : 'Requires Agentic AI tier'}
+                          </Button>
+                          <Button
+                            size="small"
+                            variant="outlined"
+                            disabled={!studio.projectId}
+                            onClick={async () => {
+                              await api('/api/ceruleai', {
+                                method: 'POST',
+                                body: JSON.stringify({ message: 'discard', action: 'discard', projectId: studio.projectId, turnId: m.turnId, division: resolveDivisionClient() }),
+                              });
+                            }}
+                          >
+                            Discard
+                          </Button>
+                        </Stack>
+                      </Box>
+                    )}
+                    {!isUser && m.cardType === 'choice' && (m.suggestedTemplate || (m.outcomes && m.outcomes.length > 0)) && (
+                      <Stack direction="row" flexWrap="wrap" gap={0.5} sx={{ mt: 1 }}>
+                        {m.suggestedTemplate && <Chip size="small" label={`Template: ${m.suggestedTemplate}`} />}
+                        {(m.outcomes ?? []).slice(0, 2).map((o) => (
+                          <Chip key={o} size="small" variant="outlined" label={o} />
+                        ))}
+                      </Stack>
+                    )}
                   </Paper>
                   <Typography
                     variant="caption"
@@ -551,7 +820,7 @@ export default function Assistant() {
         {/* Branding */}
         <Box sx={{ px: 2.5, pb: 1.75, flexShrink: 0, textAlign: 'center' }}>
           <Typography variant="caption" sx={{ fontSize: '0.68rem', color: 'var(--c-on-surface-variant)' }}>
-            Cerulea AI proposals require your confirmation before modifying project blueprints.
+            Cerulea AI may make mistakes. Verify critical details before modifying project blueprints.
           </Typography>
         </Box>
       </Drawer>

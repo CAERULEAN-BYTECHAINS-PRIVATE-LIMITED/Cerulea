@@ -555,4 +555,44 @@ mod tests {
             );
         });
     }
+
+    #[test]
+    fn wasm_guest_undeclared_read_aborts_and_rolls_back_prior_write() {
+        crate::mock::new_test_ext().execute_with(|| {
+            let manifest = sample_manifest();
+            let mut store = BTreeMap::new();
+            store.insert((b"balances".to_vec(), b"alice".to_vec()), b"100".to_vec());
+            store.insert((b"balances".to_vec(), b"bob".to_vec()), b"500".to_vec());
+
+            // Guest performs a legal write, then attempts an undeclared read of "bob",
+            // ignores None, and reports Ok(0). AMF-005 & AMF-006 must abort and roll back.
+            let outcome = execute_wasm_guarded(&manifest, &mut store, |host| {
+                assert!(host.host_write("balances", b"alice", b"77".to_vec()));
+                assert_eq!(host.host_read("balances", b"bob"), None);
+                Ok(0u32)
+            });
+
+            assert!(outcome.is_err());
+            assert_eq!(
+                store.get(&(b"balances".to_vec(), b"alice".to_vec())),
+                Some(&b"100".to_vec())
+            );
+        });
+    }
+
+    #[test]
+    fn wasm_guest_undeclared_collection_write_aborts() {
+        crate::mock::new_test_ext().execute_with(|| {
+            let manifest = sample_manifest();
+            let mut store = BTreeMap::new();
+
+            let outcome = execute_wasm_guarded(&manifest, &mut store, |host| {
+                assert!(!host.host_write("secret_vault", b"alice", b"stolen".to_vec()));
+                Ok(0u32)
+            });
+
+            assert!(outcome.is_err());
+            assert!(store.is_empty());
+        });
+    }
 }

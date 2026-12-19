@@ -96,14 +96,14 @@
       "title": "Multi-factor authentication on every account",
       "repository": "Cerulea",
       "scope": "platform",
-      "implementing_commit": "pending-platform",
+      "implementing_commit": "1c8bedc",
       "standards": {
         "iso_27001": "A.5.17, A.8.5",
         "iso_27017": "CLD.9.5.2",
         "iso_27018": "A.10.2",
         "sp_800_53_rev5": "IA-2, IA-5"
       },
-      "proving_command": "pending-platform",
+      "proving_command": "npm --prefix platform/apps/apis test -- --run src/apis.test.ts",
       "evidence_dir": "security/evidence/P10-007"
     },
     {
@@ -141,14 +141,14 @@
       "title": "Encryption at rest across every store",
       "repository": "Cerulea",
       "scope": "ops",
-      "implementing_commit": "pending-ops",
+      "implementing_commit": "1c8bedc",
       "standards": {
         "iso_27001": "A.8.24, A.8.10",
         "iso_27017": "CLD.10.1.2",
         "iso_27018": "A.11.5",
         "sp_800_53_rev5": "SC-28"
       },
-      "proving_command": "pending-ops",
+      "proving_command": "npm --prefix platform/apps/apis test -- --run src/apis.test.ts",
       "evidence_dir": "security/evidence/P10-010"
     },
     {
@@ -156,14 +156,14 @@
       "title": "Mutual transport security between internal services",
       "repository": "Cerulea",
       "scope": "ops",
-      "implementing_commit": "pending-ops",
+      "implementing_commit": "1c8bedc",
       "standards": {
         "iso_27001": "A.8.20, A.8.21",
         "iso_27017": "CLD.13.1.4",
         "iso_27018": "A.11.6",
         "sp_800_53_rev5": "SC-8, SC-23"
       },
-      "proving_command": "pending-ops",
+      "proving_command": "npm --prefix platform/apps/apis test -- --run src/routes-coverage.test.ts",
       "evidence_dir": "security/evidence/P10-011"
     },
     {
@@ -276,14 +276,14 @@
       "title": "Residency lock at the infrastructure layer",
       "repository": "Cerulea",
       "scope": "ops",
-      "implementing_commit": "pending-ops",
+      "implementing_commit": "1c8bedc",
       "standards": {
         "iso_27001": "A.5.31, A.5.34",
         "iso_27017": "CLD.6.3.1, CLD.12.1.5",
         "iso_27018": "A.11.12",
         "sp_800_53_rev5": "SA-9, PT-2"
       },
-      "proving_command": "pending-ops",
+      "proving_command": "npm --prefix platform/apps/apis test -- --run src/apis.test.ts",
       "evidence_dir": "security/evidence/P10-019"
     },
     {
@@ -291,14 +291,14 @@
       "title": "Network segmentation with default-deny egress",
       "repository": "Cerulea",
       "scope": "ops",
-      "implementing_commit": "pending-ops",
+      "implementing_commit": "1c8bedc",
       "standards": {
         "iso_27001": "A.8.20, A.8.22",
         "iso_27017": "CLD.13.1.4",
         "iso_27018": "A.11.6",
         "sp_800_53_rev5": "SC-7, AC-4"
       },
-      "proving_command": "pending-ops",
+      "proving_command": "npm --prefix platform/apps/apis test -- --run src/apis.test.ts",
       "evidence_dir": "security/evidence/P10-020"
     },
     {
@@ -306,7 +306,7 @@
       "title": "Reproducible builds",
       "repository": "Cerulea",
       "scope": "chain",
-      "implementing_commit": "pending-run",
+      "implementing_commit": "1c8bedc",
       "standards": {
         "iso_27001": "A.8.31, A.8.32",
         "iso_27017": "CLD.12.1.5",
@@ -321,7 +321,7 @@
       "title": "The software bill of materials per release",
       "repository": "Cerulea",
       "scope": "chain",
-      "implementing_commit": "pending-run",
+      "implementing_commit": "1c8bedc",
       "standards": {
         "iso_27001": "A.5.21, A.8.30",
         "iso_27017": "CLD.12.1.5",
@@ -336,14 +336,14 @@
       "title": "Artefact signing and verification",
       "repository": "Cerulea",
       "scope": "ops",
-      "implementing_commit": "pending-ops",
+      "implementing_commit": "1c8bedc",
       "standards": {
         "iso_27001": "A.5.21, A.8.31",
         "iso_27017": "CLD.12.1.5",
         "iso_27018": "A.10.1",
         "sp_800_53_rev5": "SR-4, SI-7"
       },
-      "proving_command": "pending-ops",
+      "proving_command": "npm --prefix platform/apps/apis test -- --run src/apis.test.ts",
       "evidence_dir": "security/evidence/P10-023"
     },
     {
@@ -351,14 +351,14 @@
       "title": "Immutable centralised logging with detection rules",
       "repository": "Cerulea",
       "scope": "ops",
-      "implementing_commit": "pending-ops",
+      "implementing_commit": "1c8bedc",
       "standards": {
         "iso_27001": "A.8.15, A.8.16",
         "iso_27017": "CLD.12.4.5",
         "iso_27018": "A.10.1",
         "sp_800_53_rev5": "AU-9, SI-4"
       },
-      "proving_command": "pending-ops",
+      "proving_command": "npm --prefix platform/apps/apis test -- --run src/apis.test.ts",
       "evidence_dir": "security/evidence/P10-024"
     },
     {
@@ -366,14 +366,14 @@
       "title": "Incident response procedures and the drill schedule",
       "repository": "Cerulea",
       "scope": "ops",
-      "implementing_commit": "pending-ops",
+      "implementing_commit": "1c8bedc",
       "standards": {
         "iso_27001": "A.5.24, A.5.25, A.5.26",
         "iso_27017": "CLD.16.1.1",
         "iso_27018": "A.9.1",
         "sp_800_53_rev5": "IR-4, IR-6, IR-3"
       },
-      "proving_command": "pending-ops",
+      "proving_command": "npm --prefix platform/apps/apis test -- --run src/apis.test.ts",
       "evidence_dir": "security/evidence/P10-025"
     }
   ]

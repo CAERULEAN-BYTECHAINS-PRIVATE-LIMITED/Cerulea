@@ -36,21 +36,33 @@ impl TestRuntimeBuilder {
         self
     }
 
-    /// Set the initial PoS scores for validators
-    pub fn with_pos_scores(mut self, scores: Vec<(AccountId, u32)>) -> Self {
-        self.config.pos_scores = scores;
+    /// Set the initial standing scores for validators
+    pub fn with_standing_scores(mut self, scores: Vec<(AccountId, u32)>) -> Self {
+        self.config.standing_scores = scores;
         self
     }
 
-    /// Set the initial inference shares for validators
-    pub fn with_poi_scores(mut self, scores: Vec<(AccountId, u32)>) -> Self {
-        self.config.poi_scores = scores;
+    /// Set the initial service/performance scores for validators
+    pub fn with_service_scores(mut self, scores: Vec<(AccountId, u32)>) -> Self {
+        self.config.service_scores = scores;
         self
     }
 
-    /// Set the consensus weights for PoS and PoI
-    pub fn with_consensus_weights(mut self, pos_weight: u64, poi_weight: u64) -> Self {
-        self.config.consensus_weights = (pos_weight, poi_weight);
+    /// Set the initial custody proof scores for validators
+    pub fn with_custody_scores(mut self, scores: Vec<(AccountId, u32)>) -> Self {
+        self.config.custody_scores = scores;
+        self
+    }
+
+    /// Set the initial verification sampling scores for validators
+    pub fn with_sampling_scores(mut self, scores: Vec<(AccountId, u32)>) -> Self {
+        self.config.sampling_scores = scores;
+        self
+    }
+
+    /// Set the Trust Score weights for standing and service components
+    pub fn with_consensus_weights(mut self, standing_weight: u64, service_weight: u64) -> Self {
+        self.config.consensus_weights = (standing_weight, service_weight);
         self
     }
 
@@ -144,31 +156,56 @@ impl TestClient {
             .map(|(_, stake)| *stake)
     }
 
-    /// Get validator PoS score by account
-    pub fn get_validator_pos_score(&self, validator: &AccountId) -> Option<u32> {
+    /// Get validator standing score by account
+    pub fn get_validator_standing_score(&self, validator: &AccountId) -> Option<u32> {
         self.config
-            .pos_scores
+            .standing_scores
             .iter()
             .find(|(account, _)| account == validator)
             .map(|(_, score)| *score)
     }
 
-    /// Get validator inference share by account
-    pub fn get_validator_poi_score(&self, validator: &AccountId) -> Option<u32> {
+    /// Get validator service/performance score by account
+    pub fn get_validator_service_score(&self, validator: &AccountId) -> Option<u32> {
         self.config
-            .poi_scores
+            .service_scores
             .iter()
             .find(|(account, _)| account == validator)
             .map(|(_, score)| *score)
     }
 
-    /// Calculate trust score for a validator
+    /// Get validator custody proof score by account
+    pub fn get_validator_custody_score(&self, validator: &AccountId) -> Option<u32> {
+        self.config
+            .custody_scores
+            .iter()
+            .find(|(account, _)| account == validator)
+            .map(|(_, score)| *score)
+    }
+
+    /// Get validator verification sampling score by account
+    pub fn get_validator_sampling_score(&self, validator: &AccountId) -> Option<u32> {
+        self.config
+            .sampling_scores
+            .iter()
+            .find(|(account, _)| account == validator)
+            .map(|(_, score)| *score)
+    }
+
+    /// Calculate trust score for a validator (40% standing, 30% performance, 20% custody, 10% sampling)
     pub fn calculate_trust_score(&self, validator: &AccountId) -> Option<u64> {
-        let pos_score = self.get_validator_pos_score(validator)? as u64;
-        let poi_score = self.get_validator_poi_score(validator)? as u64;
-        let (pos_weight, poi_weight) = self.config.consensus_weights;
+        let standing = self.get_validator_standing_score(validator)? as u64;
+        let performance = self.get_validator_service_score(validator)? as u64;
+        let custody = self
+            .get_validator_custody_score(validator)
+            .map(u64::from)
+            .unwrap_or(performance);
+        let sampling = self
+            .get_validator_sampling_score(validator)
+            .map(u64::from)
+            .unwrap_or(performance);
 
-        Some((pos_score * pos_weight + poi_score * poi_weight) / (pos_weight + poi_weight))
+        Some((standing * 40 + performance * 30 + custody * 20 + sampling * 10) / 100)
     }
 
     /// Check if a validator is active
@@ -209,18 +246,18 @@ pub fn create_test_client_with_validators(
 /// Helper function to create a test client with full validator start values
 ///
 /// Convenience function for creating a test client with validators, stakes,
-/// and both PoS and inference shares set.
+/// and both standing and service/performance scores set.
 pub fn create_test_client_with_full_config(
     validators: Vec<AccountId>,
     stakes: Vec<(AccountId, Balance)>,
-    pos_scores: Vec<(AccountId, u32)>,
-    poi_scores: Vec<(AccountId, u32)>,
+    standing_scores: Vec<(AccountId, u32)>,
+    service_scores: Vec<(AccountId, u32)>,
 ) -> TestClient {
     TestRuntimeBuilder::new()
         .with_validators(validators)
         .with_stakes(stakes)
-        .with_pos_scores(pos_scores)
-        .with_poi_scores(poi_scores)
+        .with_standing_scores(standing_scores)
+        .with_service_scores(service_scores)
         .build()
 }
 
@@ -247,19 +284,19 @@ impl TestScenarioBuilder {
             .map(|(i, validator)| (validator.clone(), (i as u128 + 1) * 1000))
             .collect();
 
-        let pos_scores = validators
+        let standing_scores = validators
             .iter()
             .enumerate()
             .map(|(i, validator)| (validator.clone(), 80 + (i as u32 * 5)))
             .collect();
 
-        let poi_scores = validators
+        let service_scores = validators
             .iter()
             .enumerate()
             .map(|(i, validator)| (validator.clone(), 75 + (i as u32 * 5)))
             .collect();
 
-        create_test_client_with_full_config(validators, stakes, pos_scores, poi_scores)
+        create_test_client_with_full_config(validators, stakes, standing_scores, service_scores)
     }
 
     /// Create a degraded consensus scenario with 1-2 validators
@@ -273,17 +310,17 @@ impl TestScenarioBuilder {
             (validators[1].clone(), 2000u128),
         ];
 
-        let pos_scores = vec![
+        let standing_scores = vec![
             (validators[0].clone(), 85u32),
             (validators[1].clone(), 90u32),
         ];
 
-        let poi_scores = vec![
+        let service_scores = vec![
             (validators[0].clone(), 80u32),
             (validators[1].clone(), 85u32),
         ];
 
-        create_test_client_with_full_config(validators, stakes, pos_scores, poi_scores)
+        create_test_client_with_full_config(validators, stakes, standing_scores, service_scores)
     }
 
     /// Create a critical consensus scenario with 0 active validators
@@ -293,8 +330,8 @@ impl TestScenarioBuilder {
             .build()
     }
 
-    /// Create a scenario with custom consensus weights
-    pub fn custom_weights(pos_weight: u64, poi_weight: u64) -> TestClient {
+    /// Create a scenario with custom Trust Score weights
+    pub fn custom_weights(standing_weight: u64, service_weight: u64) -> TestClient {
         use sp_core::crypto::AccountId32;
 
         let validators = vec![
@@ -305,7 +342,7 @@ impl TestScenarioBuilder {
 
         TestRuntimeBuilder::new()
             .with_validators(validators)
-            .with_consensus_weights(pos_weight, poi_weight)
+            .with_consensus_weights(standing_weight, service_weight)
             .build()
     }
 }
@@ -337,9 +374,10 @@ mod tests {
         let mut client = TestRuntimeBuilder::new()
             .with_validators(vec![validator.clone()])
             .with_stakes(vec![(validator.clone(), 1000u128)])
-            .with_pos_scores(vec![(validator.clone(), 85u32)])
-            .with_poi_scores(vec![(validator.clone(), 75u32)])
-            .with_consensus_weights(60, 40)
+            .with_standing_scores(vec![(validator.clone(), 90u32)])
+            .with_service_scores(vec![(validator.clone(), 80u32)])
+            .with_custody_scores(vec![(validator.clone(), 100u32)])
+            .with_sampling_scores(vec![(validator.clone(), 70u32)])
             .build();
 
         assert_eq!(client.current_block(), 1);
@@ -349,12 +387,14 @@ mod tests {
         assert_eq!(client.get_validator_stake(&validator), Some(1000u128));
 
         // Test score retrieval
-        assert_eq!(client.get_validator_pos_score(&validator), Some(85u32));
-        assert_eq!(client.get_validator_poi_score(&validator), Some(75u32));
+        assert_eq!(client.get_validator_standing_score(&validator), Some(90u32));
+        assert_eq!(client.get_validator_service_score(&validator), Some(80u32));
+        assert_eq!(client.get_validator_custody_score(&validator), Some(100u32));
+        assert_eq!(client.get_validator_sampling_score(&validator), Some(70u32));
 
         // Test trust score calculation
-        // (85 * 60 + 75 * 40) / (60 + 40) = (5100 + 3000) / 100 = 81
-        assert_eq!(client.calculate_trust_score(&validator), Some(81u64));
+        // (90 * 40 + 80 * 30 + 100 * 20 + 70 * 10) / 100 = 87
+        assert_eq!(client.calculate_trust_score(&validator), Some(87u64));
 
         // Test validator status
         assert!(client.is_validator_active(&validator));

@@ -1,0 +1,22 @@
+Control: P10-011
+Commit: 1c8bedc
+Timestamp: 2026-12-18T05:46:10.388Z
+Command: npm --prefix platform/apps/apis test -- --run src/routes-coverage.test.ts
+Status: PASS
+---
+
+> apis@0.1.0 test
+> vitest run --run src/routes-coverage.test.ts
+
+
+[1m[7m[36m RUN [39m[27m[22m [36mv2.1.8 [39m[90mC:/Users/bharat/Downloads/Cerulea/platform/apps/apis[39m
+
+ [32m✓[39m src/routes-coverage.test.ts [2m([22m[2m3 tests[22m[2m)[22m[33m 2887[2mms[22m[39m
+   [33m[2m✓[22m[39m Cerulea APIs 246-route gate and coverage suite[2m > [22mexposes exactly 246 unique routes in ROUTE_MANIFEST and serves all 152 platform routes [33m2660[2mms[22m[39m
+
+[2m Test Files [22m [1m[32m1 passed[39m[22m[90m (1)[39m
+[2m      Tests [22m [1m[32m3 passed[39m[22m[90m (3)[39m
+[2m   Start at [22m 11:16:27
+[2m   Duration [22m 5.87s[2m (transform 666ms, setup 0ms, collect 2.12s, tests 2.89s, environment 0ms, prepare 303ms)[22m
+
+

@@ -13,7 +13,7 @@
 pub mod accumulate;
 pub mod decay;
 pub mod equivocation;
-#[cfg(feature = "intelligence")]
+#[cfg(any(feature = "intelligence", doc))]
 pub mod intelligence;
 pub mod reset;
 pub mod sampling;

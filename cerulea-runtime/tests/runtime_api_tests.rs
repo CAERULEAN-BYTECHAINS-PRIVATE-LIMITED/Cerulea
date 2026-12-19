@@ -1,7 +1,7 @@
 //! Runtime API Tests for Cerulea
 //!
 //! This module contains comprehensive tests for all Runtime APIs exposed by the Cerulea runtime.
-//! Tests cover DCF, PoS, and PoI APIs to ensure they function correctly and return expected data types.
+//! Tests cover DCF Standing, Admission, Assurance, and Amendment APIs to ensure they function correctly and return expected data types.
 
 #[cfg(test)]
 mod runtime_api_tests {
@@ -44,13 +44,13 @@ mod runtime_api_tests {
         let _slashing_history: Vec<pallet_cerulea_dcf::SlashingRecord<Balance, BlockNumber>> =
             Vec::new();
 
-        // Test 9: get_trust_score - calculated from validator scores
-        let pos_score: u64 = 100;
-        let poi_score: u64 = 200;
-        let pos_weight: u64 = 60;
-        let poi_weight: u64 = 40;
-        let trust_score =
-            (pos_score * pos_weight + poi_score * poi_weight) / (pos_weight + poi_weight);
+        // Test 9: get_trust_score - calculated from Standing Engine components
+        // Public-access: standing 40%, performance 30%, custody 20%, sampling 10%
+        let standing: u64 = 100;
+        let performance: u64 = 90;
+        let custody: u64 = 80;
+        let sampling: u64 = 70;
+        let trust_score = (standing * 40 + performance * 30 + custody * 20 + sampling * 10) / 100;
 
         // Test 10: get_validator_status - should return validator active status
         let _is_active: bool = false;
@@ -67,7 +67,6 @@ mod runtime_api_tests {
         // Verify test data is valid
         assert_eq!(_test_validator.encode().len(), 32);
         assert!(trust_score > 0);
-        assert!(pos_weight + poi_weight == 100);
 
         // If we reach this point, all API types are properly defined
     }
@@ -124,58 +123,44 @@ mod runtime_api_tests {
         assert!(!_is_valid && _weights.0 + _weights.1 == 100);
     }
 
-    /// Test PoS API method signatures and return types
+    /// Test Standing Engine public-access weightings
     #[test]
-    fn test_pos_api_functions() {
-        // get_validator_stake(validator: AccountId) -> Balance
-        let _stake: Balance = 0;
-
-        // get_validator_score(validator: AccountId) -> u32
-        let _score: u32 = 0;
-
-        // get_slashing_count(validator: AccountId) -> u32
-        let _count: u32 = 0;
-
-        // get_active_validators() -> Vec<AccountId>
-        let _validators: Vec<AccountId> = Vec::new();
-
-        assert!(_validators.is_empty() && _count == 0);
+    fn test_public_access_standing_weights() {
+        let standing_w: u64 = 40;
+        let perf_w: u64 = 30;
+        let custody_w: u64 = 20;
+        let sampling_w: u64 = 10;
+        assert_eq!(standing_w + perf_w + custody_w + sampling_w, 100);
     }
 
-    /// Test PoI API method signatures and return types
+    /// Test Standing Engine private-chain weightings
     #[test]
-    fn test_poi_api_functions() {
-        // get_inference_result(validator: AccountId) -> Option<(u32, u32)>
-        let _inference: Option<(u32, u32)> = None;
-
-        // get_challenge(validator: AccountId) -> Option<(AccountId, u32, u32)>
-        let _challenge: Option<(AccountId, u32, u32)> = None;
-
-        // get_current_epoch() -> u32
-        let _epoch: u32 = 0;
-
-        assert!(_challenge.is_none() && _epoch == 0);
+    fn test_private_chain_standing_weights() {
+        let role_w: u64 = 35;
+        let attestation_w: u64 = 25;
+        let perf_w: u64 = 25;
+        let custody_w: u64 = 15;
+        assert_eq!(role_w + attestation_w + perf_w + custody_w, 100);
     }
 
     /// Test API data consistency and relationships
     #[test]
     fn test_cross_pallet_api_consistency() {
-        // Test trust score calculation consistency
-        let pos_score: u64 = 80;
-        let poi_score: u64 = 120;
-        let pos_weight: u64 = 60;
-        let poi_weight: u64 = 40;
+        // Test trust score calculation consistency (public-access weights: 40/30/20/10)
+        let standing: u64 = 80;
+        let performance: u64 = 100;
+        let custody: u64 = 90;
+        let sampling: u64 = 70;
 
-        let trust_score =
-            (pos_score * pos_weight + poi_score * poi_weight) / (pos_weight + poi_weight);
-        let expected_score = (80 * 60 + 120 * 40) / 100; // = (4800 + 4800) / 100 = 96
+        let trust_score = (standing * 40 + performance * 30 + custody * 20 + sampling * 10) / 100;
+        let expected_score = (80 * 40 + 100 * 30 + 90 * 20 + 70 * 10) / 100;
 
         assert_eq!(trust_score, expected_score);
 
         // Test epoch consistency
         let dcf_epoch: u32 = 5;
-        let poi_epoch: u32 = 5;
-        assert_eq!(dcf_epoch, poi_epoch);
+        let standing_epoch: u32 = 5;
+        assert_eq!(dcf_epoch, standing_epoch);
     }
 
     /// Test API error handling and edge cases
@@ -221,9 +206,9 @@ mod runtime_api_tests {
         let start = Instant::now();
 
         for i in 0..1000 {
-            let pos_score = i as u64;
-            let poi_score = (i * 2) as u64;
-            let _trust_score = (pos_score + poi_score) / 2;
+            let standing = i as u64;
+            let performance = (i * 2) as u64;
+            let _trust_score = (standing * 40 + performance * 60) / 100;
         }
 
         let duration = start.elapsed();

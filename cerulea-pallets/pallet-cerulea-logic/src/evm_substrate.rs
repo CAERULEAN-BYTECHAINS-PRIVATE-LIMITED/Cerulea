@@ -90,8 +90,9 @@ impl EvmAccessManifest {
     ///
     /// Mapping:
     /// - `CollectionId` -> 20-byte EVM address `blake2_256(collection.as_bytes())[..20]`
-    /// - `KeyRange::Exact(k)` -> `Some(blake2_256(k))`
-    /// - `KeyRange::Prefix(_)` | `KeyRange::Full` -> `None` (full contract storage span)
+    /// - `KeyRange::Exact(k)` -> `EvmSlotSpan::Exact(blake2_256(k))`
+    /// - `KeyRange::Prefix(p)` -> `EvmSlotSpan::Prefix(p)`
+    /// - `KeyRange::Full` -> `EvmSlotSpan::Full`
     pub fn from_access_manifest(manifest: &cerulea_blueprint::actions::AccessManifest) -> Self {
         Self::from_access_manifest_with_binding(manifest, None)
     }
@@ -454,5 +455,111 @@ mod tests {
         assert!(!evm_manifest.allows_write(&orders_addr, Some(&orders_slot)));
         assert!(evm_manifest.allows_write(&audit_addr, Some(&other_slot)));
         assert!(evm_manifest.allows_read(&audit_addr, Some(&other_slot)));
+    }
+
+    #[test]
+    fn revm_aborts_on_undeclared_slot_read() {
+        let target = [0x22; 20];
+        // Bytecode reads slot 1 (SLOAD) and returns it.
+        let sload_slot_1 = alloc::vec![
+            0x60, 0x01, // PUSH1 1 (slot)
+            0x54, // SLOAD
+            0x60, 0x00, // PUSH1 0
+            0x52, // MSTORE
+            0x60, 0x20, // PUSH1 32
+            0x60, 0x00, // PUSH1 0
+            0xf3, // RETURN
+        ];
+        // Manifest only allows reading slot 0, not slot 1 (AMF-004, AMF-006).
+        let manifest = EvmAccessManifest {
+            reads: alloc::vec![EvmAccessRule {
+                address: target,
+                span: EvmSlotSpan::Exact([0u8; 32]),
+            }],
+            writes: alloc::vec![],
+        };
+
+        let err = execute_revm_with_manifest(
+            [0x11; 20],
+            target,
+            &sload_slot_1,
+            &[],
+            &[],
+            100_000,
+            manifest,
+        )
+        .unwrap_err();
+
+        assert_eq!(err, EvmSubstrateError::ManifestViolation);
+    }
+
+    #[test]
+    fn revm_enforces_prefix_slot_span_strictly() {
+        let target = [0x22; 20];
+        let mut allowed_slot = [0u8; 32];
+        allowed_slot[0] = 0xAA;
+        allowed_slot[31] = 0x01;
+        let mut denied_slot = [0u8; 32];
+        denied_slot[0] = 0xBB;
+        denied_slot[31] = 0x01;
+
+        let manifest = EvmAccessManifest {
+            reads: alloc::vec![],
+            writes: alloc::vec![EvmAccessRule {
+                address: target,
+                span: EvmSlotSpan::Prefix(alloc::vec![0xAA]),
+            }],
+        };
+
+        assert!(manifest.allows_write(&target, Some(&allowed_slot)));
+        assert!(!manifest.allows_write(&target, Some(&denied_slot)));
+        assert!(!manifest.allows_write(&target, None));
+    }
+
+    #[test]
+    fn revm_aborts_on_undeclared_cross_contract_call_even_if_return_ignored() {
+        // AMF-005 & AMF-006: Contract calls an undeclared external address (0x33..33),
+        // pops/ignores the CALL result, and returns cleanly (STOP).
+        // ManifestGuardedDb::had_violation() must still abort the transaction.
+        let target = [0x22; 20];
+        let mut bytecode = alloc::vec![
+            0x60, 0x00, // PUSH1 0 (retSize)
+            0x60, 0x00, // PUSH1 0 (retOffset)
+            0x60, 0x00, // PUSH1 0 (argsSize)
+            0x60, 0x00, // PUSH1 0 (argsOffset)
+            0x60, 0x00, // PUSH1 0 (value)
+            0x73, // PUSH20 undeclared address 0x33..33
+        ];
+        bytecode.extend_from_slice(&[0x33; 20]);
+        bytecode.extend_from_slice(&[
+            0x61, 0x27, 0x10, // PUSH2 10000 (gas)
+            0xf1, // CALL
+            0x50, // POP (ignore sub-call failure)
+            0x00, // STOP (report success)
+        ]);
+
+        let manifest = EvmAccessManifest {
+            reads: alloc::vec![EvmAccessRule {
+                address: target,
+                span: EvmSlotSpan::Full,
+            }],
+            writes: alloc::vec![EvmAccessRule {
+                address: target,
+                span: EvmSlotSpan::Full,
+            }],
+        };
+
+        let err = execute_revm_with_manifest(
+            [0x11; 20],
+            target,
+            &bytecode,
+            &[],
+            &[],
+            100_000,
+            manifest,
+        )
+        .unwrap_err();
+
+        assert_eq!(err, EvmSubstrateError::ManifestViolation);
     }
 }

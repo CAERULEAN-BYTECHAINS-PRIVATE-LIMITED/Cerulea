@@ -260,7 +260,13 @@ export default function StudioShell({
         const doneMap: Record<number, boolean> = {
           1: Boolean(flags?.foundation ?? (proj.name && proj.name.length >= 3)),
           2: Boolean(flags?.blueprint ?? modules.length > 0),
-          3: Boolean(flags?.schema ?? (Array.isArray(bp?.collections) && bp.collections.length > 0)),
+          3: Boolean(
+            flags?.schema ??
+              (Array.isArray(bp?.collections) &&
+                bp.collections.length > 0 &&
+                Array.isArray(bp?.permissions) &&
+                bp.permissions.length > 0)
+          ),
           4: Boolean(flags?.economics ?? Boolean(bp?.governance && Object.keys(bp.governance).length > 0)),
           5: Boolean(flags?.integrations ?? (Array.isArray(bp?.integrations) && bp.integrations.length > 0)),
           6: Boolean(flags?.deploy ?? proj.status === 'deployed'),

@@ -173,14 +173,6 @@ sp_api::mock_impl_runtime_apis! {
             self.ask("DcfApi_get_current_epoch", at, ())
         }
         #[advanced]
-        fn get_validator_stake_score(&self, at: H256, validator: AccountId) -> Result<u64, ApiError> {
-            self.ask("DcfApi_get_validator_stake_score", at, validator)
-        }
-        #[advanced]
-        fn get_validator_inference_score(&self, at: H256, validator: AccountId) -> Result<u64, ApiError> {
-            self.ask("DcfApi_get_validator_inference_score", at, validator)
-        }
-        #[advanced]
         fn get_consensus_weights(&self, at: H256) -> Result<(u64, u64), ApiError> {
             self.ask("DcfApi_get_consensus_weights", at, ())
         }
@@ -255,10 +247,6 @@ sp_api::mock_impl_runtime_apis! {
         #[advanced]
         fn get_governance_mode(&self, at: H256) -> Result<bool, ApiError> {
             self.ask("DcfApi_get_governance_mode", at, ())
-        }
-        #[advanced]
-        fn get_validator_consensus_contribution(&self, at: H256, validator: AccountId) -> Result<Option<(u64, u64, u64)>, ApiError> {
-            self.ask("DcfApi_get_validator_consensus_contribution", at, validator)
         }
         #[advanced]
         fn get_epoch_config(&self, at: H256) -> Result<pallet_cerulea_dcf::EpochConfig, ApiError> {

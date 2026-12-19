@@ -40,6 +40,11 @@ services:
       - public-bootstrap:/bootstrap
     networks:
       - cbc-net
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:9944/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
     restart: unless-stopped
 
   # ── Bob (validator) ────────────────────────────────────────────────────────
@@ -68,6 +73,11 @@ services:
       - cbc-net
     depends_on:
       - alice
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:9945/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
     restart: unless-stopped
 
   # ── Charlie (validator) ────────────────────────────────────────────────────
@@ -96,6 +106,11 @@ services:
       - cbc-net
     depends_on:
       - alice
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:9946/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
     restart: unless-stopped
 
 volumes:

@@ -258,6 +258,10 @@ export default function PanelClient({ panel }: { panel: PanelDef }) {
               {tDashboard('dashboard.retry')}
             </button>
           </div>
+        ) : workspaces.length === 0 ? (
+          <div style={{ padding: '1.25rem', border: `1px solid ${tokens.border}`, borderRadius: 12, background: tokens.surface, color: tokens.textSecondary }}>
+            {tDashboard('dashboard.workspace.empty')}
+          </div>
         ) : (
           <section style={{ padding: '1.5rem', border: `1px solid ${tokens.border}`, borderRadius: 12, background: tokens.surface }}>
             <PanelViews

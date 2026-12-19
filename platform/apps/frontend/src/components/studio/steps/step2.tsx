@@ -246,84 +246,6 @@ const OPAQUE_MENU_PROPS = {
 /* ------------------------------------------------------------------ */
 /* Component                                                           */
 /* ------------------------------------------------------------------ */
-/* ------------------------------------------------------------------ */
-/* Fallback entity generator for modules without preset data          */
-/* ------------------------------------------------------------------ */
-function generateFallbackEntities(mod: ModuleInfo): Entity[] {
-  const label = mod.label || mod.id;
-
-  const makeFields = (...extra: Omit<Field, 'id'>[]): Field[] => [
-    { id: uid(), name: 'id', type: 'string', storage: 'database', required: true, unique: true, indexed: true, encrypted: false },
-    { id: uid(), name: 'createdAt', type: 'timestamp', storage: 'database', required: false, unique: false, indexed: true, encrypted: false, defaultValue: 'now()' },
-    { id: uid(), name: 'updatedAt', type: 'timestamp', storage: 'database', required: false, unique: false, indexed: false, encrypted: false, defaultValue: 'now()' },
-    ...extra.map(f => ({ ...f, id: uid() })),
-  ];
-
-  return [
-    {
-      id: uid(),
-      name: label,
-      description: `Core data model for ${label}`,
-      isCore: true,
-      fields: makeFields(
-        { name: 'name', type: 'string', storage: 'database', required: true, unique: false, indexed: true, encrypted: false },
-        { name: 'status', type: 'string', storage: 'database', required: true, unique: false, indexed: true, encrypted: false, defaultValue: 'active' },
-        { name: 'ownerId', type: 'identity', storage: 'database', required: true, unique: false, indexed: true, encrypted: false },
-        { name: 'metadata', type: 'map', storage: 'database', required: false, unique: false, indexed: false, encrypted: false },
-      ),
-    },
-    {
-      id: uid(),
-      name: `${label}Event`,
-      description: `Blockchain events emitted by ${label}`,
-      isCore: true,
-      fields: makeFields(
-        { name: 'eventType', type: 'string', storage: 'database', required: true, unique: false, indexed: true, encrypted: false },
-        { name: 'actor', type: 'identity', storage: 'on-chain', required: true, unique: false, indexed: true, encrypted: false },
-        { name: 'payload', type: 'map', storage: 'database', required: false, unique: false, indexed: false, encrypted: false },
-        { name: 'blockNumber', type: 'int', storage: 'on-chain', required: false, unique: false, indexed: true, encrypted: false },
-      ),
-    },
-    {
-      id: uid(),
-      name: `${label}Parameters`,
-      description: `Parameters for ${label}`,
-      isCore: true,
-      fields: makeFields(
-        { name: 'key', type: 'string', storage: 'database', required: true, unique: true, indexed: true, encrypted: false },
-        { name: 'value', type: 'string', storage: 'database', required: false, unique: false, indexed: false, encrypted: false },
-        { name: 'isActive', type: 'boolean', storage: 'database', required: true, unique: false, indexed: false, encrypted: false, defaultValue: 'true' },
-        { name: 'expiresAt', type: 'timestamp', storage: 'database', required: false, unique: false, indexed: false, encrypted: false },
-      ),
-    },
-    {
-      id: uid(),
-      name: `${label}Permission`,
-      description: `Role-based access control for ${label}`,
-      isCore: false,
-      fields: makeFields(
-        { name: 'role', type: 'string', storage: 'database', required: true, unique: false, indexed: true, encrypted: false },
-        { name: 'accountIdentity', type: 'identity', storage: 'on-chain', required: true, unique: false, indexed: true, encrypted: false },
-        { name: 'canRead', type: 'boolean', storage: 'database', required: true, unique: false, indexed: false, encrypted: false, defaultValue: 'true' },
-        { name: 'canWrite', type: 'boolean', storage: 'database', required: true, unique: false, indexed: false, encrypted: false, defaultValue: 'false' },
-        { name: 'grantedAt', type: 'timestamp', storage: 'database', required: false, unique: false, indexed: false, encrypted: false, defaultValue: 'now()' },
-      ),
-    },
-    {
-      id: uid(),
-      name: `${label}AuditLog`,
-      description: `Immutable audit trail for ${label} operations`,
-      isCore: false,
-      fields: makeFields(
-        { name: 'action', type: 'string', storage: 'database', required: true, unique: false, indexed: true, encrypted: false },
-        { name: 'actor', type: 'identity', storage: 'database', required: true, unique: false, indexed: true, encrypted: false },
-        { name: 'resourceId', type: 'string', storage: 'database', required: true, unique: false, indexed: true, encrypted: false },
-        { name: 'changes', type: 'map', storage: 'database', required: false, unique: false, indexed: false, encrypted: false },
-        { name: 'ipAddress', type: 'string', storage: 'database', required: false, unique: false, indexed: false, encrypted: false },
-      ),
-    },
-  ];
-}
 
 export default function Step2({ goPrev, goNext }: { goPrev?: () => void; goNext?: () => void }) {
   const theme = useTheme();
@@ -338,12 +260,13 @@ export default function Step2({ goPrev, goNext }: { goPrev?: () => void; goNext?
   const [moduleEntities, setModuleEntities] = useState<Record<string, Entity[]>>({});
   // Modules list from Blueprint (step1)
   const [blueprintModules, setBlueprintModules] = useState<ModuleInfo[]>([]);
+  const [missingPresetModules, setMissingPresetModules] = useState<string[]>([]);
   const [selectedModuleId, setSelectedModuleId] = useState<string | null>(null);
   const [selectedEntityId, setSelectedEntityId] = useState<string | null>(null);
   const [addEntityOpen, setAddEntityOpen] = useState(false);
   const [entitySearch, setEntitySearch] = useState('');
   const [relationships, setRelationships] = useState<Relationship[]>([]);
-  const [logicMode, setLogicMode] = useState<'visual' | 'code'>('visual');
+  const [logicMode, setLogicMode] = useState<'rules' | 'visual'>('visual');
   const [isHelpOpen, setIsHelpOpen] = useState(false);
   const [accessManifests, setAccessManifests] = useState<
     Record<string, { reads: string[]; writes: string[]; txClass: 'routine' | 'financial' | 'structural' | 'constitutional' }>
@@ -544,9 +467,12 @@ export default function Step2({ goPrev, goNext }: { goPrev?: () => void; goNext?
         }
       }
 
-      // Priority 4: minimum fallback
       if (mods.length === 0) {
-        mods = [{ id: 'user-auth', label: 'User Authentication', category: 'identity' }];
+        setBlueprintModules([]);
+        setSelectedModuleId(null);
+        setModuleEntities({});
+        setMissingPresetModules([]);
+        return;
       }
 
       setBlueprintModules(mods);
@@ -557,19 +483,24 @@ export default function Step2({ goPrev, goNext }: { goPrev?: () => void; goNext?
         setRelationships((ctxStep2Data as any).relationships);
       }
 
-      // Seed entities: use saved edits if present for this module, else presets, else fallback
+      // Seed entities strictly from saved edits or registered module presets (no synthetic fallback entities).
       const seeded: Record<string, Entity[]> = { ...savedEntities };
+      const missingPresets: string[] = [];
       mods.forEach((mod) => {
         if (savedEntities[mod.id]?.length > 0) {
           seeded[mod.id] = savedEntities[mod.id];
         } else {
           const preset = PRESETS[mod.id] || [];
-          seeded[mod.id] = preset.length > 0
-            ? preset.map(presetToEntity)
-            : generateFallbackEntities(mod);
+          if (preset.length > 0) {
+            seeded[mod.id] = preset.map(presetToEntity);
+          } else {
+            seeded[mod.id] = [];
+            missingPresets.push(mod.label || mod.id);
+          }
         }
       });
 
+      setMissingPresetModules(missingPresets);
       setModuleEntities(seeded);
       const firstEnt = seeded[mods[0].id]?.[0];
       if (firstEnt) setSelectedEntityId(firstEnt.id);
@@ -614,6 +545,34 @@ export default function Step2({ goPrev, goNext }: { goPrev?: () => void; goNext?
     kind: 'invariant', collection: '', formal: '', inputs: '[]',
   });
   const [logicGraph, setLogicGraph] = useState<{ nodes: any[]; edges: any[] }>({ nodes: [], edges: [] });
+
+  // STU-073: Debounced autosave of Data Schema model into Studio state & Cerulea APIs
+  const mountedStep2Ref = React.useRef(false);
+  useEffect(() => {
+    if (!mountedStep2Ref.current) {
+      mountedStep2Ref.current = true;
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      const flatEntities = Object.values(moduleEntities).flat();
+      const snapshot = {
+        moduleEntities,
+        entities: flatEntities,
+        relationships,
+        accessManifests,
+        workflows,
+        customRules,
+        logicGraph,
+        roles: customRoles,
+        permissions: ctxStep2Data?.permissions ?? {},
+      };
+      setStudioState({ step2Data: snapshot as any });
+      if (ctxProjectId) {
+        void saveDraftToApi(2, { step2Data: snapshot }, ctxProjectId, ctxBlueprintVersion);
+      }
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [moduleEntities, relationships, workflows, customRules, logicGraph, customRoles]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /* ---------- save (STU-073) ---------- */
   const handleSave = async () => {
@@ -1976,6 +1935,25 @@ export default function Step2({ goPrev, goNext }: { goPrev?: () => void; goNext?
             </Button>
           )}
         </Stack>
+
+        {(blueprintModules.length === 0 || missingPresetModules.length > 0) && (
+          <Paper
+            variant="outlined"
+            sx={{
+              px: 1.5,
+              py: 1,
+              borderRadius: '8px',
+              borderColor: 'warning.main',
+              bgcolor: alpha(theme.palette.warning.main, 0.08),
+            }}
+          >
+            <Typography variant="caption" sx={{ color: 'var(--c-on-surface)', display: 'block' }}>
+              {blueprintModules.length === 0
+                ? 'No modules are selected in Step 2 (Blueprint) yet. Return to Step 2 to select an outcome or module, or use New Custom Entity to define a collection directly.'
+                : `No preset collections are registered for: ${missingPresetModules.join(', ')}. Use New Custom Entity to define collections for these modules explicitly.`}
+            </Typography>
+          </Paper>
+        )}
 
         <Stack direction="row" spacing={3} flexWrap="wrap" sx={{ borderTop: '1px solid var(--c-outline-variant)', pt: 1 }}>
           {[

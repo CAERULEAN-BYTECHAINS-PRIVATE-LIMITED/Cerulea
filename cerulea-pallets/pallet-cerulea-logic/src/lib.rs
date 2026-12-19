@@ -32,9 +32,6 @@ pub mod view;
 pub mod wasm_substrate;
 pub mod weights;
 
-#[cfg(feature = "runtime-benchmarks")]
-mod benchmarking;
-
 #[cfg(test)]
 mod effects_tests;
 #[cfg(test)]

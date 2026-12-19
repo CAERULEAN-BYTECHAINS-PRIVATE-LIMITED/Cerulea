@@ -19,6 +19,8 @@ export interface TierDefinition {
     aiAnswersPerMonth: number;
   };
   features: string[];
+  rtoMinutes: number;
+  rpoMinutes: number;
 }
 
 export interface AddOnDefinition {
@@ -45,6 +47,8 @@ export const CATALOGUE_TIERS: TierDefinition[] = [
     interval: 'month',
     limits: { validators: 7, seats: 2, projects: 1, storageGb: 30, transactionsPerMonth: 100_000, auditRetentionDays: 30, accessKeys: 1, aiAnswersPerMonth: 200 },
     features: ['public_chain'],
+    rtoMinutes: 240,
+    rpoMinutes: 60,
   },
   {
     id: 'private_dapps',
@@ -54,6 +58,8 @@ export const CATALOGUE_TIERS: TierDefinition[] = [
     interval: 'month',
     limits: { validators: 3, seats: 2, projects: 3, storageGb: 15, transactionsPerMonth: 50_000, auditRetentionDays: 30, accessKeys: 1, aiAnswersPerMonth: 300 },
     features: ['private_chain', 'contract_export'],
+    rtoMinutes: 240,
+    rpoMinutes: 60,
   },
   {
     id: 'private_dapps_pro',
@@ -63,6 +69,8 @@ export const CATALOGUE_TIERS: TierDefinition[] = [
     interval: 'month',
     limits: { validators: 6, seats: 2, projects: 10, storageGb: 40, transactionsPerMonth: 100_000, auditRetentionDays: 90, accessKeys: 2, aiAnswersPerMonth: 1500 },
     features: ['private_chain', 'contract_export', 'advanced_modules', 'agentic_cerulea_ai'],
+    rtoMinutes: 120,
+    rpoMinutes: 30,
   },
   {
     id: 'sme',
@@ -72,6 +80,8 @@ export const CATALOGUE_TIERS: TierDefinition[] = [
     interval: 'once',
     limits: { validators: 3, seats: 5, projects: -1, storageGb: 100, transactionsPerMonth: -1, auditRetentionDays: 30, accessKeys: 1, aiAnswersPerMonth: 1000 },
     features: ['private_chain', 'basic_roles'],
+    rtoMinutes: 60,
+    rpoMinutes: 15,
   },
   {
     id: 'growth',
@@ -81,6 +91,8 @@ export const CATALOGUE_TIERS: TierDefinition[] = [
     interval: 'once',
     limits: { validators: 7, seats: 25, projects: -1, storageGb: 250, transactionsPerMonth: -1, auditRetentionDays: 365, accessKeys: 3, aiAnswersPerMonth: 3000 },
     features: ['private_chain', 'dedicated_cloud', 'rbac', 'sso', 'advanced_modules', 'agentic_cerulea_ai'],
+    rtoMinutes: 30,
+    rpoMinutes: 5,
   },
   {
     id: 'enterprise',
@@ -90,6 +102,8 @@ export const CATALOGUE_TIERS: TierDefinition[] = [
     interval: 'once',
     limits: { validators: 15, seats: -1, projects: -1, storageGb: 1000, transactionsPerMonth: -1, auditRetentionDays: -1, accessKeys: 10, aiAnswersPerMonth: 10000 },
     features: ['private_chain', 'on_prem', 'air_gap', 'white_label', 'enterprise_modules', 'private_cerulea_ai', 'premium_support', 'legal_audit', 'agentic_cerulea_ai'],
+    rtoMinutes: 15,
+    rpoMinutes: 1,
   },
   {
     id: 'government',
@@ -99,8 +113,22 @@ export const CATALOGUE_TIERS: TierDefinition[] = [
     interval: 'once',
     limits: { validators: 5, seats: 10, projects: -1, storageGb: 200, transactionsPerMonth: -1, auditRetentionDays: 3650, accessKeys: 5, aiAnswersPerMonth: 10000 },
     features: ['private_chain', 'sovereign_deployment', 'sovereign_backup', 'citizen_id', 'transparency_portal', 'public_records', 'grievance', 'multi_department', 'legal_audit', 'rbac', 'advanced_modules', 'enterprise_modules', 'agentic_cerulea_ai'],
+    rtoMinutes: 15,
+    rpoMinutes: 1,
   },
 ];
+
+export function getTierRecoveryTargets(tierId?: string, division?: string): { tierId: string; rtoMinutes: number; rpoMinutes: number } {
+  const found =
+    (tierId ? CATALOGUE_TIERS.find((t) => t.id === tierId) : undefined) ??
+    (division ? CATALOGUE_TIERS.find((t) => t.division === division) : undefined) ??
+    CATALOGUE_TIERS[0];
+  return {
+    tierId: found.id,
+    rtoMinutes: found.rtoMinutes,
+    rpoMinutes: found.rpoMinutes,
+  };
+}
 
 /**
  * The 35 add-ons + 1 pay-per-use action of Appendix C (API-055).

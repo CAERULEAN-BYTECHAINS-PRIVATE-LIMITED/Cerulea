@@ -51,13 +51,13 @@ fn test_infrastructure_generators() {
     assert_eq!(account_bytes.len(), 32);
 
     // Test score strategies
-    let pos_strategy = pos_score_strategy();
-    let pos_score = pos_strategy.new_tree(&mut runner).unwrap().current();
-    assert!(pos_score <= 100);
+    let standing_strategy = standing_score_strategy();
+    let standing_score = standing_strategy.new_tree(&mut runner).unwrap().current();
+    assert!(standing_score <= 100);
 
-    let poi_strategy = poi_score_strategy();
-    let poi_score = poi_strategy.new_tree(&mut runner).unwrap().current();
-    assert!(poi_score <= 100);
+    let service_strategy = service_score_strategy();
+    let service_score = service_strategy.new_tree(&mut runner).unwrap().current();
+    assert!(service_score <= 100);
 }
 
 #[test]
@@ -66,9 +66,10 @@ fn test_infrastructure_test_runtime() {
     let mut client = TestRuntimeBuilder::new()
         .with_validators(vec![validator.clone()])
         .with_stakes(vec![(validator.clone(), 1000u128)])
-        .with_pos_scores(vec![(validator.clone(), 85u32)])
-        .with_poi_scores(vec![(validator.clone(), 75u32)])
-        .with_consensus_weights(60, 40)
+        .with_standing_scores(vec![(validator.clone(), 90u32)])
+        .with_service_scores(vec![(validator.clone(), 80u32)])
+        .with_custody_scores(vec![(validator.clone(), 100u32)])
+        .with_sampling_scores(vec![(validator.clone(), 70u32)])
         .build();
 
     assert_eq!(client.current_block(), 1);
@@ -78,12 +79,14 @@ fn test_infrastructure_test_runtime() {
     assert_eq!(client.get_validator_stake(&validator), Some(1000u128));
 
     // Test score retrieval
-    assert_eq!(client.get_validator_pos_score(&validator), Some(85u32));
-    assert_eq!(client.get_validator_poi_score(&validator), Some(75u32));
+    assert_eq!(client.get_validator_standing_score(&validator), Some(90u32));
+    assert_eq!(client.get_validator_service_score(&validator), Some(80u32));
+    assert_eq!(client.get_validator_custody_score(&validator), Some(100u32));
+    assert_eq!(client.get_validator_sampling_score(&validator), Some(70u32));
 
     // Test trust score calculation
-    // (85 * 60 + 75 * 40) / (60 + 40) = (5100 + 3000) / 100 = 81
-    assert_eq!(client.calculate_trust_score(&validator), Some(81u64));
+    // (90 * 40 + 80 * 30 + 100 * 20 + 70 * 10) / 100 = 87
+    assert_eq!(client.calculate_trust_score(&validator), Some(87u64));
 
     // Test validator status
     assert!(client.is_validator_active(&validator));
@@ -97,7 +100,7 @@ fn test_infrastructure_test_runtime() {
 fn test_infrastructure_mock_client() {
     let validator = AccountId32::from([1u8; 32]);
     let client = MockClientBuilder::new()
-        .with_validator_pos_score(validator.clone(), 85)
+        .with_validator_standing_score(validator.clone(), 85)
         .with_validator_stake(validator.clone(), 1000)
         .with_active_validators(vec![validator.clone()])
         .build();
@@ -105,7 +108,7 @@ fn test_infrastructure_mock_client() {
     assert_eq!(
         client
             .runtime_api()
-            .get_validator_pos_score(&validator)
+            .get_validator_standing_score(&validator)
             .unwrap(),
         Some(85)
     );

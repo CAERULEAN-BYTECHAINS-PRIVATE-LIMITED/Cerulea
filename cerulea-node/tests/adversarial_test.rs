@@ -35,7 +35,7 @@
 
 mod support;
 
-use cerulea_consensus::dvf_gossip::admit_vote_message;
+use cerulea_consensus::commit_gossip::admit_vote_message;
 use cerulea_consensus::engines::authoring::draw::draw;
 use cerulea_consensus::engines::authoring::equivocation::{
     accept_report, check_proof, read_report, sealed_head, verify_equivocation, EquivocationProof,
@@ -91,7 +91,7 @@ use pallet_cerulea_bridge::EndpointDeclaration;
 use pallet_cerulea_custody::primitives::{ChallengeAnswer, ChallengeState, ProofStep};
 use pallet_cerulea_custody::respond::{assemble_answer, local_record_root};
 use pallet_cerulea_custody::verify::{verify_against_root, VerifyError};
-use pallet_cerulea_dvf::engines::admission::licence::{
+use pallet_cerulea_registry::engines::admission::licence::{
     attestation_payload, licence_holds, verify_attestation, LicenceAttestation, LicenceClass,
     LicenceError,
 };
@@ -489,6 +489,7 @@ fn aggregate_of(seats: usize, signatures: usize) -> AggregateSignature {
         block_hash: [1u8; 32],
         signers,
         signatures: vec![ed25519::Signature::from_raw([7u8; 64]); signatures],
+        bls_aggregate: None,
     }
 }
 
@@ -2223,6 +2224,7 @@ fn commit_envelope(
         block_hash: COMMIT_BLOCK,
         signers,
         signatures,
+        bls_aggregate: None,
     }
 }
 

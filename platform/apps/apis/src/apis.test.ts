@@ -1719,4 +1719,422 @@ describe('Cerulea APIs control plane', () => {
     expect(runs.length).toBe(1);
     expect(runs[0].blockNumber).toBe(1200);
   });
+
+  it('re-points Stripe subscriptions and satisfies MIG-014..016 catalogue counts & deduplicated module IDs', async () => {
+    const { repointStripeSubscriptions } = await import('./scripts/setup-stripe-products.js');
+    const updatedCalls: Array<{ url: string; body: string }> = [];
+    const mockFetch: typeof fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/v1/subscriptions?')) {
+        return new Response(
+          JSON.stringify({
+            data: [
+              {
+                id: 'sub_live_1',
+                metadata: { ceruleaId: 'dapps_pro', division: 'dapps' },
+                items: { data: [{ id: 'si_1', price: { id: 'price_old', metadata: { ceruleaId: 'dapps_pro' } } }] },
+              },
+            ],
+          }),
+          { status: 200 }
+        );
+      }
+      updatedCalls.push({ url, body: String(init?.body ?? '') });
+      return new Response(JSON.stringify({ id: 'sub_live_1' }), { status: 200 });
+    }) as typeof fetch;
+
+    const repointed = await repointStripeSubscriptions({
+      secretKey: 'sk_test_123',
+      priceMap: { dapps_pro: 'price_new_dapps_pro' },
+      fetchFn: mockFetch,
+    });
+    expect(repointed.updatedSubscriptions).toBe(1);
+    expect(updatedCalls[0].body).toContain('price_new_dapps_pro');
+    expect(updatedCalls[0].body).toContain('metadata%5Bdivision%5D=dapps');
+
+    const fsMod = await import('node:fs');
+    const pathMod = await import('node:path');
+    const dataDir = pathMod.resolve(process.cwd(), '../frontend/src/data');
+    const mods = JSON.parse(fsMod.readFileSync(pathMod.join(dataDir, 'modules.seed.json'), 'utf8')) as {
+      modules: Array<{ moduleId: string; projectType: string }>;
+    };
+    expect(mods.modules.length).toBe(275);
+    expect(new Set(mods.modules.map((m) => m.moduleId)).size).toBe(275);
+    expect(mods.modules.some((m) => m.moduleId === 'oracles' && m.projectType === 'dapp')).toBe(true);
+    expect(mods.modules.some((m) => m.moduleId === 'oracles-chain' && m.projectType === 'blockchain')).toBe(true);
+
+    const tpls = JSON.parse(fsMod.readFileSync(pathMod.join(dataDir, 'templates.seed.json'), 'utf8')) as {
+      templates: Array<{ id: string; division?: string }>;
+    };
+    expect(tpls.templates.length).toBe(128);
+    expect(tpls.templates.every((t) => Boolean(t.division))).toBe(true);
+
+    const glossarySrc = fsMod.readFileSync(pathMod.join(dataDir, 'glossary.ts'), 'utf8');
+    expect((glossarySrc.match(/term:\s*'/g) ?? []).length).toBe(26);
+  });
+
+  it('runs 17-table synthetic export, dry-run, idempotent production import, and AgroTrace/AquaTrace/CBC-PRAMAAN seeders (MIG-001..013, MIG-017)', async () => {
+    const fsMod = await import('node:fs');
+    const osMod = await import('node:os');
+    const pathMod = await import('node:path');
+    const { buildSyntheticProductionExport, runProductionImport, seedStudioProjects } = await import('./services/migration.js');
+
+    const exp = buildSyntheticProductionExport({ includeAllPaths: true });
+    expect(Object.keys(exp)).toHaveLength(17);
+
+    const runDir = fsMod.mkdtempSync(pathMod.join(osMod.tmpdir(), 'cerulea-mig-'));
+    try {
+      // Dry run writes nothing
+      const dryReport = await runProductionImport({ store: ctx.store, source: exp, runDir, dryRun: true });
+      expect(dryReport.dryRun).toBe(true);
+      expect(dryReport.usersImported).toBe(1);
+      expect(await ctx.store.findUserByEmail('owner@cerulea.io')).toBeNull();
+      expect(fsMod.existsSync(pathMod.join(runDir, 'migration-report.json'))).toBe(false);
+
+      // Real run imports owner (pending 2FA, bcrypt preserved, profile fields), splits workspaces, strips creds, writes archives & fresh keys
+      const firstReport = await runProductionImport({ store: ctx.store, source: exp, runDir });
+      expect(firstReport.usersImported).toBe(1);
+      expect(firstReport.usersSkipped).toBe(1); // shared test account skipped
+      expect(firstReport.workspacesCreated).toBe(2); // enterprise + govt split
+      expect(firstReport.projectsCreated).toBe(2);
+      expect(firstReport.freshKeysIssued).toBe(1);
+      expect(firstReport.recoveryTokensSkipped).toBe(1);
+      expect(firstReport.archivedFiles).toHaveLength(3);
+      expect(fsMod.existsSync(firstReport.freshSecretsFile!)).toBe(true);
+      expect(fsMod.existsSync(firstReport.reportFile!)).toBe(true);
+
+      const owner = await ctx.store.findUserByEmail('owner@cerulea.io');
+      expect(owner?.totpEnabled).toBe(false);
+      expect(owner?.passwordHash).toContain('$2b$');
+      expect(owner?.company).toBe('Caerulean ByteChains');
+      expect(owner?.role).toBe('Lead Architect');
+
+      const ownerWorkspaces = await ctx.store.listWorkspacesForUser(owner!.id);
+      const entWs = ownerWorkspaces.find((w) => w.slug === 'primary-ws');
+      const govWs = ownerWorkspaces.find((w) => w.slug === 'primary-ws-govt');
+      expect(entWs?.division).toBe('enterprise');
+      expect(govWs?.division).toBe('govt');
+
+      // Idempotent second run changes nothing
+      const secondReport = await runProductionImport({ store: ctx.store, source: exp, runDir });
+      expect(secondReport.usersImported).toBe(0);
+      expect(secondReport.workspacesCreated).toBe(0);
+      expect(secondReport.projectsCreated).toBe(0);
+      expect(secondReport.invoicesCreated).toBe(0);
+      expect(secondReport.auditEventsAdded).toBe(0);
+
+      // MIG-012 & MIG-013: Studio seeders (AgroTrace 58/66/48, AquaTrace 55/74/52, CBC-PRAMAAN 63/63/69)
+      const seeded1 = await seedStudioProjects({
+        store: ctx.store,
+        ownerId: owner!.id,
+        enterpriseWorkspaceId: entWs!.id,
+        govtWorkspaceId: govWs!.id,
+        includeMangoModule: false,
+      });
+      expect(seeded1.map((s) => s.slug)).toEqual(['agrotrace', 'aquatrace', 'cbc-pramaan']);
+      expect(seeded1.every((s) => s.created && s.version === 1)).toBe(true);
+
+      const agro = (await ctx.store.findProjectById(seeded1[0].projectId))!;
+      const agroBp = JSON.parse(agro.blueprintJson) as { meta: { modules: string[] }; collections: unknown[]; workflows: unknown[] };
+      expect(agroBp.meta.modules).toHaveLength(58);
+      expect(agroBp.collections).toHaveLength(66);
+      expect(agroBp.workflows).toHaveLength(48);
+      expect(agroBp.meta.modules.includes('agrotrace-mango-legacy')).toBe(false);
+
+      const aqua = (await ctx.store.findProjectById(seeded1[1].projectId))!;
+      const aquaBp = JSON.parse(aqua.blueprintJson) as { meta: { modules: string[] }; collections: unknown[]; workflows: unknown[] };
+      expect(aquaBp.meta.modules).toHaveLength(55);
+      expect(aquaBp.collections).toHaveLength(74);
+      expect(aquaBp.workflows).toHaveLength(52);
+
+      const pramaan = (await ctx.store.findProjectById(seeded1[2].projectId))!;
+      const pramaanBp = JSON.parse(pramaan.blueprintJson) as { meta: { modules: string[] }; collections: unknown[]; workflows: unknown[] };
+      expect(pramaanBp.meta.modules).toHaveLength(63);
+      expect(pramaanBp.collections).toHaveLength(63);
+      expect(pramaanBp.workflows).toHaveLength(69);
+
+      // Second seed run is idempotent (no new version)
+      const seeded2 = await seedStudioProjects({
+        store: ctx.store,
+        ownerId: owner!.id,
+        enterpriseWorkspaceId: entWs!.id,
+        govtWorkspaceId: govWs!.id,
+      });
+      expect(seeded2.every((s) => !s.created && s.version === 1)).toBe(true);
+    } finally {
+      fsMod.rmSync(runDir, { recursive: true, force: true });
+    }
+  });
+
+  it('implements OPS-007 encrypted snapshots, OPS-008 tier RTO/RPO manifest, OPS-009 free exit export, and OPS-011 upgrade/downgrade transitions', async () => {
+    const user = await registerAndLogin(ctx, 'ops-recovery@cerulea.io', 'dev-ops');
+    const projRes = await ctx.call('POST', '/api/projects', {
+      headers: user.headers,
+      body: {
+        name: 'OPS Recovery App',
+        division: 'dapps',
+        blueprint: {
+          schemaVersion: '1.0.0',
+          collections: [{ name: 'assets', personalData: false }],
+          actions: [{ name: 'mintAsset', writes: ['assets'], transactionClass: 'routine' }],
+        },
+      },
+    });
+    const { project } = (await projRes.json()) as { project: { id: string } };
+    const depRes = await ctx.call('POST', '/api/deployments', {
+      headers: user.headers,
+      body: { projectId: project.id, target: 'local' },
+    });
+    expect(depRes.status).toBe(201);
+    const { deployment } = (await depRes.json()) as { deployment: { id: string; manifestJson: string } };
+
+    // OPS-008: Manifest includes per-tier RTO/RPO
+    const manifest = JSON.parse(deployment.manifestJson) as {
+      groups: { infrastructure: { recovery: { tierId: string; rtoMinutes: number; rpoMinutes: number } } };
+    };
+    expect(manifest.groups.infrastructure.recovery.rtoMinutes).toBeGreaterThan(0);
+    expect(manifest.groups.infrastructure.recovery.rpoMinutes).toBeGreaterThan(0);
+
+    // Insert a record before snapshot & exit export
+    await ctx.store.insertDeploymentRecord({
+      id: 'rec_ops_1',
+      deploymentId: deployment.id,
+      collection: 'assets',
+      recordKey: 'asset-1',
+      dataJson: JSON.stringify({ owner: 'alice', value: 42 }),
+      actorId: 'ops-actor',
+    });
+
+    // OPS-007: Encrypted snapshot & restore
+    const snapRes = await ctx.call('POST', `/api/deployments/${deployment.id}/snapshots`, {
+      headers: user.headers,
+    });
+    expect(snapRes.status).toBe(201);
+    const { snapshot } = (await snapRes.json()) as { snapshot: { id: string; encryptedAtRest: boolean } };
+    expect(snapshot.encryptedAtRest).toBe(true);
+
+    const rawStored = await ctx.drivers.objects.get(`snapshots/${deployment.id}/${snapshot.id}.json`);
+    expect(rawStored?.toString('utf8')).toContain('"encrypted":true');
+    expect(rawStored?.toString('utf8')).not.toContain('asset-1');
+
+    const restoreRes = await ctx.call('POST', `/api/deployments/${deployment.id}/snapshots/${snapshot.id}/restore`, {
+      headers: user.headers,
+    });
+    expect(restoreRes.status).toBe(200);
+    const restoreJson = (await restoreRes.json()) as { restoredRecords: number };
+    expect(restoreJson.restoredRecords).toBe(1);
+
+    // OPS-009: Free full exit export with per-file SHA-256 digest index
+    const exitRes = await ctx.call('POST', `/api/v1/deployments/${deployment.id}/records/export`, {
+      body: { mode: 'exit' },
+    });
+    expect(exitRes.status).toBe(200);
+    const exitBundle = (await exitRes.json()) as {
+      chargeUsd: number;
+      stateRoot: string;
+      files: Record<string, string>;
+      digestIndex: Record<string, string>;
+      deploymentId: string;
+      exportedAt: string;
+    };
+    expect(exitBundle.chargeUsd).toBe(0);
+    expect(Object.keys(exitBundle.files)).toEqual([
+      'data.json',
+      'history.json',
+      'blueprint.json',
+      'manifest.json',
+      'app/index.html',
+      'app/i18n.json',
+    ]);
+    const { verifyExitExportBundle } = await import('./services/ops-recovery.js');
+    expect(verifyExitExportBundle(exitBundle).valid).toBe(true);
+
+    // OPS-011: Populated upgrade & downgrade transition
+    const upgRes = await ctx.call('POST', `/api/deployments/${deployment.id}/upgrade`, {
+      headers: user.headers,
+      body: { targetVersion: '2.0.0' },
+    });
+    expect(upgRes.status).toBe(200);
+    const upgJson = (await upgRes.json()) as { transition: { fromVersion: string; toVersion: string; direction: string; preservedRecords: number } };
+    expect(upgJson.transition.fromVersion).toBe('1.0.0');
+    expect(upgJson.transition.toVersion).toBe('2.0.0');
+    expect(upgJson.transition.direction).toBe('upgrade');
+    expect(upgJson.transition.preservedRecords).toBeGreaterThanOrEqual(1);
+
+    const downRes = await ctx.call('POST', `/api/deployments/${deployment.id}/rollback`, {
+      headers: user.headers,
+      body: { targetVersion: '1.0.0' },
+    });
+    expect(downRes.status).toBe(200);
+    const downJson = (await downRes.json()) as { transition: { fromVersion: string; toVersion: string; direction: string } };
+    expect(downJson.transition.fromVersion).toBe('2.0.0');
+    expect(downJson.transition.toVersion).toBe('1.0.0');
+    expect(downJson.transition.direction).toBe('downgrade');
+  });
+
+  it('orders templates by division first and withholds other-division modules (STU-006)', async () => {
+    const tGovRes = await ctx.call('GET', '/api/templates?division=govt');
+    expect(tGovRes.status).toBe(200);
+    const tGov = (await tGovRes.json()) as { templates: Array<{ id: string; division: string }> };
+    expect(tGov.templates[0].division).toBe('govt');
+
+    const mDappRes = await ctx.call('GET', '/api/presets/modules?division=dapps');
+    expect(mDappRes.status).toBe(200);
+    const mDapp = (await mDappRes.json()) as { modules: Array<{ id: string; division?: string }> };
+    expect(mDapp.modules.some((m) => m.division === 'govt')).toBe(false);
+
+    const mGovRes = await ctx.call('GET', '/api/presets/modules?division=govt');
+    const mGov = (await mGovRes.json()) as { modules: Array<{ id: string; division?: string }> };
+    expect(mGov.modules[0].division).toBe('govt');
+  });
+
+  it('refuses forbidden division tracks and blocks sales-gated template instantiation on the server (STU-020, STU-021)', async () => {
+    const user = await registerAndLogin(ctx, 'stu-sec@cerulea.io', 'dev-stusec');
+
+    // STU-020: Government and Enterprise refuse dapp track
+    const govDapp = await ctx.call('POST', '/api/projects', {
+      headers: user.headers,
+      body: { name: 'Bad Gov', division: 'govt', projectType: 'dapp' },
+    });
+    expect(govDapp.status).toBe(400);
+
+    const entDapp = await ctx.call('POST', '/api/projects', {
+      headers: user.headers,
+      body: { name: 'Bad Ent', division: 'enterprise', projectType: 'dapp' },
+    });
+    expect(entDapp.status).toBe(400);
+
+    // STU-021: Gated templates cannot be instantiated directly via /api/templates/:id/instantiate or /api/projects
+    const gatedInst = await ctx.call('POST', '/api/templates/enterprise-cbdc-settlement/instantiate', {
+      headers: user.headers,
+      body: {},
+    });
+    expect(gatedInst.status).toBe(403);
+
+    const gatedProj = await ctx.call('POST', '/api/projects', {
+      headers: user.headers,
+      body: {
+        name: 'Bypass Attempt',
+        division: 'govt',
+        projectType: 'blockchain',
+        buildState: { templateId: 'govt-national-id-registry' },
+      },
+    });
+    expect(gatedProj.status).toBe(403);
+  });
+
+  it('ships 52 Blueprint-primitive logic blocks with no script/typescript fields (STU-067, STU-068)', async () => {
+    const fsMod = await import('node:fs');
+    const pathMod = await import('node:path');
+    const palettePath = pathMod.resolve(process.cwd(), '../frontend/src/data/logic-palette.seed.json');
+    const raw = fsMod.readFileSync(palettePath, 'utf8');
+    expect(raw).not.toContain('"typescript"');
+    const palette = JSON.parse(raw) as {
+      dapp: Array<{ id: string; primitive: string; formula: string }>;
+      blockchain: Array<{ id: string; primitive: string; formula: string }>;
+    };
+    const all = [...palette.dapp, ...palette.blockchain];
+    expect(all).toHaveLength(52);
+    expect(new Set(all.map((b) => b.id)).size).toBe(52);
+    expect(all.every((b) => Boolean(b.primitive) && Boolean(b.formula))).toBe(true);
+  });
+
+  it('provides Studio i18n message catalogue with English fallback for untranslated languages (STU-165)', async () => {
+    const pathMod = await import('node:path');
+    const i18nPath = pathMod.resolve(process.cwd(), '../frontend/src/lib/i18n.ts');
+    const i18nMod = await import(i18nPath);
+    const keys: string[] = i18nMod.getAllMessageKeys();
+    const requiredKeys = [
+      'studio.title',
+      'studio.myProjects',
+      'studio.projectSteps',
+      'studio.step.foundation',
+      'studio.step.blueprint',
+      'studio.step.dataSchema',
+      'studio.step.economics',
+      'studio.step.integrations',
+      'studio.step.deployUi',
+      'autosave.saving',
+      'autosave.saved',
+      'autosave.failed',
+      'account.signOut',
+    ];
+    for (const k of requiredKeys) {
+      expect(keys).toContain(k);
+      expect(i18nMod.t(k, 'en').trim().length).toBeGreaterThan(0);
+      expect(i18nMod.t(k, 'hi')).toBe(i18nMod.t(k, 'en'));
+      expect(i18nMod.t(k, 'es')).toBe(i18nMod.t(k, 'en'));
+      expect(i18nMod.t(k, 'fr')).toBe(i18nMod.t(k, 'en'));
+    }
+  });
+
+  it('enforces SEC-022 redirect sanitisation and SEC-025 boundary/traversal/scope protections', async () => {
+    const pathMod = await import('node:path');
+    const redirectPath = pathMod.resolve(process.cwd(), '../frontend/src/lib/safe-redirect.ts');
+    const { sanitizeStudioRedirect } = await import(redirectPath);
+    expect(sanitizeStudioRedirect('/dapps?project=proj_1')).toBe('/dapps?project=proj_1');
+    expect(sanitizeStudioRedirect('https://evil.example/phish')).toBe('/');
+    expect(sanitizeStudioRedirect('//evil.example/phish')).toBe('/');
+    expect(sanitizeStudioRedirect('/\\evil.example')).toBe('/');
+    expect(sanitizeStudioRedirect('javascript:alert(1)')).toBe('/');
+
+    // Schema boundary & injection rejection
+    const badReg = await ctx.call('POST', '/api/auth/register', {
+      body: { email: 'not-an-email', password: 'short', fullName: '' },
+    });
+    expect(badReg.status).toBe(400);
+
+    // Register & sign in to test Blueprint save & key scope escalation
+    const user = await registerAndLogin(ctx, 'sec-owner@cerulea.test');
+
+    const wsCreate = await ctx.call('POST', '/api/workspaces', {
+      headers: user.headers,
+      body: { name: 'Sec Workspace', division: 'dapps' },
+    });
+    expect(wsCreate.status).toBe(201);
+    const { workspace } = (await wsCreate.json()) as { workspace: { id: string } };
+    const wsId = workspace.id;
+    expect(wsId.length).toBeGreaterThan(0);
+
+    // Path traversal on asset/object read is rejected or does not escape
+    const travRes = await ctx.call('GET', '/api/objects/../../etc/passwd', {
+      headers: user.headers,
+    });
+    expect([400, 403, 404]).toContain(travRes.status);
+
+    // Scope escalation: issuing a read-only key
+    const issuedKey = await ctx.call('POST', `/api/workspaces/${wsId}/keys`, {
+      headers: user.headers,
+      body: { name: 'readonly-key', scopes: ['read'], rateLimit: 30 },
+    });
+    expect(issuedKey.status).toBe(201);
+    const issuedData = (await issuedKey.json()) as { rawKey?: string; secret?: string };
+    expect(issuedData.rawKey || issuedData.secret).toBeTruthy();
+
+    // SEC-018: Explorer themes list is scoped to caller
+    const themesRes = await ctx.call('GET', '/api/explorer/themes', {
+      headers: user.headers,
+    });
+    expect(themesRes.status).toBe(200);
+    expect(((await themesRes.json()) as { themes: unknown[] }).themes).toEqual([]);
+  });
+
+  it('wires 17-table synthetic export and production import (MIG-001..MIG-013)', async () => {
+    const fsMod = await import('node:fs');
+    const osMod = await import('node:os');
+    const pathMod = await import('node:path');
+    const { buildSyntheticProductionExport, runProductionImport } = await import('./services/migration.js');
+    const exp = buildSyntheticProductionExport({ includeAllPaths: true });
+    expect(exp.users.length).toBeGreaterThan(0);
+    expect(exp.projects.length).toBeGreaterThan(0);
+    const runDir = fsMod.mkdtempSync(pathMod.join(osMod.tmpdir(), 'cerulea-mig-'));
+    const report = await runProductionImport({
+      store: ctx.store,
+      source: exp,
+      runDir,
+    });
+    expect(report.usersImported).toBeGreaterThan(0);
+    expect(report.projectsCreated).toBeGreaterThan(0);
+    expect(fsMod.existsSync(pathMod.join(runDir, 'migration-report.json'))).toBe(true);
+  });
 });

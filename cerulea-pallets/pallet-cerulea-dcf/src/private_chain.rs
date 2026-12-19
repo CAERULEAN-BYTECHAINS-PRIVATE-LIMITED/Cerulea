@@ -266,6 +266,7 @@ mod tests {
     use super::*;
     use crate::mock::*;
     use frame_support::assert_ok;
+    use frame_support::traits::Currency;
 
     #[test]
     fn test_private_chain_mode_enable_disable() {

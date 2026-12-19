@@ -193,22 +193,6 @@ fn governance_with(
     settings
 }
 
-/// Build one EVM record of one type.
-fn evm_record(event_type: u32) -> crate::evm_compatibility::EvmCompatibleEvent {
-    crate::evm_compatibility::EvmCompatibleEvent {
-        event_type,
-        indexed_fields: BoundedVec::new(),
-        data_fields: BoundedVec::new(),
-        raw_data: BoundedVec::new(),
-    }
-}
-
-/// Store one EVM record at one block.
-fn store_evm(block: u32, event_type: u32) {
-    crate::EvmCompatibleEvents::<Test>::mutate(block, |events| {
-        let _ = events.try_push(evm_record(event_type));
-    });
-}
 
 /// Evidence of misbehaviour within the evidence bound.
 fn evidence() -> BoundedVec<u8, ConstU32<1000>> {
@@ -283,9 +267,6 @@ fn final_score_composes_the_stake_share_and_the_inference_share() {
             final_score: 20,
         }));
 
-        // The update reaches the EVM store as a score update record.
-        let records = DcfPallet::query_evm_events_internal(Some(9), 2, 2);
-        assert_eq!(records.len(), 1);
     });
 }
 
@@ -744,10 +725,6 @@ fn ejection_removes_an_active_validator_and_reaches_the_evm_store() {
             reason: crate::EjectionReason::ScoreBelowThreshold,
         }));
 
-        // The EVM store indexes the ejection under type five with the account.
-        let records = DcfPallet::query_evm_events_internal(Some(5), 4, 4);
-        assert_eq!(records.len(), 1);
-        assert_eq!(records[0].indexed_fields[0].to_vec(), 2u64.encode());
     });
 }
 
@@ -2503,67 +2480,5 @@ fn allowlist_removal_releases_an_active_member() {
             validator: 3,
             reason: b"Removed from private chain allowlist".to_vec(),
         }));
-    });
-}
-
-// ---------------------------------------------------------------------------
-// EVM event helpers
-// ---------------------------------------------------------------------------
-
-#[test]
-fn evm_compatibility_check_succeeds_with_a_validator() {
-    new_test_ext().execute_with(|| {
-        System::set_block_number(1);
-        assert_ok!(DcfPallet::test_evm_event_compatibility_internal());
-        assert!(has_event(crate::Event::EvmCompatibilityTested {
-            success: true
-        }));
-    });
-}
-
-#[test]
-fn evm_compatibility_check_succeeds_with_an_empty_set() {
-    new_test_ext().execute_with(|| {
-        System::set_block_number(1);
-        crate::ValidatorSet::<Test>::put(BoundedVec::new());
-        assert_ok!(DcfPallet::test_evm_event_compatibility_internal());
-        assert!(has_event(crate::Event::EvmCompatibilityTested {
-            success: true
-        }));
-    });
-}
-
-#[test]
-fn evm_query_returns_nothing_for_a_reversed_range() {
-    new_test_ext().execute_with(|| {
-        store_evm(5, 1);
-        assert!(DcfPallet::query_evm_events_internal(None, 6, 5).is_empty());
-        assert_eq!(DcfPallet::query_evm_events_internal(None, 5, 5).len(), 1);
-    });
-}
-
-#[test]
-fn evm_query_spans_at_most_one_hundred_blocks() {
-    new_test_ext().execute_with(|| {
-        store_evm(5, 1);
-        store_evm(101, 2);
-
-        assert_eq!(DcfPallet::query_evm_events_internal(None, 1, 101).len(), 2);
-        assert!(DcfPallet::query_evm_events_internal(None, 1, 102).is_empty());
-    });
-}
-
-#[test]
-fn evm_query_filters_by_event_type() {
-    new_test_ext().execute_with(|| {
-        store_evm(5, 1);
-        store_evm(6, 2);
-        store_evm(7, 1);
-
-        let first_type = DcfPallet::query_evm_events_internal(Some(1), 5, 7);
-        assert_eq!(first_type.len(), 2);
-        assert!(first_type.iter().all(|record| record.event_type == 1));
-        assert_eq!(DcfPallet::query_evm_events_internal(Some(2), 5, 7).len(), 1);
-        assert!(DcfPallet::query_evm_events_internal(Some(3), 5, 7).is_empty());
     });
 }

@@ -979,9 +979,10 @@ fn profile_new_reads_an_active_validator() {
         state.last_active_block = 33;
         put_state(1, state);
 
+        let ts = DcfPallet::trust_score(&1);
         let expected = crate::ValidatorProfile::<u64, u128, u64> {
             stake: 1000,
-            poi_score: 6000,
+            standing_score: (ts.standing.deconstruct() / 10_000_000) as u32,
             final_score: 2400,
             trust_score: 5000,
             status: crate::ValidatorStatus::Active,
@@ -1012,13 +1013,16 @@ fn score_breakdown_reads_the_stored_scores_and_shares() {
         state.trust_score = 6100;
         put_state(1, state);
 
+        let ts = DcfPallet::trust_score(&1);
         assert_eq!(
             DcfPallet::get_validator_score_breakdown(1),
             Some(crate::ScoreBreakdown {
-                pos_score: 5000,
-                poi_score: 2500,
-                pos_weight: 6000,
-                poi_weight: 4000,
+                standing: (ts.standing.deconstruct() / 10_000_000) as u64,
+                performance: (ts.performance.deconstruct() / 10_000_000) as u64,
+                custody: (ts.custody.deconstruct() / 10_000_000) as u64,
+                sampling: (ts.sampling.deconstruct() / 10_000_000) as u64,
+                role: (ts.role.deconstruct() / 10_000_000) as u64,
+                attestation: (ts.attestation.deconstruct() / 10_000_000) as u64,
                 final_score: 4000,
                 trust_score: 6100,
             })
@@ -1164,7 +1168,6 @@ fn score_readers_answer_zero_for_an_unknown_validator() {
         assert_eq!(DcfPallet::validator_participation(&99), (0, 0));
         assert_eq!(DcfPallet::validator_last_active(&99), 0);
         assert!(DcfPallet::validator_score_history(&99).is_empty());
-        assert_eq!(DcfPallet::get_validator_consensus_contribution(&99), None);
     });
 }
 
@@ -1193,19 +1196,6 @@ fn score_history_reads_every_epoch_record() {
         put_state(1, state);
 
         assert_eq!(DcfPallet::validator_score_history(&1), vec![first, second]);
-    });
-}
-
-#[test]
-fn consensus_contribution_splits_the_score_by_share() {
-    new_test_ext().execute_with(|| {
-        put_state(1, registry_state(stats(0, 5000, 2500, 4000, 0, 0)));
-
-        // 5000 * 6000 / 10000 and 2500 * 4000 / 10000.
-        assert_eq!(
-            DcfPallet::get_validator_consensus_contribution(&1),
-            Some((3000, 1000, 4000))
-        );
     });
 }
 

@@ -334,8 +334,6 @@ parameter_types! {
     pub const ScoreImprovementPercentage: u32 = 10;
 
     // Contribution balance thresholds
-    pub const MaxPosContribution: u32 = 90;
-    pub const MaxPoiContribution: u32 = 90;
     pub const ImbalanceWarningThreshold: u32 = 85;
 
     // Block processing intervals

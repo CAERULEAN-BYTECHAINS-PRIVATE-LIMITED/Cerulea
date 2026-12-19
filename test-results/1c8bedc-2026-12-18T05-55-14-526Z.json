@@ -1,0 +1,28 @@
+{
+  "commit": "1c8bedc",
+  "timestamp": "2026-12-18T05:55:14.527Z",
+  "allPassed": false,
+  "suites": [
+    {
+      "name": "apis",
+      "command": "npm run typecheck && npm test",
+      "status": "failed",
+      "durationMs": 15086,
+      "tail": "\u001b[2m   Duration \u001b[22m 7.86s\u001b[2m (transform 1.64s, setup 0ms, collect 6.31s, tests 7.62s, environment 2ms, prepare 2.38s)\u001b[22m\n\n\n\u001b[31m⎯⎯⎯⎯⎯⎯⎯\u001b[1m\u001b[7m Failed Tests 1 \u001b[27m\u001b[22m⎯⎯⎯⎯⎯⎯⎯\u001b[39m\n\n\u001b[31m\u001b[1m\u001b[7m FAIL \u001b[27m\u001b[22m\u001b[39m src/apis.test.ts\u001b[2m > \u001b[22mCerulea APIs control plane\u001b[2m > \u001b[22mwires 17-table synthetic export and production import (MIG-001..MIG-013)\n\u001b[31m\u001b[1mTypeError\u001b[22m: Cannot read properties of undefined (reading 'users')\u001b[39m\n\u001b[36m \u001b[2m❯\u001b[22m src/apis.test.ts:\u001b[2m2136:26\u001b[22m\u001b[39m\n    \u001b[90m2134| \u001b[39m      runDir,\n    \u001b[90m2135| \u001b[39m    });\n    \u001b[90m2136| \u001b[39m    expect(report.counts.users).toBeGreaterThan(0);\n    \u001b[90m   | \u001b[39m                         \u001b[31m^\u001b[39m\n    \u001b[90m2137| \u001b[39m    expect(report.counts.projects).toBeGreaterThan(0);\n    \u001b[90m2138| \u001b[39m    expect(fsMod.existsSync(pathMod.join(runDir, 'migration-report.jso…\n\n\u001b[31m\u001b[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯\u001b[22m\u001b[39m\n\nnpm error Lifecycle script `test` failed with error:\nnpm error code 1\nnpm error path C:\\Users\\bharat\\Downloads\\Cerulea\\platform\\apps\\apis\nnpm error workspace apis@0.1.0\nnpm error location C:\\Users\\bharat\\Downloads\\Cerulea\\platform\\apps\\apis\nnpm error command failed\nnpm error command C:\\WINDOWS\\system32\\cmd.exe /d /s /c vitest run\n"
+    },
+    {
+      "name": "explorer",
+      "command": "npm run typecheck && npm test",
+      "status": "passed",
+      "durationMs": 5889,
+      "tail": "\n> explorer@0.1.0 test\n> vitest run\n\n\n\u001b[1m\u001b[7m\u001b[36m RUN \u001b[39m\u001b[27m\u001b[22m \u001b[36mv2.1.8 \u001b[39m\u001b[90mC:/Users/bharat/Downloads/Cerulea/platform/apps/explorer\u001b[39m\n\n \u001b[32m✓\u001b[39m src/explorer.test.ts \u001b[2m(\u001b[22m\u001b[2m4 tests\u001b[22m\u001b[2m)\u001b[22m\u001b[90m 9\u001b[2mms\u001b[22m\u001b[39m\n\n\u001b[2m Test Files \u001b[22m \u001b[1m\u001b[32m1 passed\u001b[39m\u001b[22m\u001b[90m (1)\u001b[39m\n\u001b[2m      Tests \u001b[22m \u001b[1m\u001b[32m4 passed\u001b[39m\u001b[22m\u001b[90m (4)\u001b[39m\n\u001b[2m   Start at \u001b[22m 11:25:34\n\u001b[2m   Duration \u001b[22m 1.09s\u001b[2m (transform 103ms, setup 0ms, collect 120ms, tests 9ms, environment 0ms, prepare 360ms)\u001b[22m\n\n"
+    },
+    {
+      "name": "dashboard",
+      "command": "npm run typecheck && npm test",
+      "status": "passed",
+      "durationMs": 6932,
+      "tail": "\n> dashboard@0.1.0 test\n> vitest run\n\n\n\u001b[1m\u001b[7m\u001b[36m RUN \u001b[39m\u001b[27m\u001b[22m \u001b[36mv2.1.8 \u001b[39m\u001b[90mC:/Users/bharat/Downloads/Cerulea/platform/apps/dashboard\u001b[39m\n\n \u001b[32m✓\u001b[39m src/dashboard.test.ts \u001b[2m(\u001b[22m\u001b[2m5 tests\u001b[22m\u001b[2m)\u001b[22m\u001b[90m 25\u001b[2mms\u001b[22m\u001b[39m\n\n\u001b[2m Test Files \u001b[22m \u001b[1m\u001b[32m1 passed\u001b[39m\u001b[22m\u001b[90m (1)\u001b[39m\n\u001b[2m      Tests \u001b[22m \u001b[1m\u001b[32m5 passed\u001b[39m\u001b[22m\u001b[90m (5)\u001b[39m\n\u001b[2m   Start at \u001b[22m 11:25:41\n\u001b[2m   Duration \u001b[22m 1.32s\u001b[2m (transform 238ms, setup 0ms, collect 327ms, tests 25ms, environment 1ms, prepare 365ms)\u001b[22m\n\n"
+    }
+  ]
+}

@@ -6,7 +6,7 @@
 //! - Block synchronization across nodes
 //! - Block authorship rotation according to DCF rules
 //! - Epoch transitions on all nodes
-//! - PoI update propagation and trust score changes
+//! - Standing Engine update propagation and trust score changes
 //! - Consensus health across the network
 
 use std::collections::HashMap;

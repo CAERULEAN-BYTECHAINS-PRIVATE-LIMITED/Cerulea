@@ -2,6 +2,7 @@
 // Used as a fallback when signOut() doesn't clear the cookie (e.g. httpOnly cookie issues).
 // GET /api/auth/force-signout?next=/dashboard
 import { NextRequest, NextResponse } from 'next/server';
+import { sanitizeStudioRedirect } from '@/lib/safe-redirect';
 
 const COOKIE_NAMES = [
   'next-auth.session-token',
@@ -11,7 +12,7 @@ const COOKIE_NAMES = [
 ];
 
 export async function GET(req: NextRequest) {
-  const next = req.nextUrl.searchParams.get('next') || '/';
+  const next = sanitizeStudioRedirect(req.nextUrl.searchParams.get('next'), '/');
   const cookieDomain = process.env.AUTH_COOKIE_DOMAIN;
 
   const headers = new Headers();

@@ -911,13 +911,13 @@ where
                 0
             };
 
-            info!("PoS+PoI: Consensus Health - Block: {}, Slot: {}, Validators: {}, Healthy: {}, Avg Score: {}", 
+            info!("DCF: Consensus Health - Block: {}, Slot: {}, Validators: {}, Healthy: {}, Avg Score: {}", 
                   current_block, self.current_slot, validator_count, healthy_validators, avg_score);
 
             // Check if we need to trigger epoch transition
             if let Ok(current_epoch) = api.get_current_epoch(best_hash) {
                 debug!(
-                    "PoS+PoI: Current epoch: {}, Total blocks produced: {}",
+                    "DCF: Current epoch: {}, Total blocks produced: {}",
                     current_epoch, self.metrics.total_blocks
                 );
             }

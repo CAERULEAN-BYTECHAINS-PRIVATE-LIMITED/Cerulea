@@ -96,8 +96,6 @@ parameter_types! {
     pub const InferenceReward: u128 = 1000;
     pub const ChallengeReward: u128 = 500;
     pub const MaxEpochHistory: u32 = 24;
-    pub const DefaultPosWeight: u64 = 6000;
-    pub const DefaultPoiWeight: u64 = 4000;
 }
 
 // Legacy pos/poi mock configs removed; parameters now live directly on crate::Config.
@@ -304,7 +302,6 @@ pub fn registry_seed(validators: alloc::vec::Vec<u64>) {
             &crate::ValidatorStatus::Active,
         );
         reg_put(&reg_key(REG_JOIN, validator), &0u32);
-        pallet_cerulea_pos::Validators::<Test>::insert(validator, true);
     }
 }
 
@@ -323,49 +320,6 @@ impl crate::traits::WeightFreezer<u64> for TestWeightFreezer {
         held.retain(|(held_epoch, _)| *held_epoch != epoch);
         held.push((epoch, validators.to_vec()));
         reg_put(REG_EPOCH_WEIGHTS, &held);
-    }
-}
-
-/// The stake pallet reads the active validator set from the Admission Engine.
-///
-/// The runtime wires the validator registry pallet into the stake pallet for
-/// exactly this read. The mock registry answers the same way, so a test sees
-/// the one active set both pallets read.
-impl pallet_cerulea_pos::ValidatorHandler<u64, u128> for TestValidatorRegistry {
-    fn on_joined(_validator: &u64, _stake: u128) -> sp_runtime::DispatchResult {
-        Ok(())
-    }
-
-    fn on_leave_requested(_validator: &u64) -> sp_runtime::DispatchResult {
-        Ok(())
-    }
-
-    fn on_left(_validator: &u64) -> sp_runtime::DispatchResult {
-        Ok(())
-    }
-
-    fn on_stake_increased(_validator: &u64, _amount: u128) -> sp_runtime::DispatchResult {
-        Ok(())
-    }
-
-    fn on_stake_decreased(_validator: &u64, _amount: u128) -> sp_runtime::DispatchResult {
-        Ok(())
-    }
-
-    fn on_slashed(_validator: &u64, _amount: u128, _penalty: u64) -> sp_runtime::DispatchResult {
-        Ok(())
-    }
-
-    fn on_rewarded(_validator: &u64, _amount: u128, _boost: u64) -> sp_runtime::DispatchResult {
-        Ok(())
-    }
-
-    fn get_validator_score(validator: &u64) -> u64 {
-        crate::Pallet::<Test>::validator_inference_score(validator)
-    }
-
-    fn get_active_validators() -> alloc::vec::Vec<u64> {
-        reg_list(REG_ACTIVE)
     }
 }
 
@@ -464,10 +418,7 @@ impl crate::traits::ValidatorRegistryProvider<u64, u128, u64> for TestValidatorR
     fn get_validator_detailed_cooldown_status(validator: &u64) -> Option<(u32, bool)> {
         let requested: u32 = reg_get(&reg_key(REG_LEAVE, validator))?;
         let now: u32 = frame_system::Pallet::<Test>::block_number() as u32;
-        let cooldown: u32 =
-            <<Test as pallet_cerulea_pos::Config>::LeaveCooldown as frame_support::traits::Get<
-                u32,
-            >>::get();
+        let cooldown: u32 = 100;
         let elapsed = now.saturating_sub(requested);
         let remaining = cooldown.saturating_sub(elapsed);
         Some((remaining, remaining == 0))
@@ -612,8 +563,6 @@ impl Config for Test {
 
     // Epoch history and scoring weights
     type MaxEpochHistory = MaxEpochHistory;
-    type DefaultPosWeight = DefaultPosWeight;
-    type DefaultPoiWeight = DefaultPoiWeight;
 
     // Score decay and activity parameters
     type MaxInactiveEpochs = ConstU32<5>;
@@ -666,8 +615,6 @@ impl Config for Test {
     type ScoreImprovementPercentage = ConstU32<10>;
 
     // Contribution balance thresholds
-    type MaxPosContribution = ConstU32<90>;
-    type MaxPoiContribution = ConstU32<90>;
     type ImbalanceWarningThreshold = ConstU32<85>;
 
     // Block processing intervals
@@ -715,40 +662,23 @@ impl Config for Test {
 // keeps its meaning inside this mock runtime.
 
 use crate::traits::ValidatorRegistryProvider as _;
-use frame_support::traits::{Currency, ReservableCurrency};
 
-/// Admit a validator. The caller reserves the minimum stake and joins the set.
+/// Admit a validator into the mock DCF registry.
 pub fn mock_join_validators(
     origin: RuntimeOrigin,
     _name: Option<alloc::vec::Vec<u8>>,
 ) -> DispatchResult {
     let who = frame_system::ensure_signed(origin)?;
 
-    let min_stake = <Test as pallet_cerulea_pos::Config>::MinStake::get();
-    let free = <Balances as Currency<u64>>::free_balance(&who);
-    frame_support::ensure!(
-        free >= min_stake,
-        pallet_cerulea_pos::Error::<Test>::InsufficientStake
-    );
-
     let mut set = TestValidatorRegistry::get_validator_set();
     frame_support::ensure!(
         !set.contains(&who),
-        pallet_cerulea_pos::Error::<Test>::ValidatorAlreadyExists
+        crate::Error::<Test>::ValidatorAlreadyExists
     );
     frame_support::ensure!(
-        set.len()
-            < <<Test as pallet_cerulea_pos::Config>::MaxValidators as frame_support::traits::Get<
-                u32,
-            >>::get() as usize,
-        pallet_cerulea_pos::Error::<Test>::TooManyValidators
+        set.len() < MaxValidators::get() as usize,
+        crate::Error::<Test>::TooManyValidators
     );
-
-    <Balances as ReservableCurrency<u64>>::reserve(&who, min_stake)
-        .map_err(|_| pallet_cerulea_pos::Error::<Test>::InsufficientStake)?;
-
-    pallet_cerulea_pos::Stake::<Test>::insert(who, min_stake);
-    pallet_cerulea_pos::Validators::<Test>::insert(who, true);
 
     set.push(who);
     TestValidatorRegistry::update_validator_set(set);
@@ -764,36 +694,22 @@ pub fn mock_join_validators(
     reg_put(&reg_key(REG_STATUS, &who), &crate::ValidatorStatus::Active);
     TestValidatorRegistry::add_pending_action(&who, crate::ValidatorAction::Join);
 
-    // Admission notifies the framework pallet. The framework pallet opens the
-    // validator state record the Standing Engine reads and records the join.
-    <crate::Pallet<Test> as pallet_cerulea_pos::ValidatorHandler<u64, u128>>::on_joined(
-        &who, min_stake,
-    )?;
     Ok(())
 }
 
-/// Register a validator in the stake pallet, reading the Admission Engine
-/// first.
-///
-/// The Admission Engine governs entry to the validator set. Admission records
-/// the stake and the registration in the stake pallet, so a validator the
-/// engine admitted already holds a registration. This helper reads that
-/// record and holds that a second registration is refused. A validator the
-/// engine never admitted registers here for the first time.
+/// Register a validator in the mock DCF registry.
 pub fn mock_register_validator(who: u64) -> DispatchResult {
-    if pallet_cerulea_pos::Validators::<Test>::contains_key(who) {
-        // Admission already registered this validator. A second registration
-        // is refused. A full set answers with the ceiling error, and a set
-        // with room answers with the duplicate error.
-        assert!(
-            pallet_cerulea_pos::Pallet::<Test>::register_validator(RuntimeOrigin::signed(who))
-                .is_err(),
-            "A second registration of validator {} passed. Read the registration admission made instead.",
-            who
-        );
-        return Ok(());
+    let mut set = TestValidatorRegistry::get_validator_set();
+    if !set.contains(&who) {
+        set.push(who);
+        TestValidatorRegistry::update_validator_set(set);
     }
-    pallet_cerulea_pos::Pallet::<Test>::register_validator(RuntimeOrigin::signed(who))
+    let mut active = TestValidatorRegistry::get_active_validators();
+    if !active.contains(&who) {
+        active.push(who);
+        TestValidatorRegistry::update_active_validators(active);
+    }
+    Ok(())
 }
 
 /// Cast one vote, waiting out the interval the pallet holds between votes.
@@ -866,7 +782,7 @@ pub fn mock_admit_validator(who: u64, name: Option<alloc::vec::Vec<u8>>) -> Disp
     if TestValidatorRegistry::get_validator_set().contains(&who) {
         frame_support::assert_noop!(
             mock_join_validators(RuntimeOrigin::signed(who), None),
-            pallet_cerulea_pos::Error::<Test>::ValidatorAlreadyExists
+            crate::Error::<Test>::ValidatorAlreadyExists
         );
         return Ok(());
     }
@@ -880,11 +796,11 @@ pub fn mock_leave_validators(origin: RuntimeOrigin) -> DispatchResult {
     let set = TestValidatorRegistry::get_validator_set();
     frame_support::ensure!(
         set.contains(&who),
-        pallet_cerulea_pos::Error::<Test>::ValidatorNotInSet
+        crate::Error::<Test>::ValidatorNotFound
     );
     frame_support::ensure!(
         TestValidatorRegistry::get_validator_leave_request(&who).is_none(),
-        pallet_cerulea_pos::Error::<Test>::LeaveCooldownActive
+        crate::Error::<Test>::LeaveCooldownActive
     );
 
     let now: u32 = frame_system::Pallet::<Test>::block_number() as u32;
@@ -899,7 +815,7 @@ pub fn mock_leave_validators(origin: RuntimeOrigin) -> DispatchResult {
     // The Admission Engine announces every status change. A validator that
     // asked to leave moves from active to leaving, and the announcement
     // carries the block the request arrived in.
-    crate::Pallet::<Test>::deposit_event_with_evm_compat(crate::Event::ValidatorStatusChanged {
+    crate::Pallet::<Test>::deposit_event(crate::Event::ValidatorStatusChanged {
         validator: who,
         old_status: crate::ValidatorStatus::Active,
         new_status: crate::ValidatorStatus::Leaving,
@@ -914,10 +830,6 @@ pub fn mock_leave_validators(origin: RuntimeOrigin) -> DispatchResult {
 /// validator leaves the set, the reserve returns to the free balance and the
 /// engine announces the final status.
 pub fn mock_complete_exit(who: u64) -> DispatchResult {
-    let held = pallet_cerulea_pos::Stake::<Test>::get(who);
-    <Balances as ReservableCurrency<u64>>::unreserve(&who, held);
-    pallet_cerulea_pos::Stake::<Test>::insert(who, 0u128);
-
     let mut set = TestValidatorRegistry::get_validator_set();
     set.retain(|seated| seated != &who);
     TestValidatorRegistry::update_validator_set(set);
@@ -927,7 +839,7 @@ pub fn mock_complete_exit(who: u64) -> DispatchResult {
     );
 
     let now: u32 = frame_system::Pallet::<Test>::block_number() as u32;
-    crate::Pallet::<Test>::deposit_event_with_evm_compat(crate::Event::ValidatorStatusChanged {
+    crate::Pallet::<Test>::deposit_event(crate::Event::ValidatorStatusChanged {
         validator: who,
         old_status: crate::ValidatorStatus::Leaving,
         new_status: crate::ValidatorStatus::Inactive,
@@ -943,7 +855,7 @@ pub fn mock_complete_exit(who: u64) -> DispatchResult {
 /// The amount the deployment takes travels the separate root call, so this
 /// helper carries the offence alone.
 pub fn mock_slash_validator(validator: &u64, _amount: u128) -> DispatchResult {
-    pallet_cerulea_pos::Pallet::<Test>::slash_validator_call(RuntimeOrigin::root(), *validator)
+    crate::Pallet::<Test>::eject_validator(validator, crate::EjectionReason::MaxSlashingReached)
 }
 
 // Build genesis storage according to the mock runtime.

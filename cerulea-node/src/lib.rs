@@ -20,7 +20,8 @@ pub mod platform_rpc;
 pub mod reserved_peers;
 pub mod rpc;
 pub mod service;
-pub mod wasm_substrate;
+pub use pallet_cerulea_logic::evm_substrate;
+pub use pallet_cerulea_logic::wasm_substrate;
 
 /// An in-process network of validator nodes for the engine tests.
 ///

@@ -45,9 +45,6 @@ use crate::{
     MaxEvidenceLength,
     MaxMissedBlocks,
     MaxMissedBlocksHigh,
-    MaxPoiContribution,
-    // Contribution balance thresholds
-    MaxPosContribution,
     MaxValidatorScore,
     MetricsUpdateInterval,
     MinActiveValidators,
@@ -445,8 +442,6 @@ impl pallet_cerulea_dcf::Config for Runtime {
 
     // Epoch history and scoring weights
     type MaxEpochHistory = ConstU32<24>;
-    type DefaultPosWeight = RetiredStakeSplit;
-    type DefaultPoiWeight = RetiredInferenceSplit;
 
     // Score decay and activity parameters
     type MaxInactiveEpochs = ConstU32<5>;
@@ -497,8 +492,6 @@ impl pallet_cerulea_dcf::Config for Runtime {
     type ScoreImprovementPercentage = ScoreImprovementPercentage;
 
     // Contribution balance thresholds
-    type MaxPosContribution = MaxPosContribution;
-    type MaxPoiContribution = MaxPoiContribution;
     type ImbalanceWarningThreshold = ImbalanceWarningThreshold;
 
     // Block processing intervals

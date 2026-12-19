@@ -1,0 +1,201 @@
+# Cerulea Full-Platform Production Compose Definition (OPS-003, OPS-012)
+# Starts PostgreSQL, Redis, Cerulea APIs, Studio, Dashboard, Explorer, and 3 Validator Nodes
+# with health checks, persistent volumes, 1,200 MB validator memory caps, and an internal network.
+
+version: '3.8'
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: cerulea_apis
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-cerulea-local-pg}
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+    networks:
+      - internal
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    volumes:
+      - redis-data:/data
+    networks:
+      - internal
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  apis:
+    image: cerulea/apis:${CERULEA_VERSION:-latest}
+    environment:
+      NODE_ENV: production
+      CERULEA_MODE: ${CERULEA_MODE:-live}
+      DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-cerulea-local-pg}@postgres:5432/cerulea_apis
+      REDIS_URL: redis://redis:6379
+      CERULEA_CHAIN_SOCKET: http://alice:9944
+      HOST: 0.0.0.0
+      PORT: "4000"
+    ports:
+      - "4000:4000"
+    volumes:
+      - apis-data:/app/.data
+    networks:
+      - internal
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:4000/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  studio:
+    image: cerulea/studio:${CERULEA_VERSION:-latest}
+    environment:
+      NEXT_PUBLIC_APIS_URL: http://apis:4000
+    ports:
+      - "3000:3000"
+    networks:
+      - internal
+    depends_on:
+      apis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000 || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  dashboard:
+    image: cerulea/dashboard:${CERULEA_VERSION:-latest}
+    environment:
+      NEXT_PUBLIC_APIS_URL: http://apis:4000
+    ports:
+      - "3001:3001"
+    networks:
+      - internal
+    depends_on:
+      apis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3001 || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  explorer:
+    image: cerulea/explorer:${CERULEA_VERSION:-latest}
+    environment:
+      NEXT_PUBLIC_APIS_URL: http://apis:4000
+    ports:
+      - "3002:3002"
+    networks:
+      - internal
+    depends_on:
+      apis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3002 || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  alice:
+    image: cerulea/node:${CERULEA_VERSION:-latest}
+    mem_limit: 1200m
+    environment:
+      NODE_ROLE: alice
+      PORT: "9944"
+      P2P_PORT: "30333"
+      PROMETHEUS_PORT: "9615"
+    ports:
+      - "30333:30333"
+    volumes:
+      - alice-data:/data
+    networks:
+      - internal
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:9944/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  bob:
+    image: cerulea/node:${CERULEA_VERSION:-latest}
+    mem_limit: 1200m
+    environment:
+      NODE_ROLE: bob
+      ALICE_HOST: alice
+      PORT: "9945"
+      P2P_PORT: "30334"
+      PROMETHEUS_PORT: "9616"
+    ports:
+      - "30334:30334"
+    volumes:
+      - bob-data:/data
+    networks:
+      - internal
+    depends_on:
+      alice:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:9945/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  charlie:
+    image: cerulea/node:${CERULEA_VERSION:-latest}
+    mem_limit: 1200m
+    environment:
+      NODE_ROLE: charlie
+      ALICE_HOST: alice
+      PORT: "9946"
+      P2P_PORT: "30335"
+      PROMETHEUS_PORT: "9617"
+    ports:
+      - "30335:30335"
+    volumes:
+      - charlie-data:/data
+    networks:
+      - internal
+    depends_on:
+      alice:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:9946/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+volumes:
+  pg-data:
+  redis-data:
+  apis-data:
+  alice-data:
+  bob-data:
+  charlie-data:
+
+networks:
+  internal:
+    driver: bridge

@@ -2872,7 +2872,8 @@ pub mod pallet {
 
             for validator in validators_to_check {
                 if let Some(state) = ValidatorStates::<T>::get(&validator) {
-                    if state.current.final_score < min_score {
+                    // CHN-040: A new validator enters at zero standing and rises over a 180-epoch ramp.
+                    if current_epoch >= 180 && state.current.final_score < min_score {
                         log::warn!(
                             "Registry: Validator {:?} has low score: {}, ejecting",
                             validator,
@@ -3029,7 +3030,7 @@ impl<T: Config>
     > {
         let state = ValidatorStates::<T>::get(validator)?;
         let stake = <T as Config>::Balance::default();
-        let poi_score = state.current.inference_score;
+        let standing_score = state.trust_score as u32;
         let status = if ActiveValidators::<T>::get().contains(validator) {
             pallet_cerulea_dcf::ValidatorStatus::Active
         } else {
@@ -3038,7 +3039,7 @@ impl<T: Config>
 
         Some(pallet_cerulea_dcf::ValidatorProfile {
             stake,
-            poi_score: poi_score as u32,
+            standing_score,
             final_score: state.current.final_score,
             trust_score: state.trust_score,
             status,

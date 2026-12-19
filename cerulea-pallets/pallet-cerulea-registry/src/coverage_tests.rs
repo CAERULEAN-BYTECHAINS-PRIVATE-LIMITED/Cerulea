@@ -12,7 +12,6 @@ use frame_support::traits::{ConstU32, Hooks};
 use frame_support::{assert_noop, assert_ok, BoundedVec};
 use pallet_cerulea_dcf::traits::{ValidatorRegistryProvider, WeightFreezer};
 use pallet_cerulea_dcf::{EjectionReason, EpochStats, ValidatorAction, ValidatorStatus};
-use pallet_cerulea_pos::ValidatorHandler;
 use sp_core::crypto::VrfSecret;
 use sp_core::{ed25519, sr25519, Pair, H256};
 use sp_runtime::traits::ValidateUnsigned;
@@ -34,13 +33,6 @@ type Licence = LicenceAttestation<AccountId, u64>;
 macro_rules! provider {
     ($method:ident $(, $arg:expr)* $(,)?) => {
         <Registry as ValidatorRegistryProvider<AccountId, u128, u64>>::$method($($arg),*)
-    };
-}
-
-/// Call one stake handler function on the pallet.
-macro_rules! handler {
-    ($method:ident $(, $arg:expr)* $(,)?) => {
-        <Registry as ValidatorHandler<AccountId, u128>>::$method($($arg),*)
     };
 }
 
@@ -258,30 +250,21 @@ fn a_validator_joins_leaves_cancels_and_rejoins_after_the_cooldown() {
         assert_ok!(join(&dave));
         assert!(Registry::validator_set().contains(&dave));
         assert!(!Registry::active_validators().contains(&dave));
-        assert_eq!(pallet_cerulea_pos::Stake::<Test>::get(&dave), MIN_STAKE);
-        assert_eq!(
-            pallet_cerulea_pos::Validators::<Test>::get(&dave),
-            Some(true)
-        );
-        assert_eq!(Balances::reserved_balance(&dave), MIN_STAKE);
         assert_eq!(crate::ValidatorJoinTime::<Test>::get(&dave), Some(1));
         let held = crate::ValidatorStates::<Test>::get(&dave).expect("the join records a state");
         assert_eq!(held.current.final_score, 50);
-        assert_eq!(held.current.stake_score, 1_000);
+        assert_eq!(held.current.stake_score, 0);
         assert_eq!(held.trust_score, 5_000);
         System::assert_has_event(
             Event::<Test>::ValidatorJoined {
                 validator: dave.clone(),
-                stake_amount: MIN_STAKE,
+                stake_amount: 0,
             }
             .into(),
         );
 
         // A seated validator joins once.
-        assert_noop!(
-            join(&dave),
-            pallet_cerulea_pos::Error::<Test>::ValidatorAlreadyExists
-        );
+        assert_noop!(join(&dave), Error::<Test>::ValidatorAlreadyExists);
 
         // The validator asks to leave and loses the active seat at once.
         seat_active(&[dave.clone()]);
@@ -290,10 +273,6 @@ fn a_validator_joins_leaves_cancels_and_rejoins_after_the_cooldown() {
         )));
         assert_eq!(crate::ValidatorLeaveRequests::<Test>::get(&dave), Some(1));
         assert!(!Registry::active_validators().contains(&dave));
-        assert_eq!(
-            pallet_cerulea_pos::Validators::<Test>::get(&dave),
-            Some(false)
-        );
         System::assert_has_event(
             Event::<Test>::ValidatorLeaveRequested {
                 validator: dave.clone(),
@@ -303,12 +282,9 @@ fn a_validator_joins_leaves_cancels_and_rejoins_after_the_cooldown() {
         );
         assert_noop!(
             Registry::leave_validators(RuntimeOrigin::signed(dave.clone())),
-            pallet_cerulea_pos::Error::<Test>::LeaveCooldownActive
+            Error::<Test>::LeaveCooldownActive
         );
-        assert_noop!(
-            join(&dave),
-            pallet_cerulea_pos::Error::<Test>::LeaveCooldownActive
-        );
+        assert_noop!(join(&dave), Error::<Test>::LeaveCooldownActive);
 
         // A cancel inside the cooldown restores the active seat.
         System::set_block_number(500);
@@ -317,10 +293,6 @@ fn a_validator_joins_leaves_cancels_and_rejoins_after_the_cooldown() {
         )));
         assert_eq!(crate::ValidatorLeaveRequests::<Test>::get(&dave), None);
         assert!(Registry::active_validators().contains(&dave));
-        assert_eq!(
-            pallet_cerulea_pos::Validators::<Test>::get(&dave),
-            Some(true)
-        );
         System::assert_has_event(
             Event::<Test>::ValidatorLeaveCancelled {
                 validator: dave.clone(),
@@ -336,15 +308,12 @@ fn a_validator_joins_leaves_cancels_and_rejoins_after_the_cooldown() {
         System::set_block_number(600 + COOLDOWN as u64);
         assert_noop!(
             Registry::cancel_leave_request(RuntimeOrigin::signed(dave.clone())),
-            pallet_cerulea_pos::Error::<Test>::LeaveCooldownActive
+            Error::<Test>::LeaveCooldownActive
         );
 
-        // The block hook removes the seat and returns the stake.
+        // The block hook removes the seat.
         step(600 + COOLDOWN as u64);
         assert!(!Registry::validator_set().contains(&dave));
-        assert_eq!(Balances::reserved_balance(&dave), 0);
-        assert_eq!(pallet_cerulea_pos::Stake::<Test>::get(&dave), 0);
-        assert_eq!(pallet_cerulea_pos::Validators::<Test>::get(&dave), None);
         assert_eq!(crate::ValidatorJoinTime::<Test>::get(&dave), None);
         assert_eq!(crate::ValidatorLeaveRequests::<Test>::get(&dave), None);
         assert_eq!(
@@ -360,10 +329,7 @@ fn a_validator_joins_leaves_cancels_and_rejoins_after_the_cooldown() {
 
         // The rejoin cooldown holds the validator out for a while.
         System::set_block_number(1_700);
-        assert_noop!(
-            join(&dave),
-            pallet_cerulea_pos::Error::<Test>::CooldownActive
-        );
+        assert_noop!(join(&dave), Error::<Test>::CooldownActive);
 
         // After the cooldown the validator rejoins and keeps its state.
         crate::ValidatorStates::<Test>::mutate(&dave, |held| {
@@ -382,20 +348,7 @@ fn a_validator_joins_leaves_cancels_and_rejoins_after_the_cooldown() {
     });
 }
 
-/// A join without the minimum free balance is refused.
-#[test]
-fn a_join_below_the_minimum_stake_is_refused() {
-    new_test_ext().execute_with(|| {
-        let eve = account_key("Eve");
-        fund(&eve, 800);
-        assert_noop!(
-            join(&eve),
-            pallet_cerulea_pos::Error::<Test>::InsufficientStake
-        );
-    });
-}
-
-/// A join into a full validator set is refused and the stake stays free.
+/// A join into a full validator set is refused.
 #[test]
 fn a_join_into_a_full_set_is_refused() {
     new_test_ext().execute_with(|| {
@@ -403,11 +356,7 @@ fn a_join_into_a_full_set_is_refused() {
         seat_in_set(&fillers);
         let frank = account_key("Frank");
         fund(&frank, 10_000);
-        assert_noop!(
-            join(&frank),
-            pallet_cerulea_pos::Error::<Test>::TooManyValidators
-        );
-        assert_eq!(Balances::reserved_balance(&frank), 0);
+        assert_noop!(join(&frank), Error::<Test>::TooManyValidators);
     });
 }
 
@@ -417,7 +366,7 @@ fn a_cancel_with_no_request_is_refused() {
     new_test_ext().execute_with(|| {
         assert_noop!(
             Registry::cancel_leave_request(RuntimeOrigin::signed(account_key("Dave"))),
-            pallet_cerulea_pos::Error::<Test>::ValidatorNotInSet
+            Error::<Test>::ValidatorNotInSet
         );
     });
 }
@@ -434,7 +383,6 @@ fn a_cancel_outside_the_set_clears_the_request_alone() {
         )));
         assert_eq!(crate::ValidatorLeaveRequests::<Test>::get(&eve), None);
         assert!(!Registry::active_validators().contains(&eve));
-        assert_eq!(pallet_cerulea_pos::Validators::<Test>::get(&eve), None);
     });
 }
 
@@ -444,12 +392,12 @@ fn a_leave_from_outside_the_set_is_refused() {
     new_test_ext().execute_with(|| {
         assert_noop!(
             Registry::leave_validators(RuntimeOrigin::signed(account_key("Dave"))),
-            pallet_cerulea_pos::Error::<Test>::ValidatorNotInSet
+            Error::<Test>::ValidatorNotInSet
         );
     });
 }
 
-/// The epoch join request checks seat, stake and score in turn.
+/// The epoch join request checks seat and score in turn.
 #[test]
 fn an_epoch_join_request_checks_every_condition() {
     new_test_ext().execute_with(|| {
@@ -463,11 +411,7 @@ fn an_epoch_join_request_checks_every_condition() {
         seat_active(&[alice.clone()]);
         assert_noop!(request(&alice), Error::<Test>::NotAllowedInGovernanceMode);
 
-        // An account short of the minimum stake is refused.
-        assert_noop!(request(&dave), Error::<Test>::NotEnoughValidators);
-
-        // An account with stake and no registry state is refused.
-        pallet_cerulea_pos::Stake::<Test>::insert(&dave, MIN_STAKE);
+        // An account with no registry state is refused.
         assert_noop!(request(&dave), Error::<Test>::ValidatorNotFound);
 
         // An account below the score floor is refused.
@@ -484,7 +428,7 @@ fn an_epoch_join_request_checks_every_condition() {
         System::assert_last_event(
             Event::<Test>::ValidatorJoined {
                 validator: dave.clone(),
-                stake_amount: MIN_STAKE,
+                stake_amount: 0,
             }
             .into(),
         );
@@ -584,6 +528,15 @@ fn a_valid_licence_admits_the_validator() {
         assert_eq!(crate::LicenceNonces::<Test>::get(&dave), 1);
         assert_ok!(Registry::ensure_licensed(&dave));
 
+        assert_ok!(Registry::confirm_validator_identity(
+            RuntimeOrigin::root(),
+            dave.clone(),
+            1,
+            10_000
+        ));
+        crate::PublicHistoryShares::<Test>::insert(&dave, sp_runtime::Perbill::one());
+        crate::PublicCustodyShares::<Test>::insert(&dave, sp_runtime::Perbill::one());
+
         fund(&dave, 10_000);
         assert_ok!(join(&dave));
         assert!(Registry::validator_set().contains(&dave));
@@ -647,7 +600,6 @@ fn a_raised_class_requirement_refuses_a_stored_lower_licence() {
         fund(&dave, 10_000);
         assert_noop!(join(&dave), Error::<Test>::LicenceClassTooLow);
         crate::ValidatorStates::<Test>::insert(&dave, state(60, 0));
-        pallet_cerulea_pos::Stake::<Test>::insert(&dave, MIN_STAKE);
         assert_noop!(
             Registry::join_validator_set(RuntimeOrigin::signed(dave.clone())),
             Error::<Test>::LicenceClassTooLow
@@ -906,7 +858,7 @@ fn pending_keys_take_effect_at_the_epoch_boundary() {
         );
 
         // The boundary moves both pending records.
-        pallet_cerulea_pos::CurrentEpoch::<Test>::put(1);
+        crate::CurrentEpoch::<Test>::put(1);
         assert_eq!(Registry::rotate_validator_keys_at_epoch_boundary(), 2);
         assert_eq!(crate::KeyRotationEpoch::<Test>::get(), 1);
         assert_eq!(
@@ -951,7 +903,7 @@ fn the_block_hook_rotates_pending_keys() {
         let fresh = possession(&charlie, 33, 33);
         assert_ok!(register(&charlie, &fresh));
 
-        pallet_cerulea_pos::CurrentEpoch::<Test>::put(2);
+        crate::CurrentEpoch::<Test>::put(2);
         step(2);
         assert_eq!(
             crate::ValidatorKeyRecords::<Test>::get(&charlie),
@@ -1080,7 +1032,7 @@ fn faulty_epoch_draws_are_refused() {
         );
 
         // A closed epoch takes no draw.
-        pallet_cerulea_pos::CurrentEpoch::<Test>::put(2);
+        crate::CurrentEpoch::<Test>::put(2);
         let (late, _) = epoch_draw(1, 1);
         assert_noop!(publish(&alice, 1, late), Error::<Test>::EpochDrawTooLate);
     });
@@ -1223,10 +1175,10 @@ fn the_hook_ejects_underperforming_validators_at_the_interval() {
         let steady = account_key("Steady");
         let bare = account_key("Bare");
         seat_active(&[low.clone(), stale.clone(), steady.clone(), bare.clone()]);
-        pallet_cerulea_pos::CurrentEpoch::<Test>::put(6);
-        crate::ValidatorStates::<Test>::insert(&low, state(10, 6));
-        crate::ValidatorStates::<Test>::insert(&stale, state(60, 0));
-        crate::ValidatorStates::<Test>::insert(&steady, state(60, 6));
+        crate::CurrentEpoch::<Test>::put(180);
+        crate::ValidatorStates::<Test>::insert(&low, state(10, 180));
+        crate::ValidatorStates::<Test>::insert(&stale, state(60, 174));
+        crate::ValidatorStates::<Test>::insert(&steady, state(60, 180));
 
         // Off the interval the hook leaves every seat alone.
         step(49);
@@ -1591,7 +1543,7 @@ fn unsigned_justifications_are_validated_against_the_head() {
         assert_eq!(valid.priority, 20);
         assert_eq!(valid.longevity, 5);
         assert!(valid.propagate);
-        let mut tag = b"dvf_justification_".to_vec();
+        let mut tag = b"cerulea_commit_just_".to_vec();
         hash.encode_to(&mut tag);
         assert_eq!(valid.provides, vec![("Registry", tag).encode()]);
 
@@ -1758,110 +1710,6 @@ fn a_set_above_the_bound_keeps_the_bound_in_the_change_record() {
 // The stake handler the staking pallet calls
 // ----------------------------------------------------------------------------
 
-/// A handler join seats the validator and records a starting state.
-#[test]
-fn a_handler_join_seats_the_validator_once() {
-    new_test_ext().execute_with(|| {
-        System::set_block_number(7);
-        pallet_cerulea_pos::CurrentEpoch::<Test>::put(3);
-        let dave = account_key("Dave");
-
-        assert_ok!(handler!(on_joined, &dave, 2_500));
-        assert_eq!(Registry::validator_set().into_inner(), vec![dave.clone()]);
-        let held = crate::ValidatorStates::<Test>::get(&dave).expect("the join records a state");
-        assert_eq!(held.current.epoch, 3);
-        assert_eq!(held.last_active_epoch, 3);
-        assert_eq!(held.current.stake_score, 2_500);
-        assert_eq!(held.current.final_score, 50);
-        assert_eq!(held.last_active_block, 7);
-        assert_eq!(held.trust_score, 5_000);
-
-        // A second call keeps one seat and the first state.
-        assert_ok!(handler!(on_joined, &dave, 9_000));
-        assert_eq!(Registry::validator_set().len(), 1);
-        assert_eq!(
-            crate::ValidatorStates::<Test>::get(&dave).map(|held| held.current.stake_score),
-            Some(2_500)
-        );
-        assert_eq!(handler!(get_validator_score, &dave), 50);
-        assert_eq!(handler!(get_validator_score, &account_key("Eve")), 0);
-    });
-}
-
-/// A handler join into a full set is refused.
-#[test]
-fn a_handler_join_into_a_full_set_is_refused() {
-    new_test_ext().execute_with(|| {
-        let fillers: Vec<AccountId> = (0..SEAT_BOUND).map(filler).collect();
-        seat_in_set(&fillers);
-        assert_noop!(
-            handler!(on_joined, &account_key("Dave"), 1_000),
-            pallet_cerulea_pos::Error::<Test>::TooManyValidators
-        );
-    });
-}
-
-/// The stake events move the stake score and the trust score.
-#[test]
-fn stake_events_move_the_recorded_scores() {
-    new_test_ext().execute_with(|| {
-        let dave = account_key("Dave");
-        crate::ValidatorStates::<Test>::insert(&dave, state(60, 0));
-
-        assert_ok!(handler!(on_stake_increased, &dave, 500));
-        assert_ok!(handler!(on_stake_decreased, &dave, 200));
-        assert_ok!(handler!(on_rewarded, &dave, 100, 40));
-        assert_ok!(handler!(on_slashed, &dave, 50, 15));
-        let held = crate::ValidatorStates::<Test>::get(&dave).expect("the state stays");
-        assert_eq!(held.current.stake_score, 1_000 + 500 - 200 + 100 - 50);
-        assert_eq!(held.trust_score, 25);
-
-        // A slash past zero settles at zero.
-        assert_ok!(handler!(on_slashed, &dave, 1_000_000, 1_000));
-        let held = crate::ValidatorStates::<Test>::get(&dave).expect("the state stays");
-        assert_eq!(held.current.stake_score, 0);
-        assert_eq!(held.trust_score, 0);
-
-        // An account with no state gains no state from a stake event.
-        let eve = account_key("Eve");
-        assert_ok!(handler!(on_stake_increased, &eve, 500));
-        assert_ok!(handler!(on_rewarded, &eve, 500, 5));
-        assert!(crate::ValidatorStates::<Test>::get(&eve).is_none());
-    });
-}
-
-/// The leave events remove the seat and record the removal.
-#[test]
-fn handler_leave_events_remove_the_seat() {
-    new_test_ext().execute_with(|| {
-        System::set_block_number(9);
-        let alice = account_key("Alice");
-        let bob = account_key("Bob");
-        seat_in_set(&[alice.clone(), bob.clone()]);
-        seat_active(&[alice.clone(), bob.clone()]);
-        crate::ValidatorJoinTime::<Test>::insert(&alice, 1);
-
-        assert_ok!(handler!(on_leave_requested, &alice));
-        assert_eq!(crate::ValidatorLeaveRequests::<Test>::get(&alice), Some(9));
-        assert_eq!(handler!(get_active_validators), vec![bob.clone()]);
-
-        System::set_block_number(11);
-        assert_ok!(handler!(on_left, &alice));
-        assert_eq!(Registry::validator_set().into_inner(), vec![bob.clone()]);
-        assert_eq!(crate::ValidatorJoinTime::<Test>::get(&alice), None);
-        assert_eq!(crate::ValidatorLeaveRequests::<Test>::get(&alice), None);
-        assert_eq!(
-            crate::RecentlyRemovedValidators::<Test>::get(&alice),
-            Some(11)
-        );
-
-        // A seated validator leaving both lists leaves both lists.
-        assert_ok!(handler!(on_left, &bob));
-        assert!(Registry::validator_set().is_empty());
-        assert!(Registry::active_validators().is_empty());
-    });
-}
-
 // ----------------------------------------------------------------------------
 // The registry trait the consensus pallet reads
 // ----------------------------------------------------------------------------
@@ -1965,10 +1813,9 @@ fn the_profile_read_joins_state_stake_and_seat() {
         held.last_active_block = 44;
         held.name = Some(BoundedVec::truncate_from(b"Steady".to_vec()));
         crate::ValidatorStates::<Test>::insert(&dave, held);
-        pallet_cerulea_pos::Stake::<Test>::insert(&dave, 2_000);
 
         let profile = provider!(get_validator_profile, &dave).expect("the state yields a profile");
-        assert_eq!(profile.stake, 2_000);
+        assert_eq!(profile.stake, 0);
         assert_eq!(profile.final_score, 60);
         assert_eq!(profile.trust_score, 900);
         assert_eq!(profile.inference_count, 3);

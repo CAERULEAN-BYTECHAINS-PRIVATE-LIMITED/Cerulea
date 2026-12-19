@@ -879,10 +879,28 @@ export function createRequestHandler(ctx: ApisContext) {
       if (method === 'POST' && pathname === '/api/projects') {
         const claims = await requireSession(req, ctx, networkGroup);
         const body = parseBody(ProjectCreateSchema, await readJsonBody(req));
-        if (body.division === 'govt' && body.projectType === 'dapp') {
-          throw new ApiError(400, 'DIVISION_TRACK_FORBIDDEN', 'A Government project never carries a decentralised application track.', 'Use the private Blockchain track inside Government.');
+        if ((body.division === 'govt' || body.division === 'enterprise') && body.projectType === 'dapp') {
+          throw new ApiError(400, 'DIVISION_TRACK_FORBIDDEN', `A ${body.division === 'govt' ? 'Government' : 'Enterprise'} project never carries a decentralised application track.`, 'Use the private Blockchain track.');
         }
         const projectType: 'dapp' | 'blockchain' = body.division === 'dapps' ? body.projectType ?? 'dapp' : 'blockchain';
+        const GATED_TEMPLATES = new Set([
+          'enterprise-cbdc-settlement',
+          'enterprise-interbank-clearing',
+          'enterprise-sovereign-custody',
+          'enterprise-regulatory-reporting',
+          'govt-national-id-registry',
+          'govt-central-bank-ledger',
+          'govt-customs-clearance',
+          'govt-land-title-sovereign',
+        ]);
+        const reqTplId =
+          (body.buildState && typeof body.buildState.templateId === 'string' ? body.buildState.templateId : undefined) ??
+          (body.blueprint && typeof (body.blueprint as { meta?: { templateId?: string } }).meta?.templateId === 'string'
+            ? (body.blueprint as { meta?: { templateId?: string } }).meta?.templateId
+            : undefined);
+        if (reqTplId && GATED_TEMPLATES.has(reqTplId) && !claims.isOperator) {
+          throw new ApiError(403, 'TEMPLATE_GATED', `Template "${reqTplId}" is held behind a sales conversation and cannot be opened until the gate is lifted.`, 'Contact Cerulea sales or have an operator lift the template gate.');
+        }
         const blueprintObj = {
           schemaVersion: '1.0.0',
           types: [], collections: [], identities: [], permissions: [], rules: [],
@@ -1284,6 +1302,7 @@ export function createRequestHandler(ctx: ApisContext) {
           typeof buildState.substrate === 'string'
             ? { target: buildState.substrate }
             : buildState.substrate;
+        const wsForDep = await ctx.store.findWorkspaceById(project.workspaceId);
         const dep = await executeAtomicDeployment({
           store: ctx.store,
           queue: ctx.queue,
@@ -1298,6 +1317,7 @@ export function createRequestHandler(ctx: ApisContext) {
           placement: body.placement,
           substrate,
           division: project.division,
+          tierId: wsForDep?.tier,
           residency: ctx.config.residency,
           chain: buildState.chain,
           telemetry: ctx.telemetry,
@@ -1664,6 +1684,7 @@ export function createRequestHandler(ctx: ApisContext) {
         if (section === 'theme') {
           const host = (url.searchParams.get('host') || String(req.headers.host || 'explorer.cerulea.io')).split(':')[0].toLowerCase();
           const custom = await ctx.store.getStateJson<{
+            ownerId?: string;
             brandName?: string;
             logoUrl?: string;
             accentColor?: string;
@@ -1674,6 +1695,7 @@ export function createRequestHandler(ctx: ApisContext) {
           return sendJson(res, 200, {
             ok: true,
             host,
+            ownerId: custom?.ownerId ?? null,
             theme: {
               brandName: custom?.brandName || 'Cerulea Explorer',
               logoUrl: custom?.logoUrl || '/brand/cerulea-logo.svg',
@@ -1682,6 +1704,15 @@ export function createRequestHandler(ctx: ApisContext) {
               mode: custom?.mode || 'light',
               domain: custom?.domain || host,
             },
+          });
+        }
+
+        if (section === 'themes') {
+          const claims = await requireSession(req, ctx, networkGroup);
+          const allThemes = (await ctx.store.getStateJson<Array<{ host: string; ownerId: string; brandName?: string; domain?: string }>>('explorer_themes_index')) ?? [];
+          return sendJson(res, 200, {
+            ok: true,
+            themes: allThemes.filter((t) => t.ownerId === claims.sub),
           });
         }
 

@@ -123,8 +123,10 @@ pub enum TestValidatorStatus {
 pub struct TestValidatorProfile {
     pub account: AccountId,
     pub stake: Balance,
-    pub pos_score: u32,
-    pub poi_score: u64,
+    pub standing_score: u32,
+    pub performance_score: u32,
+    pub custody_score: u32,
+    pub sampling_score: u32,
     pub trust_score: u64,
     pub status: TestValidatorStatus,
     pub authored_blocks: u32,
@@ -135,8 +137,10 @@ pub struct TestValidatorProfile {
 #[serde(rename_all = "camelCase")]
 pub struct TestTrustScore {
     pub total: u64,
-    pub pos_component: u64,
-    pub poi_component: u64,
+    pub standing_component: u64,
+    pub performance_component: u64,
+    pub custody_component: u64,
+    pub sampling_component: u64,
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -191,9 +195,11 @@ fn test_production_validator_profile_serialization() {
     let profile = TestValidatorProfile {
         account: test_account.clone(),
         stake: 1000u128,
-        pos_score: 85u32,
-        poi_score: 75u64,
-        trust_score: 81u64,
+        standing_score: 90u32,
+        performance_score: 80u32,
+        custody_score: 100u32,
+        sampling_score: 70u32,
+        trust_score: 87u64,
         status: TestValidatorStatus::Active,
         authored_blocks: 95u32,
         missed_blocks: 5u32,
@@ -204,9 +210,11 @@ fn test_production_validator_profile_serialization() {
 
     // Verify camelCase field names (as used in production)
     assert!(json.contains("\"stake\":1000"));
-    assert!(json.contains("\"posScore\":85"));
-    assert!(json.contains("\"poiScore\":75"));
-    assert!(json.contains("\"trustScore\":81"));
+    assert!(json.contains("\"standingScore\":90"));
+    assert!(json.contains("\"performanceScore\":80"));
+    assert!(json.contains("\"custodyScore\":100"));
+    assert!(json.contains("\"samplingScore\":70"));
+    assert!(json.contains("\"trustScore\":87"));
     assert!(json.contains("\"status\":\"active\""));
     assert!(json.contains("\"authoredBlocks\":95"));
     assert!(json.contains("\"missedBlocks\":5"));
@@ -214,8 +222,8 @@ fn test_production_validator_profile_serialization() {
     // Test deserialization
     let profile_from_json: TestValidatorProfile = serde_json::from_str(&json).unwrap();
     assert_eq!(profile_from_json.stake, 1000u128);
-    assert_eq!(profile_from_json.pos_score, 85u32);
-    assert_eq!(profile_from_json.trust_score, 81u64);
+    assert_eq!(profile_from_json.standing_score, 90u32);
+    assert_eq!(profile_from_json.trust_score, 87u64);
 
     println!("✓ Production ValidatorProfile serialization test passed");
 }
@@ -225,23 +233,29 @@ fn test_production_trust_score_serialization() {
     use serde_json;
 
     let trust_score = TestTrustScore {
-        total: 81u64,
-        pos_component: 5100u64,
-        poi_component: 3000u64,
+        total: 87u64,
+        standing_component: 3600u64,
+        performance_component: 2400u64,
+        custody_component: 2000u64,
+        sampling_component: 700u64,
     };
 
     let json = serde_json::to_string(&trust_score).unwrap();
 
     // Verify camelCase field names
-    assert!(json.contains("\"total\":81"));
-    assert!(json.contains("\"posComponent\":5100"));
-    assert!(json.contains("\"poiComponent\":3000"));
+    assert!(json.contains("\"total\":87"));
+    assert!(json.contains("\"standingComponent\":3600"));
+    assert!(json.contains("\"performanceComponent\":2400"));
+    assert!(json.contains("\"custodyComponent\":2000"));
+    assert!(json.contains("\"samplingComponent\":700"));
 
     // Test deserialization
     let trust_from_json: TestTrustScore = serde_json::from_str(&json).unwrap();
-    assert_eq!(trust_from_json.total, 81u64);
-    assert_eq!(trust_from_json.pos_component, 5100u64);
-    assert_eq!(trust_from_json.poi_component, 3000u64);
+    assert_eq!(trust_from_json.total, 87u64);
+    assert_eq!(trust_from_json.standing_component, 3600u64);
+    assert_eq!(trust_from_json.performance_component, 2400u64);
+    assert_eq!(trust_from_json.custody_component, 2000u64);
+    assert_eq!(trust_from_json.sampling_component, 700u64);
 
     println!("✓ Production TrustScore serialization test passed");
 }
@@ -276,37 +290,38 @@ fn test_production_system_status_serialization() {
 
 #[test]
 fn test_production_trust_score_calculation() {
-    // This tests the exact trust score calculation logic from production
-    let pos_score = 85u64;
-    let poi_score = 75u64;
-    let pos_weight = 60u64;
-    let poi_weight = 40u64;
+    // Public-access chain: standing 40%, performance 30%, custody 20%, sampling 10%
+    let standing = 90u64;
+    let performance = 80u64;
+    let custody = 100u64;
+    let sampling = 70u64;
 
-    // Production calculation logic
-    let pos_component = pos_score * pos_weight;
-    let poi_component = poi_score * poi_weight;
-    let total = (pos_component + poi_component) / (pos_weight + poi_weight);
+    let standing_component = standing * 40;
+    let performance_component = performance * 30;
+    let custody_component = custody * 20;
+    let sampling_component = sampling * 10;
+    let public_total =
+        (standing_component + performance_component + custody_component + sampling_component) / 100;
 
-    assert_eq!(pos_component, 5100u64);
-    assert_eq!(poi_component, 3000u64);
-    assert_eq!(total, 81u64);
+    assert_eq!(standing_component, 3600u64);
+    assert_eq!(performance_component, 2400u64);
+    assert_eq!(custody_component, 2000u64);
+    assert_eq!(sampling_component, 700u64);
+    assert_eq!(public_total, 87u64);
 
-    // Test with different weights (65% PoS, 35% PoI as in integration tests)
-    let pos_weight_alt = 65u64;
-    let poi_weight_alt = 35u64;
-    let total_alt = (pos_score * pos_weight_alt + poi_score * poi_weight_alt)
-        / (pos_weight_alt + poi_weight_alt);
-
-    // (85 * 65 + 75 * 35) / 100 = (5525 + 2625) / 100 = 81.5 -> 81
-    assert_eq!(total_alt, 81u64);
+    // Private chain: role 35%, attestation 25%, performance 25%, custody 15%
+    let role = 90u64;
+    let attestation = 80u64;
+    let private_total = (role * 35 + attestation * 25 + performance * 25 + custody * 15) / 100;
+    assert_eq!(private_total, 86u64);
 
     // Test edge case: zero weights
-    let safe_total = if pos_weight + poi_weight > 0 {
-        (pos_component + poi_component) / (pos_weight + poi_weight)
+    let safe_total = if 40u64 + 30 + 20 + 10 > 0 {
+        public_total
     } else {
         0u64
     };
-    assert_eq!(safe_total, 81u64);
+    assert_eq!(safe_total, 87u64);
 
     println!("✓ Production trust score calculation test passed");
 }
@@ -514,9 +529,11 @@ fn test_production_serialization_performance() {
     let profile = TestValidatorProfile {
         account: test_account,
         stake: 1000u128,
-        pos_score: 85u32,
-        poi_score: 75u64,
-        trust_score: 81u64,
+        standing_score: 90u32,
+        performance_score: 80u32,
+        custody_score: 100u32,
+        sampling_score: 70u32,
+        trust_score: 87u64,
         status: TestValidatorStatus::Active,
         authored_blocks: 95u32,
         missed_blocks: 5u32,
@@ -598,26 +615,24 @@ fn test_comprehensive_production_rpc_functionality() {
     let validator_profile = TestValidatorProfile {
         account: AccountId32::from([1u8; 32]),
         stake: 5000u128,
-        pos_score: 95u32,
-        poi_score: 90u64,
-        trust_score: 93u64,
+        standing_score: 95u32,
+        performance_score: 90u32,
+        custody_score: 95u32,
+        sampling_score: 80u32,
+        trust_score: 92u64,
         status: TestValidatorStatus::Active,
         authored_blocks: 190u32,
         missed_blocks: 10u32,
     };
 
     let json = serde_json::to_string(&validator_profile).unwrap();
-    assert!(json.contains("\"trustScore\":93"));
+    assert!(json.contains("\"trustScore\":92"));
     assert!(json.contains("\"status\":\"active\""));
     println!("  ✓ Type serialization verified");
 
-    // Test 4: Calculation logic (business logic)
-    let pos_score = 95u64;
-    let poi_score = 90u64;
-    let pos_weight = 65u64;
-    let poi_weight = 35u64;
-    let trust_score = (pos_score * pos_weight + poi_score * poi_weight) / (pos_weight + poi_weight);
-    assert_eq!(trust_score, 93u64);
+    // Test 4: Calculation logic (business logic - 40/30/20/10)
+    let trust_score = (95u64 * 40 + 90 * 30 + 95 * 20 + 80 * 10) / 100;
+    assert_eq!(trust_score, 92u64);
     println!("  ✓ Calculation logic verified");
 
     // Test 5: Error handling (robustness)
@@ -632,9 +647,11 @@ fn test_comprehensive_production_rpc_functionality() {
         let _profile = TestValidatorProfile {
             account: AccountId32::from([1u8; 32]),
             stake: 1000u128,
-            pos_score: 85u32,
-            poi_score: 75u64,
-            trust_score: 81u64,
+            standing_score: 90u32,
+            performance_score: 80u32,
+            custody_score: 100u32,
+            sampling_score: 70u32,
+            trust_score: 87u64,
             status: TestValidatorStatus::Active,
             authored_blocks: 95u32,
             missed_blocks: 5u32,
@@ -1113,16 +1130,18 @@ fn test_final_comprehensive_production_rpc_suite() {
     let validator_profile = TestValidatorProfile {
         account: AccountId32::from([1u8; 32]),
         stake: 10_000_000u128,
-        pos_score: 92u32,
-        poi_score: 88u64,
-        trust_score: 90u64,
+        standing_score: 90u32,
+        performance_score: 85u32,
+        custody_score: 95u32,
+        sampling_score: 85u32,
+        trust_score: 89u64,
         status: TestValidatorStatus::Active,
         authored_blocks: 285u32,
         missed_blocks: 15u32,
     };
 
     let json = serde_json::to_string(&validator_profile).unwrap();
-    assert!(json.contains("\"trustScore\":90"));
+    assert!(json.contains("\"trustScore\":89"));
     assert!(json.contains("\"authoredBlocks\":285"));
     println!("  Core RPC types and serialization: PASSED");
 
@@ -1139,14 +1158,9 @@ fn test_final_comprehensive_production_rpc_suite() {
     assert!(!block_stats.is_underperforming(90.0));
     println!("  Block authoring tracking: PASSED");
 
-    // 4. Trust Score Calculations
-    let pos_score = 92u64;
-    let poi_score = 88u64;
-    let pos_weight = 60u64;
-    let poi_weight = 40u64;
-    let calculated_trust =
-        (pos_score * pos_weight + poi_score * poi_weight) / (pos_weight + poi_weight);
-    assert_eq!(calculated_trust, 90u64);
+    // 4. Trust Score Calculations (40/30/20/10)
+    let calculated_trust = (90u64 * 40 + 85 * 30 + 95 * 20 + 85 * 10) / 100;
+    assert_eq!(calculated_trust, 89u64);
     println!("  Trust score calculations: PASSED");
 
     // 5. Network Health Assessment
@@ -1168,9 +1182,11 @@ fn test_final_comprehensive_production_rpc_suite() {
         let _profile = TestValidatorProfile {
             account: AccountId32::from([1u8; 32]),
             stake: 1_000_000u128,
-            pos_score: 85u32,
-            poi_score: 80u64,
-            trust_score: 83u64,
+            standing_score: 90u32,
+            performance_score: 80u32,
+            custody_score: 100u32,
+            sampling_score: 70u32,
+            trust_score: 87u64,
             status: TestValidatorStatus::Active,
             authored_blocks: 190u32,
             missed_blocks: 10u32,
@@ -1230,7 +1246,7 @@ fn test_final_comprehensive_production_rpc_suite() {
     println!("│ Access Control               │ PASSED    │ Extension flags  │");
     println!("│ Type Serialization           │ PASSED    │ camelCase JSON   │");
     println!("│ Block Authoring Tracking     │ PASSED    │ Real-time stats  │");
-    println!("│ Trust Score Calculation      │ PASSED    │ PoS+inference shares  │");
+    println!("│ Trust Score Calculation      │ PASSED    │ Standing Engine       │");
     println!("│ Network Health Monitoring    │ PASSED    │ Status reporting │");
     println!("│ Performance Optimization     │ PASSED    │ <50ms response   │");
     println!("│ Multi-Validator Analytics    │ PASSED    │ Network metrics  │");

@@ -107,6 +107,75 @@ export async function setupStripeProducts(opts: {
   return priceMap;
 }
 
+/**
+ * Re-points existing live Stripe customers & subscriptions at the Cerulea APIs
+ * catalogue price identifiers while preserving division metadata (MIG-014).
+ */
+export async function repointStripeSubscriptions(opts: {
+  secretKey: string;
+  priceMap: Record<string, string>;
+  endpoint?: string;
+  fetchFn?: typeof fetch;
+}): Promise<{ updatedSubscriptions: number; skippedSubscriptions: number }> {
+  const secretKey = opts.secretKey.trim();
+  if (!secretKey) {
+    throw new Error('CERULEA_STRIPE_SECRET_KEY is required to re-point Stripe subscriptions.');
+  }
+  const endpoint = (opts.endpoint ?? 'https://api.stripe.com').replace(/\/+$/, '');
+  const fetchFn = opts.fetchFn ?? fetch;
+
+  const listRes = await fetchFn(`${endpoint}/v1/subscriptions?limit=100`, {
+    method: 'GET',
+    headers: { Authorization: `Bearer ${secretKey}` },
+    signal: AbortSignal.timeout(30_000),
+  });
+  if (!listRes.ok) {
+    throw new Error(`Failed to list Stripe subscriptions: HTTP ${listRes.status}`);
+  }
+  const listJson = (await listRes.json()) as {
+    data?: Array<{
+      id: string;
+      metadata?: Record<string, string>;
+      items?: { data?: Array<{ id: string; price?: { id: string; metadata?: Record<string, string> } }> };
+    }>;
+  };
+
+  let updatedSubscriptions = 0;
+  let skippedSubscriptions = 0;
+  for (const sub of listJson.data ?? []) {
+    const firstItem = sub.items?.data?.[0];
+    const ceruleaId = firstItem?.price?.metadata?.ceruleaId ?? sub.metadata?.ceruleaId;
+    const newPriceId = ceruleaId ? opts.priceMap[ceruleaId] : undefined;
+    if (!firstItem || !newPriceId || firstItem.price?.id === newPriceId) {
+      skippedSubscriptions += 1;
+      continue;
+    }
+    const updateBody = new URLSearchParams({
+      'items[0][id]': firstItem.id,
+      'items[0][price]': newPriceId,
+      'metadata[catalogueSource]': 'cerulea_apis',
+    });
+    if (sub.metadata?.division) {
+      updateBody.set('metadata[division]', sub.metadata.division);
+    }
+    const updRes = await fetchFn(`${endpoint}/v1/subscriptions/${encodeURIComponent(sub.id)}`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${secretKey}`,
+        'Content-Type': 'application/x-www-form-urlencoded',
+      },
+      body: updateBody.toString(),
+      signal: AbortSignal.timeout(30_000),
+    });
+    if (!updRes.ok) {
+      throw new Error(`Failed to update Stripe subscription ${sub.id}: HTTP ${updRes.status}`);
+    }
+    updatedSubscriptions += 1;
+  }
+
+  return { updatedSubscriptions, skippedSubscriptions };
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const secretKey = process.env.CERULEA_STRIPE_SECRET_KEY ?? '';
   setupStripeProducts({

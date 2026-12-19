@@ -164,12 +164,10 @@ mod runtime_integration_tests {
             let current_epoch = DcfPallet::current_epoch();
             assert_eq!(current_epoch, 0);
 
-            // Test consensus weights
-            // The Standing Engine holds the weighting in parts per ten
-            // thousand, so the two shares add to ten thousand.
-            let pos_weight = DcfPallet::pos_weight();
-            let poi_weight = DcfPallet::poi_weight();
-            assert_eq!(pos_weight + poi_weight, 10000);
+            // Test Standing Engine Trust Score composition
+            let first = active_validators[0].clone();
+            let score = DcfPallet::trust_score(&first);
+            assert!(score.total.deconstruct() <= 1_000_000_000);
         });
     }
 
@@ -369,15 +367,12 @@ mod runtime_api_tests {
             // Test getting current epoch
             let _epoch = DcfPallet::current_epoch();
 
-            // Test getting consensus weights
-            let pos_weight = DcfPallet::pos_weight();
-            let poi_weight = DcfPallet::poi_weight();
-
-            // The Standing Engine holds the weighting in parts per ten
-            // thousand, so the two shares add to ten thousand.
-            assert!(pos_weight > 0);
-            assert!(poi_weight > 0);
-            assert_eq!(pos_weight + poi_weight, 10000);
+            // Test Standing Engine Trust Score weights for both network kinds
+            let public_weights =
+                pallet_cerulea_dcf::engines::standing::ChainKind::PublicAccess;
+            let private_weights =
+                pallet_cerulea_dcf::engines::standing::ChainKind::Private;
+            assert_ne!(public_weights.plain_language(), private_weights.plain_language());
         });
     }
 

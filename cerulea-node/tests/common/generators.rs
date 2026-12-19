@@ -28,26 +28,23 @@ pub fn block_number_strategy() -> impl Strategy<Value = u32> {
     0u32..1_000_000u32
 }
 
-/// Strategy to generate valid PoS scores
+/// Strategy to generate valid standing scores
 ///
-/// Generates PoS (Proof of Stake) scores in the valid range [0, 100].
-/// These scores represent validator performance in the PoS consensus.
-pub fn pos_score_strategy() -> impl Strategy<Value = u32> {
+/// Generates standing component scores in the valid range [0, 100].
+pub fn standing_score_strategy() -> impl Strategy<Value = u32> {
     0u32..=100u32
 }
 
-/// Strategy to generate valid PoI confidence scores
+/// Strategy to generate valid operational/service scores
 ///
-/// Generates PoI (the retired inference path) confidence scores in the valid range [0, 100].
-/// These scores represent validator performance in the PoI consensus.
-pub fn poi_score_strategy() -> impl Strategy<Value = u32> {
+/// Generates operational/service component scores in the valid range [0, 100].
+pub fn service_score_strategy() -> impl Strategy<Value = u32> {
     0u32..=100u32
 }
 
-/// Strategy to generate valid consensus weights
+/// Strategy to generate valid Trust Score component weights
 ///
-/// Generates weight pairs (pos_weight, poi_weight) where both weights are positive.
-/// These weights are used in trust score calculations.
+/// Generates weight pairs (standing_weight, service_weight) where both weights are positive.
 pub fn consensus_weights_strategy() -> impl Strategy<Value = (u64, u64)> {
     (1u64..=100u64, 1u64..=100u64)
 }
@@ -95,12 +92,12 @@ pub fn epoch_strategy() -> impl Strategy<Value = u32> {
     1u32..=1000u32
 }
 
-/// Strategy to generate inference results
+/// Strategy to generate service evaluation results
 ///
-/// Generates PoI inference results as (result, confidence) pairs
+/// Generates service evaluation results as (result, confidence) pairs
 /// where both values are in valid ranges.
 #[allow(dead_code)]
-pub fn inference_result_strategy() -> impl Strategy<Value = (u32, u32)> {
+pub fn service_evaluation_strategy() -> impl Strategy<Value = (u32, u32)> {
     (0u32..=100u32, 0u32..=100u32)
 }
 
@@ -120,29 +117,27 @@ pub fn validator_stakes_strategy() -> impl Strategy<Value = Vec<(AccountId, u128
     )
 }
 
-/// Strategy to generate validator scores
+/// Strategy to generate validator standing scores
 ///
-/// Generates (validator, score) pairs for testing score-based scenarios.
-/// Scores are in the valid range for the respective consensus mechanism.
+/// Generates (validator, score) pairs for testing Trust Score scenarios.
 #[allow(dead_code)]
-pub fn validator_pos_scores_strategy() -> impl Strategy<Value = Vec<(AccountId, u32)>> {
-    prop::collection::vec((validator_account_strategy(), pos_score_strategy()), 1..=10).prop_map(
-        |mut scores| {
+pub fn validator_standing_scores_strategy() -> impl Strategy<Value = Vec<(AccountId, u32)>> {
+    prop::collection::vec((validator_account_strategy(), standing_score_strategy()), 1..=10)
+        .prop_map(|mut scores| {
             // Remove duplicate validators, keeping the first score for each
             scores.sort_by_key(|(validator, _)| validator.clone());
             scores.dedup_by_key(|(validator, _)| validator.clone());
             scores
-        },
-    )
+        })
 }
 
-/// Strategy to generate PoI inference results for validators
+/// Strategy to generate service evaluation results for validators
 ///
-/// Generates (validator, inference_result) pairs for testing PoI scenarios.
+/// Generates (validator, evaluation_result) pairs for testing Standing Engine scenarios.
 #[allow(dead_code)]
-pub fn validator_poi_results_strategy() -> impl Strategy<Value = Vec<(AccountId, (u32, u32))>> {
+pub fn validator_service_results_strategy() -> impl Strategy<Value = Vec<(AccountId, (u32, u32))>> {
     prop::collection::vec(
-        (validator_account_strategy(), inference_result_strategy()),
+        (validator_account_strategy(), service_evaluation_strategy()),
         1..=10,
     )
     .prop_map(|mut results| {
@@ -185,17 +180,17 @@ mod tests {
     fn test_score_strategies() {
         let mut runner = TestRunner::default();
 
-        // Test PoS scores
-        let pos_strategy = pos_score_strategy();
+        // Test standing scores
+        let standing_strategy = standing_score_strategy();
         for _ in 0..10 {
-            let score = pos_strategy.new_tree(&mut runner).unwrap().current();
+            let score = standing_strategy.new_tree(&mut runner).unwrap().current();
             assert!(score <= 100);
         }
 
-        // Test inference shares
-        let poi_strategy = poi_score_strategy();
+        // Test service scores
+        let service_strategy = service_score_strategy();
         for _ in 0..10 {
-            let score = poi_strategy.new_tree(&mut runner).unwrap().current();
+            let score = service_strategy.new_tree(&mut runner).unwrap().current();
             assert!(score <= 100);
         }
     }
@@ -206,11 +201,11 @@ mod tests {
         let strategy = consensus_weights_strategy();
 
         for _ in 0..10 {
-            let (pos_weight, poi_weight) = strategy.new_tree(&mut runner).unwrap().current();
-            assert!(pos_weight > 0);
-            assert!(poi_weight > 0);
-            assert!(pos_weight <= 100);
-            assert!(poi_weight <= 100);
+            let (standing_weight, service_weight) = strategy.new_tree(&mut runner).unwrap().current();
+            assert!(standing_weight > 0);
+            assert!(service_weight > 0);
+            assert!(standing_weight <= 100);
+            assert!(service_weight <= 100);
         }
     }
 

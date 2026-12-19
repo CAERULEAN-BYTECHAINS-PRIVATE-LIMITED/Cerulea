@@ -10,6 +10,7 @@ import VisibilityOutlinedIcon from '@mui/icons-material/VisibilityOutlined';
 import VisibilityOffOutlinedIcon from '@mui/icons-material/VisibilityOffOutlined';
 import NextLink from 'next/link';
 import TotpQrCode from '@/components/auth/TotpQrCode';
+import { sanitizeStudioRedirect } from '@/lib/safe-redirect';
 
 function toErrorText(payload: unknown, fallback: string): string {
   if (!payload || typeof payload !== 'object') return fallback;
@@ -24,7 +25,7 @@ function toErrorText(payload: unknown, fallback: string): string {
 
 export default function LoginPage() {
   const sp = useSearchParams();
-  const next = sp.get('next') || '/dashboard';
+  const next = sanitizeStudioRedirect(sp.get('next'), '/dashboard');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [totpCode, setTotpCode] = useState('');

@@ -1,0 +1,28 @@
+{
+  "commit": "1c8bedc",
+  "timestamp": "2026-12-18T05:52:31.775Z",
+  "allPassed": true,
+  "suites": [
+    {
+      "name": "apis",
+      "command": "npm run typecheck && npm test",
+      "status": "passed",
+      "durationMs": 25222,
+      "tail": " \u001b[32m✓\u001b[39m src/routes-coverage.test.ts \u001b[2m(\u001b[22m\u001b[2m3 tests\u001b[22m\u001b[2m)\u001b[22m\u001b[33m 3496\u001b[2mms\u001b[22m\u001b[39m\n   \u001b[33m\u001b[2m✓\u001b[22m\u001b[39m Cerulea APIs 246-route gate and coverage suite\u001b[2m > \u001b[22mexposes exactly 246 unique routes in ROUTE_MANIFEST and serves all 152 platform routes \u001b[33m3148\u001b[2mms\u001b[22m\u001b[39m\n \u001b[32m✓\u001b[39m src/apis.test.ts \u001b[2m(\u001b[22m\u001b[2m25 tests\u001b[22m\u001b[2m)\u001b[22m\u001b[33m 5317\u001b[2mms\u001b[22m\u001b[39m\n   \u001b[33m\u001b[2m✓\u001b[22m\u001b[39m Cerulea APIs control plane\u001b[2m > \u001b[22menforces scrypt registration, mandatory 2FA, atomic TOTP step, and refresh reuse revocation \u001b[33m335\u001b[2mms\u001b[22m\u001b[39m\n   \u001b[33m\u001b[2m✓\u001b[22m\u001b[39m Cerulea APIs control plane\u001b[2m > \u001b[22mimplements 7-tier billing catalogue, licensing attestations, relayer nonces, and operator isolation \u001b[33m414\u001b[2mms\u001b[22m\u001b[39m\n   \u001b[33m\u001b[2m✓\u001b[22m\u001b[39m Cerulea APIs control plane\u001b[2m > \u001b[22menforces RBAC, access keys, build-state version lock, SSR app, GraphQL, and operator routes \u001b[33m469\u001b[2mms\u001b[22m\u001b[39m\n   \u001b[33m\u001b[2m✓\u001b[22m\u001b[39m Cerulea APIs control plane\u001b[2m > \u001b[22menforces X-Cerulea-Key scoping/revocation/query rules, Stripe webhooks, S3 SigV4, RPC client, and real compiler/snapshot handlers \u001b[33m948\u001b[2mms\u001b[22m\u001b[39m\n   \u001b[33m\u001b[2m✓\u001b[22m\u001b[39m Cerulea APIs control plane\u001b[2m > \u001b[22menforces operator platform_health capability, scopes diagnostics logs per deployment, partitions knowledge, and runs 4-feed intelligence with checkpoints (API-095, API-097, API-098) \u001b[33m858\u001b[2mms\u001b[22m\u001b[39m\n\n\u001b[2m Test Files \u001b[22m \u001b[1m\u001b[32m6 passed\u001b[39m\u001b[22m\u001b[90m (6)\u001b[39m\n\u001b[2m      Tests \u001b[22m \u001b[1m\u001b[32m45 passed\u001b[39m\u001b[22m\u001b[90m (45)\u001b[39m\n\u001b[2m   Start at \u001b[22m 11:22:44\n\u001b[2m   Duration \u001b[22m 12.46s\u001b[2m (transform 3.25s, setup 0ms, collect 14.26s, tests 9.06s, environment 3ms, prepare 4.71s)\u001b[22m\n\n"
+    },
+    {
+      "name": "explorer",
+      "command": "npm run typecheck && npm test",
+      "status": "passed",
+      "durationMs": 8658,
+      "tail": "\n> explorer@0.1.0 test\n> vitest run\n\n\n\u001b[1m\u001b[7m\u001b[36m RUN \u001b[39m\u001b[27m\u001b[22m \u001b[36mv2.1.8 \u001b[39m\u001b[90mC:/Users/bharat/Downloads/Cerulea/platform/apps/explorer\u001b[39m\n\n \u001b[32m✓\u001b[39m src/explorer.test.ts \u001b[2m(\u001b[22m\u001b[2m4 tests\u001b[22m\u001b[2m)\u001b[22m\u001b[90m 12\u001b[2mms\u001b[22m\u001b[39m\n\n\u001b[2m Test Files \u001b[22m \u001b[1m\u001b[32m1 passed\u001b[39m\u001b[22m\u001b[90m (1)\u001b[39m\n\u001b[2m      Tests \u001b[22m \u001b[1m\u001b[32m4 passed\u001b[39m\u001b[22m\u001b[90m (4)\u001b[39m\n\u001b[2m   Start at \u001b[22m 11:23:04\n\u001b[2m   Duration \u001b[22m 1.22s\u001b[2m (transform 147ms, setup 0ms, collect 158ms, tests 12ms, environment 0ms, prepare 424ms)\u001b[22m\n\n"
+    },
+    {
+      "name": "dashboard",
+      "command": "npm run typecheck && npm test",
+      "status": "passed",
+      "durationMs": 7789,
+      "tail": "\n> dashboard@0.1.0 test\n> vitest run\n\n\n\u001b[1m\u001b[7m\u001b[36m RUN \u001b[39m\u001b[27m\u001b[22m \u001b[36mv2.1.8 \u001b[39m\u001b[90mC:/Users/bharat/Downloads/Cerulea/platform/apps/dashboard\u001b[39m\n\n \u001b[32m✓\u001b[39m src/dashboard.test.ts \u001b[2m(\u001b[22m\u001b[2m5 tests\u001b[22m\u001b[2m)\u001b[22m\u001b[90m 32\u001b[2mms\u001b[22m\u001b[39m\n\n\u001b[2m Test Files \u001b[22m \u001b[1m\u001b[32m1 passed\u001b[39m\u001b[22m\u001b[90m (1)\u001b[39m\n\u001b[2m      Tests \u001b[22m \u001b[1m\u001b[32m5 passed\u001b[39m\u001b[22m\u001b[90m (5)\u001b[39m\n\u001b[2m   Start at \u001b[22m 11:23:11\n\u001b[2m   Duration \u001b[22m 1.49s\u001b[2m (transform 313ms, setup 0ms, collect 424ms, tests 32ms, environment 0ms, prepare 404ms)\u001b[22m\n\n"
+    }
+  ]
+}

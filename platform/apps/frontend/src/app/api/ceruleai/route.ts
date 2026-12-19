@@ -14,9 +14,12 @@ export async function POST(req: Request) {
     return NextResponse.json({ message: "Message is required" }, { status: 400 });
   }
   const division = body.division === "enterprise" || body.division === "govt" ? body.division : "dapps";
+  const action = body.action === "apply" || body.action === "discard" || body.action === "history" ? body.action : "propose";
+  const projectId = typeof body.projectId === "string" && body.projectId.trim() ? body.projectId.trim() : undefined;
+  const turnId = typeof body.turnId === "string" && body.turnId.trim() ? body.turnId.trim() : undefined;
   return forwardToCeruleaApis(req, "/api/ai/describe", {
     method: "POST",
-    body: JSON.stringify({ prompt, division }),
+    body: JSON.stringify({ prompt, division, action, ...(projectId ? { projectId } : {}), ...(turnId ? { turnId } : {}) }),
     accessToken: session.accessToken,
     deviceId: session.deviceId,
   });

@@ -70,6 +70,7 @@ export default function ExplorerClient({
   const [txFilterStatus, setTxFilterStatus] = useState('');
   const [txFromBlock, setTxFromBlock] = useState<number>(0);
   const [selectedCollection, setSelectedCollection] = useState('');
+  const [showPrivateBridgeMessages, setShowPrivateBridgeMessages] = useState(true);
 
   // In-browser inclusion proof & contract source verifier state (EXP-010)
   const [proofRecordJson, setProofRecordJson] = useState('');
@@ -226,13 +227,41 @@ export default function ExplorerClient({
     };
   }, [apisUrl, locale, section, loadSectionData]);
 
-  const handleSearchSubmit = (e: React.FormEvent) => {
+  // Periodic interval stats refresh alongside SSE stream (EXP-004)
+  useEffect(() => {
+    const timer = window.setInterval(async () => {
+      try {
+        const res = await fetch(`${apisUrl}/api/explorer/stats`, { cache: 'no-store' });
+        if (res.ok) {
+          const parsed = (await res.json()) as ExplorerStats;
+          setStats((prev) => ({ ...prev, ...parsed }));
+        }
+      } catch { /* ignore interval refresh error when node offline */ }
+    }, 15_000);
+    return () => window.clearInterval(timer);
+  }, [apisUrl]);
+
+  const handleSearchSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (query.trim()) {
-      const classified = classifySearchQuery(query);
+    const trimmed = query.trim();
+    if (trimmed) {
+      const classified = classifySearchQuery(trimmed);
+      if (/^0x[0-9a-fA-F]{64}$/.test(trimmed)) {
+        try {
+          const blkRes = await fetch(`${apisUrl}/api/explorer/blocks/${encodeURIComponent(trimmed)}`, { cache: 'no-store' });
+          if (blkRes.ok) {
+            const blkJson = (await blkRes.json()) as { found?: boolean; block?: Record<string, unknown> } & Record<string, unknown>;
+            if (blkJson.found !== false && (typeof blkJson.height === 'number' || typeof blkJson.block?.height === 'number')) {
+              setSection('blocks');
+              setSelectedBlock((blkJson.block as Record<string, unknown>) ?? blkJson);
+              return;
+            }
+          }
+        } catch { /* fallback to classified section */ }
+      }
       setSection(classified.targetSection);
     } else {
-      loadSectionData();
+      void loadSectionData();
     }
   };
 
@@ -601,7 +630,7 @@ export default function ExplorerClient({
                 )}
 
                 <div style={{ overflowX: 'auto' }}>
-                  <h3 style={{ margin: '0 0 0.75rem', fontSize: 16, fontWeight: 600 }}>{tExplorer('explorer.col.deployment', locale)}s</h3>
+                  <h3 style={{ margin: '0 0 0.75rem', fontSize: 16, fontWeight: 600 }}>{tExplorer('explorer.overview.deployments', locale)}</h3>
                   {((data?.deployments ?? []) as Array<Record<string, unknown>>).length === 0 ? (
                     <p style={{ color: tokens.textSecondary, margin: 0 }}>{tExplorer('explorer.empty', locale)}</p>
                   ) : (
@@ -721,7 +750,7 @@ export default function ExplorerClient({
                     <div><strong>{tExplorer('explorer.col.domain', locale)}:</strong> {String(selectedTx.domain ?? 'default')}</div>
                     <div><strong>{tExplorer('explorer.col.status', locale)}:</strong> {String(selectedTx.status)}</div>
                     <div style={{ marginTop: '0.5rem' }}>
-                      <strong>Inclusion proof:</strong>{' '}
+                      <strong>{tExplorer('explorer.tx.inclusionProof', locale)}:</strong>{' '}
                       <code>{JSON.stringify(selectedTx.inclusionProof ?? {})}</code>
                     </div>
                     <div style={{ marginTop: '0.5rem' }}>
@@ -765,7 +794,19 @@ export default function ExplorerClient({
                 {/* Bridge messages beside transactions (EXP-013) */}
                 {((data?.bridgeMessages ?? []) as Array<Record<string, unknown>>).length > 0 && (
                   <div style={{ marginTop: '1.25rem' }}>
-                    <h3>{tExplorer('explorer.bridge.title', locale)}</h3>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.5rem' }}>
+                      <h3 style={{ margin: 0 }}>{tExplorer('explorer.bridge.title', locale)}</h3>
+                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem', fontSize: 13, color: tokens.textSecondary, cursor: 'pointer' }}>
+                        <input
+                          type="checkbox"
+                          role="switch"
+                          aria-checked={showPrivateBridgeMessages}
+                          checked={showPrivateBridgeMessages}
+                          onChange={(e) => setShowPrivateBridgeMessages(e.target.checked)}
+                        />
+                        {tExplorer('explorer.bridge.showPrivateSwitch', locale)}
+                      </label>
+                    </div>
                     <table style={tableStyle}>
                       <thead>
                         <tr>
@@ -777,13 +818,15 @@ export default function ExplorerClient({
                         </tr>
                       </thead>
                       <tbody>
-                        {((data?.bridgeMessages ?? []) as Array<Record<string, unknown>>).map((bm) => (
+                        {((data?.bridgeMessages ?? []) as Array<Record<string, unknown>>)
+                          .filter((bm) => showPrivateBridgeMessages || Boolean(bm.published))
+                          .map((bm) => (
                           <tr key={String(bm.id)}>
                             <td style={tdStyle}>{String(bm.sourceEndpoint)} → {String(bm.targetEndpoint)}</td>
                             <td style={tdStyle}><code>{String(bm.commitment).slice(0, 18)}...</code></td>
                             <td style={tdStyle}>{String(bm.sender)} → {String(bm.recipient)}</td>
                             <td style={tdStyle}>{String(bm.nonce)} / {String(bm.anchor)}</td>
-                            <td style={tdStyle}>{bm.published ? 'Yes' : 'Private'}</td>
+                            <td style={tdStyle}>{bm.published ? tExplorer('explorer.bridge.yes', locale) : tExplorer('explorer.bridge.private', locale)}</td>
                           </tr>
                         ))}
                       </tbody>
@@ -944,6 +987,10 @@ export default function ExplorerClient({
                     <button type="button" onClick={() => setSelectedValidator(null)} style={{ marginBottom: '0.5rem', cursor: 'pointer' }}>{tExplorer('explorer.back', locale)}</button>
                     <div><strong>{tExplorer('explorer.col.identity', locale)}:</strong> <code>{String(selectedValidator.identity)}</code></div>
                     <div><strong>{tExplorer('explorer.col.standing', locale)}:</strong> {String(selectedValidator.standing)}</div>
+                    <div><strong>{tExplorer('explorer.col.uptime', locale)}:</strong> {String(selectedValidator.uptimePct ?? 0)}%</div>
+                    <div><strong>{tExplorer('explorer.col.authoredMissed', locale)}:</strong> {String(selectedValidator.authoredBlocks ?? 0)} / {String(selectedValidator.missedSlots ?? 0)}</div>
+                    <div><strong>{tExplorer('explorer.col.participation', locale)}:</strong> {String(selectedValidator.participationPct ?? 0)}%</div>
+                    <div><strong>{tExplorer('explorer.col.penalties', locale)}:</strong> {String(selectedValidator.penalties ?? 0)}</div>
                     <div><strong>{tExplorer('explorer.validators.breakdown', locale)}:</strong> {JSON.stringify(selectedValidator.breakdown ?? {})}</div>
                     <div><strong>{tExplorer('explorer.validators.custody', locale)}:</strong> {JSON.stringify(selectedValidator.custodyChallenges ?? {})}</div>
                   </div>

@@ -16,19 +16,23 @@ use std::sync::Arc;
 /// allowing unit tests to control the behavior of the underlying blockchain state.
 #[derive(Debug, Clone)]
 pub struct MockRuntimeApi {
-    /// Validator PoS scores
-    pub validator_pos_scores: HashMap<AccountId, u32>,
+    /// Validator standing scores (40% public-access)
+    pub validator_standing_scores: HashMap<AccountId, u32>,
+    /// Validator custody proof scores (20% public-access)
+    pub validator_custody_scores: HashMap<AccountId, u32>,
+    /// Validator verification sampling scores (10% public-access)
+    pub validator_sampling_scores: HashMap<AccountId, u32>,
     /// Validator stakes
     pub validator_stakes: HashMap<AccountId, Balance>,
     /// Validator slashing counts
     pub slashing_counts: HashMap<AccountId, u32>,
     /// List of active validators
     pub active_validators: Vec<AccountId>,
-    /// PoI inference results (result, confidence)
+    /// Operational service evaluation results (result, confidence)
     pub inference_results: HashMap<AccountId, (u32, u32)>,
     /// Current epoch number
     pub current_epoch: u32,
-    /// Consensus weights (pos_weight, poi_weight)
+    /// Trust Score weights (standing_weight, service_weight)
     pub consensus_weights: (u64, u64),
     /// Whether Runtime API calls should fail
     pub should_fail: bool,
@@ -42,22 +46,36 @@ impl MockRuntimeApi {
     /// Create a new mock Runtime API with default values
     pub fn new() -> Self {
         Self {
-            validator_pos_scores: HashMap::new(),
+            validator_standing_scores: HashMap::new(),
+            validator_custody_scores: HashMap::new(),
+            validator_sampling_scores: HashMap::new(),
             validator_stakes: HashMap::new(),
             slashing_counts: HashMap::new(),
             active_validators: Vec::new(),
             inference_results: HashMap::new(),
             current_epoch: 1,
-            consensus_weights: (60, 40),
+            consensus_weights: (40, 60),
             should_fail: false,
             expected_authors: HashMap::new(),
             current_block: 1,
         }
     }
 
-    /// Set a validator's PoS score
-    pub fn with_validator_pos_score(mut self, validator: AccountId, score: u32) -> Self {
-        self.validator_pos_scores.insert(validator, score);
+    /// Set a validator's standing score
+    pub fn with_validator_standing_score(mut self, validator: AccountId, score: u32) -> Self {
+        self.validator_standing_scores.insert(validator, score);
+        self
+    }
+
+    /// Set a validator's custody proof score
+    pub fn with_validator_custody_score(mut self, validator: AccountId, score: u32) -> Self {
+        self.validator_custody_scores.insert(validator, score);
+        self
+    }
+
+    /// Set a validator's verification sampling score
+    pub fn with_validator_sampling_score(mut self, validator: AccountId, score: u32) -> Self {
+        self.validator_sampling_scores.insert(validator, score);
         self
     }
 
@@ -97,9 +115,9 @@ impl MockRuntimeApi {
         self
     }
 
-    /// Set consensus weights
-    pub fn with_consensus_weights(mut self, pos_weight: u64, poi_weight: u64) -> Self {
-        self.consensus_weights = (pos_weight, poi_weight);
+    /// Set Trust Score weights
+    pub fn with_consensus_weights(mut self, standing_weight: u64, service_weight: u64) -> Self {
+        self.consensus_weights = (standing_weight, service_weight);
         self
     }
 
@@ -123,12 +141,12 @@ impl MockRuntimeApi {
 
     // Mock Runtime API method implementations
 
-    /// Mock get_validator_pos_score
-    pub fn get_validator_pos_score(&self, validator: &AccountId) -> Result<Option<u32>, String> {
+    /// Mock get_validator_standing_score
+    pub fn get_validator_standing_score(&self, validator: &AccountId) -> Result<Option<u32>, String> {
         if self.should_fail {
             return Err("Runtime API call failed".to_string());
         }
-        Ok(self.validator_pos_scores.get(validator).copied())
+        Ok(self.validator_standing_scores.get(validator).copied())
     }
 
     /// Mock get_validator_stake
@@ -204,19 +222,31 @@ impl MockRuntimeApi {
             return Err("Runtime API call failed".to_string());
         }
 
-        let pos_score = match self.validator_pos_scores.get(validator) {
+        let standing = match self.validator_standing_scores.get(validator) {
             Some(score) => *score as u64,
             None => return Ok(None),
         };
 
-        let poi_score = match self.inference_results.get(validator) {
+        let performance = match self.inference_results.get(validator) {
             Some((_, confidence)) => *confidence as u64,
             None => return Ok(None),
         };
 
-        let (pos_weight, poi_weight) = self.consensus_weights;
-        let trust_score =
-            (pos_score * pos_weight + poi_score * poi_weight) / (pos_weight + poi_weight);
+        let custody = self
+            .validator_custody_scores
+            .get(validator)
+            .copied()
+            .map(u64::from)
+            .unwrap_or(performance);
+        let sampling = self
+            .validator_sampling_scores
+            .get(validator)
+            .copied()
+            .map(u64::from)
+            .unwrap_or(performance);
+
+        // Public-access SRS Trust Score: 40% standing, 30% performance, 20% custody, 10% sampling
+        let trust_score = (standing * 40 + performance * 30 + custody * 20 + sampling * 10) / 100;
 
         Ok(Some(trust_score))
     }
@@ -313,9 +343,9 @@ impl MockClientBuilder {
         }
     }
 
-    /// Add a validator with PoS score
-    pub fn with_validator_pos_score(mut self, validator: AccountId, score: u32) -> Self {
-        self.runtime_api = self.runtime_api.with_validator_pos_score(validator, score);
+    /// Add a validator with standing score
+    pub fn with_validator_standing_score(mut self, validator: AccountId, score: u32) -> Self {
+        self.runtime_api = self.runtime_api.with_validator_standing_score(validator, score);
         self
     }
 
@@ -356,11 +386,11 @@ impl MockClientBuilder {
         self
     }
 
-    /// Set consensus weights
-    pub fn with_consensus_weights(mut self, pos_weight: u64, poi_weight: u64) -> Self {
+    /// Set Trust Score weights
+    pub fn with_consensus_weights(mut self, standing_weight: u64, service_weight: u64) -> Self {
         self.runtime_api = self
             .runtime_api
-            .with_consensus_weights(pos_weight, poi_weight);
+            .with_consensus_weights(standing_weight, service_weight);
         self
     }
 
@@ -421,7 +451,7 @@ pub fn create_healthy_consensus_mock() -> Arc<MockClient> {
     for (i, validator) in validators.iter().enumerate() {
         builder = builder
             .with_validator_stake(validator.clone(), (i as u128 + 1) * 1000)
-            .with_validator_pos_score(validator.clone(), 80 + (i as u32 * 5))
+            .with_validator_standing_score(validator.clone(), 80 + (i as u32 * 5))
             .with_inference_result(validator.clone(), 90, 75 + (i as u32 * 5));
     }
 
@@ -438,8 +468,8 @@ pub fn create_degraded_consensus_mock() -> Arc<MockClient> {
         .with_active_validators(validators.clone())
         .with_validator_stake(validators[0].clone(), 1000)
         .with_validator_stake(validators[1].clone(), 2000)
-        .with_validator_pos_score(validators[0].clone(), 85)
-        .with_validator_pos_score(validators[1].clone(), 90)
+        .with_validator_standing_score(validators[0].clone(), 85)
+        .with_validator_standing_score(validators[1].clone(), 90)
         .with_inference_result(validators[0].clone(), 90, 80)
         .with_inference_result(validators[1].clone(), 95, 85)
         .build()
@@ -471,11 +501,11 @@ mod tests {
     fn test_mock_runtime_api() {
         let validator = AccountId32::from([1u8; 32]);
         let api = MockRuntimeApi::new()
-            .with_validator_pos_score(validator.clone(), 85)
+            .with_validator_standing_score(validator.clone(), 85)
             .with_validator_stake(validator.clone(), 1000)
             .with_active_validators(vec![validator.clone()]);
 
-        assert_eq!(api.get_validator_pos_score(&validator).unwrap(), Some(85));
+        assert_eq!(api.get_validator_standing_score(&validator).unwrap(), Some(85));
         assert_eq!(api.get_validator_stake(&validator).unwrap(), Some(1000));
         assert!(api.get_active_validators().unwrap().contains(&validator));
     }
@@ -485,7 +515,7 @@ mod tests {
         let validator = AccountId32::from([1u8; 32]);
         let api = MockRuntimeApi::new().should_fail();
 
-        assert!(api.get_validator_pos_score(&validator).is_err());
+        assert!(api.get_validator_standing_score(&validator).is_err());
         assert!(api.get_validator_stake(&validator).is_err());
         assert!(api.get_active_validators().is_err());
     }
@@ -494,12 +524,13 @@ mod tests {
     fn test_trust_score_calculation() {
         let validator = AccountId32::from([1u8; 32]);
         let api = MockRuntimeApi::new()
-            .with_validator_pos_score(validator.clone(), 85)
-            .with_inference_result(validator.clone(), 90, 75)
-            .with_consensus_weights(60, 40);
+            .with_validator_standing_score(validator.clone(), 90)
+            .with_inference_result(validator.clone(), 90, 80)
+            .with_validator_custody_score(validator.clone(), 100)
+            .with_validator_sampling_score(validator.clone(), 70);
 
-        // Expected: (85 * 60 + 75 * 40) / (60 + 40) = (5100 + 3000) / 100 = 81
-        assert_eq!(api.calculate_trust_score(&validator).unwrap(), Some(81));
+        // Expected: (90 * 40 + 80 * 30 + 100 * 20 + 70 * 10) / 100 = 87
+        assert_eq!(api.calculate_trust_score(&validator).unwrap(), Some(87));
     }
 
     #[test]
@@ -534,14 +565,14 @@ mod tests {
     fn test_mock_client_builder() {
         let validator = AccountId32::from([1u8; 32]);
         let client = MockClientBuilder::new()
-            .with_validator_pos_score(validator.clone(), 85)
+            .with_validator_standing_score(validator.clone(), 85)
             .with_active_validators(vec![validator.clone()])
             .build();
 
         assert_eq!(
             client
                 .runtime_api()
-                .get_validator_pos_score(&validator)
+                .get_validator_standing_score(&validator)
                 .unwrap(),
             Some(85)
         );

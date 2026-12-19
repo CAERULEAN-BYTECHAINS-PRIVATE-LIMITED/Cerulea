@@ -24,9 +24,7 @@ exec "$BINARY" \
     --alice \
     --rpc-port 9944 \
     --prometheus-port 9615 \
-    --unsafe-rpc-external \
-    --rpc-methods unsafe \
-    --rpc-cors all \
+    --rpc-cors "${CERULEA_RPC_CORS_ORIGINS:-http://127.0.0.1:3000}" \
     --no-mdns \
     --listen-addr /ip4/127.0.0.1/tcp/30333 \
     --validator \

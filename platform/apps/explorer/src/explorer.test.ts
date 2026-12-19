@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { tExplorer } from './lib/i18n';
-import { classifySearchQuery, verifyContractSourceInBrowser, verifyInclusionProofInBrowser } from './lib/verify';
+import { EXPLORER_NAV, classifySearchQuery, verifyContractSourceInBrowser, verifyInclusionProofInBrowser } from './lib/verify';
 
 describe('Cerulea Explorer', () => {
   it('classifies block numbers, hashes, record keys, and accounts (EXP-003)', () => {
@@ -34,6 +34,20 @@ describe('Cerulea Explorer', () => {
     expect(tExplorer('explorer.title', 'en')).toBe('Cerulea Explorer');
     expect(tExplorer('explorer.nav.verify', 'hi')).toBe('Verify');
     expect(tExplorer('explorer.bridge.title', 'es')).toBe('Bridge messages');
+    expect(tExplorer('explorer.tx.inclusionProof', 'fr')).toBe('Inclusion proof');
+    expect(tExplorer('explorer.bridge.showPrivateSwitch', 'hi')).toBe('Show unpublished private chain messages');
+    expect(tExplorer('explorer.overview.deployments', 'es')).toBe('Deployments');
+    expect(EXPLORER_NAV.map((n) => n.id)).toEqual([
+      'overview',
+      'blocks',
+      'transactions',
+      'records',
+      'accounts',
+      'contracts',
+      'validators',
+      'governance',
+      'verify',
+    ]);
   });
 
   it('verifies contract Blueprint source against deployed hash (EXP-010)', async () => {

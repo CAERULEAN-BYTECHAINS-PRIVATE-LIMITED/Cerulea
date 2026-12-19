@@ -67,7 +67,6 @@ frame-system.workspace = true                   # Use workspace version
 # === Async and Futures ===
 futures = { features = ["thread-pool"], workspace = true } # Asynchronous programming utilities
 tokio = { version = "1.0", features = ["full"] } # Async runtime
-wasmtime = { workspace = true }
 
 # === Logging ===
 log = "0.4" # Logging framework
@@ -121,7 +120,7 @@ cerulea-runtime.workspace = true                # CBC runtime
 # reads the account nonce for the signed answer.
 pallet-cerulea-custody = { workspace = true, default-features = true }
 frame-system-rpc-runtime-api = { workspace = true, default-features = true }
-cerulea-consensus = { path = "src/cerulea-consensus" } # CBC consensus implementation
+cerulea-consensus = { workspace = true } # CBC consensus implementation
 cerulea-primitives = { workspace = true, features = ["std"] }
 cerulea-platform-api = { workspace = true, features = ["std"] }
 sp-keystore = { version = "0.42.0", default-features = true }

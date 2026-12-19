@@ -81,6 +81,7 @@ fn the_vote_submission_path_holds_its_stated_bound() {
         block_hash: [1u8; 32],
         signers: SignerBitmap::new(8),
         signatures: Vec::new(),
+        bls_aggregate: None,
     });
     let bytes = submission.encode();
     assert!(bytes.len() <= MessagePath::CommitSubmission.max_bytes());

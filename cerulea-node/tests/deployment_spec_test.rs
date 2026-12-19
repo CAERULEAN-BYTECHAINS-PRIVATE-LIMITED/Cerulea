@@ -14,14 +14,14 @@ use cerulea_runtime::genesis_config_presets::{
 };
 use cerulea_runtime::{AccountId, Runtime, RuntimeOrigin};
 use frame_support::{assert_noop, assert_ok};
-use pallet_cerulea_dvf::engines::admission::licence::{
+use pallet_cerulea_registry::engines::admission::licence::{
     attestation_payload, LicenceAttestation, LicenceClass,
 };
 use sp_core::{ed25519, Pair};
 use sp_keyring::{Ed25519Keyring, Sr25519Keyring};
 use sp_runtime::BuildStorage;
 
-type Validators = pallet_cerulea_dvf::Pallet<Runtime>;
+type Validators = pallet_cerulea_registry::Pallet<Runtime>;
 
 /// The control plane key the tests name. Its secret is no well known seed.
 fn control_plane() -> ed25519::Pair {
@@ -114,18 +114,18 @@ fn a_join_without_a_licence_is_refused_under_the_public_access_spec() {
     let issuer = control_plane();
     deployment_ext(public_access_config_genesis(issuer.public().0)).execute_with(|| {
         assert_eq!(
-            pallet_cerulea_dvf::ValidatorLicenceKey::<Runtime>::get(),
+            pallet_cerulea_registry::ValidatorLicenceKey::<Runtime>::get(),
             Some(issuer.public().0)
         );
         assert_eq!(
-            pallet_cerulea_dvf::RequiredLicenceClass::<Runtime>::get(),
+            pallet_cerulea_registry::RequiredLicenceClass::<Runtime>::get(),
             LicenceClass::PublicAccess
         );
 
         let joiner: AccountId = Ed25519Keyring::Dave.to_account_id();
         assert_noop!(
             Validators::join_validators(RuntimeOrigin::signed(joiner.clone()), None),
-            pallet_cerulea_dvf::Error::<Runtime>::LicenceRequired
+            pallet_cerulea_registry::Error::<Runtime>::LicenceRequired
         );
 
         // A private class licence sits below the class this chain asks for.
@@ -142,7 +142,7 @@ fn a_join_without_a_licence_is_refused_under_the_public_access_spec() {
                 private.clone(),
                 issuer.sign(&attestation_payload(&private)).0
             ),
-            pallet_cerulea_dvf::Error::<Runtime>::LicenceClassTooLow
+            pallet_cerulea_registry::Error::<Runtime>::LicenceClassTooLow
         );
 
         // A public-access licence the control plane signed opens the join.
@@ -171,11 +171,11 @@ fn the_private_spec_names_the_private_class() {
     let issuer = control_plane();
     deployment_ext(private_config_genesis(issuer.public().0)).execute_with(|| {
         assert_eq!(
-            pallet_cerulea_dvf::ValidatorLicenceKey::<Runtime>::get(),
+            pallet_cerulea_registry::ValidatorLicenceKey::<Runtime>::get(),
             Some(issuer.public().0)
         );
         assert_eq!(
-            pallet_cerulea_dvf::RequiredLicenceClass::<Runtime>::get(),
+            pallet_cerulea_registry::RequiredLicenceClass::<Runtime>::get(),
             LicenceClass::Private
         );
         assert_noop!(
@@ -183,7 +183,7 @@ fn the_private_spec_names_the_private_class() {
                 RuntimeOrigin::signed(Ed25519Keyring::Dave.to_account_id()),
                 None
             ),
-            pallet_cerulea_dvf::Error::<Runtime>::LicenceRequired
+            pallet_cerulea_registry::Error::<Runtime>::LicenceRequired
         );
     });
 }

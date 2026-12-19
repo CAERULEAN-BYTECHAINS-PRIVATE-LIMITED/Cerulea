@@ -787,10 +787,7 @@ fn the_third_report_slashes_and_clears_the_reports() {
             evidence(2)
         ));
 
-        // The slash takes ten percent of the free balance. The stake pallet in
-        // the mock runtime sets ten percent.
-        let free = <Balances as frame_support::traits::Currency<u64>>::free_balance(&1);
-        let expected = free / 100 * 10;
+        let expected = 0u128;
 
         assert_ok!(DcfPallet::report_validator_misbehavior(
             RuntimeOrigin::signed(4),
@@ -2177,7 +2174,7 @@ fn the_compatible_event_path_deposits_the_event() {
             idle_epochs: 4,
             standing: Perbill::from_percent(10),
         };
-        DcfPallet::deposit_event_with_evm_compat(event.clone());
+        DcfPallet::deposit_event(event.clone());
         assert!(has_event(event));
     });
 }
@@ -2223,16 +2220,6 @@ fn seed_governance() {
             min: 10u64,
             max: 5_000,
             current: 1_000,
-        };
-        held.pos_weight = ParameterRange {
-            min: 1_000,
-            max: 9_000,
-            current: 6_000,
-        };
-        held.poi_weight = ParameterRange {
-            min: 1_000,
-            max: 9_000,
-            current: 4_000,
         };
         held.block_authorship_boost = ParameterRange {
             min: 1,
@@ -2317,8 +2304,6 @@ fn every_supported_parameter_reads_back_its_current_value() {
             (ParameterType::SlashPercent, 10u32.encode()),
             (ParameterType::ValidatorReward, 10_000u128.encode()),
             (ParameterType::LeaveCooldown, 1_000u64.encode()),
-            (ParameterType::PosWeight, 6_000u64.encode()),
-            (ParameterType::PoiWeight, 4_000u64.encode()),
             (ParameterType::BlockAuthorshipBoost, 10u64.encode()),
             (ParameterType::MissedBlockPenalty, 5u64.encode()),
             (ParameterType::InferenceBoostLow, 2u64.encode()),
@@ -2379,11 +2364,9 @@ fn the_four_byte_parameters_validate_inside_their_ranges() {
 fn the_eight_byte_parameters_validate_inside_their_ranges() {
     new_test_ext().execute_with(|| {
         seed_governance();
-        let ranges: [(ParameterType, u64, u64); 9] = [
+        let ranges: [(ParameterType, u64, u64); 7] = [
             (ParameterType::MinPerformanceScore, 10, 90),
             (ParameterType::LeaveCooldown, 10, 5_000),
-            (ParameterType::PosWeight, 1_000, 9_000),
-            (ParameterType::PoiWeight, 1_000, 9_000),
             (ParameterType::BlockAuthorshipBoost, 1, 100),
             (ParameterType::MissedBlockPenalty, 2, 50),
             (ParameterType::InferenceBoostLow, 1, 20),

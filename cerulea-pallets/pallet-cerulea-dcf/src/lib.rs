@@ -73,8 +73,6 @@
 //! - `ValidatorCooldownPeriod` → Runtime constant for re-entry restrictions
 //!
 //! ### Scoring and Performance Settings
-//! - `DefaultPosWeight` → Initial stake share (default: 5000 = 50%)
-//! - `DefaultPoiWeight` → Initial inference share (default: 5000 = 50%)
 //! - `MinValidatorScore` → Minimum score for active participation (default: 30)
 //! - `MaxValidatorScore` → Maximum possible score (default: 10000)
 //!
@@ -161,11 +159,11 @@
 //! - **Gaming Prevention:** Multiple cooldown layers prevent rapid validator cycling
 //!
 //! ## Dispatchable Calls (pallet index)
-//! - **0. `update_validator_stake_score`**: Update a validator's PoS stake score.  
+//! - **0. `update_validator_stake_score`**: Update a validator's base Trust Score stake score.  
 //!   - Root required if governance mode is enabled, otherwise signed.
-//! - **1. `update_validator_inference_score`**: Update a validator's PoI inference score.  
+//! - **1. `update_validator_inference_score`**: Update a validator's inference contribution inference score.  
 //!   - Root required if governance mode is enabled, otherwise signed.
-//! - **2. `update_consensus_weights`**: Update PoS and PoI weights (must sum to 100).  
+//! - **2. `update_consensus_weights`**: Update Trust Score weights (must sum to 100).  
 //!   - Root required.
 //! - **3. `set_governance_mode`**: Toggle governance mode (sudo-like).  
 //!   - Root required.
@@ -230,7 +228,6 @@ pub mod benchmarking;
 pub mod private_chain;
 
 // EVM compatibility module
-pub mod evm_compatibility;
 
 // The pallet-side engines of the Dynamic Consensus Framework
 pub mod engines;
@@ -336,8 +333,6 @@ sp_api::decl_runtime_apis! {
         fn get_api_version() -> u32;
         fn get_validator_scores() -> Vec<(AccountId, u64)>;
         fn get_current_epoch() -> u32;
-        fn get_validator_stake_score(validator: AccountId) -> u64;
-        fn get_validator_inference_score(validator: AccountId) -> u64;
         fn get_consensus_weights() -> (u64, u64);
         fn is_validator_active(validator: AccountId) -> bool;
         fn get_expected_author(block_number: u32) -> Option<AccountId>;
@@ -357,7 +352,6 @@ sp_api::decl_runtime_apis! {
         fn get_epoch_history(epoch_number: u32) -> Option<RuntimeEpochHistory<AccountId>>;
         fn get_recent_epochs(n: u32) -> Vec<RuntimeEpochHistory<AccountId>>;
         fn get_governance_mode() -> bool;
-        fn get_validator_consensus_contribution(validator: AccountId) -> Option<(u64, u64, u64)>;
         fn get_epoch_config() -> EpochConfig;
         fn get_validator_epoch_stats(validator: AccountId, epoch: u32) -> Option<EpochStats>;
         fn get_total_validators_count() -> u32;
@@ -992,7 +986,7 @@ pub mod pallet {
     ///
     /// Parameter categories include:
     /// - **Epoch Management**: Block counts, validator limits, stake requirements
-    /// - **Consensus Weights**: PoS/PoI balance and contribution limits
+    /// - **Consensus Weights**: Trust Score balance and contribution limits
     /// - **Performance Thresholds**: Score limits, participation requirements
     /// - **Economic Parameters**: Reward amounts, slashing percentages, cooldowns
     /// - **Trust Score Weights**: Component weights for trust calculations
@@ -1015,12 +1009,6 @@ pub mod pallet {
         pub min_stake: ParameterRange<<T as pallet::Config>::Balance>,
         /// Range for maximum validators in active set (prevents overcrowding/underpopulation)
         pub max_validators: ParameterRange<u32>,
-
-        // Consensus weight parameters
-        /// Range for Proof-of-Stake weight in final score calculation (0-10000 basis points)
-        pub pos_weight: ParameterRange<u64>,
-        /// Range for the inference contribution weight in final score calculation (0-10000 basis points)
-        pub poi_weight: ParameterRange<u64>,
 
         // Performance threshold parameters
         /// Range for minimum performance score threshold (prevents too strict/lenient standards)
@@ -1428,8 +1416,6 @@ pub mod pallet {
                 epoch_length: ParameterRange::default(),
                 min_stake: ParameterRange::default(),
                 max_validators: ParameterRange::default(),
-                pos_weight: ParameterRange::default(),
-                poi_weight: ParameterRange::default(),
                 min_performance_score: ParameterRange::default(),
                 high_performance_score: ParameterRange::default(),
                 min_participation_rate: ParameterRange::default(),
@@ -1488,10 +1474,6 @@ pub mod pallet {
         EpochLength,
         MinStake,
         MaxValidators,
-
-        // Consensus weights
-        PosWeight,
-        PoiWeight,
 
         // Performance thresholds
         MinPerformanceScore,
@@ -1778,8 +1760,8 @@ pub mod pallet {
     pub struct ValidatorProfile<AccountId, Balance, BlockNumber> {
         /// Current stake amount reserved by the validator
         pub stake: Balance,
-        /// Current the inference contribution score
-        pub poi_score: u32,
+        /// Current Standing Engine score percentage
+        pub standing_score: u32,
         /// Current final consensus score
         pub final_score: u64,
         /// Current trust score based on performance history
@@ -1796,20 +1778,24 @@ pub mod pallet {
         pub _phantom: sp_std::marker::PhantomData<AccountId>,
     }
 
-    /// Detailed score breakdown for validator performance analysis
+    /// Detailed Trust Score breakdown from the Standing Engine (CHN-038 / CHN-039).
     #[derive(Encode, Decode, Clone, PartialEq, Eq, RuntimeDebug, TypeInfo, MaxEncodedLen)]
     pub struct ScoreBreakdown {
-        /// Proof-of-Stake score component
-        pub pos_score: u64,
-        /// the inference contribution score component
-        pub poi_score: u64,
-        /// Weight applied to PoS score in final calculation
-        pub pos_weight: u64,
-        /// Weight applied to inference contribution in final calculation
-        pub poi_weight: u64,
-        /// Final combined consensus score
+        /// Standing accumulated through service (40% on public-access chain).
+        pub standing: u64,
+        /// Measured operational performance (30% public-access, 25% private).
+        pub performance: u64,
+        /// Custody proof (20% public-access, 15% private).
+        pub custody: u64,
+        /// Verification sampling (10% on public-access chain).
+        pub sampling: u64,
+        /// Role weight (35% on private chain).
+        pub role: u64,
+        /// Credential attestation (25% on private chain).
+        pub attestation: u64,
+        /// Final combined consensus score.
         pub final_score: u64,
-        /// Trust score based on historical performance
+        /// Trust score based on historical performance.
         pub trust_score: u64,
     }
 
@@ -2108,7 +2094,7 @@ pub mod pallet {
         /// Finalized custody history provider for standing updates (`CHN-037`).
         type CustodyHistory: crate::traits::CustodyHistoryProvider<Self::AccountId>;
 
-        // MaxValidators and MinActiveValidators are inherited from pos::Config
+        // MaxValidators and MinActiveValidators are inherited from pallet-cerulea-registry
 
         /// Maximum number of epoch history records to maintain in storage.
         ///
@@ -2122,28 +2108,13 @@ pub mod pallet {
         type MaxEpochHistory: Get<u32>;
 
         // Scoring weights and thresholds
-        /// Default weight for Proof-of-Stake (PoS) component in final score calculation.
+        /// Default weight for Trust Score component in final score calculation.
         ///
         /// Determines the initial influence of validator stake on their consensus score.
         /// Higher values give more importance to economic stake, while lower values
         /// reduce the impact of wealth on consensus participation.
         ///
-        /// Used in: final_score = (stake_score * pos_weight + inference_score * poi_weight) / precision
         /// Typical values: 3000-7000 (30%-70% when using 10000 as 100%).
-        #[pallet::constant]
-        type DefaultPosWeight: Get<u64>;
-
-        /// Default weight for the inference contribution (PoI) component in final score calculation.
-        ///
-        /// Determines the initial influence of AI/ML inference performance on consensus score.
-        /// Higher values emphasize technical AI capabilities, while lower values reduce
-        /// the impact of inference accuracy on consensus participation.
-        ///
-        /// Used in: final_score = (stake_score * pos_weight + inference_score * poi_weight) / precision
-        /// Typical values: 3000-7000 (30%-70% when using 10000 as 100%).
-        #[pallet::constant]
-        type DefaultPoiWeight: Get<u64>;
-
         /// Maximum number of consecutive epochs a validator can be inactive.
         ///
         /// After this many epochs of inactivity, validators may be automatically
@@ -2256,7 +2227,7 @@ pub mod pallet {
         #[pallet::constant]
         type MissedBlockPenalty: Get<u64>;
 
-        // Slashing and reward parameters are inherited from pos::Config
+        // Slashing and reward parameters are inherited from pallet-cerulea-registry
 
         // Validator metadata limits
         /// Maximum length in bytes for validator display names.
@@ -2393,7 +2364,7 @@ pub mod pallet {
         #[pallet::constant]
         type MinPerformanceScore: Get<u64>; // Minimum score for good performance (30)
 
-        // HighPerformanceScore is inherited from pos::Config
+        // HighPerformanceScore is inherited from pallet-cerulea-registry
 
         /// Minimum participation rate percentage for acceptable validator behavior.
         ///
@@ -2508,29 +2479,16 @@ pub mod pallet {
         type ScoreImprovementPercentage: Get<u32>; // Percentage improvement for promotion (10%)
 
         // Contribution balance thresholds
-        /// Maximum percentage that PoS (Proof-of-Stake) can contribute to final scores.
+        /// Maximum percentage that base Trust Score (Trust Score) can contribute to final scores.
         ///
         /// Prevents the consensus mechanism from becoming too heavily weighted
-        /// toward economic stake by capping the PoS influence. Ensures that
-        /// AI/ML performance (PoI) maintains meaningful impact on validator rankings.
+        /// toward economic stake by capping the base Trust Score influence. Ensures that
+        /// AI/ML performance (inference contribution) maintains meaningful impact on validator rankings.
         ///
-        /// Typical values: 70-95 (70%-95% maximum PoS influence).
-        #[pallet::constant]
-        type MaxPosContribution: Get<u32>; // Max PoS contribution percentage (90%)
-
-        /// Maximum percentage that PoI (the inference contribution) can contribute to final scores.
+        /// Typical values: 70-95 (70%-95% maximum base Trust Score influence).
+        /// Threshold for warning about imbalanced contribution ratios.
         ///
-        /// Prevents the consensus mechanism from becoming too heavily weighted
-        /// toward AI/ML performance by capping the PoI influence. Ensures that
-        /// economic stake (PoS) maintains meaningful impact on validator rankings.
-        ///
-        /// Typical values: 70-95 (70%-95% maximum PoI influence).
-        #[pallet::constant]
-        type MaxPoiContribution: Get<u32>; // Max PoI contribution percentage (90%)
-
-        /// Threshold for warning about imbalanced PoS/PoI contribution ratios.
-        ///
-        /// When either PoS or PoI contribution exceeds this percentage of the
+        /// When either base Trust Score or inference contribution contribution exceeds this percentage of the
         /// total score calculation, the system may issue warnings or take
         /// corrective action to maintain balanced consensus participation.
         ///
@@ -2579,7 +2537,7 @@ pub mod pallet {
         #[pallet::constant]
         type DetailedLoggingInterval: Get<u32>; // Blocks between detailed logging (100)
 
-        /// Block interval for checking PoS/PoI contribution balance and issuing warnings.
+        /// Block interval for checking Trust Score contribution balance and issuing warnings.
         ///
         /// Determines how often the system evaluates whether the consensus
         /// mechanism is properly balanced between stake-based and inference-based
@@ -2631,7 +2589,7 @@ pub mod pallet {
         #[pallet::constant]
         type HighPerformancePercentage: Get<u32>; // 80% for high performance threshold
 
-        // TopPerformerPercentage is inherited from pos::Config
+        // TopPerformerPercentage is inherited from pallet-cerulea-registry
 
         // Reward distribution percentages
         /// Percentage of total reward pool allocated to base rewards for all validators.
@@ -2664,7 +2622,7 @@ pub mod pallet {
         #[pallet::constant]
         type TopPerformerRewardPercentage: Get<u32>; // Additional reward for top performers
 
-        // MinStake is inherited from pos::Config
+        // MinStake is inherited from pallet-cerulea-registry
 
         // Trust score calculation weights
         /// Weight for uptime component in trust score calculation.
@@ -2732,7 +2690,7 @@ pub mod pallet {
             + MaxEncodedLen
             + serde::Serialize
             + for<'de> serde::Deserialize<'de>;
-        // Currency is inherited from pos::Config
+        // Currency is inherited from pallet-cerulea-registry
         type WeightInfo: WeightInfo;
     }
 
@@ -2847,41 +2805,15 @@ pub mod pallet {
         }
     }
 
-    /// Current Proof-of-Stake (PoS) weight used in final score calculations.
     ///
     /// This value determines how much influence a validator's stake has on their
     /// final consensus score. The final score is calculated as:
-    /// `final_score = (stake_score * pos_weight + inference_score * poi_weight) / precision`
     ///
     /// Higher stake share values give more importance to validator stake amounts,
     /// while lower values reduce the influence of stake on consensus participation.
     ///
-    /// Default value is set via `T::DefaultPosWeight` settings constant.
     /// Can be updated through governance or root calls to `update_consensus_weights`.
     ///
-    /// # Value: u64 - Weight multiplier for PoS scores (typically 0-10000 for percentage-based calculations)
-    #[pallet::storage]
-    #[pallet::getter(fn pos_weight)]
-    pub type PosWeight<T: Config> = StorageValue<_, u64, ValueQuery>;
-
-    /// Current the inference contribution (PoI) weight used in final score calculations.
-    ///
-    /// This value determines how much influence a validator's inference performance
-    /// has on their final consensus score. The final score is calculated as:
-    /// `final_score = (stake_score * pos_weight + inference_score * poi_weight) / precision`
-    ///
-    /// Higher inference share values give more importance to validator inference accuracy
-    /// and participation, while lower values reduce the influence of AI/ML performance
-    /// on consensus participation.
-    ///
-    /// Default value is set via `T::DefaultPoiWeight` settings constant.
-    /// Can be updated through governance or root calls to `update_consensus_weights`.
-    ///
-    /// # Value: u64 - Weight multiplier for PoI scores (typically 0-10000 for percentage-based calculations)
-    #[pallet::storage]
-    #[pallet::getter(fn poi_weight)]
-    pub type PoiWeight<T: Config> = StorageValue<_, u64, ValueQuery>;
-
     /// Complete set of all registered validators in the network.
     ///
     /// This storage contains all validators who have joined the validator set,
@@ -2970,7 +2902,7 @@ pub mod pallet {
     ///
     /// The GovernanceConfig includes ranges for:
     /// - Epoch settings (length, min stake, max validators)
-    /// - Consensus weights (PoS/PoI balance)
+    /// - Consensus weights (Trust Score balance)
     /// - Performance thresholds and scoring parameters
     /// - Economic parameters (rewards, slashing, cooldowns)
     /// - Trust score calculation weights
@@ -3369,7 +3301,7 @@ pub mod pallet {
 
     // Total count of successful inference operations performed by each validator.
     // Tracks the cumulative number of successful AI/ML inference operations
-    // completed by validators as part of the the inference contribution (PoI) consensus.
+    // completed by validators as part of the the inference contribution (inference contribution) consensus.
     // This metric is fundamental to the Cerulea blockchain's AI-focused consensus mechanism.
     // The counter increments when validators:
     // - Successfully complete inference tasks
@@ -3424,7 +3356,7 @@ pub mod pallet {
     ///
     /// Each PerformanceRecord typically contains:
     /// - Timestamp or epoch number
-    /// - Performance scores (PoS, PoI, combined)
+    /// - Performance scores (base Trust Score, inference contribution, combined)
     /// - Block production statistics
     /// - Participation rates and uptime
     /// - Inference accuracy metrics
@@ -3616,7 +3548,7 @@ pub mod pallet {
     // - Validator lifecycle tracking
     // - API responses for validator information
     // The value is None for validators who joined before this tracking
-    // ValidatorJoinTime and ValidatorLeaveRequests moved to pallet-cerulea-pos.
+    // ValidatorJoinTime and ValidatorLeaveRequests moved to pallet-cerulea-registry.
 
     /// Evidence storage for validator misbehavior reports.
     ///
@@ -3660,7 +3592,7 @@ pub mod pallet {
         OptionQuery,
     >;
 
-    // ValidatorStake and RecentlyRemovedValidators moved to pallet-cerulea-pos.
+    // ValidatorStake and RecentlyRemovedValidators moved to pallet-cerulea-registry.
 
     /// Current trust scores for all validators in the network.
     ///
@@ -3803,7 +3735,7 @@ pub mod pallet {
     #[pallet::getter(fn latest_invariant_report)]
     pub type LatestInvariantReport<T: Config> = StorageValue<_, InvariantReport<T>, OptionQuery>;
 
-    // EpochTotalSlashed and EpochTotalRewarded moved to pallet-cerulea-pos.
+    // EpochTotalSlashed and EpochTotalRewarded moved to pallet-cerulea-registry.
 
     /// Storage version for the DCF pallet.
     ///
@@ -3884,7 +3816,7 @@ pub mod pallet {
         OptionQuery,
     >;
 
-    // ValidatorEpochSlashed and ValidatorEpochRewarded moved to pallet-cerulea-pos.
+    // ValidatorEpochSlashed and ValidatorEpochRewarded moved to pallet-cerulea-registry.
 
     /// Deterministic epoch processing engine state.
     ///
@@ -4046,27 +3978,6 @@ pub mod pallet {
     pub type PrivateChainConfigStorage<T: Config> =
         StorageValue<_, private_chain::PrivateChainConfig<T::AccountId>, OptionQuery>;
 
-    /// EVM-compatible events storage for cross-chain event querying.
-    ///
-    /// This storage item maintains EVM-compatible versions of DCF events
-    /// to enable querying from EVM-based applications and contracts.
-    ///
-    /// # Usage
-    /// - EVM event indexing and querying
-    /// - Cross-chain event monitoring
-    /// - EVM-based analytics and reporting
-    ///
-    /// # Key: u32 - Block number when events occurred
-    /// # Value: BoundedVec<EvmCompatibleEvent> - List of EVM-compatible events for the block
-    #[pallet::storage]
-    #[pallet::getter(fn evm_compatible_events)]
-    pub type EvmCompatibleEvents<T: Config> = StorageMap<
-        _,
-        Blake2_128Concat,
-        u32, // block number
-        BoundedVec<evm_compatibility::EvmCompatibleEvent, ConstU32<100>>,
-        ValueQuery,
-    >;
 
     /// The class table of the Assurance Engine.
     ///
@@ -4380,7 +4291,7 @@ pub mod pallet {
     >;
 
     // Slashing history for validators.
-    // The slashing history moved to pallet-cerulea-pos. That pallet holds the
+    // The slashing history moved to pallet-cerulea-registry. That pallet holds the
     // amount, the reason and the block of every slashing event.
 
     // --- Events --- //
@@ -4399,16 +4310,15 @@ pub mod pallet {
         /// Emitted when a validator's scores are updated during normal operations.
         ///
         /// This event is triggered when validator scores change due to:
-        /// - Stake amount changes affecting PoS scores
-        /// - Inference performance updates affecting PoI scores
+        /// - Stake amount changes affecting base Trust Score scores
+        /// - Inference performance updates affecting inference contribution scores
         /// - Manual score adjustments through governance
         /// - Automatic score recalculations during epoch transitions
         ///
-        /// The final_score is computed as: (stake_score * pos_weight + inference_score * poi_weight) / precision
         ValidatorScoreUpdated {
             /// The validator whose scores were updated
             validator: T::AccountId,
-            /// New Proof-of-Stake score based on validator's stake amount
+            /// New Trust Score score based on validator's stake amount
             stake_score: u64,
             /// New the inference contribution score based on AI/ML performance
             inference_score: u64,
@@ -4416,7 +4326,7 @@ pub mod pallet {
             final_score: u64,
         },
 
-        /// Emitted when the consensus weight distribution between PoS and PoI is modified.
+        /// Emitted when the consensus weight distribution between Trust Score is modified.
         ///
         /// This event occurs when governance or root accounts adjust the relative importance
         /// of stake-based vs. inference-based scoring in the consensus mechanism. The weights
@@ -4425,7 +4335,7 @@ pub mod pallet {
         /// Changes affect all future score calculations but do not retroactively modify
         /// existing validator scores until their next update.
         ConsensusWeightsUpdated {
-            /// New weight for Proof-of-Stake component (0-10000 basis points)
+            /// New weight for Trust Score component (0-10000 basis points)
             pos_weight: u64,
             /// New weight for the inference contribution component (0-10000 basis points)
             poi_weight: u64,
@@ -4711,8 +4621,8 @@ pub mod pallet {
 
         /// Emitted when a validator's the inference contribution score is updated.
         ///
-        /// This event specifically tracks changes to PoI scores, which reflect
-        /// validator performance in AI/ML inference tasks. PoI scores are a critical
+        /// This event specifically tracks changes to inference contribution scores, which reflect
+        /// validator performance in AI/ML inference tasks. inference contribution scores are a critical
         /// component of the Cerulea consensus mechanism's hybrid scoring system.
         ValidatorPoiScoreUpdated {
             /// The validator whose inference contribution was updated
@@ -4822,7 +4732,7 @@ pub mod pallet {
         ///
         /// This event is used during development and testing to simulate AI/ML
         /// inference operations without requiring actual inference computations.
-        /// It helps test the PoI scoring system and validator performance tracking.
+        /// It helps test the inference contribution scoring system and validator performance tracking.
         InferenceSimulated {
             /// The validator for whom inference was simulated
             validator: T::AccountId,
@@ -4906,9 +4816,9 @@ pub mod pallet {
         ValidatorScoreUpdatedDetailed {
             /// The validator whose scores were updated
             validator: T::AccountId,
-            /// Previous Proof-of-Stake score value
+            /// Previous Trust Score score value
             old_stake_score: u64,
-            /// New Proof-of-Stake score value
+            /// New Trust Score score value
             new_stake_score: u64,
             /// Previous the inference contribution score value
             old_inference_score: u64,
@@ -5511,39 +5421,6 @@ pub mod pallet {
             reason: Vec<u8>,
         },
 
-        /// EVM compatibility test was performed.
-        ///
-        /// This event is emitted when the EVM compatibility system is tested
-        /// to validate that DCF events can be properly converted to EVM format.
-        ///
-        /// # Usage
-        /// - EVM integration testing and validation
-        /// - System health monitoring for EVM compatibility
-        /// - Development and debugging of EVM features
-        EvmCompatibilityTested {
-            /// Whether the compatibility test succeeded
-            success: bool,
-        },
-
-        /// EVM events were queried for a block range.
-        ///
-        /// This event is emitted when EVM-compatible events are queried
-        /// for analysis or debugging purposes.
-        ///
-        /// # Usage
-        /// - EVM event querying and analysis
-        /// - System debugging and monitoring
-        /// - Performance testing of EVM event storage
-        EvmEventsQueried {
-            /// Starting block number of the query
-            from_block: u32,
-            /// Ending block number of the query
-            to_block: u32,
-            /// Optional event type filter applied
-            event_type: Option<u32>,
-            /// Number of events found in the query
-            result_count: u32,
-        },
 
         /// Emitted when a validator successfully authors a block.
         ///
@@ -5848,7 +5725,7 @@ pub mod pallet {
 
         /// The provided consensus weights are invalid or do not sum correctly.
         ///
-        /// This error occurs when updating PoS/PoI weights with values that:
+        /// This error occurs when updating Trust Score weights with values that:
         /// - Do not sum to the required precision factor (typically 10000)
         /// - Contain negative or zero values
         /// - Would result in division by zero in score calculations
@@ -6463,7 +6340,7 @@ pub mod pallet {
     // --- Dispatchable Calls --- //
     #[pallet::call]
     impl<T: Config> Pallet<T> {
-        /// Update a validator's stake score (PoS).
+        /// Update a validator's stake score (base Trust Score).
         #[pallet::call_index(0)]
         #[pallet::weight(<T as Config>::WeightInfo::update_validator_stake_score())]
         pub fn update_validator_stake_score(
@@ -6487,7 +6364,7 @@ pub mod pallet {
             Ok(())
         }
 
-        /// Update consensus weights for PoS and PoI.
+        /// Update consensus weights for Trust Score.
         #[pallet::call_index(2)]
         #[pallet::weight(<T as Config>::WeightInfo::update_consensus_weights())]
         pub fn update_consensus_weights(
@@ -6501,9 +6378,7 @@ pub mod pallet {
                 pos_weight.checked_add(poi_weight) == Some(T::PercentagePrecision::get() as u64),
                 Error::<T>::InvalidWeight
             );
-            PosWeight::<T>::put(pos_weight);
-            PoiWeight::<T>::put(poi_weight);
-            Self::deposit_event_with_evm_compat(Event::ConsensusWeightsUpdated {
+            Self::deposit_event(Event::ConsensusWeightsUpdated {
                 pos_weight,
                 poi_weight,
             });
@@ -7162,7 +7037,7 @@ pub mod pallet {
             Ok(())
         }
 
-        // direct slashing calls moved to pallet-cerulea-pos.
+        // direct slashing calls moved to pallet-cerulea-registry.
 
         /// Sudo propose to eject a validator.
         #[pallet::call_index(10)]
@@ -7327,7 +7202,7 @@ pub mod pallet {
             }
         }
 
-        // cancel_leave_request moved to pallet-cerulea-pos.
+        // cancel_leave_request moved to pallet-cerulea-registry.
 
         // leave_validator_set moved to the Admission Engine.
 
@@ -8715,30 +8590,6 @@ pub mod pallet {
             released
         }
 
-        /// Emit event with EVM compatibility support.
-        ///
-        /// This function wraps the standard event emission with EVM compatibility
-        /// features, ensuring events can be properly indexed and queried from
-        /// EVM-based applications when the EVM pallet is enabled.
-        ///
-        /// # Parameters
-        /// - `event`: The DCF event to emit
-        ///
-        /// # Effects
-        /// - Emits the event via standard Substrate event system
-        /// - Converts and stores EVM-compatible version if EVM is enabled
-        /// - Validates event payload for EVM compatibility
-        pub fn deposit_event_with_evm_compat(event: Event<T>) {
-            // Emit standard Substrate event
-            <Pallet<T>>::deposit_event(event.clone());
-
-            // Attempt to emit EVM-compatible version
-            if let Err(e) = Self::emit_evm_compatible_event(&event) {
-                // Log error but don't fail the operation
-                log::warn!("Failed to emit EVM-compatible event: {:?}", e);
-            }
-        }
-
         /// Get encoded parameter value for runtime API.
         pub fn get_parameter_value_encoded(parameter: Vec<u8>) -> Option<Vec<u8>> {
             use codec::Decode;
@@ -8759,8 +8610,6 @@ pub mod pallet {
                         Some(config.validator_reward.current.encode())
                     }
                     ParameterType::LeaveCooldown => Some(config.leave_cooldown.current.encode()),
-                    ParameterType::PosWeight => Some(config.pos_weight.current.encode()),
-                    ParameterType::PoiWeight => Some(config.poi_weight.current.encode()),
                     ParameterType::BlockAuthorshipBoost => {
                         Some(config.block_authorship_boost.current.encode())
                     }
@@ -8842,20 +8691,6 @@ pub mod pallet {
                             false
                         }
                     }
-                    ParameterType::PosWeight => {
-                        if let Ok(val) = u64::decode(&mut &value[..]) {
-                            val >= config.pos_weight.min && val <= config.pos_weight.max
-                        } else {
-                            false
-                        }
-                    }
-                    ParameterType::PoiWeight => {
-                        if let Ok(val) = u64::decode(&mut &value[..]) {
-                            val >= config.poi_weight.min && val <= config.poi_weight.max
-                        } else {
-                            false
-                        }
-                    }
                     ParameterType::BlockAuthorshipBoost => {
                         if let Ok(val) = u64::decode(&mut &value[..]) {
                             val >= config.block_authorship_boost.min
@@ -8930,23 +8765,8 @@ pub mod pallet {
                 state.current.inference_score = contributed;
                 let stake_score = state.current.stake_score;
                 let inference_score = state.current.inference_score;
-                let pos_weight = if !PosWeight::<T>::exists() {
-                    let weight = T::DefaultPosWeight::get();
-                    PosWeight::<T>::put(weight);
-                    weight
-                } else {
-                    PosWeight::<T>::get()
-                };
-                let poi_weight = if !PoiWeight::<T>::exists() {
-                    let weight = T::DefaultPoiWeight::get();
-                    PoiWeight::<T>::put(weight);
-                    weight
-                } else {
-                    PoiWeight::<T>::get()
-                };
-                let mut final_score = (stake_score.saturating_mul(pos_weight)
-                    + inference_score.saturating_mul(poi_weight))
-                    / T::PercentagePrecision::get() as u64;
+                let mut final_score =
+                    (Self::trust_score(validator).total.deconstruct() / 10_000_000) as u64;
                 if final_score > T::MaxValidatorScore::get() {
                     final_score = T::MaxValidatorScore::get();
                 }
@@ -8967,7 +8787,7 @@ pub mod pallet {
                     authored_blocks: state.current.authored_blocks,
                     missed_blocks: state.current.missed_blocks,
                 });
-                Self::deposit_event_with_evm_compat(Event::ValidatorScoreUpdated {
+                Self::deposit_event(Event::ValidatorScoreUpdated {
                     validator: validator.clone(),
                     stake_score,
                     inference_score,
@@ -9235,7 +9055,7 @@ pub mod pallet {
         }
 
         /// Eject a validator from the active set for a given reason.
-        fn eject_validator(validator: &T::AccountId, reason: EjectionReason) -> DispatchResult {
+        pub fn eject_validator(validator: &T::AccountId, reason: EjectionReason) -> DispatchResult {
             // The status event reports the status the validator held, so it
             // is read before the removal changes it.
             let old_status = if Self::is_validator_active(validator) {
@@ -9258,7 +9078,7 @@ pub mod pallet {
                 block_number: current_block,
             });
 
-            Self::deposit_event_with_evm_compat(Event::ValidatorEjected {
+            Self::deposit_event(Event::ValidatorEjected {
                 validator: validator.clone(),
                 reason,
             });
@@ -9369,7 +9189,7 @@ pub mod pallet {
                 Self::generate_automatic_validator_proposals();
             }
 
-            // Cooldown and leave requests are managed by pallet-cerulea-pos.
+            // Cooldown and leave requests are managed by pallet-cerulea-registry.
 
             // 8. Emit periodic health metrics
             if block_number % T::HealthMetricsInterval::get() == 0 {
@@ -9667,7 +9487,7 @@ pub mod pallet {
             }
 
             // Always emit epoch events regardless of governance mode
-            Self::deposit_event_with_evm_compat(Event::EpochStarted {
+            Self::deposit_event(Event::EpochStarted {
                 epoch: next_epoch,
                 validators: active_validators.clone().into_inner(),
             });
@@ -10017,7 +9837,7 @@ pub mod pallet {
             let snapshot = EpochScoreSnapshot::<T>::get(_epoch);
             let mut validator_weights: Vec<(T::AccountId, u64)> = match snapshot {
                 Some(snap) => {
-                    // Build weight map from snapshot, preserving PoS+PoI scoring
+                    // Build weight map from snapshot, preserving Trust Score scoring
                     let weight_map: sp_std::collections::btree_map::BTreeMap<_, _> =
                         snap.into_iter().collect();
                     validators
@@ -10221,18 +10041,6 @@ pub mod pallet {
                     current: max_validators,
                 },
 
-                // Consensus weight parameters (must sum to precision factor)
-                pos_weight: ParameterRange {
-                    min: 1000, // Minimum 10% (1000/10000)
-                    max: 9000, // Maximum 90% (9000/10000)
-                    current: T::DefaultPosWeight::get(),
-                },
-                poi_weight: ParameterRange {
-                    min: 1000, // Minimum 10% (1000/10000)
-                    max: 9000, // Maximum 90% (9000/10000)
-                    current: T::DefaultPoiWeight::get(),
-                },
-
                 // Performance threshold parameters
                 min_performance_score: ParameterRange {
                     min: 10,   // Minimum threshold of 10
@@ -10421,8 +10229,6 @@ pub mod pallet {
             let _ = ActiveValidators::<T>::get();
             let _ = ValidatorSet::<T>::get();
             let _ = EpochConfigStorage::<T>::get();
-            let _ = PosWeight::<T>::get();
-            let _ = PoiWeight::<T>::get();
             let _ = GovernanceModeEnabled::<T>::get();
             let _ = StorageVersion::<T>::get();
 
@@ -10478,22 +10284,6 @@ pub mod pallet {
                         .try_into()
                         .unwrap_or_default(),
                     reason: b"Max validators parameter range is invalid"
-                        .to_vec()
-                        .try_into()
-                        .unwrap_or_default(),
-                });
-            }
-
-            // Validate consensus weights sum to reasonable values
-            let pos_weight = config.pos_weight.current;
-            let poi_weight = config.poi_weight.current;
-            if pos_weight + poi_weight == 0 {
-                return Err(MigrationError::PostValidationFailed {
-                    rule_id: b"consensus_weights_sum"
-                        .to_vec()
-                        .try_into()
-                        .unwrap_or_default(),
-                    reason: b"Consensus weights sum to zero"
                         .to_vec()
                         .try_into()
                         .unwrap_or_default(),
@@ -10641,11 +10431,7 @@ pub mod pallet {
             input.extend_from_slice(&validators.encode());
             input.extend_from_slice(randomness_seed);
 
-            // Add relevant system state
-            let pos_weight = Self::pos_weight();
-            let poi_weight = Self::poi_weight();
-            input.extend_from_slice(&pos_weight.to_le_bytes());
-            input.extend_from_slice(&poi_weight.to_le_bytes());
+            input.extend_from_slice(&DeploymentChainKind::<T>::get().encode());
 
             blake2_256(&input)
         }
@@ -11104,81 +10890,6 @@ pub mod pallet {
             Self::remove_from_validator_allowlist(validator).map_err(Into::into)
         }
 
-        /// Test EVM event compatibility (Root only).
-        ///
-        /// This dispatchable tests the EVM event compatibility system by
-        /// emitting a test event and validating its EVM compatibility.
-        ///
-        /// # Requirements
-        /// - Root origin required
-        ///
-        /// # Effects
-        /// - Emits test event with EVM compatibility validation
-        /// - Returns error if EVM compatibility validation fails
-        pub fn test_evm_event_compatibility_internal() -> DispatchResult {
-            // Get a validator from the validator set for testing, or skip if none exist
-            let validator_set = ValidatorSet::<T>::get();
-            if let Some(validator) = validator_set.first() {
-                // Create a test event
-                let test_event: Event<T> = Event::ValidatorJoined {
-                    validator: validator.clone(),
-                    stake_amount: MinStakeOf::<T>::get(),
-                };
-
-                // Validate EVM compatibility
-                evm_compatibility::EvmEventValidator::convert_to_evm_format(&test_event)
-                    .map_err(|_| Error::<T>::InvalidEpochConfig)?;
-
-                // Emit the test event
-                Self::deposit_event(Event::EvmCompatibilityTested { success: true });
-            } else {
-                // No validators available for testing, but that's okay
-                Self::deposit_event(Event::EvmCompatibilityTested { success: true });
-            }
-
-            Ok(())
-        }
-
-        /// Query EVM events for a block range (Root only).
-        ///
-        /// This dispatchable allows querying EVM-compatible events for
-        /// a specific block range, useful for testing and debugging.
-        ///
-        /// # Parameters
-        /// - `from_block`: Starting block number
-        /// - `to_block`: Ending block number
-        /// - `event_type`: Optional event type filter
-        ///
-        /// # Requirements
-        /// - Root origin required
-        /// - Block range must be reasonable (max 100 blocks)
-        ///
-        /// # Effects
-        /// - Emits event with query results summary
-        pub fn query_evm_events_internal(
-            event_type: Option<u32>,
-            from_block: u32,
-            to_block: u32,
-        ) -> Vec<evm_compatibility::EvmCompatibleEvent> {
-            // Validate block range
-            if to_block < from_block || (to_block - from_block) > 100 {
-                return Vec::new();
-            }
-
-            // Query events from storage
-            let mut events = Vec::new();
-            for block_num in from_block..=to_block {
-                let block_events = Self::get_evm_events_for_block(block_num);
-                events.extend(block_events);
-            }
-
-            // Filter by event type if specified
-            if let Some(filter_type) = event_type {
-                events.retain(|event| event.event_type == filter_type);
-            }
-
-            events
-        }
     }
 
     // --- Runtime Hooks --- //
@@ -12353,12 +12064,8 @@ pub mod pallet {
                 let stake_score = (*stake).saturated_into::<u64>() / T::RewardBoostDivisor::get();
                 let inference_score = *score as u64;
 
-                let pos_weight = u128::from(T::DefaultPosWeight::get());
-                let poi_weight = u128::from(T::DefaultPoiWeight::get());
-                let weighted_score = (u128::from(stake_score) * pos_weight)
-                    .saturating_add(u128::from(inference_score) * poi_weight);
-                let final_score = (weighted_score / u128::from(T::PercentagePrecision::get()))
-                    .min(u128::from(u64::MAX)) as u64;
+                let final_score =
+                    (Pallet::<T>::trust_score(validator).total.deconstruct() / 10_000_000) as u64;
 
                 log::info!("  Trust Score: {}", final_score);
 
@@ -12443,8 +12150,6 @@ pub mod pallet {
             // A new chain starts at the current storage layout, so the first
             // runtime upgrade runs no migration over it.
             StorageVersion::<T>::put(CURRENT_STORAGE_VERSION);
-            PosWeight::<T>::put(T::DefaultPosWeight::get());
-            PoiWeight::<T>::put(T::DefaultPoiWeight::get());
 
             // Initialize trust score settings with default values
             TrustScoreConfigStorage::<T>::put(TrustScoreConfig {
@@ -12867,23 +12572,7 @@ pub mod pallet {
                 ));
             }
 
-            // Consensus weight invariant: PoS and PoI weights are valid
-            let pos_weight = <T as pallet::Config>::DefaultPosWeight::get();
-            let poi_weight = <T as pallet::Config>::DefaultPoiWeight::get();
-
-            if pos_weight + poi_weight > 0 {
-                invariant_checks.push(format!(
-                    "Consensus Weights: PoS ({}) + PoI ({}) = {} > 0",
-                    pos_weight,
-                    poi_weight,
-                    pos_weight + poi_weight
-                ));
-            } else {
-                return Err(format!(
-                    "Consensus weight invariant violation: PoS ({}) + PoI ({}) must be > 0",
-                    pos_weight, poi_weight
-                ));
-            }
+            invariant_checks.push(String::from("Standing Engine Trust Score active"));
 
             report.invariant_checks = invariant_checks;
 
@@ -13096,17 +12785,6 @@ pub mod pallet {
                 }
             }
 
-            // Check consensus weight invariants
-            let pos_weight = Self::pos_weight();
-            let poi_weight = Self::poi_weight();
-
-            if pos_weight + poi_weight == 0 {
-                violations.push(format!(
-                    "Consensus weight invariant violation: PoS ({}) + PoI ({}) must be > 0",
-                    pos_weight, poi_weight
-                ));
-            }
-
             if violations.is_empty() {
                 Ok(())
             } else {
@@ -13180,80 +12858,43 @@ pub mod pallet {
                 return None;
             }
 
-            // Calculate total weighted score using fresh PoS and PoI scores
+            // Calculate total weighted score using fresh Trust Score scores
             let mut total_weight = 0u64;
-            let mut validator_weights: Vec<(T::AccountId, u64, u64, u64)> = Vec::new(); // (validator, combined_score, pos_score, poi_score)
-
-            let pos_weight = Self::pos_weight();
-            let poi_weight = Self::poi_weight();
-
+            let mut validator_weights: Vec<(T::AccountId, u64)> = Vec::new();
             for validator in validators.iter() {
-                // Get fresh PoS score from stake
-                let stake = BalanceOf::<T>::default();
-                let pos_score = stake.saturated_into::<u64>();
-
-                // Get fresh inference contribution from inference results
-                let poi_score = Self::inference_contribution(validator);
-
-                // Calculate combined score using current weights
-                let mut combined_score = (pos_score.saturating_mul(pos_weight)
-                    + poi_score.saturating_mul(poi_weight))
-                    / T::PercentagePrecision::get() as u64;
-
-                // Cap at maximum score
-                if combined_score > T::MaxValidatorScore::get() {
-                    combined_score = T::MaxValidatorScore::get();
-                }
-
-                // Ensure minimum weight of 1 for all validators
-                let weight = combined_score.max(1);
+                let weight = (Self::trust_weight(validator) as u64).max(1);
                 total_weight = total_weight.saturating_add(weight);
-                validator_weights.push((validator.clone(), weight, pos_score, poi_score));
+                validator_weights.push((validator.clone(), weight));
             }
-
             if total_weight == 0 {
-                // Fallback to round-robin if all scores are zero
-                let idx = (block_number as usize) % validators.len();
-                return validators.get(idx).cloned();
+                return None;
             }
-
-            // Use block number as seed for deterministic selection
-            let target = (block_number as u64 * 2654435761u64) % total_weight; // Using a large prime for better distribution
+            let target = (block_number as u64 * 2654435761u64) % total_weight;
             let mut cumulative_weight = 0u64;
-
-            for (validator, weight, _, _) in validator_weights {
+            for (validator, weight) in validator_weights {
                 cumulative_weight = cumulative_weight.saturating_add(weight);
                 if target < cumulative_weight {
                     return Some(validator);
                 }
             }
-
-            // Fallback to first validator if something goes wrong
-            validators.first().cloned()
+            None
         }
 
-        /// Generate validator proposals based on combined PoS and PoI scores
+        /// Generate validator proposals based on combined Trust Score scores
         /// This function evaluates all validators and suggests actions based on their performance
         pub fn generate_validator_proposals(
         ) -> Vec<(T::AccountId, ProposalAction<T>, u64, u64, u64)> {
             let mut proposals = Vec::new();
             let validators = Self::validator_set();
-            let pos_weight = Self::pos_weight();
-            let poi_weight = Self::poi_weight();
             let min_score_threshold = MinValidatorScoreOf::<T>::get() as u64;
 
             for validator in validators.iter() {
-                // Get fresh PoS and PoI scores
-                let stake = BalanceOf::<T>::default();
-                let pos_score = stake.saturated_into::<u64>();
-
+                let pos_score = ValidatorStates::<T>::get(validator)
+                    .map(|s| s.current.stake_score)
+                    .unwrap_or(0);
                 let poi_score = Self::inference_contribution(validator);
-
-                // Calculate combined score
-                let mut combined_score = (pos_score.saturating_mul(pos_weight)
-                    + poi_score.saturating_mul(poi_weight))
-                    / T::PercentagePrecision::get() as u64;
-
+                let mut combined_score =
+                    (Self::trust_score(validator).total.deconstruct() / 10_000_000) as u64;
                 if combined_score > T::MaxValidatorScore::get() {
                     combined_score = T::MaxValidatorScore::get();
                 }
@@ -13291,90 +12932,43 @@ pub mod pallet {
                     ));
                 }
 
-                // Check for imbalanced scores (too much reliance on one component)
-                let total_weighted =
-                    pos_score.saturating_mul(pos_weight) + poi_score.saturating_mul(poi_weight);
-                if total_weighted > 0 {
-                    let pos_contribution = (pos_score.saturating_mul(pos_weight)
-                        * T::FullPercentage::get() as u64)
-                        / total_weighted;
-                    let poi_contribution = (poi_score.saturating_mul(poi_weight)
-                        * T::FullPercentage::get() as u64)
-                        / total_weighted;
-
-                    // If one component dominates too much, log a warning
-                    if pos_contribution > T::MaxPosContribution::get() as u64 {
-                        log::warn!("DCF: Validator {:?} relies heavily on PoS ({}%) - inference contribution: {}", 
-                                  validator, pos_contribution, poi_score);
-                    } else if poi_contribution > T::MaxPoiContribution::get() as u64 {
-                        log::warn!(
-                            "DCF: Validator {:?} relies heavily on PoI ({}%) - PoS score: {}",
-                            validator,
-                            poi_contribution,
-                            pos_score
-                        );
-                    }
-                }
             }
 
             log::info!(
-                "DCF: Generated {} validator proposals based on combined PoS/PoI scores",
+                "DCF: Generated {} validator proposals based on Trust Scores",
                 proposals.len()
             );
             proposals
         }
 
-        /// Get validator profile information with fresh PoS and PoI scores.
-        /// Returns: (combined_score, pos_score, poi_score, trust_score, uptime, inference_count, participation_rate, missed_blocks)
+        /// Get validator profile information using Trust Score (CHN-038 / CHN-039).
+        /// Returns: (trust_pct, standing_pct, inference_pct, trust_score, uptime, inference_count, participation_rate, missed_blocks)
         pub fn get_validator_profile(
             account_id: T::AccountId,
         ) -> Option<(u64, u64, u64, u64, u32, u32, u32, u32)> {
             ValidatorStates::<T>::get(&account_id).map(|state| {
-                // Fetch fresh PoS (stake) score from the PoS pallet
-                let stake = BalanceOf::<T>::default();
-                let pos_score = stake.saturated_into::<u64>();
+                let ts = Self::trust_score(&account_id);
+                let mut combined_score = (ts.total.deconstruct() / 10_000_000) as u64;
+                let standing_pct = (ts.standing.deconstruct() / 10_000_000) as u64;
+                let inference_pct = Self::inference_contribution(&account_id);
 
-                // Fetch fresh inference contribution from the PoI pallet
-                let poi_score = state.current.inference_score;
-
-                // Get current weights for score calculation
-                let pos_weight = if !PosWeight::<T>::exists() {
-                    T::DefaultPosWeight::get()
-                } else {
-                    PosWeight::<T>::get()
-                };
-                let poi_weight = if !PoiWeight::<T>::exists() {
-                    T::DefaultPoiWeight::get()
-                } else {
-                    PoiWeight::<T>::get()
-                };
-
-                // Calculate combined score using set weights
-                let mut combined_score = (pos_score.saturating_mul(pos_weight)
-                    + poi_score.saturating_mul(poi_weight))
-                    / T::PercentagePrecision::get() as u64;
-
-                // Cap the combined score at maximum allowed
                 if combined_score > T::MaxValidatorScore::get() {
                     combined_score = T::MaxValidatorScore::get();
                 }
 
-                // Get trust score (use stored value or calculate fresh)
                 let trust_score = ValidatorTrustScores::<T>::get(&account_id);
-
-                // Get additional profile information
                 let uptime = Self::validator_uptime(&account_id);
                 let inference_count = state.inference_count as u32;
 
                 (
-                    combined_score,              // Fresh calculated combined score
-                    pos_score,                   // Fresh PoS (stake) score
-                    poi_score,                   // Fresh inference contribution
-                    trust_score,                 // Current trust score
-                    uptime,                      // Validator uptime
-                    inference_count,             // Number of inferences
-                    state.participation_rate,    // Participation rate
-                    state.current.missed_blocks, // Missed blocks count
+                    combined_score,
+                    standing_pct,
+                    inference_pct,
+                    trust_score,
+                    uptime,
+                    inference_count,
+                    state.participation_rate,
+                    state.current.missed_blocks,
                 )
             })
         }
@@ -13391,7 +12985,8 @@ pub mod pallet {
         {
             let state = Self::validator_states(&validator)?;
             let stake = BalanceOf::<T>::default();
-            let poi_score = state.current.inference_score;
+            let standing_score =
+                (Self::trust_score(&validator).standing.deconstruct() / 10_000_000) as u32;
             let status = if Self::is_validator_active(&validator) {
                 ValidatorStatus::Active
             } else {
@@ -13400,7 +12995,7 @@ pub mod pallet {
 
             Some(ValidatorProfile {
                 stake,
-                poi_score: poi_score as u32,
+                standing_score,
                 final_score: state.current.final_score,
                 trust_score: state.trust_score,
                 status,
@@ -13416,14 +13011,15 @@ pub mod pallet {
         /// Get detailed score breakdown for a validator
         pub fn get_validator_score_breakdown(validator: T::AccountId) -> Option<ScoreBreakdown> {
             let state = Self::validator_states(&validator)?;
-            let pos_weight = Self::pos_weight();
-            let poi_weight = Self::poi_weight();
+            let ts = Self::trust_score(&validator);
 
             Some(ScoreBreakdown {
-                pos_score: state.current.stake_score,
-                poi_score: state.current.inference_score,
-                pos_weight,
-                poi_weight,
+                standing: (ts.standing.deconstruct() / 10_000_000) as u64,
+                performance: (ts.performance.deconstruct() / 10_000_000) as u64,
+                custody: (ts.custody.deconstruct() / 10_000_000) as u64,
+                sampling: (ts.sampling.deconstruct() / 10_000_000) as u64,
+                role: (ts.role.deconstruct() / 10_000_000) as u64,
+                attestation: (ts.attestation.deconstruct() / 10_000_000) as u64,
                 final_score: state.current.final_score,
                 trust_score: state.trust_score,
             })
@@ -13521,9 +13117,8 @@ pub mod pallet {
                 .unwrap_or(0)
         }
 
-        /// Get consensus weights
         pub fn consensus_weights() -> (u64, u64) {
-            (PosWeight::<T>::get(), PoiWeight::<T>::get())
+            (0, 0)
         }
 
         /// Get governance mode
@@ -13563,7 +13158,7 @@ pub mod pallet {
                 .unwrap_or_default()
         }
 
-        // execute_slash_validator, execute_slash_validator_with_reason, distribute_rewards, execute_reward_validator, and execute_reward_validator_with_reason moved to pallet-cerulea-pos.
+        // execute_slash_validator, execute_slash_validator_with_reason, distribute_rewards, execute_reward_validator, and execute_reward_validator_with_reason moved to pallet-cerulea-registry.
 
         /// Execute ejection action on a validator
         fn execute_eject_validator(
@@ -13613,12 +13208,8 @@ pub mod pallet {
                 // Get initial inference score from the inference module
                 let inference_score = Self::inference_contribution(validator);
 
-                // Calculate initial final score
-                let pos_weight = Self::pos_weight();
-                let poi_weight = Self::poi_weight();
-                let mut final_score = (stake_score.saturating_mul(pos_weight)
-                    + inference_score.saturating_mul(poi_weight))
-                    / T::PercentagePrecision::get() as u64;
+                let mut final_score =
+                    (Self::trust_score(validator).total.deconstruct() / 10_000_000) as u64;
                 if final_score > T::MaxValidatorScore::get() {
                     final_score = T::MaxValidatorScore::get();
                 }
@@ -13865,25 +13456,6 @@ pub mod pallet {
         }
 
         /// Get validator's current consensus weights contribution (for runtime API).
-        pub fn get_validator_consensus_contribution(
-            validator: &T::AccountId,
-        ) -> Option<(u64, u64, u64)> {
-            ValidatorStates::<T>::get(validator).map(|state| {
-                let precision = u128::from(T::PercentagePrecision::get());
-                let contribution = |score: u64, weight: u64| {
-                    (u128::from(score) * u128::from(weight) / precision)
-                        .min(u128::from(u64::MAX)) as u64
-                };
-                let pos_contribution = contribution(state.current.stake_score, Self::pos_weight());
-                let poi_contribution = contribution(state.current.inference_score, Self::poi_weight());
-                (
-                    pos_contribution,
-                    poi_contribution,
-                    state.current.final_score,
-                )
-            })
-        }
-
         /// Get epoch settings (for runtime API).
         pub fn get_epoch_config() -> EpochConfig {
             Self::epoch_config()
@@ -14009,8 +13581,10 @@ pub mod pallet {
 
             for validator in validators_to_check {
                 if let Some(state) = ValidatorStates::<T>::get(&validator) {
-                    // Check if validator score is below threshold
-                    if state.current.final_score < min_score {
+                    // CHN-040: A new validator enters at zero standing and rises over a 180-epoch ramp.
+                    if current_epoch >= crate::engines::standing::DEFAULT_RAMP_EPOCHS
+                        && state.current.final_score < min_score
+                    {
                         log::warn!(
                             "DCF: Validator {:?} has low score: {}, ejecting",
                             validator,
@@ -14276,11 +13850,11 @@ pub mod pallet {
             // Add the validator to pending join actions
             PendingValidatorActions::<T>::insert(validator, ValidatorAction::Join);
 
-            // Get the validator's stake amount from pos storage
+            // Get the validator's stake amount from registry storage
             let stake_amount = BalanceOf::<T>::default();
 
             // Emit events to indicate automatic addition
-            Self::deposit_event_with_evm_compat(Event::ValidatorJoined {
+            Self::deposit_event(Event::ValidatorJoined {
                 validator: validator.clone(),
                 stake_amount,
             });
@@ -14341,34 +13915,8 @@ pub mod pallet {
                 _ => {
                     // Create governance proposal for manual/slashing-based ejections
                     let proposal_id = NextProposalId::<T>::get();
-                    let system_account = T::AccountId::decode(&mut &[0u8; 32][..]).unwrap_or_else(|_| {
-                        // Fallback: use the first validator as proposer
-                        Self::active_validators().first().cloned().unwrap_or_else(|| {
-                            // Ultimate fallback: decode from a known pattern
-                            T::AccountId::decode(&mut &[1u8; 32][..])
-                                .unwrap_or_else(|_| {
-                                    // If even the fallback fails, use first active validator
-                                    Self::active_validators().first().cloned()
-                                        .unwrap_or_else(|| {
-                                            // Ultimate fallback: use first validator from set
-                                            Self::validator_set().first().cloned()
-                                                .unwrap_or_else(|| {
-                                                    // Last resort: decode from known pattern
-                                                    T::AccountId::decode(&mut &[2u8; 32][..])
-                                                        .unwrap_or_else(|_| {
-                                                            // Create a zero account if decode fails
-                                                            // Use the first validator as fallback
-                                                            Self::validator_set().first().cloned()
-                                                                .unwrap_or_else(|| {
-                                                                    // If no validators exist, panic as this is a critical error
-                                                                    panic!("No validators available and cannot create fallback account");
-                                                                })
-                                                        })
-                                                })
-                                        })
-                                })
-                        })
-                    });
+                    let system_account = T::AccountId::decode(&mut &[0u8; 32][..])
+                        .map_err(|_| Error::<T>::InvalidScore)?;
 
                     let action = ProposalAction::Eject {
                         validator: validator.clone(),
@@ -14402,7 +13950,7 @@ pub mod pallet {
             }
         }
 
-        // cleanup_recently_removed_validators and process_expired_leave_requests removed because cooldowns are managed by pallet-cerulea-pos.
+        // cleanup_recently_removed_validators and process_expired_leave_requests removed because cooldowns are managed by pallet-cerulea-registry.
 
         /// Emit DCF health metrics for monitoring
         fn emit_dcf_health_metrics(block_number: u32) {
@@ -14469,27 +14017,9 @@ pub mod pallet {
             let mut updated_count = 0u32;
 
             for validator in validators.iter() {
-                // Update PoS score from stake.
-                // The raw stake (e.g. 8_000_000_000_000_000_000) overflows u64, so
-                // we scale it down to a sane u64 range before storing in stake_score.
-                // We use the same VOTE_WEIGHT_SCALE (32_000) reference point as the
-                // Registry pallet so that stake_score reflects relative weight correctly.
-                let raw_stake = 0u128;
-                let total_stake: u128 = 0u128;
-                const STAKE_SCORE_SCALE: u128 = 32_000u128;
-                let stake_score: u64 = if total_stake > 0 {
-                    (raw_stake.saturating_mul(STAKE_SCORE_SCALE) / total_stake) as u64
-                } else {
-                    0
-                };
-
-                // Update inference contribution from inference results
                 let inference_score = Self::inference_contribution(validator);
-
-                // Update validator state with fresh scores
                 if let Ok(()) = ValidatorStates::<T>::try_mutate(validator, |maybe_state| {
                     let state = maybe_state.as_mut().ok_or(Error::<T>::ValidatorNotFound)?;
-                    state.current.stake_score = stake_score;
                     state.current.inference_score = inference_score;
                     Ok::<(), Error<T>>(())
                 })
@@ -15394,8 +14924,6 @@ pub mod pallet {
                 ParameterType::EpochLength => config.epoch_length.current.encode(),
                 ParameterType::MinStake => config.min_stake.current.encode(),
                 ParameterType::MaxValidators => config.max_validators.current.encode(),
-                ParameterType::PosWeight => config.pos_weight.current.encode(),
-                ParameterType::PoiWeight => config.poi_weight.current.encode(),
                 ParameterType::MinPerformanceScore => config.min_performance_score.current.encode(),
                 ParameterType::HighPerformanceScore => {
                     config.high_performance_score.current.encode()
@@ -15493,36 +15021,6 @@ pub mod pallet {
                         Error::<T>::ParameterOutOfRange
                     );
                     config.max_validators.current = new_value;
-                }
-                ParameterType::PosWeight => {
-                    let new_value: u64 = Decode::decode(&mut &value[..])
-                        .map_err(|_| Error::<T>::InvalidParameterType)?;
-                    ensure!(
-                        new_value >= config.pos_weight.min && new_value <= config.pos_weight.max,
-                        Error::<T>::ParameterOutOfRange
-                    );
-                    // Ensure PoS + PoI weights sum to precision factor
-                    let poi_weight = config.poi_weight.current;
-                    ensure!(
-                        new_value + poi_weight == T::PercentagePrecision::get() as u64,
-                        Error::<T>::InvalidWeight
-                    );
-                    config.pos_weight.current = new_value;
-                }
-                ParameterType::PoiWeight => {
-                    let new_value: u64 = Decode::decode(&mut &value[..])
-                        .map_err(|_| Error::<T>::InvalidParameterType)?;
-                    ensure!(
-                        new_value >= config.poi_weight.min && new_value <= config.poi_weight.max,
-                        Error::<T>::ParameterOutOfRange
-                    );
-                    // Ensure PoS + PoI weights sum to precision factor
-                    let pos_weight = config.pos_weight.current;
-                    ensure!(
-                        pos_weight + new_value == T::PercentagePrecision::get() as u64,
-                        Error::<T>::InvalidWeight
-                    );
-                    config.poi_weight.current = new_value;
                 }
                 ParameterType::MinPerformanceScore => {
                     let new_value: u64 = Decode::decode(&mut &value[..])
@@ -15779,16 +15277,6 @@ pub mod pallet {
             value: &BoundedVec<u8, ConstU32<64>>,
         ) -> Result<(), Error<T>> {
             match parameter {
-                ParameterType::PosWeight => {
-                    let new_value: u64 = Decode::decode(&mut &value[..])
-                        .map_err(|_| Error::<T>::InvalidParameterType)?;
-                    PosWeight::<T>::put(new_value);
-                }
-                ParameterType::PoiWeight => {
-                    let new_value: u64 = Decode::decode(&mut &value[..])
-                        .map_err(|_| Error::<T>::InvalidParameterType)?;
-                    PoiWeight::<T>::put(new_value);
-                }
                 ParameterType::TrustScoreUptimeWeight => {
                     let new_value: u32 = Decode::decode(&mut &value[..])
                         .map_err(|_| Error::<T>::InvalidParameterType)?;

@@ -37,6 +37,8 @@ describe('Cerulea Dashboard', () => {
     expect(tDashboard('dashboard.retry', 'hi')).toBe('Read again');
     expect(tDashboard('dashboard.panel.billing.label', 'es')).toBe('Billing');
     expect(tDashboard('dashboard.keys.rotate', 'fr')).toBe('Rotate');
+    expect(tDashboard('dashboard.keys.copy', 'hi')).toBe('Copy');
+    expect(tDashboard('dashboard.panelIndex', 'es')).toBe('PANEL');
   });
 
   it('formats audit log rows into escaped CSV for export (DSH-010)', () => {
@@ -81,6 +83,9 @@ describe('Cerulea Dashboard', () => {
       );
       expect(html.length).toBeGreaterThan(0);
       expect(html).not.toContain('<pre');
+      if (panel.id === 'networks' || panel.id === 'nodes') {
+        expect(html).toContain('No live records found for this panel yet.');
+      }
     }
   });
 });

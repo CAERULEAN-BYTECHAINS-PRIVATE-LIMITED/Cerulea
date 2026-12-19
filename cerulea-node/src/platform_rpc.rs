@@ -783,8 +783,11 @@ where
         Ok(ValidatorDetail {
             account: account.clone(),
             trust_score: breakdown.as_ref().map(|held| held.final_score).unwrap_or(0),
-            standing: breakdown.as_ref().map(|held| held.trust_score).unwrap_or(0),
-            performance: breakdown.as_ref().map(|held| held.pos_score).unwrap_or(0),
+            standing: breakdown
+                .as_ref()
+                .map(|held| held.standing)
+                .unwrap_or(0),
+            performance: breakdown.as_ref().map(|held| held.performance).unwrap_or(0),
             custody: custody_share,
             authored_blocks,
             missed_slots,

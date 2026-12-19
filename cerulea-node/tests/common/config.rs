@@ -18,7 +18,7 @@ pub struct PropertyTestConfig {
     pub max_validators: usize,
     /// Maximum block number to generate for testing
     pub max_block_number: u32,
-    /// Maximum score value to generate for PoS/PoI testing
+    /// Maximum score value to generate for Standing Engine testing
     pub max_score: u32,
     /// Whether to enable verbose logging during property tests
     pub verbose_logging: bool,
@@ -82,11 +82,15 @@ pub struct TestConfig {
     pub validators: Vec<AccountId>,
     /// Initial stake amounts for validators
     pub stakes: Vec<(AccountId, Balance)>,
-    /// Initial PoS scores for validators
-    pub pos_scores: Vec<(AccountId, u32)>,
-    /// Initial inference shares for validators
-    pub poi_scores: Vec<(AccountId, u32)>,
-    /// Consensus weights (pos_weight, poi_weight)
+    /// Initial standing scores for validators (40% public-access)
+    pub standing_scores: Vec<(AccountId, u32)>,
+    /// Initial operational performance scores for validators (30% public-access, 25% private)
+    pub service_scores: Vec<(AccountId, u32)>,
+    /// Initial custody proof scores for validators (20% public-access, 15% private)
+    pub custody_scores: Vec<(AccountId, u32)>,
+    /// Initial verification sampling scores for validators (10% public-access)
+    pub sampling_scores: Vec<(AccountId, u32)>,
+    /// Trust Score weights (standing_weight, service_weight)
     pub consensus_weights: (u64, u64),
     /// Length of each epoch in blocks
     pub epoch_length: u32,
@@ -101,9 +105,11 @@ impl Default for TestConfig {
         Self {
             validators: Vec::new(),
             stakes: Vec::new(),
-            pos_scores: Vec::new(),
-            poi_scores: Vec::new(),
-            consensus_weights: (60, 40), // 60% PoS, 40% PoI
+            standing_scores: Vec::new(),
+            service_scores: Vec::new(),
+            custody_scores: Vec::new(),
+            sampling_scores: Vec::new(),
+            consensus_weights: (40, 60), // 40% standing, 60% operational/service (30% perf + 20% custody + 10% sampling)
             epoch_length: 100,
             enable_cerulea_extensions: true,
             expose_unsafe_methods: false,
@@ -129,21 +135,33 @@ impl TestConfig {
         self
     }
 
-    /// Set the initial PoS scores for validators
-    pub fn with_pos_scores(mut self, scores: Vec<(AccountId, u32)>) -> Self {
-        self.pos_scores = scores;
+    /// Set the initial standing scores for validators
+    pub fn with_standing_scores(mut self, scores: Vec<(AccountId, u32)>) -> Self {
+        self.standing_scores = scores;
         self
     }
 
-    /// Set the initial inference shares for validators
-    pub fn with_poi_scores(mut self, scores: Vec<(AccountId, u32)>) -> Self {
-        self.poi_scores = scores;
+    /// Set the initial service/performance scores for validators
+    pub fn with_service_scores(mut self, scores: Vec<(AccountId, u32)>) -> Self {
+        self.service_scores = scores;
         self
     }
 
-    /// Set the consensus weights for PoS and PoI
-    pub fn with_consensus_weights(mut self, pos_weight: u64, poi_weight: u64) -> Self {
-        self.consensus_weights = (pos_weight, poi_weight);
+    /// Set the initial custody proof scores for validators
+    pub fn with_custody_scores(mut self, scores: Vec<(AccountId, u32)>) -> Self {
+        self.custody_scores = scores;
+        self
+    }
+
+    /// Set the initial verification sampling scores for validators
+    pub fn with_sampling_scores(mut self, scores: Vec<(AccountId, u32)>) -> Self {
+        self.sampling_scores = scores;
+        self
+    }
+
+    /// Set the Trust Score weights for standing and service components
+    pub fn with_consensus_weights(mut self, standing_weight: u64, service_weight: u64) -> Self {
+        self.consensus_weights = (standing_weight, service_weight);
         self
     }
 

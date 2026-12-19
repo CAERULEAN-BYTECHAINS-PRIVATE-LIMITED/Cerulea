@@ -119,6 +119,22 @@ export const GLOSSARY: Record<string, GlossaryEntry> = {
     term: 'RPC Endpoint',
     definition: 'A URL that external wallets and apps use to interact with your blockchain. Think of it as your blockchain\'s public API.',
   },
+  accessManifest: {
+    term: 'Access Manifest',
+    definition: 'A compiler-derived declaration of which collections and key spans an action reads or writes, enabling deterministic parallel execution.',
+  },
+  inclusionProof: {
+    term: 'Inclusion Proof',
+    definition: 'A Merkle proof demonstrating that a specific record belongs to a committed block state root without revealing unrelated records.',
+  },
+  residencyLock: {
+    term: 'Residency Lock',
+    definition: 'A deployment posture pinning storage and processing to a declared jurisdiction across every deployment stage.',
+  },
+  sovereignDeployment: {
+    term: 'Sovereign Deployment',
+    definition: 'A self-contained private blockchain deployment operating inside a dedicated jurisdiction boundary with air-gapped packaging.',
+  },
 };
 
 // Helper: look up a term and return its definition

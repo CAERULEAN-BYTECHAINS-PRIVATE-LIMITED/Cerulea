@@ -15,6 +15,12 @@ import {
   buildGovernmentTemplateBlueprint,
 } from '../services/government-catalog.js';
 import {
+  buildCustomerExitExport,
+  decryptSnapshotPayload,
+  runEncryptedBackupSnapshot,
+  runVersionTransition,
+} from '../services/ops-recovery.js';
+import {
   generateBase32Secret,
   generateRecoveryCodes,
   canonicalHash,
@@ -268,6 +274,17 @@ export const PLATFORM_ROUTE_MANIFEST: RouteManifestEntry[] = [
   { method: 'GET', path: '/api/v1/deployments/:id/assets/manifest.json', auth: 'public', summary: 'Generated application web manifest' },
   { method: 'GET', path: '/api/v1/deployments/:id/sdk.ts', auth: 'public', summary: 'Generated TypeScript SDK for deployment' },
 ];
+
+const GATED_TEMPLATE_IDS = new Set([
+  'enterprise-cbdc-settlement',
+  'enterprise-interbank-clearing',
+  'enterprise-sovereign-custody',
+  'enterprise-regulatory-reporting',
+  'govt-national-id-registry',
+  'govt-central-bank-ledger',
+  'govt-customs-clearance',
+  'govt-land-title-sovereign',
+]);
 
 const TEMPLATES = [
   { id: 'supply-chain', name: 'Supply Chain Provenance', division: 'enterprise', track: 'Supply & Trade', collections: ['shipments', 'checkpoints'], actions: ['createShipment', 'recordCheckpoint'] },
@@ -729,15 +746,36 @@ export async function handlePlatformRoutes(
   }
 
   // ── 5. Templates, Presets & Studio Tracks ───────────────────────────────────
-  if (method === 'GET' && pathname === '/api/templates') return sendJson(res, 200, { ok: true, templates: TEMPLATES }), true;
+  if (method === 'GET' && pathname === '/api/templates') {
+    const division = url.searchParams.get('division');
+    const templates = division
+      ? [...TEMPLATES].sort((a, b) => (a.division === division ? 0 : 1) - (b.division === division ? 0 : 1))
+      : TEMPLATES;
+    return sendJson(res, 200, { ok: true, templates }), true;
+  }
   const tplMatch = pathname.match(/^\/api\/templates\/([^/]+)(\/instantiate)?$/);
   if (tplMatch) {
     const [, tplId, inst] = tplMatch;
+    if (method === 'POST' && inst) {
+      const claims = await requireSession(req, ctx, networkGroup);
+      if (GATED_TEMPLATE_IDS.has(tplId) && !claims.isOperator) {
+        const lifted = (await ctx.store.getStateJson<string[]>(`lifted_template_gates:${claims.sub}`)) ?? [];
+        if (!lifted.includes(tplId)) {
+          throw new ApiError(403, 'TEMPLATE_GATED', `Template "${tplId}" is held behind a sales conversation and cannot be opened until the gate is lifted.`, 'Contact Cerulea sales or have an operator lift the template gate.');
+        }
+      }
+    }
     const tpl = TEMPLATES.find((t) => t.id === tplId);
     if (!tpl) throw new ApiError(404, 'TEMPLATE_NOT_FOUND', 'Template not found.', 'Check template ID.');
     if (method === 'GET' && !inst) return sendJson(res, 200, { ok: true, template: tpl }), true;
     if (method === 'POST' && inst) {
       const claims = await requireSession(req, ctx, networkGroup);
+      if ((tpl as { gated?: boolean }).gated && !claims.isOperator) {
+        const lifted = (await ctx.store.getStateJson<string[]>(`lifted_template_gates:${claims.sub}`)) ?? [];
+        if (!lifted.includes(tplId)) {
+          throw new ApiError(403, 'TEMPLATE_GATED', `Template "${tplId}" is held behind a sales conversation and cannot be opened until the gate is lifted.`, 'Contact Cerulea sales or have an operator lift the template gate.');
+        }
+      }
       const ws = (await ctx.store.listWorkspacesForUser(claims.sub))[0];
       const govTpl = GOVERNMENT_TEMPLATES.find((g) => g.id === tpl.id);
       const templateBlueprint = govTpl
@@ -773,7 +811,20 @@ export async function handlePlatformRoutes(
       return sendJson(res, 201, { ok: true, project: proj }), true;
     }
   }
-  if (method === 'GET' && pathname === '/api/presets/modules') return sendJson(res, 200, { ok: true, modules: MODULE_PRESETS }), true;
+  if (method === 'GET' && pathname === '/api/presets/modules') {
+    const division = url.searchParams.get('division');
+    const modules = division
+      ? MODULE_PRESETS.filter((m) => {
+          const modDiv = (m as { division?: string }).division;
+          return !modDiv || modDiv === 'shared' || modDiv === division;
+        }).sort((a, b) => {
+          const aMatch = (a as { division?: string }).division === division ? 0 : 1;
+          const bMatch = (b as { division?: string }).division === division ? 0 : 1;
+          return aMatch - bMatch;
+        })
+      : MODULE_PRESETS;
+    return sendJson(res, 200, { ok: true, modules }), true;
+  }
   const modMatch = pathname.match(/^\/api\/presets\/modules\/([^/]+)$/);
   if (method === 'GET' && modMatch) {
     const m = MODULE_PRESETS.find((x) => x.id === modMatch[1]);
@@ -897,6 +948,18 @@ export async function handlePlatformRoutes(
       return sendJson(res, 200, { ok: true, status: 'active' }), true;
     }
     if ((sub === 'rollback' || sub === 'upgrade') && method === 'POST') {
+      const raw = await readJsonBody(req).catch(() => ({}));
+      const body = (raw && typeof raw === 'object' ? raw : {}) as { targetVersion?: string };
+      if (body.targetVersion) {
+        const transition = await runVersionTransition({
+          store: ctx.store,
+          deployment: dep,
+          toVersion: body.targetVersion,
+          direction: sub === 'upgrade' ? 'upgrade' : 'downgrade',
+          actorId: claims.sub,
+        });
+        return sendJson(res, 200, { ok: true, deploymentId: dep.id, action: sub, transition }), true;
+      }
       const snaps = (await ctx.store.getStateJson<Array<{ id: string; blueprintHash?: string; createdAt: string }>>(`dep_snaps:${dep.id}`)) ?? [];
       const targetSnap = sub === 'rollback' ? snaps[snaps.length - 1] ?? null : null;
       const now = new Date().toISOString();
@@ -952,15 +1015,15 @@ export async function handlePlatformRoutes(
       }
     }
     if (sub === 'snapshots') {
-      const snaps = (await ctx.store.getStateJson<Array<{ id: string; digest: string; recordCount: number; createdAt: string }>>(`dep_snaps:${dep.id}`)) ?? [];
+      const snaps = (await ctx.store.getStateJson<Array<{ id: string; digest: string; encryptedAtRest?: boolean; recordCount: number; createdAt: string }>>(`dep_snaps:${dep.id}`)) ?? [];
       if (method === 'GET') return sendJson(res, 200, { ok: true, snapshots: snaps }), true;
       if (method === 'POST') {
-        const records = await ctx.store.listDeploymentRecords(dep.id, undefined, 1000, 0);
-        const snapId = `snap_${nanoid(8)}`;
-        const bundle = Buffer.from(JSON.stringify({ deploymentId: dep.id, blueprintHash: dep.blueprintHash, manifestJson: dep.manifestJson, records }), 'utf8');
-        const stored = await ctx.drivers.objects.put(`snapshots/${dep.id}/${snapId}.json`, bundle);
-        const s = { id: snapId, digest: stored.digest, recordCount: records.length, createdAt: new Date().toISOString() };
-        await ctx.store.setStateJson(`dep_snaps:${dep.id}`, [...snaps, s]);
+        const s = await runEncryptedBackupSnapshot({
+          store: ctx.store,
+          objects: ctx.drivers.objects,
+          deployment: dep,
+          keyEncryptionKey: ctx.config.keyEncryptionKey,
+        });
         return sendJson(res, 201, { ok: true, snapshot: s }), true;
       }
     }
@@ -988,7 +1051,8 @@ export async function handlePlatformRoutes(
       if (meta?.digest && meta.digest !== actualDigest) {
         throw new ApiError(409, 'SNAPSHOT_DIGEST_MISMATCH', 'Snapshot integrity check failed.', 'Select another verified snapshot.');
       }
-      const parsed = JSON.parse(buf.toString('utf8')) as { records?: Array<{ collection: string; recordKey: string; dataJson: string; actorId: string }> };
+      const decryptedJson = decryptSnapshotPayload(buf.toString('utf8'), ctx.config.keyEncryptionKey);
+      const parsed = JSON.parse(decryptedJson) as { records?: Array<{ collection: string; recordKey: string; dataJson: string; actorId: string }> };
       for (const r of parsed.records ?? []) {
         await ctx.store.insertDeploymentRecord({
           id: `rec_${nanoid(10)}`,
@@ -1200,27 +1264,10 @@ export async function handlePlatformRoutes(
             blocks: mapped.filter(matchesBlockQuery),
           }), true;
         }
-        const status = await rpcClient.getStatus();
-        const fallbackBlk = { height: status.finalizedHeight, hash: status.finalizedHash, author: 'validator-1', slotRank: 1, committee: ['validator-1', 'validator-2', 'validator-3'], timestamp: new Date().toISOString(), domainRoots: [status.finalizedHash], txCount: 0, commitWeight: 100 };
-        return sendJson(res, 200, {
-          ok: true,
-          blocks: matchesBlockQuery(fallbackBlk) ? [fallbackBlk] : [],
-        }), true;
-      } catch { /* fall through to local deployment state if node unreachable */ }
+        return sendJson(res, 200, { ok: true, blocks: [] }), true;
+      } catch { /* node unreachable */ }
     }
-    const deps = await ctx.store.listDeployments();
-    const blocks = deps.map((d, idx) => ({
-      height: idx + 1,
-      hash: `0x${sha256Hex(`blk-${d.id}-${d.blueprintHash}`)}`,
-      author: 'validator-1',
-      slotRank: 1,
-      committee: ['validator-1', 'validator-2', 'validator-3'],
-      timestamp: d.updatedAt,
-      domainRoots: [d.blueprintHash],
-      txCount: 1,
-      commitWeight: 100,
-    }));
-    return sendJson(res, 200, { ok: true, blocks }), true;
+    return sendJson(res, 200, { ok: true, blocks: [] }), true;
   }
   const expBlk = pathname.match(/^\/api\/explorer\/blocks\/([^/]+)$/);
   if (method === 'GET' && expBlk) {
@@ -1476,9 +1523,9 @@ export async function handlePlatformRoutes(
             finalizedHash,
           }), true;
         }
-      } catch { /* fallback */ }
+      } catch { /* node unreachable */ }
     }
-    return sendJson(res, 200, { ok: true, blockHeight: 1, finalityMs: 1500, rateTps: 0 }), true;
+    return sendJson(res, 200, { ok: true, blockHeight: 0, finalityMs: 0, rateTps: 0 }), true;
   }
   const supItem = pathname.match(/^\/api\/support\/([^/]+)$/);
   if (supItem && (method === 'GET' || method === 'PATCH')) {
@@ -1619,7 +1666,17 @@ export async function handlePlatformRoutes(
         throw new ApiError(409, 'CHAIN_EXPORT_UNAVAILABLE', 'This endpoint cannot yet export every on-chain record.', 'Read a named collection through the chain records endpoint.');
       }
       const raw = await readJsonBody(req).catch(() => ({}));
-      const body = (raw && typeof raw === 'object' ? raw : {}) as { subjectId?: string };
+      const body = (raw && typeof raw === 'object' ? raw : {}) as { subjectId?: string; mode?: 'exit' | 'standard' };
+      if (body.mode === 'exit') {
+        const { project, blueprint } = await loadDeploymentBlueprint(ctx.store, dep);
+        const exitBundle = await buildCustomerExitExport({
+          store: ctx.store,
+          deployment: dep,
+          blueprint: blueprint as Record<string, unknown>,
+          appName: project.name,
+        });
+        return sendJson(res, 200, { ok: true, ...exitBundle }), true;
+      }
       if (typeof body.subjectId === 'string' && body.subjectId.trim()) {
         const subjectExport = await new PrivacyGovernanceService(ctx.store).exportSubjectData({
           deploymentId: dep.id,

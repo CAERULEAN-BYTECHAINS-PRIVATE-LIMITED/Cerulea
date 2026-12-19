@@ -1053,23 +1053,11 @@ impl_runtime_apis! {
             pallet_cerulea_dcf::Pallet::<Runtime>::current_epoch()
         }
 
-        fn get_validator_stake_score(validator: AccountId) -> u64 {
-            pallet_cerulea_dcf::Pallet::<Runtime>::validator_states(&validator)
-                .map(|state| state.current.stake_score)
-                .unwrap_or_default()
-        }
-
-        fn get_validator_inference_score(validator: AccountId) -> u64 {
-            pallet_cerulea_dcf::Pallet::<Runtime>::validator_states(&validator)
-                .map(|state| state.current.inference_score)
-                .unwrap_or_default()
-        }
-
         fn get_consensus_weights() -> (u64, u64) {
-            (
-                pallet_cerulea_dcf::Pallet::<Runtime>::pos_weight(),
-                pallet_cerulea_dcf::Pallet::<Runtime>::poi_weight()
-            )
+            match pallet_cerulea_dcf::DeploymentChainKind::<Runtime>::get() {
+                pallet_cerulea_dcf::engines::standing::ChainKind::PublicAccess => (40, 60),
+                pallet_cerulea_dcf::engines::standing::ChainKind::Private => (60, 40),
+            }
         }
 
         fn is_validator_active(validator: AccountId) -> bool {
@@ -1150,10 +1138,6 @@ impl_runtime_apis! {
 
         fn get_governance_mode() -> bool {
             pallet_cerulea_dcf::Pallet::<Runtime>::get_governance_mode()
-        }
-
-        fn get_validator_consensus_contribution(validator: AccountId) -> Option<(u64, u64, u64)> {
-            pallet_cerulea_dcf::Pallet::<Runtime>::get_validator_consensus_contribution(&validator)
         }
 
         fn get_epoch_config() -> pallet_cerulea_dcf::EpochConfig {

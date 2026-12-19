@@ -50,8 +50,7 @@ exec "$BINARY" \
     --charlie \
     --rpc-port 9946 \
     --prometheus-port 9617 \
-    --unsafe-rpc-external \
-    --rpc-cors all \
+    --rpc-cors "${CERULEA_RPC_CORS_ORIGINS:-http://127.0.0.1:3000}" \
     --no-mdns \
     --listen-addr /ip4/127.0.0.1/tcp/30335 \
     --validator \

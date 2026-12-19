@@ -297,27 +297,13 @@ fn the_standing_interface_answers_for_the_genesis_validator() {
             <Api as DcfApi<Block, AccountId, Balance, BlockNumber>>::get_current_epoch(),
             0
         );
-        assert_eq!(
-            <Api as DcfApi<Block, AccountId, Balance, BlockNumber>>::get_validator_stake_score(
-                bob()
-            ),
-            0
-        );
-        assert_eq!(
-            <Api as DcfApi<Block, AccountId, Balance, BlockNumber>>::get_validator_inference_score(
-                bob()
-            ),
-            0
-        );
         let (first, second) =
             <Api as DcfApi<Block, AccountId, Balance, BlockNumber>>::get_consensus_weights();
-        assert_eq!(
-            (first, second),
-            (
-                pallet_cerulea_dcf::Pallet::<Runtime>::pos_weight(),
-                pallet_cerulea_dcf::Pallet::<Runtime>::poi_weight()
-            )
-        );
+        let expected_weights = match pallet_cerulea_dcf::DeploymentChainKind::<Runtime>::get() {
+            pallet_cerulea_dcf::engines::standing::ChainKind::PublicAccess => (40, 60),
+            pallet_cerulea_dcf::engines::standing::ChainKind::Private => (60, 40),
+        };
+        assert_eq!((first, second), expected_weights);
         assert!(
             <Api as DcfApi<Block, AccountId, Balance, BlockNumber>>::get_validator_score_history(
                 bob()
@@ -374,7 +360,6 @@ fn the_standing_interface_answers_for_the_genesis_validator() {
         );
         let _ = <Api as DcfApi<Block, AccountId, Balance, BlockNumber>>::get_recent_epochs(3);
         let _ = <Api as DcfApi<Block, AccountId, Balance, BlockNumber>>::get_governance_mode();
-        let _ = <Api as DcfApi<Block, AccountId, Balance, BlockNumber>>::get_validator_consensus_contribution(alice());
         let epoch = <Api as DcfApi<Block, AccountId, Balance, BlockNumber>>::get_epoch_config();
         assert_eq!(epoch.blocks_per_epoch, 100);
         let _ = <Api as DcfApi<Block, AccountId, Balance, BlockNumber>>::get_validator_epoch_stats(alice(), 0);

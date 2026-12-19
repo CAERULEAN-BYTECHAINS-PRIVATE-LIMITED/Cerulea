@@ -1,0 +1,24 @@
+Control: P10-023
+Commit: 1c8bedc
+Timestamp: 2026-12-18T05:46:10.388Z
+Command: npm --prefix platform/apps/apis test -- --run src/apis.test.ts
+Status: PASS
+---
+
+> apis@0.1.0 test
+> vitest run --run src/apis.test.ts
+
+
+[1m[7m[36m RUN [39m[27m[22m [36mv2.1.8 [39m[90mC:/Users/bharat/Downloads/Cerulea/platform/apps/apis[39m
+
+ [32m✓[39m src/apis.test.ts [2m([22m[2m25 tests[22m[2m)[22m[33m 3819[2mms[22m[39m
+   [33m[2m✓[22m[39m Cerulea APIs control plane[2m > [22menforces RBAC, access keys, build-state version lock, SSR app, GraphQL, and operator routes [33m330[2mms[22m[39m
+   [33m[2m✓[22m[39m Cerulea APIs control plane[2m > [22menforces X-Cerulea-Key scoping/revocation/query rules, Stripe webhooks, S3 SigV4, RPC client, and real compiler/snapshot handlers [33m826[2mms[22m[39m
+   [33m[2m✓[22m[39m Cerulea APIs control plane[2m > [22menforces operator platform_health capability, scopes diagnostics logs per deployment, partitions knowledge, and runs 4-feed intelligence with checkpoints (API-095, API-097, API-098) [33m566[2mms[22m[39m
+
+[2m Test Files [22m [1m[32m1 passed[39m[22m[90m (1)[39m
+[2m      Tests [22m [1m[32m25 passed[39m[22m[90m (25)[39m
+[2m   Start at [22m 11:16:50
+[2m   Duration [22m 6.63s[2m (transform 607ms, setup 0ms, collect 1.91s, tests 3.82s, environment 0ms, prepare 334ms)[22m
+
+

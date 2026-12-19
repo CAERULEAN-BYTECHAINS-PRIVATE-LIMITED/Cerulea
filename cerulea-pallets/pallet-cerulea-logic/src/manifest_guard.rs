@@ -126,4 +126,66 @@ mod tests {
             assert!(res.is_err());
         });
     }
+
+    #[test]
+    fn guard_enforces_exact_prefix_and_full_key_ranges() {
+        let manifest = AccessManifest {
+            action: ActionId::new("span_action"),
+            reads: alloc::vec![
+                AccessEntry {
+                    collection: CollectionId::new("exact_col"),
+                    range: KeyRange::Exact(b"key_1".to_vec()),
+                },
+                AccessEntry {
+                    collection: CollectionId::new("prefix_col"),
+                    range: KeyRange::Prefix(b"dept_".to_vec()),
+                },
+            ],
+            writes: alloc::vec![AccessEntry {
+                collection: CollectionId::new("full_col"),
+                range: KeyRange::Full,
+            }],
+            class: TransactionClass::Standard,
+        };
+
+        let mut guard = ManifestGuard::new(&manifest);
+        assert!(guard.check_read(&CollectionId::new("exact_col"), &KeyRange::Exact(b"key_1".to_vec())));
+        assert!(guard.check_read(&CollectionId::new("prefix_col"), &KeyRange::Exact(b"dept_finance".to_vec())));
+        assert!(guard.check_write(&CollectionId::new("full_col"), &KeyRange::Exact(b"anything".to_vec())));
+        assert!(guard.verdict().is_ok());
+
+        // Out-of-prefix read latches sticky refusal
+        assert!(!guard.check_read(&CollectionId::new("prefix_col"), &KeyRange::Exact(b"other_key".to_vec())));
+        let err = guard.verdict().expect_err("sticky refusal recorded");
+        assert_eq!(err.operation, "read");
+        assert_eq!(err.collection, "prefix_col");
+
+        // Subsequent undeclared write does not overwrite the original breach verdict
+        assert!(!guard.check_write(&CollectionId::new("exact_col"), &KeyRange::Exact(b"key_1".to_vec())));
+        let still = guard.verdict().expect_err("first breach retained");
+        assert_eq!(still.operation, "read");
+        assert_eq!(still.collection, "prefix_col");
+    }
+
+    #[test]
+    fn undeclared_write_aborts_even_when_read_was_declared() {
+        crate::mock::new_test_ext().execute_with(|| {
+            let manifest = AccessManifest {
+                action: ActionId::new("read_only_action"),
+                reads: alloc::vec![AccessEntry {
+                    collection: CollectionId::new("records"),
+                    range: KeyRange::Full,
+                }],
+                writes: alloc::vec![],
+                class: TransactionClass::Routine,
+            };
+
+            let res = run_guarded_in_domain(&manifest, |guard| {
+                assert!(guard.check_read(&CollectionId::new("records"), &KeyRange::Exact(b"r1".to_vec())));
+                let _ignored = guard.check_write(&CollectionId::new("records"), &KeyRange::Exact(b"r1".to_vec()));
+                Ok(())
+            });
+            assert!(res.is_err());
+        });
+    }
 }

@@ -18,7 +18,7 @@ mod support;
 
 use cerulea_runtime::{AccountId, Runtime, RuntimeOrigin};
 use frame_support::{assert_noop, assert_ok, BoundedVec};
-use pallet_cerulea_dvf::engines::admission::licence::{
+use pallet_cerulea_registry::engines::admission::licence::{
     attestation_payload, LicenceAttestation, LicenceClass,
 };
 use pallet_cerulea_schema::primitives::DeploymentId;
@@ -29,7 +29,7 @@ use support::*;
 type Tier = pallet_cerulea_tier::Pallet<Runtime>;
 type Relayer = pallet_cerulea_relayer::Pallet<Runtime>;
 type Operator = pallet_cerulea_operator::Pallet<Runtime>;
-type Validators = pallet_cerulea_dvf::Pallet<Runtime>;
+type Validators = pallet_cerulea_registry::Pallet<Runtime>;
 
 /// The deployment the tests administer.
 const DEPLOYMENT: DeploymentId = [0xc4; 32];
@@ -251,7 +251,7 @@ fn a_validator_joins_under_a_licence_the_control_plane_signed() {
 
         assert_noop!(
             Validators::join_validators(RuntimeOrigin::signed(validator.clone()), None),
-            pallet_cerulea_dvf::Error::<Runtime>::LicenceRequired
+            pallet_cerulea_registry::Error::<Runtime>::LicenceRequired
         );
 
         let held = licence(validator.clone(), 1_000, 1);
@@ -262,7 +262,7 @@ fn a_validator_joins_under_a_licence_the_control_plane_signed() {
                 held.clone(),
                 foreign().sign(&payload).0
             ),
-            pallet_cerulea_dvf::Error::<Runtime>::LicenceSignatureRejected
+            pallet_cerulea_registry::Error::<Runtime>::LicenceSignatureRejected
         );
         let expired = licence(validator.clone(), 1, 1);
         assert_noop!(
@@ -271,7 +271,7 @@ fn a_validator_joins_under_a_licence_the_control_plane_signed() {
                 expired.clone(),
                 issuer.sign(&attestation_payload(&expired)).0
             ),
-            pallet_cerulea_dvf::Error::<Runtime>::LicenceLapsed
+            pallet_cerulea_registry::Error::<Runtime>::LicenceLapsed
         );
         assert_noop!(
             Validators::submit_validator_licence(
@@ -279,7 +279,7 @@ fn a_validator_joins_under_a_licence_the_control_plane_signed() {
                 held.clone(),
                 issuer.sign(&payload).0
             ),
-            pallet_cerulea_dvf::Error::<Runtime>::LicenceHolderMismatch
+            pallet_cerulea_registry::Error::<Runtime>::LicenceHolderMismatch
         );
 
         assert_ok!(Validators::submit_validator_licence(
@@ -293,12 +293,12 @@ fn a_validator_joins_under_a_licence_the_control_plane_signed() {
                 held.clone(),
                 issuer.sign(&payload).0
             ),
-            pallet_cerulea_dvf::Error::<Runtime>::LicenceReplayed
+            pallet_cerulea_registry::Error::<Runtime>::LicenceReplayed
         );
         assert_ok!(Validators::join_validators(
             RuntimeOrigin::signed(validator.clone()),
             None
         ));
-        assert!(pallet_cerulea_dvf::ValidatorSet::<Runtime>::get().contains(&validator));
+        assert!(pallet_cerulea_registry::ValidatorSet::<Runtime>::get().contains(&validator));
     });
 }

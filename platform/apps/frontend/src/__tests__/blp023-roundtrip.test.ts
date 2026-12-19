@@ -67,6 +67,7 @@ describe('BLP-023 Studio disclosure-level and step-screen Blueprint round-trip',
   beforeAll(async () => {
     tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'cerulea-frontend-blp023-'));
     const config = loadConfig({
+      NODE_ENV: 'test',
       CERULEA_MODE: 'local',
       CERULEA_TOKEN_SECRET: 'test-secret-0123456789',
       CERULEA_OPERATOR_ADDRESSES: 'operator@cerulea.io',

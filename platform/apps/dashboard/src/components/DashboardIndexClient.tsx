@@ -77,7 +77,7 @@ export default function DashboardIndexClient() {
                 }}
               >
                 <div style={{ fontSize: 12, color: tokens.accent, fontWeight: 700, letterSpacing: '0.04em' }}>
-                  PANEL {idx + 1}
+                  {tDashboard('dashboard.panelIndex')} {idx + 1}
                 </div>
                 <div style={{ fontSize: 18, fontWeight: 700, marginTop: 6 }}>{tDashboard(labelKey)}</div>
                 <p style={{ fontSize: 14, color: tokens.textSecondary, margin: '0.4rem 0 0' }}>

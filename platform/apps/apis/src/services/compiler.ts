@@ -1,3 +1,4 @@
+import { getTierRecoveryTargets } from '../drivers/payments.js';
 import { canonicalHash } from '../security/crypto.js';
 
 export type TransactionClass = 'routine' | 'financial' | 'structural' | 'constitutional';
@@ -532,6 +533,7 @@ export function deriveActionManifest(
 export interface CompileOptions {
   division?: 'dapps' | 'enterprise' | 'govt' | string;
   residency?: string;
+  tierId?: string;
 }
 
 /**
@@ -887,6 +889,7 @@ export function compileBlueprint(
           target: 'local',
           substrate: projectSubstrate,
           nodeCount: genesisState.validatorCount,
+          recovery: getTierRecoveryTargets(compileOptions?.tierId, compileOptions?.division),
         },
         security: {
           residency: compileOptions?.residency ?? 'local',

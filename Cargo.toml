@@ -11,7 +11,7 @@ members = [
     "cerulea-runtime",
     "cerulea-pallets/pallet-cerulea-dcf",
     "tools",
-    "cerulea-node/src/cerulea-consensus",
+    "cerulea-consensus",
     "cerulea-pallets/pallet-cerulea-registry",
     "cerulea-pallets/pallet-cerulea-custody",
     "cerulea-blueprint",
@@ -40,6 +40,7 @@ resolver = "2"
 
 [workspace.dependencies]
 cerulea-runtime= { path = "./cerulea-runtime", default-features = false }
+cerulea-consensus = { path = "./cerulea-consensus" }
 cerulea-blueprint = { path = "./cerulea-blueprint", default-features = false }
 cerulea-primitives = { path = "./cerulea-primitives", default-features = false }
 cerulea-platform-api = { path = "./cerulea-platform-api", default-features = false }

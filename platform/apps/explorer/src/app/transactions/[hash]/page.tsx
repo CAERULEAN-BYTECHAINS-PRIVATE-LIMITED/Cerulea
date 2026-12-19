@@ -60,7 +60,7 @@ export default async function TransactionDetailPage({ params }: { params: Promis
               <div><strong>{tExplorer('explorer.col.domain', 'en')}:</strong> {String(tx.domain ?? 'system')}</div>
               <div><strong>{tExplorer('explorer.col.block', 'en')}:</strong> <Link href={`/blocks/${encodeURIComponent(String(tx.block ?? 0))}`} style={{ color: tokens.accent }}>#{String(tx.block ?? 0)}</Link></div>
               <div><strong>{tExplorer('explorer.col.status', 'en')}:</strong> {String(tx.status ?? 'finalized')}</div>
-              <div><strong>Inclusion proof:</strong> <code>{JSON.stringify(tx.inclusionProof ?? {})}</code></div>
+              <div><strong>{tExplorer('explorer.tx.inclusionProof', 'en')}:</strong> <code>{JSON.stringify(tx.inclusionProof ?? {})}</code></div>
               <div><strong>{tExplorer('explorer.tx.linkedEvents', 'en')}:</strong> <code>{JSON.stringify(tx.linkedEvents ?? [])}</code></div>
             </>
           )}

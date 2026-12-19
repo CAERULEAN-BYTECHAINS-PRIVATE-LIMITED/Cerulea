@@ -10,7 +10,7 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "0.4"
 codec = { package = "parity-scale-codec", version = "3.6", default-features = false, features = ["derive", "std"] }
-cerulea-consensus = { path = "../cerulea-node/src/cerulea-consensus" }
+cerulea-consensus = { path = "../cerulea-consensus" }
 cerulea-primitives = { path = "../cerulea-primitives", features = ["std"] }
 cerulea-blueprint = { path = "../cerulea-blueprint", features = ["std"] }
 sp-core = { version = "36.1.0", default-features = true }
