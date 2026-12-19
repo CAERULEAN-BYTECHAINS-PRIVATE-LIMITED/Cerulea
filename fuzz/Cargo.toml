@@ -13,6 +13,9 @@ codec = { package = "parity-scale-codec", version = "3.6", default-features = fa
 cerulea-consensus = { path = "../cerulea-consensus" }
 cerulea-primitives = { path = "../cerulea-primitives", features = ["std"] }
 cerulea-blueprint = { path = "../cerulea-blueprint", features = ["std"] }
+cerulea-runtime = { path = "../cerulea-runtime", features = ["std"] }
+pallet-cerulea-custody = { path = "../cerulea-pallets/pallet-cerulea-custody", features = ["std"] }
+pallet-cerulea-bridge = { path = "../cerulea-pallets/pallet-cerulea-bridge", features = ["std"] }
 sp-core = { version = "36.1.0", default-features = true }
 sp-runtime = { version = "41.1.0", default-features = true }
 sp-io = { version = "40.0.0", default-features = true }
@@ -76,6 +79,34 @@ bench = false
 [[bin]]
 name = "header_digest_decode"
 path = "fuzz_targets/header_digest_decode.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "propagation_message_decode"
+path = "fuzz_targets/propagation_message_decode.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "custody_answer_decode"
+path = "fuzz_targets/custody_answer_decode.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "bridge_proof_decode"
+path = "fuzz_targets/bridge_proof_decode.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "extrinsic_body_decode"
+path = "fuzz_targets/extrinsic_body_decode.rs"
 test = false
 doc = false
 bench = false

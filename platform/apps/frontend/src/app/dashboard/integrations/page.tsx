@@ -124,7 +124,7 @@ export default function IntegrationsPage() {
             window.location.href = isLocal ? 'http://studio.localhost:3000' : 'https://studio.cerulea.app';
           }}
         >
-          Configure in Studio
+          Open in Studio
         </Button>
       </Stack>
 
@@ -258,7 +258,7 @@ export default function IntegrationsPage() {
             </Typography>
             <Stack spacing={1.5}>
               <Typography variant="body2" color="text.secondary">
-                No webhook endpoint configured yet. Configure webhooks in Studio Step 5 (Integrations).
+                No webhook endpoint is registered yet. Add webhooks in Studio Step 5 (Integrations).
               </Typography>
             </Stack>
           </Paper>
@@ -271,7 +271,7 @@ export default function IntegrationsPage() {
         <DialogTitle sx={{ fontWeight: 800 }}>Re-configure {current?.name}</DialogTitle>
         <DialogContent>
           <Alert severity="info" sx={{ borderRadius: 2, mb: 2 }}>
-            Full integration configuration is available in the Studio builder (Step 5: Integrations).
+            Full integration management is available in the Studio builder (Step 5: Integrations).
           </Alert>
           <Typography variant="body2" color="text.secondary">
             You will be redirected to the Studio where you can update API keys, scopes, and event mappings for <strong>{current?.name}</strong>.

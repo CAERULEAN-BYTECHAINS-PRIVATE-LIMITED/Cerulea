@@ -311,7 +311,7 @@ export default function Step3({ goPrev, goNext, projectId: propProjectId }: { go
       case 'comp':
         return {
           title: 'Compliance',
-          text: 'Configure identity verification levels, region blocking, data consent, and legal links for your generated application.',
+          text: 'Define identity verification levels, region blocking, data consent, and legal links for the generated application.',
         };
       case 'gov':
         return {
@@ -338,7 +338,7 @@ export default function Step3({ goPrev, goNext, projectId: propProjectId }: { go
         stepKey="step3"
         title="Economics & Governance"
         subtitle="STEP 4 OF 6"
-        description="Configure fiat billing, payment checkout, compliance rules, and your Dynamic Consensus Framework governance profile."
+        description="Define fiat billing, payment checkout, compliance rules, and the Dynamic Consensus Framework governance profile."
         steps={[
           { first: 'Revenue & Payments', next: 'Choose your fiat billing model, tiers, and payment provider.' },
           { first: 'Compliance', next: 'Set identity checks, region blocking, consent, and legal links.' },
@@ -929,7 +929,7 @@ export default function Step3({ goPrev, goNext, projectId: propProjectId }: { go
                       Compliance &amp; Audit Controls
                     </Typography>
                     <Typography variant="body2" sx={{ color: 'var(--c-on-surface-variant)', mt: 0.5 }}>
-                      Configure identity verification, region blocking, data consent, and legal links. Credentials stay in Cerulea APIs.
+                      Define identity verification, region blocking, data consent, and legal links. Credentials stay in Cerulea APIs.
                     </Typography>
                   </Box>
 

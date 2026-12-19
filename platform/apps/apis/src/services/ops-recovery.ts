@@ -176,6 +176,8 @@ export interface VersionTransitionRecord {
   preservedRecords: number;
   actorId: string;
   executedAt: string;
+  rollbackWindowMillis?: number;
+  rollbackDeadline?: string;
 }
 
 export async function runVersionTransition(params: {
@@ -184,10 +186,19 @@ export async function runVersionTransition(params: {
   toVersion: string;
   direction: 'upgrade' | 'downgrade';
   actorId: string;
+  rollbackWindowMillis?: number;
 }): Promise<VersionTransitionRecord> {
   const stateKey = `dep_platform_version:${params.deployment.id}`;
   const current = (await params.store.getStateJson<{ version: string }>(stateKey))?.version ?? '1.0.0';
   const records = await params.store.listDeploymentRecords(params.deployment.id, undefined, 10_000, 0);
+  const nowMs = Date.now();
+  const windowMs =
+    params.direction === 'upgrade' &&
+    typeof params.rollbackWindowMillis === 'number' &&
+    Number.isFinite(params.rollbackWindowMillis) &&
+    params.rollbackWindowMillis > 0
+      ? Math.floor(params.rollbackWindowMillis)
+      : undefined;
 
   const transition: VersionTransitionRecord = {
     id: `ver_${nanoid(10)}`,
@@ -197,7 +208,13 @@ export async function runVersionTransition(params: {
     direction: params.direction,
     preservedRecords: records.length,
     actorId: params.actorId,
-    executedAt: new Date().toISOString(),
+    executedAt: new Date(nowMs).toISOString(),
+    ...(windowMs !== undefined
+      ? {
+          rollbackWindowMillis: windowMs,
+          rollbackDeadline: new Date(nowMs + windowMs).toISOString(),
+        }
+      : {}),
   };
 
   await params.store.setStateJson(stateKey, { version: params.toVersion, updatedAt: transition.executedAt });

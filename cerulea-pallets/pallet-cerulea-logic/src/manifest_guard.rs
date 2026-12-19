@@ -145,7 +145,7 @@ mod tests {
                 collection: CollectionId::new("full_col"),
                 range: KeyRange::Full,
             }],
-            class: TransactionClass::Standard,
+            class: TransactionClass::Routine,
         };
 
         let mut guard = ManifestGuard::new(&manifest);

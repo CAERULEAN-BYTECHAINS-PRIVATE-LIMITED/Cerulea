@@ -211,8 +211,8 @@ HTTP RPC  : http://localhost:9944
 WS RPC    : ws://localhost:9944
 ```
 
-Use this in Polkadot.js Apps:
-1. Open https://polkadot.js.org/apps
+Use this in Cerulea Explorer:
+1. Open your Cerulea Explorer endpoint
 2. Click the network selector (top-left)
 3. Choose "Development" → "Custom"
 4. Enter `ws://localhost:9944`

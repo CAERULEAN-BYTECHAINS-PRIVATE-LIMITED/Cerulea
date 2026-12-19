@@ -1,7 +1,7 @@
 //! Consensus metrics implementation
 //!
-//! This module handles tracking and reporting of consensus-related metrics
-//! including validator economics, rewards, and slashing data.
+//! This module handles tracking and reporting of Dynamic Consensus Framework
+//! telemetry including active validators, epochs, Trust Scores, and Commit Engine timings.
 
 use sp_api::ProvideRuntimeApi;
 use sp_blockchain::HeaderBackend;
@@ -25,9 +25,7 @@ pub struct ConsensusMetrics {
     pub active_validators: Gauge,
     /// Current epoch number
     pub current_epoch: Gauge,
-    /// Total rewards distributed to validators
-    pub total_rewards_distributed: Counter,
-    /// Author mismatch counter (Task 8 requirement)
+    /// Author mismatch counter
     pub author_mismatch_total: Counter,
     /// Epoch transitions counter (Task 8 requirement)
     pub epoch_transitions_total: Counter,
@@ -54,14 +52,6 @@ impl ConsensusMetrics {
                 Opts::new("cerulea_consensus_current_epoch", "Current epoch number"),
                 registry
             )?,
-            total_rewards_distributed: register_counter_with_registry!(
-                Opts::new(
-                    "cerulea_consensus_total_rewards_distributed",
-                    "Total rewards distributed to validators"
-                ),
-                registry
-            )?,
-            // Task 8 requirement: Register author_mismatch_total counter
             author_mismatch_total: register_counter_with_registry!(
                 Opts::new(
                     "cerulea_author_mismatch_total",
@@ -136,11 +126,6 @@ impl ConsensusMetrics {
         }
 
         Ok(())
-    }
-
-    /// Record reward distribution
-    pub fn record_reward_distribution(&self, amount: u128) {
-        self.total_rewards_distributed.inc_by(amount as f64);
     }
 
     /// Update active validators count manually

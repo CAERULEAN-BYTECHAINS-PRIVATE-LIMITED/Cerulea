@@ -5,7 +5,7 @@ import time
 import sys
 from collections import Counter
 
-# Configuration for the 3-node network
+# Parameters for the 3-node network
 NODES = {
     "Alice": "http://localhost:9944",
     "Bob":   "http://localhost:9945",

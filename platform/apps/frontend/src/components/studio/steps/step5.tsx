@@ -988,7 +988,7 @@ export default function Step5({
         steps={[
           { first: 'Choose a page template', next: 'Select from Dashboard, Marketplace, Portfolio, Governance, or a blank canvas.' },
           { first: 'Drag components onto the canvas', next: 'Add buttons, charts, tables, and cards from the left panel to build your pages.' },
-          { first: 'Configure each component', next: 'Click a component to open its settings: data source, styling, actions, and visibility rules.' },
+          { first: 'Edit each component', next: 'Click a component to inspect its properties: data source, styling, actions, and visibility rules.' },
         ]}
         tip="Your entities and modules from previous steps are automatically available as data sources for tables and charts in the UI builder."
       />

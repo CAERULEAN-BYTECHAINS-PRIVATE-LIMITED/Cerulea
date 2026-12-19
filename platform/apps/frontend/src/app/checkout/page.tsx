@@ -109,7 +109,7 @@ function CheckoutInner() {
           {tier ? tier.label : 'Checkout'}
         </Typography>
         <Typography variant="body2" sx={{ color: 'var(--c-on-surface-variant)', mb: 4 }}>
-          Configure optional infrastructure add-ons and confirm your workspace subscription.
+          Choose optional infrastructure add-ons and confirm the workspace subscription.
         </Typography>
 
       {!tier || outsideDivision ? (

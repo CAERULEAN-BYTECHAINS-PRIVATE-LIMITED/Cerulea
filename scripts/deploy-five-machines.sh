@@ -25,7 +25,7 @@ mkdir -p "$WORK_DIR/keys"
 echo "1. Generating cerk (seal) and cerd (draw) keys on each host (public halves only travel)..."
 echo "2. Building shared chain specification from public key table and verifying SHA-256 digest..."
 echo "3. Inserting keys into each node keystore before first start..."
-echo "4. Configuring peer allow-list and 5 port groups (P2P, local RPC, metrics, control-plane API, edge TLS)..."
+echo "4. Setting up peer allow-list and 5 port groups (P2P, local RPC, metrics, control-plane API, edge TLS)..."
 if [ "$CLOUD_ZONES" = "true" ]; then
   echo "   [Cloud Variant] Applying zone placement across 5 availability zones and network-edge port rules beside host rules."
 fi

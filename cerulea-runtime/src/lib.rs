@@ -1,5 +1,5 @@
 // This attribute ensures that the runtime is compiled without the standard library (`no_std`)
-// when the `std` feature is not enabled. This is required for Substrate runtimes to run in a
+// when the `std` feature is not enabled. The runtime needs `no_std` to compile to a
 // WebAssembly (Wasm) environment.
 #![cfg_attr(not(feature = "std"), no_std)]
 // The runtime now composes sixteen platform modules beside the engine
@@ -107,7 +107,7 @@ impl_opaque_keys! {
 }
 
 // Define the runtime version. This is critical for ensuring compatibility between the native
-// runtime and the Wasm runtime. It also helps tools like Polkadot-JS Apps to interact with the chain.
+// runtime and the Wasm runtime. It also helps Cerulea Explorer and API clients interact with the chain.
 #[sp_version::runtime_version]
 pub const VERSION: RuntimeVersion = RuntimeVersion {
     spec_name: alloc::borrow::Cow::Borrowed("cerulea-runtime"), // Name of the runtime specification.
@@ -121,8 +121,8 @@ pub const VERSION: RuntimeVersion = RuntimeVersion {
 };
 
 mod block_times {
-    /// Defines the average expected block time in milliseconds for the framework pallet consensus
-    pub const MILLI_SECS_PER_BLOCK: u64 = 6000;
+    /// Defines the average expected block time in milliseconds aligned with the Authoring Engine cadence.
+    pub const MILLI_SECS_PER_BLOCK: u64 = 1500;
 
     // The slot duration is the minimum time between blocks
     pub const SLOT_DURATION: u64 = MILLI_SECS_PER_BLOCK;
@@ -361,7 +361,7 @@ parameter_types! {
 
 parameter_types! {
     pub const FinalityThreshold: sp_runtime::Perbill = sp_runtime::Perbill::from_percent(67);
-    pub const FinalityCheckpointInterval: u32 = 10;
+    pub const FinalityCheckpointInterval: u32 = 1;
     pub const VoteRetentionRounds: u32 = 20;
 }
 

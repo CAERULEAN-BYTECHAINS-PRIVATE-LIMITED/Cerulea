@@ -225,7 +225,16 @@ export interface SubscriptionRecord {
   cancelAtPeriodEnd: boolean;
   addOns: Record<string, number>;
   dunningNotices: Array<{ day: number; kind: 'reminder' | 'warning' | 'suspension'; sentAt: string }>;
+  currentPeriodStart?: string;
+  currentPeriodEnd?: string;
   updatedAt: string;
+}
+
+export function isSubscriptionValid(sub: SubscriptionRecord | null | undefined, nowMs = Date.now()): boolean {
+  if (!sub || sub.status !== 'active') return false;
+  if (!sub.currentPeriodEnd) return true;
+  const endMs = Date.parse(sub.currentPeriodEnd);
+  return Number.isFinite(endMs) && endMs > nowMs;
 }
 
 export interface CheckoutResult {
@@ -238,6 +247,7 @@ export interface CheckoutResult {
 export interface PaymentsDriver {
   readonly driverName: 'local' | 'live';
   hydrate(): Promise<void>;
+  loadWorkspaceBilling?(workspaceId: string): Promise<{ subscription: SubscriptionRecord | null; invoices: InvoiceRecord[] }>;
   checkout(params: {
     workspaceId: string;
     division: Division;
@@ -288,6 +298,8 @@ export class LocalPaymentsDriver implements PaymentsDriver {
       cancelAtPeriodEnd: sub.cancelAtPeriodEnd,
       addOnsJson: JSON.stringify(sub.addOns),
       dunningNoticesJson: JSON.stringify(sub.dunningNotices),
+      currentPeriodStart: sub.currentPeriodStart ?? null,
+      currentPeriodEnd: sub.currentPeriodEnd ?? null,
     });
   }
 
@@ -327,6 +339,8 @@ export class LocalPaymentsDriver implements PaymentsDriver {
         cancelAtPeriodEnd: subRow.cancelAtPeriodEnd,
         addOns: JSON.parse(subRow.addOnsJson) as Record<string, number>,
         dunningNotices: JSON.parse(subRow.dunningNoticesJson) as SubscriptionRecord['dunningNotices'],
+        ...(subRow.currentPeriodStart ? { currentPeriodStart: subRow.currentPeriodStart } : {}),
+        ...(subRow.currentPeriodEnd ? { currentPeriodEnd: subRow.currentPeriodEnd } : {}),
         updatedAt: subRow.updatedAt,
       };
       this.subscriptions.set(workspaceId, subscription);
@@ -388,6 +402,8 @@ export class LocalPaymentsDriver implements PaymentsDriver {
     const existingList = this.invoices.get(params.workspaceId) ?? [];
     this.invoices.set(params.workspaceId, [invoice, ...existingList]);
 
+    const now = new Date();
+    const periodEnd = tier.interval === 'month' ? new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000) : undefined;
     const sub: SubscriptionRecord = {
       id: `sub_${nanoid(10)}`,
       workspaceId: params.workspaceId,
@@ -397,7 +413,9 @@ export class LocalPaymentsDriver implements PaymentsDriver {
       cancelAtPeriodEnd: false,
       addOns: cleanAddOns,
       dunningNotices: [],
-      updatedAt: new Date().toISOString(),
+      currentPeriodStart: now.toISOString(),
+      ...(periodEnd ? { currentPeriodEnd: periodEnd.toISOString() } : {}),
+      updatedAt: now.toISOString(),
     };
     this.subscriptions.set(params.workspaceId, sub);
     this.persistSubscription(sub);

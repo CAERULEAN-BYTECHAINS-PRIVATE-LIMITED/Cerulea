@@ -1,5 +1,5 @@
 // Smart contract derivation logic.
-// Reads the current project configuration and returns a list of SmartContract objects.
+// Reads the current project definition and returns a list of SmartContract objects.
 
 export type ContractType =
   | 'ERC20'
@@ -183,7 +183,7 @@ const MODULE_CONTRACT_MAP: Record<string, Omit<SmartContract, 'id' | 'enabled' |
   vault: {
     name: 'YieldVault',
     contractType: 'Vault',
-    description: 'An ERC-4626 compliant yield vault that auto-compounds deposited tokens into a configured yield strategy.',
+    description: 'An ERC-4626 compliant yield vault that auto-compounds deposited tokens into a chosen yield strategy.',
     whyItExists: 'The Vault module requires an on-chain strategy contract to track shares, auto-compound yields, and handle withdrawal queues.',
     source: 'module',
     dependentModules: ['vault', 'yield'],
@@ -259,7 +259,7 @@ const MODULE_CONTRACT_MAP: Record<string, Omit<SmartContract, 'id' | 'enabled' |
   vesting: {
     name: 'VestingSchedule',
     contractType: 'Custom',
-    description: 'A token vesting contract with configurable cliff and linear release schedule. Used for team, investor, and advisor token unlocks.',
+    description: 'A token vesting contract with adjustable cliff and linear release schedule. Used for team, investor, and advisor token unlocks.',
     whyItExists: 'The Vesting module enforces on-chain lock-up periods so token allocations are released gradually rather than immediately.',
     source: 'module',
     dependentModules: ['vesting'],
@@ -299,7 +299,7 @@ const MODULE_CONTRACT_MAP: Record<string, Omit<SmartContract, 'id' | 'enabled' |
   payments: {
     name: 'PaymentSplitter',
     contractType: 'Custom',
-    description: 'A payment splitter contract that receives funds and distributes them proportionally to a list of payees based on configured shares.',
+    description: 'A payment splitter contract that receives funds and distributes them proportionally to a list of payees based on declared shares.',
     whyItExists: 'The Payments module uses an on-chain splitter for trustless, automatic revenue distribution to stakeholders.',
     source: 'module',
     dependentModules: ['payments', 'revenue'],
@@ -325,7 +325,7 @@ function getEconomicsContracts(economics: any, projectType: string): SmartContra
         name: 'BlueprintGovernance',
         contractType: 'Governance',
         description: 'The declarative Blueprint governance & settlement profile for your sovereign network.',
-        whyItExists: 'Configured in the Economics & Governance step.',
+        whyItExists: 'Defined in the Economics & Governance step.',
         source: 'economics',
         dependentModules: [],
         dependentEntities: [],

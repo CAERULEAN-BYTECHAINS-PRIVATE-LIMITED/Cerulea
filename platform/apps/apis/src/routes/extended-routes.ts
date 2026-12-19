@@ -292,7 +292,20 @@ export async function handleExtendedRoutes(
     if (!nextTier || nextTier.division !== ws.division) {
       throw new ApiError(400, 'TIER_DIVISION_MISMATCH', 'Selected tier does not belong to this division.', 'Choose a tier in the workspace division.');
     }
-    const curSub = await ctx.payments.getSubscription(ws.id);
+    const curSub = ctx.payments.loadWorkspaceBilling
+      ? (await ctx.payments.loadWorkspaceBilling(ws.id)).subscription
+      : await ctx.payments.getSubscription(ws.id);
+    const periodValid =
+      curSub?.status === 'active' &&
+      (!curSub.currentPeriodEnd || Date.parse(curSub.currentPeriodEnd) > Date.now());
+    if (periodValid && curSub.tierId === nextTier.id) {
+      throw new ApiError(
+        409,
+        'SAME_PLAN',
+        'This workspace is already subscribed to the selected plan.',
+        'Choose a different plan in this division or wait until the current billing period ends.'
+      );
+    }
     const currentAddOns = Object.keys(curSub?.addOns ?? {});
     const kept = currentAddOns.filter((id) => CATALOGUE_ADDONS.find((a) => a.id === id)?.eligibleTiers.includes(nextTier.id));
     const removed = currentAddOns.filter((id) => !kept.includes(id));
@@ -329,7 +342,7 @@ export async function handleExtendedRoutes(
     const sigHeader = req.headers['stripe-signature'];
     if (ctx.config.mode === 'live') {
       if (!sigHeader || typeof sigHeader !== 'string') {
-        throw new ApiError(400, 'MISSING_SIGNATURE', 'Webhook signature header is missing.', 'Configure the payment webhook signing secret.');
+        throw new ApiError(400, 'MISSING_SIGNATURE', 'Webhook signature header is missing.', 'Provide the payment webhook signing secret.');
       }
       const secret = process.env.CERULEA_STRIPE_WEBHOOK_SECRET || '';
       if (!verifyStripeWebhookSignature(rawBody, sigHeader, secret)) {

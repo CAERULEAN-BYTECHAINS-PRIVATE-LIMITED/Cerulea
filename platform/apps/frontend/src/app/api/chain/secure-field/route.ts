@@ -102,10 +102,10 @@ export async function POST(req: NextRequest) {
     }
     const common = ['--rpc', rpc, '--deployment', deploymentId, '--collection', collection, '--field', field];
     let args: string[];
-    if (operation === 'configure') {
+    if (operation === 'declare') {
       if (!Array.isArray(body.holders) || !body.holders.length || body.holders.length > 64 || !body.holders.every(identifier)
         || !hex(body.keyCommitment, 32)) {
-        return NextResponse.json({ ok: false, error: 'Configuration needs declared holder roles and a 32-byte key commitment.' }, { status: 400 });
+        return NextResponse.json({ ok: false, error: 'Field declaration needs declared holder roles and a 32-byte key commitment.' }, { status: 400 });
       }
       args = ['configure-secure-field', ...common, '--key-commitment', body.keyCommitment,
         ...body.holders.flatMap((holder: string) => ['--holder', holder])];

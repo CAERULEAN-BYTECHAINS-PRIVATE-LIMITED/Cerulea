@@ -264,7 +264,7 @@ export default function SettingsPage() {
               <Typography variant="overline" fontWeight={800} color="text.secondary">DEVELOPER</Typography>
             </Stack>
             <Typography variant="body2" color="text.secondary" mb={2}>
-              {keyCount} active access key(s) configured for this workspace. Webhook signing secrets are managed per deployment.
+              {keyCount} active access key(s) registered for this workspace. Webhook signing secrets are managed per deployment.
             </Typography>
             <Button component={Link} href="/dashboard/keys" variant="outlined" size="small" sx={{ borderRadius: 999, mr: 1 }}>
               Manage Access Keys

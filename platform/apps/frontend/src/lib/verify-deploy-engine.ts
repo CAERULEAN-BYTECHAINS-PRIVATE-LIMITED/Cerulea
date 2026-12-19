@@ -243,7 +243,7 @@ export const FAULT_FIX_CATALOG: Record<string, FaultFixDefinition> = {
   MISSING_CONSTITUTIONAL_DELAY: {
     code: 'MISSING_CONSTITUTIONAL_DELAY',
     title: 'Set constitutional enactment delay',
-    fixDescription: 'Configure a 100-block constitutional delay in governance.',
+    fixDescription: 'Set a 100-block constitutional delay in governance.',
     applyFix: (bp) => ({
       ...bp,
       governance: { ...(bp.governance || {}), constitutionalDelayBlocks: 100 },
@@ -339,7 +339,7 @@ export const FAULT_FIX_CATALOG: Record<string, FaultFixDefinition> = {
   MISSING_RATE_LIMIT: {
     code: 'MISSING_RATE_LIMIT',
     title: 'Apply default API rate limit',
-    fixDescription: 'Configure 120 req/min default rate limit on generated endpoints.',
+    fixDescription: 'Set 120 req/min default rate limit on generated endpoints.',
     applyFix: (bp) => ({
       ...bp,
       security: { ...(bp.security || {}), rateLimitPerMin: 120 },
@@ -491,6 +491,6 @@ export async function askCeruleaAiExplainFailure(params: {
     const data = await res.json();
     return data?.reply || data?.answer || data?.message || `Stage "${params.stage}" failed: ${params.reason}.`;
   } catch {
-    return `Stage "${params.stage}" failed: ${params.reason}. Verify the failing stage configuration and re-run validation.`;
+    return `Stage "${params.stage}" failed: ${params.reason}. Verify the failing stage inputs and re-run validation.`;
   }
 }

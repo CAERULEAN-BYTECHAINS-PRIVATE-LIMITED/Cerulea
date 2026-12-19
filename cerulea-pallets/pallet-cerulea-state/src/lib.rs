@@ -179,14 +179,12 @@ pub trait RecordStore {
 
     /// Copy one existing record from `from` to `to` during Blueprint schema migration (`BLP-003`).
     fn migrate_record(
-        _from: &DeploymentId,
-        _to: &DeploymentId,
-        _collection: &CollectionId,
-        _actor: &Self::AccountId,
-        _key: &RecordKey,
-    ) -> DispatchResult {
-        Ok(())
-    }
+        from: &DeploymentId,
+        to: &DeploymentId,
+        collection: &CollectionId,
+        actor: &Self::AccountId,
+        key: &RecordKey,
+    ) -> DispatchResult;
 
     /// The record keys one index entry reaches, in canonical key order.
     fn by_index(

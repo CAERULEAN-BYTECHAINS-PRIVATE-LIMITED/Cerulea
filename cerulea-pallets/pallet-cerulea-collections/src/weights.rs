@@ -29,7 +29,7 @@ pub trait WeightInfo {
     fn rotate_field_key() -> Weight;
     /// Check one field payload against a stored commitment (`BLP-030`).
     fn verify_field_commitment() -> Weight;
-    /// Configure an empty collection's field for client-sealed values.
+    /// Declare an empty collection's field for client-sealed values.
     fn configure_secure_field() -> Weight;
     /// Publish a client-created key envelope.
     fn publish_secure_field_key() -> Weight;

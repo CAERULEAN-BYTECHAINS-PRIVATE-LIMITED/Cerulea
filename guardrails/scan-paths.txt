@@ -12,6 +12,9 @@
 **/*.yml
 **/*.html
 **/*.txt
+**/*.sh
+**/*.ps1
+**/*.py
 
 [exclude]
 # Dependency manifests and lock files name external crates legitimately.

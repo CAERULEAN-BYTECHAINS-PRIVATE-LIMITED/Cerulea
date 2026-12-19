@@ -67,7 +67,7 @@ rustup component add rust-src
 echo -e "${GREEN}✓ Rust toolchain ready: $(rustc --version)${NC}"
 
 # ── 3. Verify the CXXFLAGS fix is in .cargo/config.toml ───────────────────────
-echo -e "${YELLOW}[3/4] Verifying build configuration...${NC}"
+echo -e "${YELLOW}[3/4] Verifying build environment...${NC}"
 CONFIG=".cargo/config.toml"
 if ! grep -q "CXXFLAGS" "$CONFIG" 2>/dev/null; then
     echo -e "${RED}ERROR: CXXFLAGS fix not found in $CONFIG${NC}"

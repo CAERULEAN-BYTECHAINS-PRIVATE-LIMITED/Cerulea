@@ -383,7 +383,7 @@ sp_api::decl_runtime_apis! {
         /// Returns the Assurance Engine threshold percentages `(routine, financial, structural, constitutional)`.
         fn get_assurance_thresholds() -> (u8, u8, u8, u8);
 
-        /// Returns the configured authoring rank timeout in milliseconds (`CHN-006`).
+        /// Returns the declared authoring rank timeout in milliseconds (`CHN-006`).
         fn get_authoring_rank_timeout_ms() -> u64;
 
         /// Returns the SCALE-encoded 8-policy `PolicySet` (`CHN-050`).
@@ -4336,9 +4336,9 @@ pub mod pallet {
         /// existing validator scores until their next update.
         ConsensusWeightsUpdated {
             /// New weight for Trust Score component (0-10000 basis points)
-            pos_weight: u64,
+            standing_weight: u64,
             /// New weight for the inference contribution component (0-10000 basis points)
-            poi_weight: u64,
+            performance_weight: u64,
         },
 
         /// Emitted at the beginning of each new epoch with the active validator set.
@@ -4619,17 +4619,6 @@ pub mod pallet {
             validator: T::AccountId,
         },
 
-        /// Emitted when a validator's the inference contribution score is updated.
-        ///
-        /// This event specifically tracks changes to inference contribution scores, which reflect
-        /// validator performance in AI/ML inference tasks. inference contribution scores are a critical
-        /// component of the Cerulea consensus mechanism's hybrid scoring system.
-        ValidatorPoiScoreUpdated {
-            /// The validator whose inference contribution was updated
-            validator: T::AccountId,
-            /// New the inference contribution score value
-            poi_score: u64,
-        },
 
         /// Emitted when validator metadata (such as display name) is updated.
         ///
@@ -6369,18 +6358,18 @@ pub mod pallet {
         #[pallet::weight(<T as Config>::WeightInfo::update_consensus_weights())]
         pub fn update_consensus_weights(
             origin: OriginFor<T>,
-            pos_weight: u64,
-            poi_weight: u64,
+            standing_weight: u64,
+            performance_weight: u64,
         ) -> DispatchResult {
             ensure_root(origin)?;
             // A checked sum refuses two shares whose total wraps.
             ensure!(
-                pos_weight.checked_add(poi_weight) == Some(T::PercentagePrecision::get() as u64),
+                standing_weight.checked_add(performance_weight) == Some(T::PercentagePrecision::get() as u64),
                 Error::<T>::InvalidWeight
             );
             Self::deposit_event(Event::ConsensusWeightsUpdated {
-                pos_weight,
-                poi_weight,
+                standing_weight,
+                performance_weight,
             });
             Ok(())
         }

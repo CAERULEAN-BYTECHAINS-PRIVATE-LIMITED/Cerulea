@@ -422,7 +422,7 @@ describe('Cerulea APIs control plane', () => {
     const pinnedSchema = await ctx.call('GET', `/api/v1/deployments/${deployment.id}/schema`);
     expect(pinnedSchema.status).toBe(200);
     expect(JSON.stringify(await pinnedSchema.json())).toContain('create');
-    const pinnedSdk = await ctx.call('GET', `/api/v1/deployments/${deployment.id}/sdk.ts`);
+    const pinnedSdk = await ctx.call('GET', `/api/v1/deployments/${deployment.id}/client.ts`);
     expect(await pinnedSdk.text()).toContain('async create(');
     expect(await pinnedSdk.text()).not.toContain('replacement');
     const pinnedApp = await ctx.call('GET', `/api/v1/deployments/${deployment.id}/app?role=auditor`);
@@ -776,7 +776,7 @@ describe('Cerulea APIs control plane', () => {
     expect(paidRes.status).toBe(200);
 
     // 3. Real compiler & snapshot/restore handlers
-    const sdkRes = await ctx.call('POST', '/api/compiler/export-sdk', {
+    const sdkRes = await ctx.call('POST', '/api/compiler/export-client', {
       headers: user.headers,
       body: { blueprint: { actions: [{ name: 'createItem' }] } },
     });
@@ -811,8 +811,8 @@ describe('Cerulea APIs control plane', () => {
     const rpc = new CeruleaNodeRpcClient('http://127.0.0.1:9944');
     expect(rpc.endpoint).toBe('http://127.0.0.1:9944');
 
-    // 6. Generated surface SDK & Blueprint erasureRule validation
-    const surfaceSdk = await ctx.call('GET', `/api/v1/deployments/${deployment.id}/sdk.ts`);
+    // 6. Generated surface client & Blueprint erasureRule validation
+    const surfaceSdk = await ctx.call('GET', `/api/v1/deployments/${deployment.id}/client.ts`);
     expect(surfaceSdk.status).toBe(200);
     const { validateBlueprintDocument, migrateBlueprintSchema } = await import('./schema/blueprint-schema.js');
     const migSource = {

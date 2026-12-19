@@ -214,7 +214,7 @@ export default function GovernancePage() {
           <Stack spacing={1.5} mt={1}>
             {[
               'Submit and vote on protocol upgrade proposals',
-              'Multi-signature treasury management with configurable thresholds',
+              'Multi-signature treasury management with adjustable thresholds',
               'Validator node rotation and stake management',
               'Token-weighted voting with quorum requirements',
               'Audit trail of all governance decisions on-chain',

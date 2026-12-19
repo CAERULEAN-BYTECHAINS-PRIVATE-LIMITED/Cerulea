@@ -496,11 +496,11 @@ export default function DeployedAppPage() {
     try {
       if (!fieldKeys[slot]) throw new Error(`Enter a content key for ${slot}.`);
       if (!meta.holders.length) throw new Error(`${slot} needs key-holder roles in the installed Blueprint.`);
-      const result = await submitSecureField({ operation: 'configure', collection: meta.collection,
+      const result = await submitSecureField({ operation: 'declare', collection: meta.collection,
         field: meta.field, holders: meta.holders, keyCommitment: await keyCommitment(fieldKeys[slot]) });
-      setStatusMsg({ type: 'success', text: `Configured ${slot} at epoch 1. ${result.txHash}` });
+      setStatusMsg({ type: 'success', text: `Declared ${slot} at epoch 1. ${result.txHash}` });
     } catch (error: any) {
-      setStatusMsg({ type: 'error', text: error?.message || 'Configuration failed' });
+      setStatusMsg({ type: 'error', text: error?.message || 'Field setup failed' });
     } finally { setSubmitting(false); }
   };
 
@@ -872,7 +872,7 @@ export default function DeployedAppPage() {
                     onChange={(event) => setFieldEpochs((previous) => ({ ...previous, [slot]: Number(event.target.value) }))} />
                   <Button variant="outlined" disabled={submitting} onClick={() =>
                     setFieldKeys((previous) => ({ ...previous, [slot]: generateFieldKey() }))}>Generate</Button>
-                  <Button variant="contained" disabled={submitting} onClick={() => void configurePrivateField(meta)}>Configure</Button>
+                  <Button variant="contained" disabled={submitting} onClick={() => void configurePrivateField(meta)}>Declare</Button>
                 </Stack>
                 {[...new Set([...meta.holders, ...(rotationHolders[slot] ?? '')
                   .split(',').map((value) => value.trim()).filter(Boolean)])].map((role) => {

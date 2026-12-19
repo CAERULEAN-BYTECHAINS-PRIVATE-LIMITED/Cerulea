@@ -12,44 +12,44 @@ export const GLOSSARY: Record<string, GlossaryEntry> = {
   // ── Project types ─────────────────────────────────────────────────────────
   dapp: {
     term: 'Decentralised Application (dApp)',
-    definition: 'An application that runs on a blockchain network rather than a traditional centralised server. Your users own their data and assets.',
+    definition: 'An application that runs on a Blockchain network rather than a traditional centralised server. Users own their data and assets.',
     example: 'An NFT marketplace, a DeFi lending platform, or a DAO voting app.',
   },
-  blockchain: {
+  Blockchain: {
     term: 'Private / Sovereign Blockchain',
-    definition: 'A fully owned blockchain network that you control. Used by enterprises and governments for compliance, privacy, and high-throughput operations.',
+    definition: 'A fully owned Blockchain network controlled by the operator. Used by enterprises and governments for compliance, privacy, and high-throughput operations.',
     example: 'A supply chain ledger for a manufacturer, or a central bank digital currency network.',
   },
 
   // ── Step 0 Project Foundation ───────────────────────────────────────────
   template: {
     term: 'Template',
-    definition: 'A pre-built starting point that comes with a curated set of modules and connections. Choosing a template is the fastest way to get started; you can always add or remove modules later.',
+    definition: 'A pre-built starting point that comes with a curated set of modules and connections. Choosing a template is the fastest way to get started; the operator can always add or remove modules later.',
   },
   consensus: {
     term: 'Consensus Mechanism',
-    definition: 'The algorithm your blockchain uses to agree on new transactions and blocks.',
+    definition: 'The algorithm the Blockchain uses to agree on new transactions and blocks.',
     example: 'PoA (Proof of Authority) is fast and controlled, good for private chains. PoS (Proof of Stake) is decentralised, good for public networks.',
   },
   region: {
     term: 'Deployment Region',
-    definition: 'The geographic area where your blockchain nodes will be hosted. Choose the region closest to your users for lowest latency.',
+    definition: 'The geographic area where the Blockchain nodes will be hosted. Choose the region closest to users for lowest latency.',
   },
   nativeToken: {
     term: 'Native Token',
-    definition: 'The built-in currency of your blockchain, used to pay transaction fees (gas). Every Cerulea blockchain has one.',
-    example: 'ETH is the native token of Ethereum. You can name yours anything (e.g. "MYTOKEN").',
+    definition: 'The built-in currency of the Blockchain, used to pay transaction fees (gas). Every Cerulea Blockchain has one.',
+    example: 'ETH is the native token of Ethereum. Networks can name the native token anything (e.g. "MYTOKEN").',
   },
 
   // ── Step 1 Blueprint Builder ────────────────────────────────────────────
   module: {
     term: 'Module',
-    definition: 'A self-contained building block that adds a specific feature to your application , such as wallets, tokens, governance voting, or payments.',
+    definition: 'A self-contained building block that adds a specific feature to the application , such as wallets, tokens, governance voting, or payments.',
     example: 'The "ERC-20" module adds a fungible token. The "RBAC" module adds role-based access control.',
   },
   blueprint: {
     term: 'Blueprint',
-    definition: 'A visual map of all the modules in your application and how they connect to each other. Think of it as your app\'s architecture diagram.',
+    definition: 'A visual map of all the modules in the application and how they connect to each other. Think of it as the application\'s architecture diagram.',
   },
   edge: {
     term: 'Connection (Edge)',
@@ -59,17 +59,17 @@ export const GLOSSARY: Record<string, GlossaryEntry> = {
   // ── Step 2 Data & Logic ─────────────────────────────────────────────────
   entity: {
     term: 'Entity',
-    definition: 'A data model representing a core object in your application , like a User, a Token, or a Transaction. Think of it as a database table.',
+    definition: 'A data model representing a core object in the application , like a User, a Token, or a Transaction. Think of it as a database table.',
     example: 'A "User" entity might have fields: id, email, wallet_address, role.',
   },
   field: {
     term: 'Field',
-    definition: 'A single piece of data stored on an entity. Every field has a name, a type (text, number, etc.), and storage location (database vs. blockchain).',
+    definition: 'A single piece of data stored on an entity. Every field has a name, a type (text, number, etc.), and storage location (database vs. Blockchain).',
     example: 'The "email" field on a User entity is of type "string" and stored in the database.',
   },
   storageOnChain: {
     term: 'On-Chain Storage',
-    definition: 'Data stored permanently on the blockchain. It is public, immutable (cannot be changed), and costs gas fees to write. Use it only for data that must be auditable.',
+    definition: 'Data stored permanently on the Blockchain. It is public, immutable (cannot be changed), and costs gas fees to write. Use it only for data that must be auditable.',
     example: 'Token balances, ownership records, governance votes.',
   },
   storageDatabase: {
@@ -83,7 +83,7 @@ export const GLOSSARY: Record<string, GlossaryEntry> = {
   },
   relationship: {
     term: 'Relationship',
-    definition: 'A link between two entities. For example, a "User" has many "Orders". Relationships define the structure of your data.',
+    definition: 'A link between two entities. For example, a "User" has many "Orders". Relationships define the structure of the data.',
   },
   accessControl: {
     term: 'Access Control Rule',
@@ -103,21 +103,21 @@ export const GLOSSARY: Record<string, GlossaryEntry> = {
   // ── Step 4 Integrations ─────────────────────────────────────────────────
   webhook: {
     term: 'Webhook',
-    definition: 'An automated message sent from your app to an external service when something happens. For example, send a Slack message when a new user registers.',
+    definition: 'An automated message sent from the application to an external service when something happens. For example, send a Slack message when a new user registers.',
   },
   oracle: {
     term: 'Oracle',
-    definition: 'A service that brings real-world data onto your blockchain. For example, a price oracle tells your smart contract the current price of ETH/USD.',
+    definition: 'A service that brings real-world data onto the Blockchain. For example, a price oracle tells the smart contract the current price of ETH/USD.',
   },
 
   // ── Step 6 Deploy ───────────────────────────────────────────────────────
   deployment: {
     term: 'Deployment',
-    definition: 'The process of publishing your application to the Cerulea network. This compiles your smart contracts, provisions infrastructure, and makes your app live.',
+    definition: 'The process of publishing the application to the Cerulea network. This compiles the smart contracts, provisions infrastructure, and makes the application live.',
   },
   rpc: {
     term: 'RPC Endpoint',
-    definition: 'A URL that external wallets and apps use to interact with your blockchain. Think of it as your blockchain\'s public API.',
+    definition: 'A URL that external wallets and apps use to interact with the Blockchain. Think of it as the Blockchain\'s public API.',
   },
   accessManifest: {
     term: 'Access Manifest',
@@ -133,7 +133,7 @@ export const GLOSSARY: Record<string, GlossaryEntry> = {
   },
   sovereignDeployment: {
     term: 'Sovereign Deployment',
-    definition: 'A self-contained private blockchain deployment operating inside a dedicated jurisdiction boundary with air-gapped packaging.',
+    definition: 'A self-contained private Blockchain deployment operating inside a dedicated jurisdiction boundary with air-gapped packaging.',
   },
 };
 

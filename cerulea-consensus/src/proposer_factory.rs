@@ -6,7 +6,6 @@ use crate::engines::execution::partition::DomainPartitioner;
 use crate::engines::manifest::PendingTransaction;
 use crate::error::{ConsensusError, ConsensusResult};
 use crate::inherent_providers::CeruleaInherentDataProviders;
-use crate::lifecycle_tracer::{LifecycleTracer, TraceMetadata};
 use cerulea_runtime::AccountId;
 use log::{debug, error, warn};
 use pallet_cerulea_dcf::DcfApi as RuntimeDcfApi;
@@ -101,18 +100,6 @@ where
         author_digest: Option<sp_runtime::generic::DigestItem>,
         force_author: Option<Public>,
     ) -> ConsensusResult<(B, Public)> {
-        // STEP 45: Proposer factory create_complete_block entered
-        let mut metadata = TraceMetadata::new();
-        metadata
-            .custom
-            .insert("slot".to_string(), _slot.to_string());
-        LifecycleTracer::global().trace_step(
-            45,
-            "proposer_factory.rs::create_complete_block",
-            "Proposer factory create_complete_block entered",
-            Some(metadata),
-        );
-
         log::trace!(
             "ProposerFactory: Starting complete block creation for slot {}",
             _slot
@@ -185,28 +172,8 @@ where
             .map_err(|e| {
                 let err =
                     ConsensusError::Proposer(format!("Failed to create inherent data: {:?}", e));
-                LifecycleTracer::global().trace_error(
-                    46,
-                    "proposer_factory.rs::create_complete_block",
-                    &err,
-                    "Inherent data generation failed",
-                );
                 err
             })?;
-
-        // STEP 46: Inherent data generated
-        let mut metadata = TraceMetadata::new();
-        metadata.block_number = Some(block_number);
-        let timestamp = crate::clock::now_ms() / 1_000;
-        metadata
-            .custom
-            .insert("timestamp".to_string(), timestamp.to_string());
-        LifecycleTracer::global().trace_step(
-            46,
-            "proposer_factory.rs::create_complete_block",
-            "Inherent data generated",
-            Some(metadata),
-        );
 
         // Convert inherent data to extrinsics
         let inherent_extrinsics = match self
@@ -226,12 +193,6 @@ where
                     "Failed to create inherent extrinsics: {:?}",
                     e
                 ));
-                LifecycleTracer::global().trace_error(
-                    46,
-                    "proposer_factory.rs::create_complete_block",
-                    &err,
-                    "Inherent extrinsics creation failed",
-                );
                 error!(
                     "ProposerFactory: Failed to create inherent extrinsics: {:?}",
                     e
@@ -244,18 +205,6 @@ where
         let ready_transactions = self.collect_transactions_from_pool(parent_hash);
 
         // STEP 47: Transactions harvested from mempool
-        let mut metadata = TraceMetadata::new();
-        metadata.block_number = Some(block_number);
-        metadata.extrinsic_count = Some(ready_transactions.len());
-        LifecycleTracer::global().trace_step(
-            47,
-            "proposer_factory.rs::create_complete_block",
-            &format!(
-                "Transactions harvested from mempool ({} transactions)",
-                ready_transactions.len()
-            ),
-            Some(metadata),
-        );
 
         // Combine inherents + transactions (inherents must come first)
         let mut all_extrinsics = inherent_extrinsics;
@@ -276,14 +225,6 @@ where
             digest.push(author_digest_item);
 
             // STEP 48: PreRuntime author digest added to header
-            let mut metadata = TraceMetadata::new();
-            metadata.block_number = Some(block_number);
-            LifecycleTracer::global().trace_step(
-                48,
-                "proposer_factory.rs::create_complete_block",
-                "PreRuntime author digest added to header",
-                Some(metadata),
-            );
 
             log::trace!("ProposerFactory: Added author digest to block header");
         }
@@ -293,15 +234,6 @@ where
         let extrinsics_count = all_extrinsics.len(); // Store count before move
 
         // STEP 49: DCF build_block executing
-        let mut metadata = TraceMetadata::new();
-        metadata.block_number = Some(block_number);
-        metadata.extrinsic_count = Some(extrinsics_count);
-        LifecycleTracer::global().trace_step(
-            49,
-            "proposer_factory.rs::create_complete_block",
-            "DCF build_block executing",
-            Some(metadata),
-        );
 
         let block = self
             .build_block_with_state_root(
@@ -332,14 +264,6 @@ where
         );
 
         // STEP 52: Block N dispatched to import pipeline
-        let mut metadata = TraceMetadata::new();
-        metadata.block_number = Some(block_number);
-        LifecycleTracer::global().trace_step(
-            52,
-            "proposer_factory.rs::create_complete_block",
-            &format!("Block {} dispatched to import pipeline", block_number),
-            Some(metadata),
-        );
 
         Ok((block, author))
     }
@@ -616,17 +540,6 @@ where
             break (final_header, current_extrinsics);
         };
 
-        // STEP 50: State root computed for block N
-        let block_number_u32 = (*final_header.number()).saturated_into::<u32>();
-        let mut metadata = TraceMetadata::new();
-        metadata.block_number = Some(block_number_u32);
-        LifecycleTracer::global().trace_step(
-            50,
-            "proposer_factory.rs::build_block_with_state_root",
-            &format!("State root computed for block {}", block_number_u32),
-            Some(metadata),
-        );
-
         log::trace!("ProposerFactory: Block finalized successfully");
         log::trace!(
             "ProposerFactory: Final header - number: {:?}, state_root: {:?}, extrinsics_root: {:?}",
@@ -660,18 +573,6 @@ where
 
         // The body must match the extrinsics root calculated by the runtime.
         let final_block = B::new(final_header, included);
-
-        // STEP 51: Block N sealed successfully
-        let mut metadata = TraceMetadata::new();
-        let block_number_u32 = (*final_block.header().number()).saturated_into::<u32>();
-        metadata.block_number = Some(block_number_u32);
-        metadata.block_hash = Some(format!("{:?}", final_block.header().hash()));
-        LifecycleTracer::global().trace_step(
-            51,
-            "proposer_factory.rs::build_block_with_state_root",
-            &format!("Block {} sealed successfully", block_number_u32),
-            Some(metadata),
-        );
 
         log::trace!(
             "ProposerFactory: Created final block with {} extrinsics",

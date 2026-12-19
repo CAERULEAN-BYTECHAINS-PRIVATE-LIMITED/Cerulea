@@ -21,6 +21,7 @@ import {
   runVersionTransition,
 } from '../services/ops-recovery.js';
 import {
+  blueprintContentAddress,
   generateBase32Secret,
   generateRecoveryCodes,
   canonicalHash,
@@ -46,7 +47,7 @@ async function saveProjectMutation(
   if (faults.length > 0) {
     throw new ApiError(400, 'BLUEPRINT_SCHEMA_INVALID', `${faults[0].path}: ${faults[0].message}`, faults[0].fix, { faults });
   }
-  const contentAddress = canonicalHash(blueprint);
+  const contentAddress = blueprintContentAddress(blueprint);
   if (contentAddress === project.blueprintHash) return;
   const result = await ctx.store.saveBlueprintVersion(project.id, project.blueprintVersion, blueprintJson, contentAddress, {
     id: `chk_${nanoid(12)}`,
@@ -186,7 +187,7 @@ export const PLATFORM_ROUTE_MANIFEST: RouteManifestEntry[] = [
   { method: 'POST', path: '/api/compiler/gas-estimate', auth: 'session', summary: 'Estimate gas/weight for compiled actions' },
   { method: 'POST', path: '/api/compiler/security-scan', auth: 'session', summary: 'Run static security checks on Blueprint' },
   { method: 'POST', path: '/api/compiler/export-contracts', auth: 'session', summary: 'Export generated ink!/Rust contract artefacts' },
-  { method: 'POST', path: '/api/compiler/export-sdk', auth: 'session', summary: 'Export typed TypeScript client SDK' },
+  { method: 'POST', path: '/api/compiler/export-client', auth: 'session', summary: 'Export typed TypeScript client module' },
   { method: 'POST', path: '/api/compiler/accessibility-gate', auth: 'session', summary: 'Run WCAG AA gate on generated HTML' },
   { method: 'GET', path: '/api/compiler/stages', auth: 'public', summary: 'List 7-stage compiler pipeline metadata' },
 
@@ -227,7 +228,7 @@ export const PLATFORM_ROUTE_MANIFEST: RouteManifestEntry[] = [
   { method: 'GET', path: '/api/licensing/deployments/:id/status', auth: 'session', summary: 'Check deployment licence suspension status' },
 
   // 9. Relayer, Integrations & Drivers (12)
-  { method: 'GET', path: '/api/relayer/quotas', auth: 'session', summary: 'Read relayer quota configuration' },
+  { method: 'GET', path: '/api/relayer/quotas', auth: 'session', summary: 'Read relayer quota limits' },
   { method: 'GET', path: '/api/relayer/receipts', auth: 'session', summary: 'List relayer submission receipts' },
   { method: 'GET', path: '/api/relayer/receipts/:txHash', auth: 'session', summary: 'Read relayer receipt by txHash' },
   { method: 'POST', path: '/api/relayer/estimate', auth: 'session', summary: 'Estimate relayer sponsorship cost' },
@@ -272,7 +273,7 @@ export const PLATFORM_ROUTE_MANIFEST: RouteManifestEntry[] = [
   { method: 'POST', path: '/api/v1/deployments/:id/webhooks/:whId/test', auth: 'public', summary: 'Send test delivery to webhook' },
   { method: 'GET', path: '/api/v1/deployments/:id/proofs/:collection/:key', auth: 'public', summary: 'Generate inclusion proof for record' },
   { method: 'GET', path: '/api/v1/deployments/:id/assets/manifest.json', auth: 'public', summary: 'Generated application web manifest' },
-  { method: 'GET', path: '/api/v1/deployments/:id/sdk.ts', auth: 'public', summary: 'Generated TypeScript SDK for deployment' },
+  { method: 'GET', path: '/api/v1/deployments/:id/client.ts', auth: 'public', summary: 'Generated TypeScript client module for deployment' },
 ];
 
 const GATED_TEMPLATE_IDS = new Set([
@@ -581,7 +582,7 @@ export async function handlePlatformRoutes(
       description: '',
       projectType: 'dapp',
       blueprintJson: bpJson,
-      blueprintHash: canonicalHash(importedBlueprint),
+      blueprintHash: blueprintContentAddress(importedBlueprint),
       blueprintVersion: 1,
       buildStateJson: '{}',
     }, claims.sub, 'Project imported');
@@ -804,7 +805,7 @@ export async function handlePlatformRoutes(
         description: '',
         projectType: tpl.division === 'dapps' ? 'dapp' : 'blockchain',
         blueprintJson: bpJson,
-        blueprintHash: canonicalHash(JSON.parse(bpJson)),
+        blueprintHash: blueprintContentAddress(JSON.parse(bpJson)),
         blueprintVersion: 1,
         buildStateJson: '{}',
       }, claims.sub, 'Template instantiated');
@@ -868,7 +869,7 @@ export async function handlePlatformRoutes(
   if (method === 'GET' && pathname === '/api/compiler/stages') {
     return sendJson(res, 200, { ok: true, stages: ['parse', 'validate', 'ir', 'storage', 'actions', 'surface', 'bundle'] }), true;
   }
-  const compMatch = pathname.match(/^\/api\/compiler\/(validate|diff|gas-estimate|security-scan|export-contracts|export-sdk|accessibility-gate)$/);
+  const compMatch = pathname.match(/^\/api\/compiler\/(validate|diff|gas-estimate|security-scan|export-contracts|export-client|accessibility-gate)$/);
   if (method === 'POST' && compMatch) {
     await requireSession(req, ctx, networkGroup);
     const sub = compMatch[1];
@@ -934,7 +935,7 @@ export async function handlePlatformRoutes(
     await ctx.store.setStateJson(`dep_meta:${dep.id}`, body);
     return sendJson(res, 200, { ok: true, deployment: dep, meta: body }), true;
   }
-  const depAction = pathname.match(/^\/api\/deployments\/([^/]+)\/(pause|resume|rollback|upgrade|logs|metrics|events|nodes|validators|snapshots|genesis)$/);
+  const depAction = pathname.match(/^\/api\/deployments\/([^/]+)\/(pause|resume|rollback|upgrade|logs|metrics|events|nodes|validators|snapshots|migrations|genesis)$/);
   if (depAction) {
     const claims = await requireSession(req, ctx, networkGroup);
     const [, depId, sub] = depAction;
@@ -949,7 +950,22 @@ export async function handlePlatformRoutes(
     }
     if ((sub === 'rollback' || sub === 'upgrade') && method === 'POST') {
       const raw = await readJsonBody(req).catch(() => ({}));
-      const body = (raw && typeof raw === 'object' ? raw : {}) as { targetVersion?: string };
+      const body = (raw && typeof raw === 'object' ? raw : {}) as { targetVersion?: string; rollbackWindowMillis?: number };
+      if (sub === 'rollback') {
+        const hist = (await ctx.store.getStateJson<Array<{ direction?: string; rollbackDeadline?: string }>>(`dep_version_history:${dep.id}`)) ?? [];
+        const latestUpgrade = hist.find((m) => m.direction === 'upgrade' && m.rollbackDeadline);
+        if (latestUpgrade?.rollbackDeadline) {
+          const deadlineMs = Date.parse(latestUpgrade.rollbackDeadline);
+          if (Number.isFinite(deadlineMs) && Date.now() > deadlineMs) {
+            throw new ApiError(
+              409,
+              'WINDOW_CLOSED',
+              'The rollback window has closed for the latest migration.',
+              'Plan a new forward migration to change the deployed version.'
+            );
+          }
+        }
+      }
       if (body.targetVersion) {
         const transition = await runVersionTransition({
           store: ctx.store,
@@ -957,6 +973,7 @@ export async function handlePlatformRoutes(
           toVersion: body.targetVersion,
           direction: sub === 'upgrade' ? 'upgrade' : 'downgrade',
           actorId: claims.sub,
+          rollbackWindowMillis: body.rollbackWindowMillis,
         });
         return sendJson(res, 200, { ok: true, deploymentId: dep.id, action: sub, transition }), true;
       }
@@ -1026,6 +1043,24 @@ export async function handlePlatformRoutes(
         });
         return sendJson(res, 201, { ok: true, snapshot: s }), true;
       }
+    }
+    if (sub === 'migrations' && method === 'GET') {
+      const hist = (await ctx.store.getStateJson<Array<Record<string, unknown>>>(`dep_version_history:${dep.id}`)) ?? [];
+      const nowMs = Date.now();
+      const migrations = hist.map((m) => {
+        const deadlineRaw = typeof m.rollbackDeadline === 'string' ? m.rollbackDeadline : undefined;
+        const deadlineMs = deadlineRaw ? Date.parse(deadlineRaw) : NaN;
+        const rollbackWindowState = Number.isFinite(deadlineMs)
+          ? nowMs <= deadlineMs
+            ? 'open'
+            : 'closed'
+          : undefined;
+        return {
+          ...m,
+          ...(rollbackWindowState ? { rollbackWindowState } : {}),
+        };
+      });
+      return sendJson(res, 200, { ok: true, migrations }), true;
     }
     if (sub === 'genesis' && method === 'GET') return sendJson(res, 200, { ok: true, deploymentId: dep.id, chainId: `cerulea-${dep.id}` }), true;
   }
@@ -1187,7 +1222,7 @@ export async function handlePlatformRoutes(
   }
   const intProv = pathname.match(/^\/api\/integrations\/providers\/([^/]+)$/);
   if (method === 'GET' && intProv) {
-    return sendJson(res, 200, { ok: true, provider: { id: intProv[1], configured: true } }), true;
+    return sendJson(res, 200, { ok: true, provider: { id: intProv[1], ready: true } }), true;
   }
   if (method === 'POST' && pathname === '/api/integrations/recipes/validate') {
     await requireSession(req, ctx, networkGroup);
@@ -1585,7 +1620,7 @@ export async function handlePlatformRoutes(
   }
 
   // ── 11. Generated Surface v1 ────────────────────────────────────────────────
-  const v1Base = pathname.match(/^\/api\/v1\/deployments\/([^/]+)\/(health|metrics|records|records\/query|records\/export|actions|webhooks|assets\/manifest\.json|sdk\.ts)$/);
+  const v1Base = pathname.match(/^\/api\/v1\/deployments\/([^/]+)\/(health|metrics|records|records\/query|records\/export|actions|webhooks|assets\/manifest\.json|client\.ts)$/);
   if (v1Base) {
     const [, depId, sub] = v1Base;
     const dep = await getDep(ctx, depId);
@@ -1696,7 +1731,7 @@ export async function handlePlatformRoutes(
     if (sub === 'assets/manifest.json' && method === 'GET') {
       return sendJson(res, 200, { name: `Cerulea App ${dep.id}`, start_url: `/api/v1/deployments/${dep.id}/app`, display: 'standalone' }), true;
     }
-    if (sub === 'sdk.ts' && method === 'GET') {
+    if (sub === 'client.ts' && method === 'GET') {
       const { blueprint } = await loadDeploymentBlueprint(ctx.store, dep);
       const bpObj = blueprint as {
         actions?: Array<{ name?: string; id?: string }>;

@@ -91,7 +91,7 @@ pub trait SecureFieldStore {
     fn rotation_pending(deployment: &DeploymentId, collection: &CollectionId, field: &FieldName) -> bool;
     fn store(deployment: &DeploymentId, write: &SealedFieldWrite) -> DispatchResult;
     fn remove(deployment: &DeploymentId, collection: &CollectionId, field: &FieldName, key: &RecordKey) -> DispatchResult;
-    /// Report whether `field` on `collection` is configured as encrypted (via Blueprint policy or `set_field_class`).
+    /// Report whether `field` on `collection` is declared as encrypted (via Blueprint policy or `set_field_class`).
     fn is_field_encrypted(_deployment: &DeploymentId, _collection: &CollectionId, _field: &FieldName) -> bool {
         false
     }
@@ -101,7 +101,7 @@ impl SecureFieldStore for () {
     fn exists(_deployment: &DeploymentId, _collection: &CollectionId, _field: &FieldName, _key: &RecordKey) -> bool { false }
     fn rotation_pending(_deployment: &DeploymentId, _collection: &CollectionId, _field: &FieldName) -> bool { false }
     fn store(_deployment: &DeploymentId, _write: &SealedFieldWrite) -> DispatchResult {
-        Err(sp_runtime::DispatchError::Other("No secure field store configured"))
+        Err(sp_runtime::DispatchError::Other("No secure field store attached"))
     }
     fn remove(_deployment: &DeploymentId, _collection: &CollectionId, _field: &FieldName, _key: &RecordKey) -> DispatchResult { Ok(()) }
 }
@@ -708,7 +708,7 @@ pub mod pallet {
             /// The record key.
             key: RecordKey,
         },
-        /// A field was configured for client-sealed values without publishing a key.
+        /// A field was declared for client-sealed values without publishing a key.
         SecureFieldConfigured { deployment: DeploymentId, collection: BoundedName, field: BoundedName, epoch: u32 },
         /// The chain accepted one opaque sealed field value.
         SealedFieldStored { deployment: DeploymentId, collection: BoundedName, field: BoundedName, key: RecordKey, epoch: u32 },
@@ -792,7 +792,7 @@ pub mod pallet {
         SealedPayloadTooLarge,
         /// Secure field setup requires an empty collection; existing plain records need migration.
         ExistingRecords,
-        /// A secure field has already been configured.
+        /// A secure field has already been registered.
         SecureFieldAlreadyConfigured,
         /// The key holder was not declared for this field.
         RoleNotHolder,
@@ -1369,7 +1369,7 @@ pub mod pallet {
             Ok(())
         }
 
-        /// Configure a field for values encrypted before transaction submission.
+        /// Declare a field for values encrypted before transaction submission.
         /// Only the key commitment enters the block; no secret key is an argument.
         #[pallet::call_index(11)]
         #[pallet::weight(T::WeightInfo::configure_secure_field())]

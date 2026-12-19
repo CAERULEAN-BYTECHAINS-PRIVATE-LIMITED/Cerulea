@@ -1,5 +1,5 @@
 import { getTierRecoveryTargets } from '../drivers/payments.js';
-import { canonicalHash } from '../security/crypto.js';
+import { blueprintContentAddress } from '../security/crypto.js';
 
 export type TransactionClass = 'routine' | 'financial' | 'structural' | 'constitutional';
 export type SubstrateTarget = 'native' | 'wasm' | 'evm';
@@ -736,7 +736,7 @@ export function compileBlueprint(
       severity: 'error',
       code: 'FORBIDDEN_TOKEN_ECONOMICS',
       message: 'Economics section cannot declare tokens, gas, or staking.',
-      fix: 'Configure fiat revenue and billing fields only.',
+      fix: 'Use fiat revenue and billing fields only.',
     });
   }
 
@@ -818,7 +818,7 @@ export function compileBlueprint(
     })),
   ];
 
-  const blueprintHash = canonicalHash(bp);
+  const blueprintHash = blueprintContentAddress(bp);
   const hasErrors = diagnostics.some((d) => d.severity === 'error');
   const projectSubstrate: SubstrateTarget =
     substrateOptions?.target === 'wasm' || substrateOptions?.target === 'evm'

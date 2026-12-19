@@ -8,7 +8,7 @@ export function middleware(req: NextRequest) {
   const scriptSrc = isDev
     ? `script-src 'self' 'unsafe-inline' 'unsafe-eval'`
     : `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'`;
-  const styleSrc = `style-src 'self' 'unsafe-inline'`;
+  const styleSrc = `style-src 'self' 'unsafe-inline' https://fonts.googleapis.com`;
   const connectSrc = isDev
     ? `connect-src 'self' ${apisUrl} http://127.0.0.1:4000 http://localhost:4000 ws://127.0.0.1:3001 ws://localhost:3001`
     : `connect-src 'self' ${apisUrl}`;
@@ -18,7 +18,7 @@ export function middleware(req: NextRequest) {
     scriptSrc,
     styleSrc,
     `img-src 'self' data: blob:`,
-    `font-src 'self' data:`,
+    `font-src 'self' data: https://fonts.gstatic.com`,
     connectSrc,
     `frame-ancestors 'none'`,
     `base-uri 'self'`,

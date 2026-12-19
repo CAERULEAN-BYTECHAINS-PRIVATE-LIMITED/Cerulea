@@ -205,7 +205,7 @@ impl Default for VersionStamp {
     Deserialize,
 )]
 pub enum SubstrateTarget {
-    /// Native Substrate runtime / pallet execution.
+    /// Native execution substrate / pallet execution.
     #[default]
     Native,
     /// WebAssembly contract / runtime target.
@@ -285,7 +285,7 @@ pub struct SelectedOutcome {
     pub module_ids: Vec<String>,
 }
 
-/// One installed module and its typed configuration.
+/// One installed module and its typed parameters.
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Encode, Decode, TypeInfo, Serialize, Deserialize)]
 pub struct SelectedModule {
     /// Stable module identifier.
@@ -293,7 +293,7 @@ pub struct SelectedModule {
     /// Optional display name.
     pub name: Option<String>,
     #[serde(default)]
-    /// Typed configuration values supplied to the module.
+    /// Typed parameter values supplied to the module.
     pub params: alloc::collections::BTreeMap<String, Value>,
 }
 

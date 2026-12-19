@@ -5,7 +5,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
-// ---------- CLI ----------
+// ---------- Options ----------
 const argv = process.argv.slice(2);
 const DEBUG = argv.includes('--debug');
 const argFront = (argv.find(a => a.startsWith('--frontdir=')) || '').split('=')[1];
@@ -58,7 +58,7 @@ function line(label, ok){ console.log(`${ok ? '✅' : '❌'} ${label}`); }
 
 // ---------- Frontend root resolution ----------
 function resolveFrontendDir() {
-  // 1) CLI override
+  // 1) Command flag override
   if (argFront) {
     const p = path.resolve(process.cwd(), argFront);
     if (isDir(p)) return p;

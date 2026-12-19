@@ -10,7 +10,7 @@
 //! A plan states any break before approval. A plan that removes a field,
 //! renames a field or retypes a field breaks an existing integration. Such
 //! a plan reaches the Blockchain only after the electorate approved it at
-//! the structural class threshold, which is 90 percent.
+//! the structural class threshold, which is 80 percent.
 //!
 //! A plan that adds a field, adds an index or changes a declaration keeps
 //! every existing integration working. Such a plan applies without a
@@ -385,7 +385,7 @@ pub mod pallet {
         DryRunFailed,
         /// The plan breaks an existing integration and carries no
         /// approval. Open a schema change proposal and reach the
-        /// structural threshold of 90 percent first.
+        /// structural threshold of 80 percent first.
         ApprovalMissing,
         /// The rollback window closed. Plan a further migration to change
         /// the shape again.

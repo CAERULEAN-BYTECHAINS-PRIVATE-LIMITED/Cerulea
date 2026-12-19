@@ -57,7 +57,7 @@ export const STEP_REGISTRY: StepMeta[] = [
       summary: 'Composes outcomes and modules on the visual map with dependency closure and four link types.',
       controls: [
         { control: 'Outcome catalogue', purpose: 'Installs required module bundles from plain-language outcomes.', ifMissing: 'Modules must be added individually.' },
-        { control: 'Module canvas', purpose: 'Displays installed modules and their Requires, Feeds, Triggers, and Governs links.', ifMissing: 'Module relationships are not configured.' },
+        { control: 'Module canvas', purpose: 'Displays installed modules and their Requires, Feeds, Triggers, and Governs links.', ifMissing: 'Module relationships are unverified.' },
       ],
     },
     loader: () => import('@/components/studio/steps/step1'),

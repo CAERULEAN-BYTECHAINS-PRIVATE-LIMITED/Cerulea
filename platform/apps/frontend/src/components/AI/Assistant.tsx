@@ -78,7 +78,7 @@ export default function Assistant() {
     {
       id: makeId('assistant'),
       role: 'assistant',
-      text: "Hi! I'm Cerulea AI. I can help you design your app, choose outcomes, configure governance and billing, or answer any question about the Studio.\n\nWhat would you like to build?",
+      text: "Hi! I'm Cerulea AI. I can help you design your app, choose outcomes, define governance and billing, or answer any question about the Studio.\n\nWhat would you like to build?",
       createdAt: new Date(),
     },
   ]);

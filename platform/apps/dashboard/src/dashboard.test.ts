@@ -2,7 +2,7 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { DashboardAuthProvider, DashboardSignInView } from './components/DashboardAuthProvider';
-import PanelViews from './components/PanelViews';
+import { PANEL_SCREEN_COMPONENTS } from './components/screens';
 import { tDashboard } from './lib/i18n';
 import { DASHBOARD_PANELS, formatAuditCsv, getApisBaseUrl } from './lib/panels';
 
@@ -73,11 +73,10 @@ describe('Cerulea Dashboard', () => {
   it('renders structured UI for every one of the 15 panels without raw JSON dumps (DSH-004..013)', () => {
     expect(getApisBaseUrl()).toMatch(/^http/);
     for (const panel of DASHBOARD_PANELS) {
+      const Screen = PANEL_SCREEN_COMPONENTS[panel.id];
       const html = renderToStaticMarkup(
-        React.createElement(PanelViews, {
-          panelId: panel.id,
+        React.createElement(Screen, {
           data: {},
-          themeMode: 'light',
           onRefresh: () => {},
         })
       );

@@ -258,11 +258,15 @@ fn run_info_cmd(cmd: &InfoCmd, entry: &NodeCommand) -> sc_cli::Result<()> {
     let author = NodeCommand::author();
     let support_url = NodeCommand::support_url();
 
-    // Get system information
-    let uptime = SystemTime::now()
+    // Compute real process elapsed uptime instead of UNIX epoch seconds.
+    static PROCESS_START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    let start = PROCESS_START.get_or_init(std::time::Instant::now);
+    let uptime = start.elapsed().as_secs();
+    let started_at_unix = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
-        .as_secs();
+        .as_secs()
+        .saturating_sub(uptime);
 
     match cmd.format {
         OutputFormat::Json => {
@@ -274,6 +278,7 @@ fn run_info_cmd(cmd: &InfoCmd, entry: &NodeCommand) -> sc_cli::Result<()> {
                 "author": author,
                 "support_url": support_url,
                 "uptime_seconds": uptime,
+                "started_at_unix_seconds": started_at_unix,
                 "cerulea_mode": entry.cerulea_mode,
                 "cerulea_extensions_enabled": entry.enable_cerulea_extensions,
                 "unsafe_rpc_exposed": entry.unsafe_rpc_expose,
@@ -306,23 +311,66 @@ fn run_info_cmd(cmd: &InfoCmd, entry: &NodeCommand) -> sc_cli::Result<()> {
     Ok(())
 }
 
-/// Run the health subcommand
+/// Run the health subcommand by probing the local node RPC `system_health`.
 fn run_health_cmd(cmd: &HealthCmd, _cli: &NodeCommand) -> sc_cli::Result<()> {
-    // Basic health check - in a real implementation this would check:
-    // - Node connectivity
-    // - Sync status
-    // - Peer connections
-    // - Database health
-    // - Memory usage
+    use std::io::{Read, Write};
+    let mut issues = Vec::<String>::new();
+    let mut is_healthy = false;
+    let mut peers: Option<u64> = None;
+    let mut is_syncing: Option<bool> = None;
 
-    let is_healthy = true; // Simplified for now
-    let issues = Vec::<String>::new(); // No issues detected
+    let rpc_addr = std::env::var("CERULEA_LOCAL_RPC_ADDR")
+        .unwrap_or_else(|_| "127.0.0.1:9944".to_string());
+    match std::net::TcpStream::connect(&rpc_addr) {
+        Ok(mut stream) => {
+            let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(3)));
+            let body = r#"{"jsonrpc":"2.0","id":1,"method":"system_health","params":[]}"#;
+            let req = format!(
+                "POST / HTTP/1.1\r\nHost: {rpc_addr}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            if stream.write_all(req.as_bytes()).is_ok() {
+                let mut resp = String::new();
+                if stream.read_to_string(&mut resp).is_ok() {
+                    if let Some((_, payload)) = resp.split_once("\r\n\r\n") {
+                        if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(payload) {
+                            if let Some(result) = parsed.get("result") {
+                                peers = result.get("peers").and_then(|v| v.as_u64());
+                                is_syncing = result.get("isSyncing").and_then(|v| v.as_bool());
+                                is_healthy = true;
+                                if is_syncing == Some(true) {
+                                    issues.push("Node is still syncing.".to_string());
+                                    is_healthy = false;
+                                }
+                            } else {
+                                issues.push("RPC response did not include a result field.".to_string());
+                            }
+                        } else {
+                            issues.push("RPC response was not valid JSON.".to_string());
+                        }
+                    } else {
+                        issues.push("RPC response was missing an HTTP body.".to_string());
+                    }
+                } else {
+                    issues.push("Failed to read system_health response from local RPC.".to_string());
+                }
+            } else {
+                issues.push("Failed to send system_health request to local RPC.".to_string());
+            }
+        }
+        Err(err) => {
+            issues.push(format!("Local node RPC unreachable at {rpc_addr}: {err}"));
+        }
+    }
 
     match cmd.format {
         OutputFormat::Json => {
             let health = json!({
                 "is_healthy": is_healthy,
                 "status": if is_healthy { "healthy" } else { "unhealthy" },
+                "rpc_addr": rpc_addr,
+                "peers": peers,
+                "is_syncing": is_syncing,
                 "issues": issues,
                 "timestamp": SystemTime::now()
                     .duration_since(UNIX_EPOCH)
@@ -333,7 +381,7 @@ fn run_health_cmd(cmd: &HealthCmd, _cli: &NodeCommand) -> sc_cli::Result<()> {
         }
         OutputFormat::Plain => {
             if is_healthy {
-                println!("Node Status: HEALTHY");
+                println!("Node Status: HEALTHY (peers={})", peers.unwrap_or(0));
             } else {
                 println!("Node Status: UNHEALTHY");
                 for issue in &issues {
@@ -343,48 +391,42 @@ fn run_health_cmd(cmd: &HealthCmd, _cli: &NodeCommand) -> sc_cli::Result<()> {
         }
     }
 
+    if !is_healthy {
+        return Err("Node health check failed.".into());
+    }
     Ok(())
 }
 
-/// Run the runtime upgrade subcommand
+/// Validate a runtime WASM artefact and report its digest without pretending to enact it.
 fn run_runtime_upgrade_cmd(cmd: &RuntimeUpgradeCmd, _cli: &NodeCommand) -> sc_cli::Result<()> {
-    // Validate WASM file exists
     if !cmd.wasm.exists() {
         return Err(format!("WASM file not found: {}", cmd.wasm.display()).into());
     }
-
-    // Read WASM file
     let wasm_code = fs::read(&cmd.wasm).map_err(|e| format!("Failed to read WASM file: {}", e))?;
-
-    if wasm_code.is_empty() {
-        return Err("WASM file is empty".into());
+    if wasm_code.len() < 4 || &wasm_code[..4] != b"\0asm" {
+        return Err("File is not a valid WebAssembly binary (missing \\0asm magic header).".into());
     }
+    let digest = sp_core::hashing::blake2_256(&wasm_code);
+    let digest_hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
 
     match cmd.format {
         OutputFormat::Json => {
             let result = json!({
-                "status": "prepared",
+                "status": "validated",
                 "wasm_file": cmd.wasm.display().to_string(),
                 "wasm_size_bytes": wasm_code.len(),
-                "poll_interval_seconds": cmd.poll_interval,
-                "message": "Runtime upgrade prepared. In a full implementation, this would submit the upgrade transaction and poll for enactment."
+                "blake2_256": format!("0x{digest_hex}"),
+                "next_step": "Submit the validated WASM artefact through the runtime governance upgrade extrinsic and wait for enactment."
             });
             println!("{}", serde_json::to_string_pretty(&result).unwrap());
         }
         OutputFormat::Plain => {
-            println!("Runtime Upgrade Prepared");
-            println!("========================");
+            println!("Runtime WASM Validated");
+            println!("======================");
             println!("WASM File: {}", cmd.wasm.display());
             println!("WASM Size: {} bytes", wasm_code.len());
-            println!("Poll Interval: {} seconds", cmd.poll_interval);
-            println!();
-            println!("Note: In a full implementation, this would:");
-            println!("1. Submit the runtime upgrade transaction");
-            println!(
-                "2. Poll every {} seconds until enactment",
-                cmd.poll_interval
-            );
-            println!("3. Verify the upgrade was successful");
+            println!("BLAKE2-256: 0x{}", digest_hex);
+            println!("Submit this artefact through the runtime governance upgrade extrinsic.");
         }
     }
 
@@ -796,66 +838,9 @@ pub fn state_cache_bytes(operator_passed: bool, requested: Option<usize>) -> Opt
 }
 
 #[cfg(test)]
-mod state_cache_tests {
-    use super::{state_cache_bytes, state_cache_flag_passed, STATE_CACHE_BYTES};
-
-    #[test]
-    fn the_cerulea_bound_applies_where_the_operator_passes_no_figure() {
-        assert_eq!(
-            state_cache_bytes(false, Some(1024 * 1024 * 1024)),
-            Some(STATE_CACHE_BYTES)
-        );
-        assert_eq!(state_cache_bytes(false, None), Some(STATE_CACHE_BYTES));
-        assert_eq!(STATE_CACHE_BYTES, 134_217_728);
-    }
-
-    #[test]
-    fn a_figure_the_operator_passed_stands() {
-        assert_eq!(state_cache_bytes(true, Some(64 << 20)), Some(64 << 20));
-        assert_eq!(state_cache_bytes(true, Some(0)), Some(0));
-        assert_eq!(state_cache_bytes(true, None), None);
-    }
-
-    #[test]
-    fn the_flag_is_read_in_both_spellings() {
-        let args = |list: &[&str]| list.iter().map(|part| part.to_string()).collect::<Vec<_>>();
-        assert!(state_cache_flag_passed(args(&[
-            "cerulea-node",
-            "--trie-cache-size",
-            "67108864"
-        ])));
-        assert!(state_cache_flag_passed(args(&[
-            "cerulea-node",
-            "--trie-cache-size=67108864"
-        ])));
-        assert!(!state_cache_flag_passed(args(&[
-            "cerulea-node",
-            "--validator"
-        ])));
-        assert!(!state_cache_flag_passed(args(&[])));
-    }
-}
+#[path = "command_state_cache_tests.rs"]
+mod state_cache_tests;
 
 #[cfg(test)]
-mod author_tests {
-    use super::parse_author;
-    use sp_core::crypto::{AccountId32, Ss58Codec};
-
-    #[test]
-    fn an_ss58_address_and_its_hex_form_read_as_one_account() {
-        let account = AccountId32::from([7u8; 32]);
-        assert_eq!(parse_author(&account.to_ss58check()), Ok(account.clone()));
-        assert_eq!(
-            parse_author(&format!("0x{}", hex::encode([7u8; 32]))),
-            Ok(account)
-        );
-    }
-
-    #[test]
-    fn other_text_names_the_fix() {
-        let fault = parse_author("not an address").expect_err("the text reads as neither form");
-        assert!(fault.ends_with("Point the query at a Cerulea node serving the Cerulea interface."));
-        let short = parse_author("0x0102").expect_err("two bytes fall short");
-        assert!(short.contains("a length other than 32 bytes"));
-    }
-}
+#[path = "command_author_tests.rs"]
+mod author_tests;

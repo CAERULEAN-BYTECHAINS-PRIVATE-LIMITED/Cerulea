@@ -126,6 +126,6 @@ export function operatorHasCapability(config: ApisConfig, email: string, capabil
   const norm = email.trim().toLowerCase();
   if (!config.operatorAddresses.includes(norm)) return false;
   const caps = config.operatorCapabilities?.[norm];
-  if (!caps) return true; // Default full capabilities when no per-operator restriction map is configured
+  if (!caps) return true; // Default full capabilities when no per-operator restriction map is present
   return caps.includes('*') || caps.includes(capability);
 }

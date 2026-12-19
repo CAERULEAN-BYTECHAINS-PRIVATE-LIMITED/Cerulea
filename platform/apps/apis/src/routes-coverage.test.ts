@@ -290,7 +290,7 @@ describe('Cerulea APIs 246-route gate and coverage suite', () => {
 
     // 6. Compiler
     expect((await ctx.call('GET', '/api/compiler/stages')).status).toBe(200);
-    for (const sub of ['validate', 'diff', 'gas-estimate', 'security-scan', 'export-contracts', 'export-sdk', 'accessibility-gate']) {
+    for (const sub of ['validate', 'diff', 'gas-estimate', 'security-scan', 'export-contracts', 'export-client', 'accessibility-gate']) {
       expect((await ctx.call('POST', `/api/compiler/${sub}`, { headers: user.headers, body: { collections: [{ name: 'items' }] } })).status).toBe(200);
     }
 
@@ -385,7 +385,7 @@ describe('Cerulea APIs 246-route gate and coverage suite', () => {
     expect((await ctx.call('DELETE', `/api/v1/deployments/${deployment.id}/webhooks/wh_1`)).status).toBe(200);
     expect((await ctx.call('GET', `/api/v1/deployments/${deployment.id}/proofs/items/k1`)).status).toBe(200);
     expect((await ctx.call('GET', `/api/v1/deployments/${deployment.id}/assets/manifest.json`)).status).toBe(200);
-    expect((await ctx.call('GET', `/api/v1/deployments/${deployment.id}/sdk.ts`)).status).toBe(200);
+    expect((await ctx.call('GET', `/api/v1/deployments/${deployment.id}/client.ts`)).status).toBe(200);
     expect((await ctx.call('DELETE', `/api/deployments/${deployment.id}`, { headers: user.headers })).status).toBe(200);
 
     // Exercise core router.ts & extended-routes.ts routes for full 246/246 route coverage

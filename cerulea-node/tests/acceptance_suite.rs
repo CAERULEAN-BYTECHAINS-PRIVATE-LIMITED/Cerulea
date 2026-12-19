@@ -203,6 +203,159 @@ fn criterion_one_the_chain_runs_with_sealed_verified_authorship() {
     );
 }
 
+/// Guard that ensures spawned validator child processes are terminated on exit.
+struct ChildProcessGuard(Vec<std::process::Child>);
+
+impl Drop for ChildProcessGuard {
+    fn drop(&mut self) {
+        for mut child in self.0.drain(..) {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+fn find_cerulea_node_binary() -> Option<std::path::PathBuf> {
+    if let Ok(explicit) = std::env::var("CERULEA_NODE_BIN") {
+        let p = std::path::PathBuf::from(explicit);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    let manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let root = manifest.parent()?;
+    for profile in ["release", "debug"] {
+        for name in ["cerulea-node", "cerulea-node.exe"] {
+            let candidate = root.join("target").join(profile).join(name);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    None
+}
+
+fn rpc_post(port: u16, method: &str, params: &str) -> Option<String> {
+    use std::io::{Read, Write};
+    let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).ok()?;
+    stream.set_read_timeout(Some(std::time::Duration::from_secs(2))).ok()?;
+    let body = format!(
+        "{{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"{method}\",\"params\":{params}}}"
+    );
+    let req = format!(
+        "POST / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    stream.write_all(req.as_bytes()).ok()?;
+    let mut resp = String::new();
+    stream.read_to_string(&mut resp).ok()?;
+    let (_, json) = resp.split_once("\r\n\r\n")?;
+    Some(json.to_string())
+}
+
+/// Criterion 1 (multi-process). Three separate validator OS processes start,
+/// connect over loopback, produce blocks, and agree on the same block hash.
+/// Requires a built `cerulea-node` binary via `CERULEA_NODE_BIN` or `target/`.
+#[test]
+fn criterion_one_three_validator_processes_produce_and_agree_on_blocks() {
+    let Some(binary) = find_cerulea_node_binary() else {
+        eprintln!(
+            "SKIPPED: criterion_one_three_validator_processes_produce_and_agree_on_blocks (set CERULEA_NODE_BIN or build cerulea-node)."
+        );
+        return;
+    };
+
+    let base_dir = std::env::temp_dir().join(format!(
+        "cerulea-acc001-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
+    let _ = std::fs::create_dir_all(&base_dir);
+
+    let validators = [
+        ("alice", 31333u16, 19944u16),
+        ("bob", 31334u16, 19945u16),
+        ("charlie", 31335u16, 19946u16),
+    ];
+
+    let mut guard = ChildProcessGuard(Vec::new());
+    for (name, p2p_port, rpc_port) in validators {
+        let mut cmd = std::process::Command::new(&binary);
+        cmd.arg("--chain=local")
+            .arg(format!("--{name}"))
+            .arg("--validator")
+            .arg("--base-path")
+            .arg(base_dir.join(name))
+            .arg("--port")
+            .arg(p2p_port.to_string())
+            .arg("--rpc-port")
+            .arg(rpc_port.to_string())
+            .arg("--rpc-cors=none")
+            .arg("--node-key")
+            .arg(match name {
+                "alice" => "0000000000000000000000000000000000000000000000000000000000000001",
+                "bob" => "0000000000000000000000000000000000000000000000000000000000000002",
+                _ => "0000000000000000000000000000000000000000000000000000000000000003",
+            })
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        let child = cmd
+            .spawn()
+            .unwrap_or_else(|e| panic!("Failed to spawn validator process {name}: {e}"));
+        guard.0.push(child);
+    }
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(45);
+    let mut ready = false;
+    while std::time::Instant::now() < deadline {
+        let all_up = validators.iter().all(|(_, _, rpc_port)| {
+            rpc_post(*rpc_port, "system_health", "[]")
+                .map(|r| r.contains("\"result\""))
+                .unwrap_or(false)
+        });
+        if all_up {
+            ready = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    }
+    assert!(ready, "All three validator processes answered system_health within 45s.");
+
+    // Verify all three nodes share the identical block hash at height 1.
+    let hash_deadline = std::time::Instant::now() + std::time::Duration::from_secs(45);
+    let mut hashes = Vec::new();
+    while std::time::Instant::now() < hash_deadline {
+        hashes = validators
+            .iter()
+            .filter_map(|(_, _, rpc_port)| rpc_post(*rpc_port, "chain_getBlockHash", "[1]"))
+            .filter(|r| r.contains("\"0x"))
+            .collect();
+        if hashes.len() == validators.len() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    }
+    assert_eq!(
+        hashes.len(),
+        validators.len(),
+        "All three validator processes produced or imported block 1."
+    );
+    let extract_hash = |resp: &str| -> Option<String> {
+        let v: serde_json::Value = serde_json::from_str(resp).ok()?;
+        v.get("result")?.as_str().map(|s| s.to_string())
+    };
+    let h0 = extract_hash(&hashes[0]).expect("Validator 0 returned a hex block hash.");
+    for (idx, resp) in hashes.iter().enumerate() {
+        let hi = extract_hash(resp).expect("Validator returned a hex block hash.");
+        assert_eq!(hi, h0, "Validator {idx} agrees on block 1 hash.");
+    }
+
+    drop(guard);
+    let _ = std::fs::remove_dir_all(&base_dir);
+}
+
 // ---------------------------------------------------------------------------
 // Criterion 2. Partitioned execution works.
 // ---------------------------------------------------------------------------
@@ -485,6 +638,63 @@ fn criterion_three_class_thresholds_hold_with_the_constitutional_delay() {
     assert!(
         constitutional.release(effective_at + 1).is_err(),
         "A second release of the same change fails."
+    );
+
+    // Live block-height verification on TestNetwork: commit blocks across the
+    // full constitutional delay window and verify release gates against actual
+    // committed chain heights rather than standalone arithmetic alone.
+    let mut live_net = TestNetwork::with_validators(CRITERION_ONE_VALIDATORS);
+    let mut live_slot = 1u64;
+    for _ in 0..10 {
+        let slot = Slot(live_slot);
+        if live_net.epoch_of(slot) != live_net.epoch {
+            live_net.advance_epoch();
+        }
+        assert!(live_net.run_slot(slot).committed());
+        live_slot += 1;
+    }
+    let live_commit_height = live_net.height();
+    let mut live_routine = ScheduledChange::schedule(
+        &table,
+        AssuranceClass::Routine,
+        "live routine",
+        live_commit_height,
+    );
+    assert!(
+        live_routine.release(live_commit_height).is_ok(),
+        "Routine change takes effect at the live committed block height."
+    );
+    let mut live_constitutional = ScheduledChange::schedule(
+        &table,
+        AssuranceClass::Constitutional,
+        "live constitutional",
+        live_commit_height,
+    );
+    for _ in 1..CONSTITUTIONAL_DELAY_BLOCKS {
+        let slot = Slot(live_slot);
+        if live_net.epoch_of(slot) != live_net.epoch {
+            live_net.advance_epoch();
+        }
+        assert!(live_net.run_slot(slot).committed());
+        live_slot += 1;
+        assert!(
+            matches!(
+                live_constitutional.release(live_net.height()),
+                Err(DelayError::WindowOpen(_))
+            ),
+            "Constitutional change stays locked at live height {}.",
+            live_net.height()
+        );
+    }
+    let slot = Slot(live_slot);
+    if live_net.epoch_of(slot) != live_net.epoch {
+        live_net.advance_epoch();
+    }
+    assert!(live_net.run_slot(slot).committed());
+    assert!(
+        live_constitutional.release(live_net.height()).is_ok(),
+        "Constitutional change releases once the live chain reaches height {}.",
+        live_net.height()
     );
 }
 
@@ -824,14 +1034,14 @@ fn plain_language_of(breach: &LimitBreach) -> &'static str {
 }
 
 // ---------------------------------------------------------------------------
-// Criterion 7. All 225 modules install.
+// Criterion 7. All 275 modules install.
 // ---------------------------------------------------------------------------
 
-/// The fragments the catalogue holds. 225 modules, the worked example and the
-/// six Government modules.
-const CRITERION_SEVEN_FRAGMENTS: usize = 231;
+/// Every module in the catalogue (`platform/apps/frontend/src/data/modules.seed.json`
+/// or the external `content/modules` + `content/government/modules` fragments when present).
+const CRITERION_SEVEN_FRAGMENTS: usize = 275;
 
-/// Criterion 7. All 225 modules install.
+/// Criterion 7. All 275 modules install.
 ///
 /// Every fragment of the catalogue resolves its dependency closure, merges,
 /// validates, installs on a test chain and runs one of its actions. A run
@@ -842,11 +1052,11 @@ fn criterion_seven_every_module_installs_and_executes() {
     let library = fragment_library();
     assert!(
         !library.is_empty(),
-        "The content repository sits beside the chain. Clone it before the acceptance run."
+        "No catalogue modules loaded from content/ or platform/apps/frontend/src/data/modules.seed.json."
     );
     assert!(
         library.len() >= CRITERION_SEVEN_FRAGMENTS,
-        "The catalogue holds {} fragments. It holds at least {CRITERION_SEVEN_FRAGMENTS}.",
+        "The catalogue holds {} modules. It holds at least {CRITERION_SEVEN_FRAGMENTS}.",
         library.len()
     );
 

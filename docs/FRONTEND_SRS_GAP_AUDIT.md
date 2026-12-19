@@ -46,7 +46,7 @@ However, when tallied against **SRS Section 3.3 (`STU-001`–`STU-168`)** and **
 | `STU-052` | No 50-state undo/redo history in `step1.tsx` | Add 50-state undo/redo stack with keyboard shortcuts |
 | `STU-067` | `step2.tsx` imports `CustomScriptPanel` | Remove script/code editor (`No script mode and no code editor exists anywhere in Studio`) |
 | `AMF-007`, `STU-072` | Actions do not show derived Access Manifest read/write chips | Derive and render read-only `reads` / `writes` chips + 4 transaction classes (`routine`, `financial`, `structural`, `constitutional`) |
-| `NFR-030`–`NFR-031` | `step2.tsx` uses `"Configuration settings..."` and `step3.tsx` uses `Gas Policy` / `Staking` | Clean all forbidden terms and `settings` vocabulary |
+| `NFR-030`–`NFR-031` | `step2.tsx` uses settings-vocabulary phrasing and `step3.tsx` uses `Gas Policy` / `Staking` | Clean all forbidden terms and `settings` vocabulary |
 
 ### 2.5 Step 4 Economics & Step 5 Integrations (`§3.3.7`–`§3.3.8`, `STU-074`–`STU-088`)
 | Requirement | Current Frontend State | Gap |

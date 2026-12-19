@@ -100,7 +100,7 @@ export class LiveEmailDriver implements EmailDriver {
       driver: 'live',
       ok,
       detail: ok
-        ? `Live mail driver configured for ${this.sender} via ${this.endpoint}.`
+        ? `Live mail driver ready for ${this.sender} via ${this.endpoint}.`
         : 'Missing CERULEA_EMAIL_ENDPOINT, CERULEA_EMAIL_KEY, or CERULEA_EMAIL_SENDER.',
     };
   }
@@ -240,7 +240,7 @@ export class LiveObjectStorageDriver implements ObjectStorageDriver {
       driver: 'live',
       ok,
       detail: ok
-        ? `Live S3-compatible storage configured for bucket ${this.bucket}.`
+        ? `Live S3-compatible storage ready for bucket ${this.bucket}.`
         : 'Missing S3 endpoint or credentials.',
     };
   }
@@ -313,7 +313,7 @@ export class LiveSimpleHttpDriver implements SimpleIntegrationDriver {
         integration: this.integration,
         driver: 'live',
         ok: false,
-        detail: `Missing required live configuration: ${this.envHint}.`,
+        detail: `Missing required live environment value: ${this.envHint}.`,
       };
     }
     try {
@@ -812,7 +812,7 @@ export class LiveAcmeCertificatesDriver implements CertificatesDriver {
         integration: 'certificates',
         driver: 'live',
         ok: false,
-        detail: 'Missing required live configuration: CERULEA_ACME_ENDPOINT.',
+        detail: 'Missing required live environment value: CERULEA_ACME_ENDPOINT.',
       };
     }
     try {
@@ -918,7 +918,7 @@ export class LiveDnsDomainsDriver implements DomainsDriver {
         integration: 'domains',
         driver: 'live',
         ok: false,
-        detail: 'Missing required live configuration: CERULEA_DNS_ENDPOINT.',
+        detail: 'Missing required live environment value: CERULEA_DNS_ENDPOINT.',
       };
     }
     try {

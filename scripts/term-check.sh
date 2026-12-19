@@ -22,12 +22,13 @@ PATTERN="(^|[^a-zA-Z0-9_-])(${ALT})([^a-zA-Z0-9_-]|$)"
 
 INCLUDES=(--include='*.md' --include='*.rs' --include='*.ts' --include='*.tsx' \
   --include='*.js' --include='*.jsx' --include='*.json' --include='*.yaml' \
-  --include='*.yml' --include='*.html' --include='*.txt' --include='*.mjs' --include='*.cjs')
+  --include='*.yml' --include='*.html' --include='*.txt' --include='*.mjs' --include='*.cjs' \
+  --include='*.sh' --include='*.ps1' --include='*.py')
 EXCLUDE_DIRS=(--exclude-dir=node_modules --exclude-dir=target --exclude-dir=.git \
   --exclude-dir=dist --exclude-dir=build --exclude-dir=.next   --exclude-dir=local --exclude-dir=coverage --exclude-dir=.turbo)
 EXCLUDE_FILES=(--exclude=Cargo.toml --exclude=Cargo.lock --exclude=package.json \
   --exclude=package-lock.json --exclude=pnpm-lock.yaml --exclude=forbidden-terms.txt   --exclude=next-env.d.ts \
-  --exclude=TERM_VIOLATIONS.md --exclude=verify-security.txt \
+  --exclude=TERM_VIOLATIONS.md --exclude=verify-security.txt --exclude=term-check.sh \
   --exclude='*.cdx.json')
 
 COUNT=0
@@ -41,6 +42,16 @@ while IFS= read -r line; do
   echo "FORBIDDEN  $file:$num  term: $term"
   COUNT=$((COUNT+1))
 done < <(grep -rinIE "${INCLUDES[@]}" "${EXCLUDE_DIRS[@]}" "${EXCLUDE_FILES[@]}" "$PATTERN" "$ROOT" 2>/dev/null)
+
+echo ""
+echo "--- blocking check: external framework references (substrate runtimes / polkadot-js) ---"
+while IFS= read -r line; do
+  [ -z "$line" ] && continue
+  case "$line" in *:[[:space:]]*use\ *|*:use\ *) continue ;; esac
+  file="${line%%:*}"; rest="${line#*:}"; num="${rest%%:*}"
+  echo "FORBIDDEN  $file:$num  term: external framework reference"
+  COUNT=$((COUNT+1))
+done < <(grep -rinIE "${INCLUDES[@]}" "${EXCLUDE_DIRS[@]}" "${EXCLUDE_FILES[@]}" '(^|[^a-zA-Z0-9_-])(substrate runtime|substrate runtimes|polkadot-js|polkadot\.js)([^a-zA-Z0-9_-]|$)' "$ROOT" 2>/dev/null)
 
 echo ""
 echo "--- context review, not blocking ---"

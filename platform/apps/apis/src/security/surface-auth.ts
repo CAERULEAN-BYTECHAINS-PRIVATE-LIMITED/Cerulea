@@ -19,7 +19,7 @@ const PUBLIC_SURFACE_RESOURCES = new Set([
   'i18n.json',
   'sw.js',
   'assets/manifest.json',
-  'sdk.ts',
+  'client.ts',
 ]);
 
 /**

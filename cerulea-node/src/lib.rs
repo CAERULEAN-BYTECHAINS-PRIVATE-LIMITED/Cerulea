@@ -14,12 +14,12 @@ pub mod command;
 pub mod custody_answer;
 pub mod fork_detection;
 pub mod node_command;
-pub use cerulea_consensus::lifecycle_tracer;
 pub mod logging;
 pub mod platform_rpc;
 pub mod reserved_peers;
 pub mod rpc;
 pub mod service;
+pub mod verification_sampling;
 pub use pallet_cerulea_logic::evm_substrate;
 pub use pallet_cerulea_logic::wasm_substrate;
 

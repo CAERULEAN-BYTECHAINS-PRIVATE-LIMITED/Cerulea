@@ -2188,6 +2188,8 @@ pub mod pallet {
         /// A set whose Trust Score total reads zero carries an even split, so a
         /// chain that has yet to record any standing still reaches agreement.
         pub fn freeze_epoch_weights(epoch: u32, validators: &[(T::AccountId, u128, u128)]) {
+            CurrentEpoch::<T>::put(epoch);
+
             let new_validator_accounts: Vec<T::AccountId> =
                 validators.iter().map(|(v, _, _)| v.clone()).collect();
             let previous_validator_set = PreviousValidatorSet::<T>::get();
@@ -2757,10 +2759,22 @@ pub mod pallet {
                 .saturated_into::<u32>()
                 .max(1);
             if crate::engines::admission::is_epoch_boundary(block_number, epoch_length) {
+                const STANDING_RAMP_EPOCHS: u32 = 180;
+                let current_epoch = CurrentEpoch::<T>::get();
                 let floors = AdmissionExitFloors::<T>::get();
                 for (validator, reason) in
                     crate::engines::admission::demotions_at_boundary(&seated, &floors)
                 {
+                    if reason == crate::engines::admission::ExitReason::StandingBelowFloor {
+                        // CHN-040: A new validator enters at zero standing and rises over a
+                        // 180-epoch ramp. Standing-floor demotion (CHN-042, CHN-049) applies
+                        // once the validator has passed the ramp window.
+                        let joined_epoch =
+                            ValidatorJoinTime::<T>::get(&validator).unwrap_or(0) / epoch_length;
+                        if current_epoch.saturating_sub(joined_epoch) < STANDING_RAMP_EPOCHS {
+                            continue;
+                        }
+                    }
                     if !reason.removes_the_seat_at_once() {
                         log::warn!(
                             "Admission Engine: demoting validator {:?} at epoch boundary: {}",
@@ -2835,7 +2849,7 @@ pub mod pallet {
             })
         }
 
-        /// Enforce public-access or private-chain admission conditions on join when configured.
+        /// Enforce public-access or private-chain admission conditions on join when specified.
         fn ensure_admission_requirements(who: &T::AccountId) -> DispatchResult {
             if ValidatorLicenceKey::<T>::get().is_some()
                 && RequiredLicenceClass::<T>::get()

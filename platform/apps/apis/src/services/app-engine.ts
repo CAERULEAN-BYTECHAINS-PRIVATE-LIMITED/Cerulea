@@ -274,7 +274,7 @@ export function renderGeneratedApplicationHtml(params: {
       </section>
       <details class="card" data-component="accordion">
         <summary>Workflows &amp; Approvals (${params.workflows.length})</summary>
-        <ul>${workflowItems || '<li>No workflows configured.</li>'}</ul>
+        <ul>${workflowItems || '<li>No workflows declared.</li>'}</ul>
       </details>
       <div role="tablist" data-component="tabs" style="display:none"></div>
       <dialog data-component="modal"></dialog>

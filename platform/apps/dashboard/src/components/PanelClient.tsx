@@ -1,17 +1,17 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
-import Link from 'next/link';
-import { CERULEA_THEMES } from '../../../../packages/ui-tokens/src/index';
 import { tDashboard, type DashboardMessageKey } from '../lib/i18n';
 import { DASHBOARD_PANELS, fetchDashboardEndpoint } from '../lib/panels';
 import { DashboardSignInView, useDashboardAuth } from './DashboardAuthProvider';
-import PanelViews from './PanelViews';
+import DashboardShell from './DashboardShell';
+import { PANEL_SCREEN_COMPONENTS } from './screens';
+import { EmptyState, ErrorState, LoadingState } from './screens/SharedStates';
 
 type PanelDef = (typeof DASHBOARD_PANELS)[number];
 
 export default function PanelClient({ panel }: { panel: PanelDef }) {
-  const { token, themeMode, toggleTheme, setToken, signOut } = useDashboardAuth();
+  const { token, setToken } = useDashboardAuth();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<{ message: string; fix: string } | null>(null);
   const [data, setData] = useState<Record<string, unknown>>({});
@@ -20,8 +20,6 @@ export default function PanelClient({ panel }: { panel: PanelDef }) {
   const [selectedWorkspaceId, setSelectedWorkspaceId] = useState<string>('');
   const [deployments, setDeployments] = useState<Array<{ id: string; status: string }>>([]);
   const [selectedDeploymentId, setSelectedDeploymentId] = useState<string>('');
-
-  const tokens = CERULEA_THEMES[themeMode];
 
   const loadPanel = useCallback(async () => {
     if (!token) {
@@ -33,7 +31,6 @@ export default function PanelClient({ panel }: { panel: PanelDef }) {
     setLoading(true);
     setError(null);
 
-    // Load workspaces & deployments for workspace gate (DSH-003)
     let activeWsId = selectedWorkspaceId;
     let activeDepId = selectedDeploymentId;
 
@@ -61,7 +58,6 @@ export default function PanelClient({ panel }: { panel: PanelDef }) {
       setSelectedDeploymentId(activeDepId);
     }
 
-    // Panel-specific real API calls (DSH-004..DSH-013)
     if (panel.id === 'overview') {
       const [hRes, sRes] = await Promise.all([
         fetchDashboardEndpoint<Record<string, unknown>>('/api/health', token),
@@ -76,14 +72,20 @@ export default function PanelClient({ panel }: { panel: PanelDef }) {
       const sRes = await fetchDashboardEndpoint<Record<string, unknown>>('/api/explorer/stats', token);
       setData({ deployments: depList, stats: sRes.data ?? {} });
     } else if (panel.id === 'nodes') {
-      const [nRes, sRes] = await Promise.all([
+      const [liveRes, depNodesRes, sRes] = await Promise.all([
+        fetchDashboardEndpoint<Record<string, unknown>>('/api/explorer/nodes', token),
         activeDepId
           ? fetchDashboardEndpoint<Record<string, unknown>>(`/api/deployments/${encodeURIComponent(activeDepId)}/nodes`, token)
           : Promise.resolve({ ok: true, data: { nodes: [] }, error: undefined as { message: string; fix: string } | undefined }),
         fetchDashboardEndpoint<Record<string, unknown>>('/api/explorer/stats', token),
       ]);
-      if (!nRes.ok) setError(nRes.error ?? { message: 'Failed to load Nodes.', fix: 'Click Read again.' });
-      else setData({ ...(nRes.data ?? {}), stats: sRes.data ?? {} });
+      const liveNodes = Array.isArray(liveRes.data?.nodes) ? (liveRes.data.nodes as Array<Record<string, unknown>>) : [];
+      const depNodes = Array.isArray(depNodesRes.data?.nodes) ? (depNodesRes.data.nodes as Array<Record<string, unknown>>) : [];
+      if (!liveRes.ok && !depNodesRes.ok) {
+        setError(liveRes.error ?? depNodesRes.error ?? { message: 'Failed to load Nodes.', fix: 'Click Read again.' });
+      } else {
+        setData({ nodes: [...liveNodes, ...depNodes], stats: sRes.data ?? {} });
+      }
     } else if (panel.id === 'consensus') {
       const [sRes, bRes] = await Promise.all([
         fetchDashboardEndpoint<Record<string, unknown>>('/api/explorer/stats', token),
@@ -93,16 +95,22 @@ export default function PanelClient({ panel }: { panel: PanelDef }) {
     } else if (panel.id === 'workflows') {
       const [pRes, eRes, txRes] = await Promise.all([
         fetchDashboardEndpoint<Record<string, unknown>>('/api/projects', token),
-        activeDepId ? fetchDashboardEndpoint<Record<string, unknown>>(`/api/deployments/${encodeURIComponent(activeDepId)}/events`, token) : Promise.resolve({ ok: true, data: { events: [] } }),
+        activeDepId
+          ? fetchDashboardEndpoint<Record<string, unknown>>(`/api/deployments/${encodeURIComponent(activeDepId)}/events`, token)
+          : Promise.resolve({ ok: true, data: { events: [] } }),
         fetchDashboardEndpoint<Record<string, unknown>>('/api/explorer/transactions?limit=15', token),
       ]);
       setData({ projects: pRes.data?.projects ?? [], events: eRes.data?.events ?? [], transactions: txRes.data?.transactions ?? [] });
     } else if (panel.id === 'interfaces') {
       const [mRes, tRes, sRes, descRes] = await Promise.all([
-        activeDepId ? fetchDashboardEndpoint<Record<string, unknown>>(`/api/deployments/${encodeURIComponent(activeDepId)}/metrics`, token) : Promise.resolve({ ok: true, data: {} }),
+        activeDepId
+          ? fetchDashboardEndpoint<Record<string, unknown>>(`/api/deployments/${encodeURIComponent(activeDepId)}/metrics`, token)
+          : Promise.resolve({ ok: true, data: {} }),
         fetchDashboardEndpoint<Record<string, unknown>>('/api/explorer/transactions', token),
         fetchDashboardEndpoint<Record<string, unknown>>('/api/explorer/stats', token),
-        activeDepId ? fetchDashboardEndpoint<Record<string, unknown>>(`/api/v1/deployments/${encodeURIComponent(activeDepId)}/description`, token) : Promise.resolve({ ok: true, data: {} }),
+        activeDepId
+          ? fetchDashboardEndpoint<Record<string, unknown>>(`/api/v1/deployments/${encodeURIComponent(activeDepId)}/description`, token)
+          : Promise.resolve({ ok: true, data: {} }),
       ]);
       setData({
         metrics: mRes.data ?? {},
@@ -127,19 +135,33 @@ export default function PanelClient({ panel }: { panel: PanelDef }) {
       if (!meRes.ok) setError(meRes.error ?? { message: 'Failed to load Security.', fix: 'Click Read again.' });
       else setData({ user: meRes.data?.user ?? meRes.data ?? {}, alerts: alRes.data?.alerts ?? [] });
     } else if (panel.id === 'versions') {
-      const [pRes, snapRes, ctrRes] = await Promise.all([
+      const [pRes, migRes, snapRes, ctrRes] = await Promise.all([
         fetchDashboardEndpoint<Record<string, unknown>>('/api/projects', token),
-        activeDepId ? fetchDashboardEndpoint<Record<string, unknown>>(`/api/deployments/${encodeURIComponent(activeDepId)}/snapshots`, token) : Promise.resolve({ ok: true, data: { snapshots: [] } }),
+        activeDepId
+          ? fetchDashboardEndpoint<Record<string, unknown>>(`/api/deployments/${encodeURIComponent(activeDepId)}/migrations`, token)
+          : Promise.resolve({ ok: true, data: { migrations: [] } }),
+        activeDepId
+          ? fetchDashboardEndpoint<Record<string, unknown>>(`/api/deployments/${encodeURIComponent(activeDepId)}/snapshots`, token)
+          : Promise.resolve({ ok: true, data: { snapshots: [] } }),
         fetchDashboardEndpoint<Record<string, unknown>>('/api/explorer/contracts', token),
       ]);
-      setData({ projects: pRes.data?.projects ?? [], snapshots: snapRes.data?.snapshots ?? [], contracts: ctrRes.data?.items ?? [] });
+      setData({
+        projects: pRes.data?.projects ?? [],
+        migrations: migRes.data?.migrations ?? [],
+        snapshots: snapRes.data?.snapshots ?? [],
+        contracts: ctrRes.data?.items ?? [],
+      });
     } else if (panel.id === 'billing') {
       const wsQuery = activeWsId ? `?workspaceId=${encodeURIComponent(activeWsId)}` : '';
       const [subRes, invRes, usageRes, quotaRes, catRes, pmRes] = await Promise.all([
         fetchDashboardEndpoint<Record<string, unknown>>(`/api/billing/subscription${wsQuery}`, token),
         fetchDashboardEndpoint<Record<string, unknown>>(`/api/billing/invoices${wsQuery}`, token),
-        activeWsId ? fetchDashboardEndpoint<Record<string, unknown>>(`/api/workspaces/${encodeURIComponent(activeWsId)}/usage`, token) : Promise.resolve({ ok: true, data: {} as Record<string, unknown> }),
-        activeWsId ? fetchDashboardEndpoint<Record<string, unknown>>(`/api/workspaces/${encodeURIComponent(activeWsId)}/quotas`, token) : Promise.resolve({ ok: true, data: {} as Record<string, unknown> }),
+        activeWsId
+          ? fetchDashboardEndpoint<Record<string, unknown>>(`/api/workspaces/${encodeURIComponent(activeWsId)}/usage`, token)
+          : Promise.resolve({ ok: true, data: {} as Record<string, unknown> }),
+        activeWsId
+          ? fetchDashboardEndpoint<Record<string, unknown>>(`/api/workspaces/${encodeURIComponent(activeWsId)}/quotas`, token)
+          : Promise.resolve({ ok: true, data: {} as Record<string, unknown> }),
         fetchDashboardEndpoint<Record<string, unknown>>('/api/billing/catalogue', token),
         fetchDashboardEndpoint<Record<string, unknown>>('/api/billing/payment-methods', token),
       ]);
@@ -171,111 +193,36 @@ export default function PanelClient({ panel }: { panel: PanelDef }) {
     return <DashboardSignInView />;
   }
 
+  const ActiveScreen = PANEL_SCREEN_COMPONENTS[panel.id];
+
   return (
-    <div style={{ minHeight: '100vh', background: tokens.background, color: tokens.textPrimary }}>
-      <header style={{ borderBottom: `1px solid ${tokens.border}`, background: tokens.surface }}>
-        <div
-          style={{
-            maxWidth: 1440,
-            margin: '0 auto',
-            padding: '1rem clamp(1.25rem, 3vw, 2.5rem)',
-            display: 'flex',
-            flexWrap: 'wrap',
-            gap: '0.75rem',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', flexWrap: 'wrap' }}>
-            <Link href="/" style={{ color: tokens.accent, textDecoration: 'none', fontWeight: 700, fontSize: 15 }}>
-              ← {tDashboard('dashboard.backAll')}
-            </Link>
-            {token && workspaces.length > 0 && (
-              <label style={{ fontSize: 13, color: tokens.textSecondary, display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-                {tDashboard('dashboard.workspace.label')}:
-                <select
-                  value={selectedWorkspaceId}
-                  onChange={(e) => setSelectedWorkspaceId(e.target.value)}
-                  style={{ padding: '0.3rem 0.5rem', borderRadius: 6, border: `1px solid ${tokens.border}`, background: tokens.background, color: tokens.textPrimary }}
-                >
-                  {workspaces.map((w) => (
-                    <option key={w.id} value={w.id}>{w.name}</option>
-                  ))}
-                </select>
-              </label>
-            )}
-            {token && deployments.length > 0 && (
-              <label style={{ fontSize: 13, color: tokens.textSecondary, display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-                {tDashboard('dashboard.deployment.label')}:
-                <select
-                  value={selectedDeploymentId}
-                  onChange={(e) => setSelectedDeploymentId(e.target.value)}
-                  style={{ padding: '0.3rem 0.5rem', borderRadius: 6, border: `1px solid ${tokens.border}`, background: tokens.background, color: tokens.textPrimary }}
-                >
-                  {deployments.map((d) => (
-                    <option key={d.id} value={d.id}>{d.id} ({d.status})</option>
-                  ))}
-                </select>
-              </label>
-            )}
-          </div>
-          <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
-            <button
-              type="button"
-              onClick={toggleTheme}
-              style={{ padding: '0.45rem 0.85rem', borderRadius: 6, border: `1px solid ${tokens.border}`, background: tokens.background, color: tokens.textPrimary, cursor: 'pointer', fontSize: 13 }}
-            >
-              {tDashboard('dashboard.theme.toggle')} ({themeMode})
-            </button>
-            <button
-              type="button"
-              onClick={signOut}
-              style={{ padding: '0.45rem 0.85rem', borderRadius: 6, border: `1px solid ${tokens.border}`, background: tokens.background, color: tokens.textPrimary, cursor: 'pointer', fontSize: 13 }}
-            >
-              {tDashboard('dashboard.signOut')}
-            </button>
-          </div>
-        </div>
-      </header>
-
-      <main style={{ maxWidth: 1440, margin: '0 auto', padding: '1.75rem clamp(1.25rem, 3vw, 2.5rem) 3rem' }}>
-        <h1 style={{ color: tokens.accent, margin: '0 0 0.25rem', fontSize: 24 }}>{tDashboard(labelKey)}</h1>
-        <p style={{ color: tokens.textSecondary, margin: '0 0 1.5rem', fontSize: 14 }}>{tDashboard(summaryKey)}</p>
-
-        {loading ? (
-          <div style={{ padding: '1.25rem', border: `1px solid ${tokens.border}`, borderRadius: 12, background: tokens.surface }}>
-            {tDashboard('dashboard.loading')}
-          </div>
-        ) : error ? (
-          <div style={{ padding: '1.25rem', border: '1px solid #DC2626', borderRadius: 12, background: tokens.surface, color: '#DC2626' }}>
-            <strong>{error.message}</strong>
-            <p style={{ margin: '0.25rem 0 0.75rem' }}>{error.fix}</p>
-            <button
-              type="button"
-              onClick={() => { void loadPanel(); }}
-              style={{ padding: '0.45rem 0.85rem', borderRadius: 6, border: '1px solid #DC2626', background: tokens.background, color: '#DC2626', cursor: 'pointer' }}
-            >
-              {tDashboard('dashboard.retry')}
-            </button>
-          </div>
-        ) : workspaces.length === 0 ? (
-          <div style={{ padding: '1.25rem', border: `1px solid ${tokens.border}`, borderRadius: 12, background: tokens.surface, color: tokens.textSecondary }}>
-            {tDashboard('dashboard.workspace.empty')}
-          </div>
-        ) : (
-          <section style={{ padding: '1.5rem', border: `1px solid ${tokens.border}`, borderRadius: 12, background: tokens.surface }}>
-            <PanelViews
-              panelId={panel.id}
-              data={data}
-              token={token}
-              workspaceId={selectedWorkspaceId}
-              deploymentId={selectedDeploymentId}
-              themeMode={themeMode}
-              onRefresh={() => { void loadPanel(); }}
-            />
-          </section>
-        )}
-      </main>
-    </div>
+    <DashboardShell
+      activePanelId={panel.id}
+      title={tDashboard(labelKey)}
+      subtitle={tDashboard(summaryKey)}
+      workspaces={workspaces}
+      selectedWorkspaceId={selectedWorkspaceId}
+      onWorkspaceChange={setSelectedWorkspaceId}
+      deployments={deployments}
+      selectedDeploymentId={selectedDeploymentId}
+      onDeploymentChange={setSelectedDeploymentId}
+      onRefresh={() => { void loadPanel(); }}
+    >
+      {loading ? (
+        <LoadingState />
+      ) : error ? (
+        <ErrorState message={error.message} fix={error.fix} onRetry={() => { void loadPanel(); }} />
+      ) : workspaces.length === 0 ? (
+        <EmptyState message={tDashboard('dashboard.workspace.empty')} />
+      ) : (
+        <ActiveScreen
+          data={data}
+          token={token}
+          workspaceId={selectedWorkspaceId}
+          deploymentId={selectedDeploymentId}
+          onRefresh={() => { void loadPanel(); }}
+        />
+      )}
+    </DashboardShell>
   );
 }

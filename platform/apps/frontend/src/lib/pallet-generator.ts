@@ -251,7 +251,7 @@ export function generateChainDeploymentBundle(input: {
 
 This is a Cerulea Blueprint deployment bundle. The saved Blueprint is the source of truth for the deployment. Provisioning runs the Cerulea node built from the project root; this bundle does not contain a separate compiled runtime or node.
 
-The pallet selection manifest records the modules requested by the Blueprint. The running node's runtime is the project's release binary. Use the private-chain provisioning flow to create the chain configuration and start scripts.
+The pallet selection manifest records the modules requested by the Blueprint. The running node's runtime is the project's release binary. Use the private-chain provisioning flow to create the chain specification and start scripts.
 `;
   return {
     projectSlug,

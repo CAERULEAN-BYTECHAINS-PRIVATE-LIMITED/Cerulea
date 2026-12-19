@@ -43,15 +43,8 @@ pub fn new_partial(
     config: &ServiceSettings,
     node_config: &NodeConfig,
 ) -> Result<Service, ServiceError> {
-    use crate::lifecycle_tracer::{LifecycleTracer, TraceMetadata};
 
     // STEP 7: Partial node components initialization started
-    LifecycleTracer::global().trace_step(
-        7,
-        "service.rs::new_partial",
-        "Partial node components initialization started",
-        None,
-    );
 
     let telemetry = config
         .telemetry_endpoints
@@ -64,43 +57,16 @@ pub fn new_partial(
         })
         .transpose()
         .inspect_err(|e| {
-            LifecycleTracer::global().trace_error(
-                8,
-                "service.rs::new_partial",
-                e,
-                "Telemetry initialization failed",
-            );
         })?;
 
     // STEP 8: Telemetry endpoints set
     if telemetry.is_some() {
-        LifecycleTracer::global().trace_step(
-            8,
-            "service.rs::new_partial",
-            "Telemetry endpoints set",
-            Some(
-                TraceMetadata::new()
-                    .with_custom("telemetry_enabled".to_string(), "true".to_string()),
-            ),
-        );
     } else {
-        LifecycleTracer::global().trace_step(
-            8,
-            "service.rs::new_partial",
-            "Telemetry endpoints set (none)",
-            None,
-        );
     }
 
     let executor = sc_service::new_wasm_executor::<sp_io::SubstrateHostFunctions>(&config.executor);
 
     // STEP 9: WASM executor initialized
-    LifecycleTracer::global().trace_step(
-        9,
-        "service.rs::new_partial",
-        "WASM executor initialized",
-        None,
-    );
 
     let (client, backend, keystore_container, task_manager) =
         sc_service::new_full_parts::<Block, RuntimeApi, _>(
@@ -109,12 +75,6 @@ pub fn new_partial(
             executor,
         )
         .inspect_err(|e| {
-            LifecycleTracer::global().trace_error(
-                10,
-                "service.rs::new_partial",
-                e,
-                "Client and backend initialization failed",
-            );
         })?;
 
     // STEP 10: Client and backend initialized
@@ -123,22 +83,10 @@ pub fn new_partial(
         .path()
         .map(|p| p.display().to_string())
         .unwrap_or_else(|| "in-memory".to_string());
-    LifecycleTracer::global().trace_step(
-        10,
-        "service.rs::new_partial",
-        "Client and backend initialized",
-        Some(TraceMetadata::new().with_custom("database_path".to_string(), db_path)),
-    );
 
     let client = Arc::new(client);
 
     // STEP 11: Keystore container created
-    LifecycleTracer::global().trace_step(
-        11,
-        "service.rs::new_partial",
-        "Keystore container created",
-        None,
-    );
 
     let _telemetry = telemetry.map(|(worker, telemetry)| {
         task_manager
@@ -150,12 +98,6 @@ pub fn new_partial(
     let select_chain = sc_consensus::LongestChain::new(backend.clone());
 
     // STEP 12: Chain selection strategy initialized
-    LifecycleTracer::global().trace_step(
-        12,
-        "service.rs::new_partial",
-        "Chain selection strategy initialized",
-        Some(TraceMetadata::new().with_custom("strategy".to_string(), "LongestChain".to_string())),
-    );
 
     let transaction_pool = Arc::from(
         sc_transaction_pool::Builder::new(
@@ -169,15 +111,6 @@ pub fn new_partial(
     );
 
     // STEP 13: Transaction pool initialized
-    LifecycleTracer::global().trace_step(
-        13,
-        "service.rs::new_partial",
-        "Transaction pool initialized",
-        Some(TraceMetadata::new().with_custom(
-            "is_authority".to_string(),
-            config.role.is_authority().to_string(),
-        )),
-    );
 
     // Initialize Prometheus metrics for consensus monitoring
     let consensus_metrics = if let Some(registry) = config.prometheus_registry() {
@@ -188,12 +121,6 @@ pub fn new_partial(
             }
             Err(e) => {
                 let error_msg = format!("Failed to initialize consensus metrics: {:?}", e);
-                LifecycleTracer::global().trace_step(
-                    14,
-                    "service.rs::new_partial",
-                    &error_msg,
-                    Some(TraceMetadata::new().with_custom("error".to_string(), "true".to_string())),
-                );
                 log::error!(
                     "Cerulea: Failed to initialize consensus metrics in new_partial: {:?}",
                     e
@@ -207,15 +134,6 @@ pub fn new_partial(
     };
 
     // STEP 14: Prometheus consensus metrics registered
-    LifecycleTracer::global().trace_step(
-        14,
-        "service.rs::new_partial",
-        "Prometheus consensus metrics registered",
-        Some(TraceMetadata::new().with_custom(
-            "metrics_enabled".to_string(),
-            consensus_metrics.is_some().to_string(),
-        )),
-    );
 
     let import_queue = {
         let checkpoint_store = Arc::new(parking_lot::RwLock::new(
@@ -243,25 +161,10 @@ pub fn new_partial(
     };
 
     // STEP 15: DCF import queue initialized
-    LifecycleTracer::global().trace_step(
-        15,
-        "service.rs::new_partial",
-        "DCF import queue initialized",
-        Some(
-            TraceMetadata::new().with_custom("verifier".to_string(), "DcfImportQueue".to_string()),
-        ),
-    );
 
     // STEP 16: Partial node components ready
-    LifecycleTracer::global().trace_step(
-        16,
-        "service.rs::new_partial",
-        "Partial node components ready",
-        None,
-    );
 
     // Flush the tracer to ensure all traces are written
-    LifecycleTracer::global().flush();
 
     Ok(sc_service::PartialComponents {
         client,
@@ -282,7 +185,6 @@ pub fn new_full<N>(
 where
     N: sc_network::NetworkBackend<Block, <Block as sp_runtime::traits::Block>::Hash>,
 {
-    use crate::lifecycle_tracer::{LifecycleTracer, TraceMetadata};
 
     // The runtime writes every custody entry to the local store of the node
     // as the block executes, so a challenged validator answers from its own
@@ -290,12 +192,6 @@ where
     config.offchain_worker.indexing_enabled = true;
 
     // STEP 6: Full service initialization started
-    LifecycleTracer::global().trace_step(
-        6,
-        "service.rs::new_full",
-        "Full service initialization started",
-        None,
-    );
 
     let sc_service::PartialComponents {
         client,
@@ -307,12 +203,6 @@ where
         transaction_pool,
         other: consensus_metrics,
     } = new_partial(&config, node_config).inspect_err(|e| {
-        LifecycleTracer::global().trace_error(
-            7,
-            "service.rs::new_full",
-            e,
-            "Partial components failed to initialize",
-        );
     })?;
 
     // Validate Registry settings parameters
@@ -396,22 +286,6 @@ where
     >::new(&config.network, config.prometheus_registry().cloned());
 
     // STEP 17: Network settings prepared
-    LifecycleTracer::global().trace_step(
-        17,
-        "service.rs::new_full",
-        "Network settings prepared",
-        Some(
-            TraceMetadata::new()
-                .with_custom(
-                    "listen_addresses".to_string(),
-                    format!("{:?}", config.network.listen_addresses),
-                )
-                .with_custom(
-                    "public_addresses".to_string(),
-                    format!("{:?}", config.network.public_addresses),
-                ),
-        ),
-    );
 
     let metrics = N::register_notification_metrics(config.prometheus_registry());
     let _peer_store_handle = net_config.peer_store_handle();
@@ -476,12 +350,6 @@ where
             metrics,
         })
         .inspect_err(|e| {
-            LifecycleTracer::global().trace_error(
-                18,
-                "service.rs::new_full",
-                e,
-                "P2P network layer initialization failed",
-            );
         })?;
 
     // Reserved validator peers banned by the sync layer are restored after
@@ -907,23 +775,8 @@ where
     }
 
     // STEP 18: P2P network layer initialized
-    LifecycleTracer::global().trace_step(
-        18,
-        "service.rs::new_full",
-        "P2P network layer initialized",
-        Some(TraceMetadata::new().with_custom(
-            "local_peer_id".to_string(),
-            network.local_peer_id().to_string(),
-        )),
-    );
 
     // STEP 19: Block synchronization service started
-    LifecycleTracer::global().trace_step(
-        19,
-        "service.rs::new_full",
-        "Block synchronization service started",
-        None,
-    );
 
     if config.offchain_worker.enabled {
         let offchain_workers =
@@ -949,15 +802,6 @@ where
         );
 
         // STEP 20: Offchain workers spawned
-        LifecycleTracer::global().trace_step(
-            20,
-            "service.rs::new_full",
-            "Offchain workers spawned",
-            Some(
-                TraceMetadata::new()
-                    .with_custom("http_requests_enabled".to_string(), "true".to_string()),
-            ),
-        );
     }
 
     // --- Cerulea Custom Consensus Integration ---
@@ -990,34 +834,6 @@ where
     };
 
     // STEP 21: DCF consensus parameters set
-    LifecycleTracer::global().trace_step(
-        21,
-        "service.rs::new_full",
-        "DCF consensus parameters set",
-        Some(
-            TraceMetadata::new()
-                .with_custom(
-                    "author_selection_mode".to_string(),
-                    format!("{:?}", consensus_params.author_selection_mode),
-                )
-                .with_custom(
-                    "finality_threshold".to_string(),
-                    consensus_params.finality_threshold.to_string(),
-                )
-                .with_custom(
-                    "block_time".to_string(),
-                    consensus_params.block_time.to_string(),
-                )
-                .with_custom(
-                    "max_block_size".to_string(),
-                    consensus_params.max_block_size.to_string(),
-                )
-                .with_custom(
-                    "max_transactions_per_block".to_string(),
-                    consensus_params.max_transactions_per_block.to_string(),
-                ),
-        ),
-    );
 
     // We use the consensus_metrics already initialized in new_partial
 
@@ -1038,7 +854,7 @@ where
         } else {
             cerulea_consensus::engines::peers::PeerSet::new(Default::default())
         };
-        // Pre-seed real IPv4/IPv6 addresses from configured reserved Multiaddrs (CHN-074).
+        // Pre-seed real IPv4/IPv6 addresses from declared reserved Multiaddrs (CHN-074).
         let mut reserved_ips: std::collections::HashMap<
             String,
             cerulea_consensus::engines::peers::PeerAddress,
@@ -1125,19 +941,6 @@ where
         };
 
         // STEP 22: DCF consensus engine initialized
-        LifecycleTracer::global().trace_step(
-            22,
-            "service.rs::new_full",
-            "DCF consensus engine initialized",
-            Some(
-                TraceMetadata::new()
-                    .with_custom("is_authority".to_string(), "true".to_string())
-                    .with_custom(
-                        "metrics_enabled".to_string(),
-                        consensus_metrics.is_some().to_string(),
-                    ),
-            ),
-        );
 
         task_manager.spawn_essential_handle().spawn(
             "cerulea-consensus",
@@ -1151,26 +954,11 @@ where
                     std::io::ErrorKind::Other,
                     "Consensus engine unexpectedly stopped",
                 );
-                LifecycleTracer::global().trace_error(
-                    23,
-                    "service.rs::new_full",
-                    &err,
-                    "Dynamic Consensus Framework engine unexpectedly stopped",
-                );
                 log::error!("Cerulea: Dynamic Consensus Framework engine unexpectedly stopped");
             },
         );
 
         // STEP 23: Consensus engine task started
-        LifecycleTracer::global().trace_step(
-            23,
-            "service.rs::new_full",
-            "Consensus engine task started",
-            Some(TraceMetadata::new().with_custom(
-                "task_name".to_string(),
-                "cerulea-consensus".to_string(),
-            )),
-        );
     }
 
     // Start metrics update task if metrics are available
@@ -1192,15 +980,6 @@ where
             });
 
         // STEP 24: Metrics updater task started
-        LifecycleTracer::global().trace_step(
-            24,
-            "service.rs::new_full",
-            "Metrics updater task started",
-            Some(
-                TraceMetadata::new()
-                    .with_custom("update_interval_secs".to_string(), "5".to_string()),
-            ),
-        );
     }
 
     // Start block authoring and missed block tracking service
@@ -1226,19 +1005,6 @@ where
             });
 
         // STEP 25: Block authoring tracker started
-        LifecycleTracer::global().trace_step(
-            25,
-            "service.rs::new_full",
-            "Block authoring tracker started",
-            Some(
-                TraceMetadata::new()
-                    .with_custom("monitoring_interval_secs".to_string(), "10".to_string())
-                    .with_custom(
-                        "stats_reporting_interval_secs".to_string(),
-                        "120".to_string(),
-                    ),
-            ),
-        );
     }
 
     // Start DCF finality sync service
@@ -1326,12 +1092,6 @@ where
 					finality_gossip_pool.prune_by_finalized_block(finalized_head);
 
                     // STEP 65: Finality check iteration started
-                    crate::lifecycle_tracer::LifecycleTracer::global().trace_step(
-                        65,
-                        "service.rs::commit-finality-sync",
-                        "Finality check iteration started",
-                        Some(crate::lifecycle_tracer::TraceMetadata::new()),
-                    );
 
                     // Get Registry's finalized block number
                     let api = finality_client.runtime_api();
@@ -1340,35 +1100,17 @@ where
                     match api.get_finalized_block(best_hash) {
                         Ok(commit_finalized) => {
                             // STEP 66: Registry finalized block retrieved
-                            crate::lifecycle_tracer::LifecycleTracer::global().trace_step(
-                                66,
-                                "service.rs::commit-finality-sync",
-                                &format!("Registry finalized block retrieved (block {})", commit_finalized),
-                                Some(crate::lifecycle_tracer::TraceMetadata::new().with_block_number(commit_finalized)),
-                            );
 
                             let client_info = finality_client.info();
                             let client_finalized: u32 = client_info.finalized_number.saturated_into();
 
                             // STEP 67: Client finalized block retrieved
-                            crate::lifecycle_tracer::LifecycleTracer::global().trace_step(
-                                67,
-                                "service.rs::commit-finality-sync",
-                                &format!("Client finalized block retrieved (block {})", client_finalized),
-                                Some(crate::lifecycle_tracer::TraceMetadata::new().with_block_number(client_finalized)),
-                            );
 
                             match commit_finalized.cmp(&client_finalized) {
                                 core::cmp::Ordering::Greater => {
                                 let gap = commit_finalized - client_finalized;
 
                                 // STEP 68: Finality gap detected
-                                crate::lifecycle_tracer::LifecycleTracer::global().trace_step(
-                                    68,
-                                    "service.rs::commit-finality-sync",
-                                    &format!("Finality gap detected (gap size {})", gap),
-                                    Some(crate::lifecycle_tracer::TraceMetadata::new().with_custom("gap".to_string(), gap.to_string())),
-                                );
 
                                 log::info!(
                                     "Registry Finality Sync: Client at block #{}, Registry finalized up to #{}, syncing...",
@@ -1379,12 +1121,6 @@ where
                                 // Finalize all blocks from client_finalized+1 to commit_finalized
                                 for block_num in (client_finalized + 1)..=commit_finalized {
                                     // STEP 69: Finalizing block N
-                                    crate::lifecycle_tracer::LifecycleTracer::global().trace_step(
-                                        69,
-                                        "service.rs::commit-finality-sync",
-                                        &format!("Finalizing block {}", block_num),
-                                        Some(crate::lifecycle_tracer::TraceMetadata::new().with_block_number(block_num)),
-                                    );
 
                                     // Get block hash for this number
                                     match finality_client.hash(block_num) {
@@ -1393,12 +1129,6 @@ where
                                             match finality_client.finalize_block(block_hash, None, true) {
                                                 Ok(_) => {
                                                     // STEP 70: Block N finalized successfully
-                                                    crate::lifecycle_tracer::LifecycleTracer::global().trace_step(
-                                                        70,
-                                                        "service.rs::commit-finality-sync",
-                                                        &format!("Block {} finalized successfully", block_num),
-                                                        Some(crate::lifecycle_tracer::TraceMetadata::new().with_block_number(block_num)),
-                                                    );
                                                     log::debug!("Registry Finality Sync: Finalized block #{}", block_num);
                                                 }
                                                 Err(e) => {
@@ -1428,12 +1158,6 @@ where
                                 }
 
                                 // STEP 71: Finality synchronization completed
-                                crate::lifecycle_tracer::LifecycleTracer::global().trace_step(
-                                    71,
-                                    "service.rs::commit-finality-sync",
-                                    "Finality synchronization completed",
-                                    Some(crate::lifecycle_tracer::TraceMetadata::new()),
-                                );
                                 }
                                 core::cmp::Ordering::Equal => {
                                 // Already in sync, just log occasionally
@@ -1458,15 +1182,6 @@ where
         );
 
         // STEP 26: DCF finality sync service started
-        LifecycleTracer::global().trace_step(
-            26,
-            "service.rs::new_full",
-            "DCF finality sync service started",
-            Some(
-                TraceMetadata::new()
-                    .with_custom("check_interval_secs".to_string(), "6".to_string()),
-            ),
-        );
     }
 
     log::info!("DCF: Consensus monitoring active. Block production handled by the Dynamic Consensus Framework.");
@@ -1491,7 +1206,6 @@ where
     };
 
     // STEP 27: RPC extensions set
-    LifecycleTracer::global().trace_step(27, "service.rs::new_full", "RPC extensions set", None);
 
     let _rpc_handlers = sc_service::spawn_tasks(sc_service::SpawnTasksParams {
         network: Arc::new(network.clone()),
@@ -1509,23 +1223,10 @@ where
     })?;
 
     // STEP 28: All service tasks spawned successfully
-    LifecycleTracer::global().trace_step(
-        28,
-        "service.rs::new_full",
-        "All service tasks spawned successfully",
-        None,
-    );
 
     // STEP 29: Full node service operational
-    LifecycleTracer::global().trace_step(
-        29,
-        "service.rs::new_full",
-        "Full node service operational",
-        None,
-    );
 
     // Flush the tracer to ensure all traces are written
-    LifecycleTracer::global().flush();
 
     Ok(task_manager)
 }

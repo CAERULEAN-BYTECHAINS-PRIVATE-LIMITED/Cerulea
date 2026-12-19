@@ -232,8 +232,8 @@ export interface ApisStore {
   deleteStateKey(key: string): Promise<void>;
 
   // Normalized Billing Tables (API-002, API-055..064)
-  upsertSubscription(sub: { id: string; workspaceId: string; division: string; tierId: string; status: string; cancelAtPeriodEnd: boolean; addOnsJson: string; dunningNoticesJson: string }): Promise<void>;
-  getSubscription(workspaceId: string): Promise<{ id: string; workspaceId: string; division: string; tierId: string; status: string; cancelAtPeriodEnd: boolean; addOnsJson: string; dunningNoticesJson: string; updatedAt: string } | null>;
+  upsertSubscription(sub: { id: string; workspaceId: string; division: string; tierId: string; status: string; cancelAtPeriodEnd: boolean; addOnsJson: string; dunningNoticesJson: string; currentPeriodStart?: string | null; currentPeriodEnd?: string | null }): Promise<void>;
+  getSubscription(workspaceId: string): Promise<{ id: string; workspaceId: string; division: string; tierId: string; status: string; cancelAtPeriodEnd: boolean; addOnsJson: string; dunningNoticesJson: string; currentPeriodStart?: string | null; currentPeriodEnd?: string | null; updatedAt: string } | null>;
   insertInvoice(inv: { id: string; workspaceId: string; tierId: string; status: string; totalUsd: number; linesJson: string; viewAddress: string; documentAddress: string }): Promise<void>;
   listInvoices(workspaceId: string): Promise<Array<{ id: string; workspaceId: string; tierId: string; status: string; totalUsd: number; linesJson: string; viewAddress: string; documentAddress: string; createdAt: string }>>;
 
@@ -765,6 +765,8 @@ CREATE TABLE IF NOT EXISTS subscriptions (
   cancel_at_period_end INTEGER NOT NULL DEFAULT 0,
   add_ons_json TEXT NOT NULL DEFAULT '{}',
   dunning_notices_json TEXT NOT NULL DEFAULT '[]',
+  current_period_start TEXT,
+  current_period_end TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   updated_at TEXT NOT NULL DEFAULT (datetime('now')),
   row_version INTEGER NOT NULL DEFAULT 1
@@ -2041,6 +2043,24 @@ export class SqliteApisStore implements ApisStore {
 
   async init(): Promise<void> {
     this.db.exec(SQLITE_DDL);
+    const userCols = new Set(
+      (this.db.prepare('PRAGMA table_info(users)').all() as Array<{ name: string }>).map((c) => c.name)
+    );
+    if (!userCols.has('avatar')) {
+      this.db.exec('ALTER TABLE users ADD COLUMN avatar TEXT');
+    }
+    if (!userCols.has('last_sign_in_at')) {
+      this.db.exec('ALTER TABLE users ADD COLUMN last_sign_in_at TEXT');
+    }
+    const subCols = new Set(
+      (this.db.prepare('PRAGMA table_info(subscriptions)').all() as Array<{ name: string }>).map((c) => c.name)
+    );
+    if (!subCols.has('current_period_start')) {
+      this.db.exec('ALTER TABLE subscriptions ADD COLUMN current_period_start TEXT');
+    }
+    if (!subCols.has('current_period_end')) {
+      this.db.exec('ALTER TABLE subscriptions ADD COLUMN current_period_end TEXT');
+    }
   }
 
   async ping(): Promise<boolean> {
@@ -2478,16 +2498,16 @@ export class SqliteApisStore implements ApisStore {
   async deleteStateKey(key: string): Promise<void> {
     this.db.prepare('DELETE FROM kv_state WHERE state_key = ?').run(key);
   }
-  async upsertSubscription(s: { id: string; workspaceId: string; division: string; tierId: string; status: string; cancelAtPeriodEnd: boolean; addOnsJson: string; dunningNoticesJson: string }): Promise<void> {
+  async upsertSubscription(s: { id: string; workspaceId: string; division: string; tierId: string; status: string; cancelAtPeriodEnd: boolean; addOnsJson: string; dunningNoticesJson: string; currentPeriodStart?: string | null; currentPeriodEnd?: string | null }): Promise<void> {
     this.db.prepare(
-      `INSERT INTO subscriptions (id, workspace_id, division, tier_id, status, cancel_at_period_end, add_ons_json, dunning_notices_json)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(workspace_id) DO UPDATE SET tier_id = excluded.tier_id, status = excluded.status, cancel_at_period_end = excluded.cancel_at_period_end, add_ons_json = excluded.add_ons_json, dunning_notices_json = excluded.dunning_notices_json, updated_at = datetime('now'), row_version = row_version + 1`
-    ).run(s.id, s.workspaceId, s.division, s.tierId, s.status, s.cancelAtPeriodEnd ? 1 : 0, s.addOnsJson, s.dunningNoticesJson);
+      `INSERT INTO subscriptions (id, workspace_id, division, tier_id, status, cancel_at_period_end, add_ons_json, dunning_notices_json, current_period_start, current_period_end)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(workspace_id) DO UPDATE SET tier_id = excluded.tier_id, status = excluded.status, cancel_at_period_end = excluded.cancel_at_period_end, add_ons_json = excluded.add_ons_json, dunning_notices_json = excluded.dunning_notices_json, current_period_start = excluded.current_period_start, current_period_end = excluded.current_period_end, updated_at = datetime('now'), row_version = row_version + 1`
+    ).run(s.id, s.workspaceId, s.division, s.tierId, s.status, s.cancelAtPeriodEnd ? 1 : 0, s.addOnsJson, s.dunningNoticesJson, s.currentPeriodStart ?? null, s.currentPeriodEnd ?? null);
   }
   async getSubscription(workspaceId: string) {
     const r = this.db.prepare('SELECT * FROM subscriptions WHERE workspace_id = ? LIMIT 1').get(workspaceId) as Record<string, unknown> | undefined;
-    return r ? { id: String(r.id), workspaceId: String(r.workspace_id), division: String(r.division), tierId: String(r.tier_id), status: String(r.status), cancelAtPeriodEnd: Boolean(r.cancel_at_period_end), addOnsJson: String(r.add_ons_json), dunningNoticesJson: String(r.dunning_notices_json), updatedAt: String(r.updated_at) } : null;
+    return r ? { id: String(r.id), workspaceId: String(r.workspace_id), division: String(r.division), tierId: String(r.tier_id), status: String(r.status), cancelAtPeriodEnd: Boolean(r.cancel_at_period_end), addOnsJson: String(r.add_ons_json), dunningNoticesJson: String(r.dunning_notices_json), currentPeriodStart: r.current_period_start ? String(r.current_period_start) : null, currentPeriodEnd: r.current_period_end ? String(r.current_period_end) : null, updatedAt: String(r.updated_at) } : null;
   }
   async insertInvoice(inv: { id: string; workspaceId: string; tierId: string; status: string; totalUsd: number; linesJson: string; viewAddress: string; documentAddress: string }): Promise<void> {
     this.db

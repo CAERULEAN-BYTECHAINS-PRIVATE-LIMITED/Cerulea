@@ -55,7 +55,7 @@ echo "  ALICE_PEER_ID  : $ALICE_PEER_ID"
 echo "  ALICE_BOOTNODE : $ALICE_BOOTNODE"
 echo "======================================================"
 
-# Base args shared by all nodes — bind RPC locally with named origin unless configured (SEC-024, CHN-071)
+# Base args shared by all nodes. Bind RPC locally with named origin unless provided (SEC-024, CHN-071)
 RPC_CORS="${CERULEA_RPC_CORS_ORIGINS:-http://127.0.0.1:3000}"
 BASE_ARGS=(
     --base-path "$BASE_PATH"

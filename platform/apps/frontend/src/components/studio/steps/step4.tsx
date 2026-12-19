@@ -788,7 +788,7 @@ export default function Step4({ goPrev, goNext, projectId }: { goPrev?: () => vo
         steps={[
           { first: 'Review available integrations', next: 'Browse the list of supported services like Stripe, Sumsub KYC, Chainlink Oracle, and IPFS.' },
           { first: 'Enable integrations you need', next: 'Toggle on each service and paste the required API keys or credentials.' },
-          { first: 'Configure webhooks', next: 'Set a webhook endpoint URL if you need to receive real-time events from the integration.' },
+          { first: 'Add webhooks', next: 'Enter a webhook endpoint URL to receive real-time events from the integration.' },
         ]}
         tip="Only enable integrations your app actually uses. Each enabled integration adds to your deployment footprint and monthly costs."
       />
@@ -975,7 +975,7 @@ export default function Step4({ goPrev, goNext, projectId }: { goPrev?: () => vo
                 <Stack direction="row" alignItems="center" justifyContent="space-between" gap={2}>
                   <Box>
                     <Typography variant="h6" fontWeight={700} sx={{ color: 'var(--c-on-surface)' }}>
-                      {activeDef.name} Configuration
+                      {activeDef.name} Parameters
                     </Typography>
                     <Typography variant="body2" sx={{ color: 'var(--c-on-surface-variant)' }}>
                       {activeDef.description}

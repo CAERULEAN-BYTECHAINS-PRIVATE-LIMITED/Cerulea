@@ -656,7 +656,7 @@ export default function Step0({ goNext }: { goNext: () => void }) {
         steps={[
           { first: 'Pick a project type', next: 'Select "dApp" for public blockchain applications or "Private Blockchain" for enterprise deployments.' },
           { first: 'Browse templates', next: 'Choose a starting template that matches your use case (DEX, NFT Marketplace, Governance, etc.).' },
-          { first: 'Configure basics', next: 'Enter your project name and set up foundational parameters like block interval, retention, and validator count.' },
+          { first: 'Set up basics', next: 'Enter the project name and define foundational parameters like block interval, retention, and validator count.' },
         ]}
         tip="Not sure which to pick? dApp is for consumer-facing products. Private Blockchain is for internal enterprise systems with custom governance."
       />
@@ -1054,7 +1054,7 @@ export default function Step0({ goNext }: { goNext: () => void }) {
                         Start fresh
                       </Typography>
                       <Typography variant="body2" sx={{ color: 'var(--c-on-surface-variant)', mt: 0.5, fontSize: '0.8125rem' }}>
-                        Open a blank Studio workspace at Step 1 (Foundation) and configure every setting yourself.
+                        Open a blank Studio workspace at Step 1 (Foundation) and define every parameter directly.
                       </Typography>
                     </Box>
                     <Typography variant="caption" sx={{ color: 'var(--c-primary)', fontWeight: 600 }}>
@@ -1582,7 +1582,7 @@ export default function Step0({ goNext }: { goNext: () => void }) {
               </Stack>
 
               <Typography variant="body1" sx={{ color: 'var(--c-on-surface-variant)', mb: 3 }}>
-                Answer three everyday questions about how your team works. When you finish, we configure your workspace automatically.
+                Answer three everyday questions about how the team works. When finished, Studio prepares the workspace automatically.
               </Typography>
 
               <Stack spacing={3}>
@@ -2063,7 +2063,7 @@ export default function Step0({ goNext }: { goNext: () => void }) {
 
               {phase === 'gallery' && (
                  <Button variant="contained" disabled={!selectedTemplate} onClick={onConfirmTemplate} endIcon={<ArrowForwardIcon />} sx={{ borderRadius: 100, px: 3, fontWeight: 700 }}>
-                    Configure
+                    Continue
                  </Button>
               )}
 

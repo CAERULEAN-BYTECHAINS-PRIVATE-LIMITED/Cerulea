@@ -31,7 +31,7 @@ export async function proxyToCeruleaApis<T = unknown>(
       ok: false,
       status: 503,
       data: null,
-      error: 'CERULEA_APIS_URL is not configured.',
+      error: 'CERULEA_APIS_URL is not set.',
     };
   }
 

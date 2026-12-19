@@ -52,7 +52,7 @@ fi
 # Test Prometheus targets
 echo "Checking Prometheus targets..."
 if curl -s http://localhost:9090/api/v1/targets | grep -q "cerulea-node"; then
-    echo "   SUCCESS: CBC node target is configured in Prometheus"
+    echo "   SUCCESS: Cerulea node target is registered in Prometheus"
 else
     echo "   WARNING: CBC node target not found in Prometheus"
 fi

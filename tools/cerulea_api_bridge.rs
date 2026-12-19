@@ -42,7 +42,7 @@ struct BridgeArgs {
 
 #[derive(Subcommand)]
 enum BridgeCommand {
-    /// Configure a Blueprint-declared field for client-side encryption.
+    /// Declare a Blueprint-owned field for client-side encryption.
     ConfigureSecureField {
         #[arg(long, default_value = "http://127.0.0.1:9944")]
         rpc: String,
@@ -168,7 +168,7 @@ enum BridgeCommand {
         #[arg(long)]
         sealed_values: Option<String>,
     },
-    /// Read a role-protected view with a proof from the configured account.
+    /// Read a role-protected view with a proof from the active account.
     EvaluateView {
         #[arg(long, default_value = "http://127.0.0.1:9944")]
         rpc: String,
@@ -183,7 +183,7 @@ enum BridgeCommand {
         #[arg(long = "collection", required = true)] collections: Vec<String>,
         #[arg(long, default_value_t = 50)] limit: u32,
     },
-    /// Read the configured account's active roles at the finalised head.
+    /// Read the active account's roles at the finalised head.
     ActorRoles {
         #[arg(long, default_value = "http://127.0.0.1:9944")]
         rpc: String,

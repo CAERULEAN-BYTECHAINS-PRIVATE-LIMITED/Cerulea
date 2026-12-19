@@ -13,6 +13,7 @@ import { ApiError, formatError } from '../errors.js';
 import {
   AccessTokenClaims,
   type RateLimiter,
+  blueprintContentAddress,
   canonicalHash,
   generateBase32Secret,
   generateRecoveryCodes,
@@ -932,7 +933,7 @@ export function createRequestHandler(ctx: ApisContext) {
         }
 
         const blueprintJson = JSON.stringify(blueprintObj);
-        const blueprintHash = canonicalHash(blueprintObj);
+        const blueprintHash = blueprintContentAddress(blueprintObj);
         const projectId = `prj_${nanoid(12)}`;
         const project = await ctx.store.createProjectWithCheckpoint({
           id: projectId,
@@ -1012,7 +1013,7 @@ export function createRequestHandler(ctx: ApisContext) {
               { faults }
             );
           }
-          const nextHash = canonicalHash(body.blueprint);
+          const nextHash = blueprintContentAddress(body.blueprint);
           if (nextHash === project.blueprintHash) {
             return sendJson(res, 200, {
               ok: true,
@@ -1156,7 +1157,7 @@ export function createRequestHandler(ctx: ApisContext) {
               throw new ApiError(400, 'BLUEPRINT_SCHEMA_INVALID', `${integrationFaults[0].path}: ${integrationFaults[0].message}`, integrationFaults[0].fix, { faults: integrationFaults });
             }
             const nextJson = JSON.stringify(nextBp);
-            const nextHash = canonicalHash(nextBp);
+            const nextHash = blueprintContentAddress(nextBp);
             if (nextHash === project.blueprintHash) {
               return sendJson(res, 200, { ok: true, unchanged: true, version: project.blueprintVersion, integrations: selectedIntegrations });
             }
@@ -1188,7 +1189,7 @@ export function createRequestHandler(ctx: ApisContext) {
               throw new ApiError(400, 'BLUEPRINT_SCHEMA_INVALID', `${viewFaults[0].path}: ${viewFaults[0].message}`, viewFaults[0].fix, { faults: viewFaults });
             }
             const uiJson = JSON.stringify(nextBp);
-            const uiHash = canonicalHash(nextBp);
+            const uiHash = blueprintContentAddress(nextBp);
             if (uiHash === project.blueprintHash) {
               return sendJson(res, 200, { ok: true, unchanged: true, version: project.blueprintVersion, views: body.views });
             }
@@ -1391,6 +1392,28 @@ export function createRequestHandler(ctx: ApisContext) {
         if (!ws || ws.ownerId !== claims.sub) {
           throw new ApiError(404, 'WORKSPACE_NOT_FOUND', 'Workspace not found.', 'Select an owned workspace.');
         }
+        const currentSub = ctx.payments.loadWorkspaceBilling
+          ? (await ctx.payments.loadWorkspaceBilling(ws.id)).subscription
+          : await ctx.payments.getSubscription(ws.id);
+        const periodValid =
+          currentSub?.status === 'active' &&
+          (!currentSub.currentPeriodEnd || Date.parse(currentSub.currentPeriodEnd) > Date.now());
+        if (periodValid && currentSub.tierId === body.tierId) {
+          const curAddOns = JSON.stringify(
+            Object.entries(currentSub.addOns ?? {}).sort(([a], [b]) => a.localeCompare(b))
+          );
+          const nextAddOns = JSON.stringify(
+            Object.entries(body.addOns ?? {}).filter(([, v]) => v > 0).sort(([a], [b]) => a.localeCompare(b))
+          );
+          if (curAddOns === nextAddOns) {
+            throw new ApiError(
+              409,
+              'ALREADY_SUBSCRIBED',
+              'This workspace already has an active subscription for this plan.',
+              'Switch to a different tier or wait until the current billing period ends before renewing.'
+            );
+          }
+        }
         try {
           const resCheckout = await ctx.payments.checkout({
             workspaceId: ws.id,
@@ -1416,6 +1439,10 @@ export function createRequestHandler(ctx: ApisContext) {
         const wsId = url.searchParams.get('workspaceId') || '';
         const ws = await ctx.store.findWorkspaceById(wsId);
         if (!ws || ws.ownerId !== claims.sub) throw new ApiError(404, 'WORKSPACE_NOT_FOUND', 'Workspace not found.', 'Provide workspaceId.');
+        if (ctx.payments.loadWorkspaceBilling) {
+          const billing = await ctx.payments.loadWorkspaceBilling(ws.id);
+          return sendJson(res, 200, { ok: true, subscription: billing.subscription });
+        }
         return sendJson(res, 200, { ok: true, subscription: await ctx.payments.getSubscription(ws.id) });
       }
 
@@ -1424,6 +1451,7 @@ export function createRequestHandler(ctx: ApisContext) {
         const body = parseBody(z.object({ workspaceId: z.string().min(1) }), await readJsonBody(req));
         const ws = await ctx.store.findWorkspaceById(body.workspaceId);
         if (!ws || ws.ownerId !== claims.sub) throw new ApiError(404, 'WORKSPACE_NOT_FOUND', 'Workspace not found.', 'Provide workspaceId.');
+        if (ctx.payments.loadWorkspaceBilling) await ctx.payments.loadWorkspaceBilling(ws.id);
         return sendJson(res, 200, { ok: true, subscription: await ctx.payments.cancelAtPeriodEnd(ws.id) });
       }
 
@@ -1432,6 +1460,7 @@ export function createRequestHandler(ctx: ApisContext) {
         const body = parseBody(z.object({ workspaceId: z.string().min(1) }), await readJsonBody(req));
         const ws = await ctx.store.findWorkspaceById(body.workspaceId);
         if (!ws || ws.ownerId !== claims.sub) throw new ApiError(404, 'WORKSPACE_NOT_FOUND', 'Workspace not found.', 'Provide workspaceId.');
+        if (ctx.payments.loadWorkspaceBilling) await ctx.payments.loadWorkspaceBilling(ws.id);
         return sendJson(res, 200, { ok: true, subscription: await ctx.payments.resume(ws.id) });
       }
 
@@ -1440,6 +1469,10 @@ export function createRequestHandler(ctx: ApisContext) {
         const wsId = url.searchParams.get('workspaceId') || '';
         const ws = await ctx.store.findWorkspaceById(wsId);
         if (!ws || ws.ownerId !== claims.sub) throw new ApiError(404, 'WORKSPACE_NOT_FOUND', 'Workspace not found.', 'Provide workspaceId.');
+        if (ctx.payments.loadWorkspaceBilling) {
+          const billing = await ctx.payments.loadWorkspaceBilling(ws.id);
+          return sendJson(res, 200, { ok: true, invoices: billing.invoices });
+        }
         return sendJson(res, 200, { ok: true, invoices: await ctx.payments.listInvoices(ws.id) });
       }
 
@@ -1447,6 +1480,7 @@ export function createRequestHandler(ctx: ApisContext) {
         const claims = await requireSession(req, ctx, networkGroup);
         const wsId = url.searchParams.get('workspaceId') || '';
         const ws = wsId ? await ctx.store.findWorkspaceById(wsId) : null;
+        if (ws && ctx.payments.loadWorkspaceBilling) await ctx.payments.loadWorkspaceBilling(ws.id);
         const sub = ws ? await ctx.payments.getSubscription(ws.id) : null;
         const entitlement = ctx.licensing.resolveEntitlement(
           sub?.tierId ?? ws?.tier ?? 'public_dapps',
@@ -1656,6 +1690,24 @@ export function createRequestHandler(ctx: ApisContext) {
       ) {
         const section = pathname.slice('/api/explorer/'.length);
         const deps = await ctx.store.listDeployments();
+
+        if (section === 'nodes') {
+          if (!ctx.config.chainRpcUrl) {
+            throw new ApiError(503, 'CHAIN_RPC_UNSET', 'Chain RPC endpoint is not set.', 'Set CERULEA_CHAIN_SOCKET to the running node RPC URL.');
+          }
+          try {
+            const rpc = new CeruleaNodeRpcClient(ctx.config.chainRpcUrl);
+            const nodes = await rpc.getNodes();
+            return sendJson(res, 200, { ok: true, nodes });
+          } catch (err) {
+            throw new ApiError(
+              502,
+              'CHAIN_RPC_UNREACHABLE',
+              err instanceof Error ? err.message : 'Could not reach the running chain node.',
+              'Verify cerulea-node is running with --enable-cerulea-extensions on port 9944.'
+            );
+          }
+        }
 
         if (section === 'stream') {
           let latestBlock = deps.length;

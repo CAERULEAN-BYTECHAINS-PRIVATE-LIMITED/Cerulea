@@ -15,7 +15,7 @@
       "blurb": "Sign in with a crypto wallet; optional server session.",
       "longDescription": [
         "Provides secure sign-in using a user’s wallet (SIWE-style), with an option to maintain a short-lived server session for convenience. It establishes a canonical identity that other modules reference for permissions and personalization.",
-        "Use this when users interact on-chain or when you need cryptographic proof of ownership. Typically connects to RBAC for roles, to KYC for compliance gating, and to device/session management for better security posture."
+        "Use this when users interact on-chain or when the application needs cryptographic proof of ownership. Typically connects to RBAC for roles, to KYC for compliance gating, and to device/session management for better security posture."
       ],
       "dependsOn": [],
       "recommends": [
@@ -61,7 +61,7 @@
       "blurb": "Scoped, time-limited keys for safer frequent actions.",
       "longDescription": [
         "Creates short-lived, limited-scope session keys so users can perform frequent actions without re-signing every time. Reduces friction while preserving intent and auditability.",
-        "Combine with Wallet Authentication for identity binding, and consider Account Abstraction if you plan to sponsor gas. Define scopes carefully (e.g., trading vs. profile updates) and assign conservative TTLs."
+        "Combine with Wallet Authentication for identity binding, and consider Account Abstraction when sponsoring transaction fees. Define scopes carefully (e.g., trading vs. profile updates) and assign conservative TTLs."
       ],
       "dependsOn": [],
       "recommends": [
@@ -106,7 +106,7 @@
       ],
       "blurb": "Web2 sign-in with optional custodial wallet.",
       "longDescription": [
-        "Adds OAuth-based sign-in (Google, Apple, GitHub, etc.) and can optionally pair users with a custodial wallet for instant onboarding. Useful when your audience is new to crypto.",
+        "Adds OAuth-based sign-in (Google, Apple, GitHub, etc.) and can optionally pair users with a custodial wallet for instant onboarding. Useful when the audience is new to crypto.",
         "Often used alongside Wallet Authentication to support both crypto-native and Web2 users. If using a custodial wallet, define clear limits and upgrade paths to self-custody."
       ],
       "dependsOn": [],
@@ -339,7 +339,7 @@
       "blurb": "Verify user identity and gate restricted features.",
       "longDescription": [
         "Adds know-your-customer (KYC) checks for users who must pass identity verification before accessing restricted features. Supports multiple providers and levels.",
-        "Use when your product has regulatory requirements or higher fraud risk. Gate sensitive actions (e.g., withdrawals) and re-check periodically to meet policy."
+        "Use when the product has regulatory requirements or higher fraud risk. Gate sensitive actions (e.g., withdrawals) and re-check periodically to meet policy."
       ],
       "dependsOn": [
         "wallet-auth"
@@ -439,7 +439,7 @@
       "blurb": "Convert local currency to crypto inside the app.",
       "longDescription": [
         "Allows users to buy crypto using cards or local payment rails and credits their wallet after settlement. Reduces drop off for users who do not hold tokens yet.",
-        "Select regional providers that match your compliance needs. Connect to Treasury for accounting and to Notifications or Email for receipts and status updates."
+        "Select regional providers that match compliance needs. Connect to Treasury for accounting and to Notifications or Email for receipts and status updates."
       ],
       "dependsOn": [],
       "recommends": [
@@ -571,7 +571,7 @@
       ],
       "blurb": "Promo codes, limited time offers, and bundles.",
       "longDescription": [
-        "Lets you create coupon codes, limited time discounts, and product bundles. Works with on-chain and off-chain payments.",
+        "Creates coupon codes, limited time discounts, and product bundles. Works with on-chain and off-chain payments.",
         "Scope promotions to user segments and plans. Prevent abuse with rate limits and unique code generation. Connect to Analytics to measure uplift."
       ],
       "dependsOn": [],
@@ -649,7 +649,7 @@
       "blurb": "Fungible token for payments, rewards, and fees.",
       "longDescription": [
         "Implements a standard fungible token contract suitable for payments, rewards, and protocol fees. Provides mint, burn, and transfer hooks as needed.",
-        "Plan decimals and supply based on your economy. Connect to Treasury for accounting and to Subscriptions, Staking, or AMM modules when you use the token for utility."
+        "Plan decimals and supply based on the application economy. Connect to Treasury for accounting and to Subscriptions, Staking, or AMM modules when using the token for utility."
       ],
       "dependsOn": [],
       "recommends": [
@@ -737,7 +737,7 @@
       "blurb": "Batch friendly multi token standard.",
       "longDescription": [
         "Implements a multi token contract that handles both fungible and non fungible types in one collection. Efficient for games and complex drops.",
-        "Plan token id ranges and supply per id. Pair with Marketplace if you plan to trade items and with Metadata Pipeline for dynamic content."
+        "Plan token id ranges and supply per id. Pair with Marketplace when trading items and with Metadata Pipeline for dynamic content."
       ],
       "dependsOn": [],
       "recommends": [
@@ -1016,7 +1016,7 @@
       "blurb": "Abstraction for bridging tokens across chains.",
       "longDescription": [
         "Adds a bridge interface that can connect to different providers to move tokens across networks. Keeps the app level integration stable as providers change.",
-        "Select providers that match your security and cost profile. Consider fast finality and failure modes. Expose status in UI so users trust the flow."
+        "Select providers that match the required security and cost profile. Consider fast finality and failure modes. Expose status in UI so users trust the flow."
       ],
       "dependsOn": [
         "erc20"
@@ -1059,7 +1059,7 @@
       "blurb": "Phased drops, allowlists, limits, and royalties.",
       "longDescription": [
         "Provides a production-grade minting workflow for NFT collections, including allowlists, phased releases, per-wallet limits, and automatic royalty metadata. It is designed to handle high-traffic drops with predictable performance.",
-        "Connect to ERC-721 for token issuance and to Royalties for secondary market revenue. Draw edges to Treasury for revenue accounting and to Notifications or Emails to inform buyers about sale events. Pair with Metadata Pipeline when you need pre-processing or delayed reveal."
+        "Connect to ERC-721 for token issuance and to Royalties for secondary market revenue. Draw edges to Treasury for revenue accounting and to Notifications or Emails to inform buyers about sale events. Pair with Metadata Pipeline when the operator need pre-processing or delayed reveal."
       ],
       "dependsOn": [
         "erc721"
@@ -1141,7 +1141,7 @@
       "blurb": "Image processing, JSON metadata, and upload.",
       "longDescription": [
         "Prepares images and metadata for NFT collections at scale. Generates JSON metadata, resizes assets, and uploads to the chosen storage. Helps ensure metadata consistency and predictable mint performance.",
-        "Use with NFT Minting for primary sales and with Dynamic NFT when traits update on chain. Configure storage to IPFS or a managed bucket and plan for backups and content hashing."
+        "Use with NFT Minting for primary sales and with Dynamic NFT when traits update on chain. Define storage to IPFS or a managed bucket and plan for backups and content hashing."
       ],
       "dependsOn": [],
       "recommends": [
@@ -1191,7 +1191,7 @@
       "blurb": "Delayed reveal with provable randomness.",
       "longDescription": [
         "Supports delayed reveal strategies where art or traits are hidden until a scheduled time. Assigns metadata using provable randomness to avoid manipulation.",
-        "Use with NFT Minting for hype cycles and with Oracles or a randomness beacon if you require verifiable draws. Communicate reveal schedules clearly in the UI and enforce them on chain."
+        "Use with NFT Minting for hype cycles and with Oracles or a randomness beacon when requiring verifiable draws. Communicate reveal schedules clearly in the UI and enforce them on chain."
       ],
       "dependsOn": [
         "erc721"
@@ -1235,7 +1235,7 @@
       "blurb": "Trait frequencies and rarity scoring.",
       "longDescription": [
         "Calculates rarity scores from trait frequencies across a collection. Exposes rankings for discovery and marketplace displays.",
-        "Run it after metadata is finalized or post-reveal. Cache results for performance and expose APIs for your UI and partners."
+        "Run it after metadata is finalized or post-reveal. Cache results for performance and expose APIs for the UI and partners."
       ],
       "dependsOn": [
         "nft-metadata-pipeline"
@@ -1752,7 +1752,7 @@
       ],
       "blurb": "Token or membership voting with quorum and delays.",
       "longDescription": [
-        "Adds governance voting with configurable quorum, threshold, and delay parameters. Works for token voting or membership voting depending on your community model.",
+        "Adds governance voting with adjustable quorum, threshold, and delay parameters. Works for token voting or membership voting depending on the community model.",
         "Decide whether proposals execute automatically or require a timelock. Pair with Proposals for authoring and with Treasury if votes control budgets."
       ],
       "dependsOn": [],
@@ -1886,7 +1886,7 @@
       ],
       "blurb": "Visual flows for triggers, actions, and checks.",
       "longDescription": [
-        "Lets you design business logic as visual flows that run on user actions or on-chain events. Supports branching, loops, and calls to other modules.",
+        "Designs business logic as visual flows that run on user actions or on-chain events. Supports branching, loops, and calls to other modules.",
         "Draw edges to indicate data sources and side effects. Keep critical checks simple and test flows with sample payloads before enabling in production."
       ],
       "dependsOn": [],
@@ -2032,7 +2032,7 @@
       "blurb": "Index contract events into queryable views.",
       "longDescription": [
         "Streams contract events into a query layer for fast reads. Useful for feeds, leaderboards, and dashboards without complex on-chain iteration.",
-        "Define entities that mirror your contracts and keep mappings simple. Coordinate schema updates with app deploys to avoid broken queries."
+        "Define entities that mirror the contracts and keep mappings simple. Coordinate schema updates with app deploys to avoid broken queries."
       ],
       "dependsOn": [],
       "recommends": [
@@ -2136,7 +2136,7 @@
       "blurb": "In-app and push notifications for key events.",
       "longDescription": [
         "Delivers real-time in-app alerts and optional push messages so users do not miss important events. Helps with engagement and trust.",
-        "Wire to Event Bus to trigger messages. Pair with Emails for transactional follow up and allow users to control preference settings."
+        "Wire to Event Bus to trigger messages. Pair with Emails for transactional follow up and allow users to control notification preferences."
       ],
       "dependsOn": [],
       "recommends": [
@@ -2172,7 +2172,7 @@
       "blurb": "Receipts, alerts, and passwordless codes.",
       "longDescription": [
         "Sends transactional messages such as receipts and security alerts. Supports templates and localization for consistent communication.",
-        "Connect through SendGrid or SES adapters. Publish events for delivery status and keep templates versioned with your code."
+        "Connect through SendGrid or SES adapters. Publish events for delivery status and keep templates versioned with the application code."
       ],
       "dependsOn": [],
       "recommends": [
@@ -2476,7 +2476,7 @@
       "blurb": "Per-user and per-route quotas and throttles.",
       "longDescription": [
         "Adds global and per-user throttles to protect APIs and costly actions. Helps manage abuse and keep operating costs predictable.",
-        "Define separate limits for sign-in, minting, and withdrawals. Emit metrics so you can tune without guesswork."
+        "Define separate limits for sign-in, minting, and withdrawals. Emit metrics for evidence-based tuning."
       ],
       "dependsOn": [],
       "recommends": [
@@ -2512,7 +2512,7 @@
       ],
       "blurb": "Tamper-evident logs for sensitive actions.",
       "longDescription": [
-        "Captures a signed record of sensitive actions and configuration changes. Improves accountability and incident response.",
+        "Captures a signed record of sensitive actions and parameters changes. Improves accountability and incident response.",
         "Store logs with retention policies and secure access. Pair with Audit Export for compliance and with Alerts for critical events."
       ],
       "dependsOn": [],
@@ -2610,7 +2610,7 @@
       ],
       "blurb": "Logos, colors, and components theming.",
       "longDescription": [
-        "Centralizes brand settings such as colors, logos, and typography. Ensures a consistent look across generated UI components.",
+        "Centralizes brand options such as colors, logos, and typography. Ensures a consistent look across generated UI components.",
         "Expose presets for quick starts and allow per-page overrides when needed. Keep contrast and accessibility in mind."
       ],
       "dependsOn": [],
@@ -2638,7 +2638,7 @@
       ],
       "blurb": "Translate UI and content for multiple locales.",
       "longDescription": [
-        "Adds translation keys, locale routing, and formatting helpers so your app can serve multiple markets cleanly.",
+        "Adds translation keys, locale routing, and formatting helpers so the application can serve multiple markets cleanly.",
         "Choose default locale and fallback behavior. Keep keys stable to avoid translation churn and version templates with code."
       ],
       "dependsOn": [],
@@ -2747,7 +2747,7 @@
       ],
       "blurb": "Export logs and reports for audits.",
       "longDescription": [
-        "Packages logs and configuration snapshots into an audit bundle for review. Simplifies compliance workflows and vendor reviews.",
+        "Packages logs and parameters snapshots into an audit bundle for review. Simplifies compliance workflows and vendor reviews.",
         "Coordinate exports with retention policies. Secure bundles with checksums and provide a chain of custody."
       ],
       "dependsOn": [
@@ -2819,7 +2819,7 @@
       "blurb": "Send emails through Amazon SES.",
       "longDescription": [
         "Connects the Emails module to Amazon SES. Supports regional endpoints and verified identities for production workloads.",
-        "Configure sending quotas and handle suppression lists. Store credentials in Secrets and prefer IAM roles in production."
+        "Define sending quotas and handle suppression lists. Store credentials in Secrets and prefer IAM roles in production."
       ],
       "dependsOn": [],
       "recommends": [
@@ -2937,7 +2937,7 @@
       "blurb": "UPI and cards in India via Razorpay.",
       "longDescription": [
         "Connects UPI and card payments for India through Razorpay. Ideal for local checkout and settlement to INR accounts.",
-        "Ensure compliance settings are correct for live mode. Reconcile orders to Treasury and verify signatures on callbacks."
+        "Ensure compliance rules are correct for live mode. Reconcile orders to Treasury and verify signatures on callbacks."
       ],
       "dependsOn": [],
       "recommends": [
@@ -2972,8 +2972,8 @@
       ],
       "blurb": "Global on-ramp through Transak.",
       "longDescription": [
-        "Adds a fiat to crypto on-ramp using Transak. Useful when you want broad country coverage with a single integration.",
-        "Configure allowed assets and regions. Show KYC expectations up front to avoid drop off."
+        "Adds a fiat to crypto on-ramp using Transak. Useful when broad country coverage is needed with a single integration.",
+        "Define allowed assets and regions. Show KYC expectations up front to avoid drop off."
       ],
       "dependsOn": [],
       "recommends": [
@@ -3037,7 +3037,7 @@
       "blurb": "On-ramp option for India via CoinSwitch.",
       "longDescription": [
         "Adds a local on-ramp path in India using CoinSwitch where supported. Can improve approval rates for domestic users.",
-        "Validate supported assets and set expectations for settlement times. Keep provider choice configurable."
+        "Validate supported assets and set expectations for settlement times. Keep provider choice adjustable."
       ],
       "dependsOn": [],
       "recommends": [
@@ -3139,7 +3139,7 @@
       ],
       "blurb": "Discord bot for commands and alerts.",
       "longDescription": [
-        "Exposes bot commands and webhooks to connect your app to Discord communities. Useful for alerts, allowlists, and support.",
+        "Exposes bot commands and webhooks to connect the application to Discord communities. Useful for alerts, allowlists, and support.",
         "Respect rate limits and permission scopes. Store tokens in Secrets and provide an audit trail for admin commands."
       ],
       "dependsOn": [],
@@ -3171,7 +3171,7 @@
       ],
       "blurb": "Telegram bot for commands and alerts.",
       "longDescription": [
-        "Connects bot commands and updates to your app so you can run alerts or light workflows in Telegram. Good for communities in emerging markets.",
+        "Connects bot commands and updates to the application so the operator can run alerts or light workflows in Telegram. Good for communities in emerging markets.",
         "Use webhook mode when possible and handle retries. Store tokens safely and restrict admin actions."
       ],
       "dependsOn": [],
@@ -3244,7 +3244,7 @@
       "blurb": "Store API keys locally in development.",
       "longDescription": [
         "Adds a simple local secrets layer for development so keys are not hard coded. Replaces environment files with a safer interface in the studio.",
-        "In production switch to a managed secrets system. Use secret names in configs so modules do not embed credentials directly."
+        "In production switch to a managed secrets system. Use secret names in definitions so modules do not embed credentials directly."
       ],
       "dependsOn": [],
       "recommends": [],
@@ -3305,8 +3305,8 @@
       ],
       "blurb": "Route cards, UPI, netbanking across gateways.",
       "longDescription": [
-        "Configurable routing across card/UPI/net banking providers with failover and cost/approval optimization.",
-        "Normalizes events and metadata for your order and ledger systems."
+        "Adjustable routing across card/UPI/net banking providers with failover and cost/approval optimization.",
+        "Normalizes events and metadata for order and ledger systems."
       ],
       "dependsOn": [],
       "recommends": [
@@ -3478,8 +3478,8 @@
       ],
       "blurb": "Deliver signed event webhooks to partners.",
       "longDescription": [
-        "Configures event filters and endpoints; delivers retries with exponential backoff and HMAC signatures.",
-        "Ideal for partners that need to react to your app events."
+        "Defines event filters and endpoints; delivers retries with exponential backoff and HMAC signatures.",
+        "Ideal for partners that need to react to application events."
       ],
       "dependsOn": [],
       "recommends": [
@@ -3870,7 +3870,7 @@
       "blurb": "Manage marketing/docs pages and content blocks.",
       "longDescription": [
         "Stores localized content blocks and pages with versioning and preview.",
-        "Feeds your UI Composer pages and static routes."
+        "Feeds UI Composer pages and static routes."
       ],
       "dependsOn": [],
       "recommends": [
@@ -4165,7 +4165,7 @@
       ],
       "blurb": "Queue, delay, and execute approved proposals safely.",
       "longDescription": [
-        "Queues proposal actions behind a configurable delay, giving time for audits, cancellations, or emergency pauses.",
+        "Queues proposal actions behind a adjustable delay, giving time for audits, cancellations, or emergency pauses.",
         "Pairs with voting modules and multisigs for robust governance pipelines."
       ],
       "dependsOn": [
@@ -4661,7 +4661,7 @@
       "blurb": "Deterministic or randomizable feeds for tests.",
       "longDescription": [
         "Produces price/weather/custom signals on timers or manual triggers for local/testing environments.",
-        "Lets you simulate edge cases and failure modes reliably."
+        "Simulates edge cases and failure modes reliably."
       ],
       "dependsOn": [
         "local-chain-devnet"
@@ -4790,7 +4790,7 @@
     {
       "moduleId": "explorer",
       "title": "Block Explorer",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "exploration-ui",
       "tags": [
         "ui",
@@ -4798,7 +4798,7 @@
       ],
       "blurb": "Transactions, blocks, and addresses UI.",
       "longDescription": [
-        "Provides a web interface to browse blocks, transactions, and addresses for your network. Useful for developers and users to inspect activity.",
+        "Provides a web interface to browse blocks, transactions, and addresses for the network. Useful for developers and users to inspect activity.",
         "Add filters and search to speed discovery. Host behind a CDN and keep APIs paginated for performance."
       ],
       "dependsOn": [],
@@ -4821,7 +4821,7 @@
     {
       "moduleId": "consensus",
       "title": "Consensus Engine",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "core-protocol",
       "tags": [
         "consensus",
@@ -4829,7 +4829,7 @@
       ],
       "blurb": "Select and tune the network consensus.",
       "longDescription": [
-        "Configures the consensus mechanism for your private network, such as Proof of Authority or a Byzantine fault tolerant variant. Focuses on predictable finality, validator set management, and safety parameters.",
+        "Defines the consensus mechanism for the private network, such as Proof of Authority or a Byzantine fault tolerant variant. Focuses on predictable finality, validator set management, and safety parameters.",
         "Choose based on throughput needs and trust assumptions. Coordinate validator identities and consider how upgrades change quorum requirements."
       ],
       "dependsOn": [],
@@ -4860,8 +4860,8 @@
     },
     {
       "moduleId": "evm-config",
-      "title": "EVM Configuration",
-      "projectType": "blockchain",
+      "title": "EVM Parameters",
+      "projectType": "Blockchain",
       "category": "core-protocol",
       "tags": [
         "evm",
@@ -4870,7 +4870,7 @@
       "blurb": "Chain ID, precompiles, and protocol flags.",
       "longDescription": [
         "Sets core EVM parameters such as chain ID, fork rules, and active precompiles. Ensures compatibility with tooling and clients.",
-        "Plan upgrades on a schedule and test contracts against your configuration. Document deviations from public networks for developers."
+        "Plan upgrades on a schedule and test contracts against the declared parameters. Document deviations from public networks for developers."
       ],
       "dependsOn": [],
       "recommends": [
@@ -4901,7 +4901,7 @@
     {
       "moduleId": "stf",
       "title": "State Transition Function",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "core-protocol",
       "tags": [
         "stf",
@@ -4934,7 +4934,7 @@
     {
       "moduleId": "genesis",
       "title": "Genesis Configurator",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "state-genesis",
       "tags": [
         "genesis",
@@ -4976,7 +4976,7 @@
     {
       "moduleId": "p2p",
       "title": "P2P Networking",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "core-protocol",
       "tags": [
         "networking",
@@ -5014,7 +5014,7 @@
     {
       "moduleId": "randomness-beacon",
       "title": "Randomness Beacon",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "core-protocol",
       "tags": [
         "randomness",
@@ -5023,7 +5023,7 @@
       "blurb": "Network randomness for draws and assignments.",
       "longDescription": [
         "Provides a verifiable randomness source for protocol features that require unbiased draws, leader selection, or fair ordering. Designed for predictable latency and auditability in private networks.",
-        "Choose a source that matches your threat model and availability goals. Coordinate parameters with upgrade schedules and document how consumers handle failures or delays."
+        "Choose a source that matches the threat model and availability goals. Coordinate parameters with upgrade schedules and document how consumers handle failures or delays."
       ],
       "dependsOn": [],
       "recommends": [
@@ -5054,7 +5054,7 @@
     {
       "moduleId": "upgrade-manager",
       "title": "Upgrade Manager",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "core-protocol",
       "tags": [
         "upgrades",
@@ -5062,8 +5062,8 @@
       ],
       "blurb": "Plan and execute protocol upgrades safely.",
       "longDescription": [
-        "Schedules and coordinates protocol upgrades, including fork activation heights and configuration changes. Ensures validators apply changes consistently to avoid splits.",
-        "Pick an approval strategy that fits your governance model and require notice periods for operational readiness. Version every upgrade with changelogs."
+        "Schedules and coordinates protocol upgrades, including fork activation heights and parameters changes. Ensures validators apply changes consistently to avoid splits.",
+        "Pick an approval strategy that fits the governance model and require notice periods for operational readiness. Version every upgrade with changelogs."
       ],
       "dependsOn": [],
       "recommends": [
@@ -5095,13 +5095,13 @@
     {
       "moduleId": "governance-economics",
       "title": "Native governance-economics",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "economics-staking",
       "tags": [
         "economics",
         "supply"
       ],
-      "blurb": "Configure supply, issuance, and rewards.",
+      "blurb": "Define supply, issuance, and rewards.",
       "longDescription": [
         "Defines supply characteristics, issuance schedules, and reward distribution for validators and delegators. Forms the foundation of network incentives.",
         "Model scenarios for inflation and burn before launch. Coordinate with Fees, Validators, and Governance so incentives align across the system."
@@ -5160,7 +5160,7 @@
     {
       "moduleId": "fees",
       "title": "Transaction Fee Model",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "economics-staking",
       "tags": [
         "fees",
@@ -5203,7 +5203,7 @@
     {
       "moduleId": "validators",
       "title": "Validators and Staking",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "economics-staking",
       "tags": [
         "validators",
@@ -5249,7 +5249,7 @@
     {
       "moduleId": "delegation-lockups",
       "title": "Delegation Lockups",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "economics-staking",
       "tags": [
         "staking",
@@ -5290,7 +5290,7 @@
     {
       "moduleId": "commission-curves",
       "title": "Validator Commission Curves",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "economics-staking",
       "tags": [
         "validators",
@@ -5298,7 +5298,7 @@
       ],
       "blurb": "Commission schedules for validator earnings.",
       "longDescription": [
-        "Configures validator commission rates, including minimums, caps, and optional curves that change with stake or performance.",
+        "Defines validator commission rates, including minimums, caps, and optional curves that change with stake or performance.",
         "Use conservative bounds to prevent abuse and publish change policies. Pair with Validators for reward accounting."
       ],
       "dependsOn": [
@@ -5306,7 +5306,7 @@
       ],
       "recommends": [],
       "reasonByDepId": {
-        "validators": "Commission settings apply to validators and are factored into staking reward distribution."
+        "validators": "Commission parameters apply to validators and are factored into staking reward distribution."
       },
       "configSchema": {
         "type": "object",
@@ -5339,7 +5339,7 @@
     {
       "moduleId": "governance-conditions",
       "title": "governance Conditions",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "economics-staking",
       "tags": [
         "governance",
@@ -5392,7 +5392,7 @@
     {
       "moduleId": "native-bridge",
       "title": "Native Bridge",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "interop-bridges",
       "tags": [
         "bridge",
@@ -5400,7 +5400,7 @@
       ],
       "blurb": "Built-in token or message bridge between chains.",
       "longDescription": [
-        "Enables a native bridge for tokens or messages between your chain and designated networks. Supports confirmations and replay protections.",
+        "Enables a native bridge for tokens or messages between the chain and designated networks. Supports confirmations and replay protections.",
         "Carefully document trust assumptions and monitoring. Expose status for operators and users and test fault paths before enabling value transfer."
       ],
       "dependsOn": [],
@@ -5432,7 +5432,7 @@
     {
       "moduleId": "ibc-relayer",
       "title": "IBC-style Relayer",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "interop-bridges",
       "tags": [
         "relayer",
@@ -5471,7 +5471,7 @@
     {
       "moduleId": "oracle-bridge-adapter",
       "title": "Oracle Bridge Adapter",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "interop-bridges",
       "tags": [
         "oracle",
@@ -5506,23 +5506,23 @@
     {
       "moduleId": "precompiles-manager",
       "title": "Precompiles Manager",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "execution-tooling",
       "tags": [
         "evm",
         "precompiles"
       ],
-      "blurb": "Enable or configure EVM precompiles.",
+      "blurb": "Enable or define EVM precompiles.",
       "longDescription": [
-        "Controls which precompiles are exposed and their parameters where applicable. Helps tailor performance and features for your network.",
-        "Coordinate changes with EVM Configuration and test contracts that rely on specific precompiles before upgrades."
+        "Controls which precompiles are exposed and their parameters where applicable. Helps tailor performance and features for the network.",
+        "Coordinate changes with EVM Parameters and test contracts that rely on specific precompiles before upgrades."
       ],
       "dependsOn": [
         "evm-config"
       ],
       "recommends": [],
       "reasonByDepId": {
-        "evm-config": "Precompile availability depends on core EVM configuration and fork rules."
+        "evm-config": "Precompile availability depends on core EVM parameters and fork rules."
       },
       "configSchema": {
         "type": "object",
@@ -5541,7 +5541,7 @@
     {
       "moduleId": "tracing-debug-rpc",
       "title": "Tracing and Debug RPC",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "execution-tooling",
       "tags": [
         "rpc",
@@ -5581,7 +5581,7 @@
     {
       "moduleId": "txpool-controls",
       "title": "Transaction Pool Controls",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "execution-tooling",
       "tags": [
         "mempool",
@@ -5589,8 +5589,8 @@
       ],
       "blurb": "Limits and policies for pending transactions.",
       "longDescription": [
-        "Configures transaction pool size, per-account caps, and eviction policies. Helps maintain responsiveness and fairness during load.",
-        "Tune settings alongside Fees and monitor backlog during stress tests. Document recommended gas and replacement rules for clients."
+        "Defines transaction pool size, per-account caps, and eviction policies. Helps maintain responsiveness and fairness during load.",
+        "Tune parameters alongside Fees and monitor backlog during stress tests. Document recommended gas and replacement rules for clients."
       ],
       "dependsOn": [
         "evm-config"
@@ -5627,7 +5627,7 @@
     {
       "moduleId": "state-pruning-snapshots",
       "title": "State Pruning & Snapshots",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "state-management",
       "tags": [
         "state",
@@ -5636,7 +5636,7 @@
       ],
       "blurb": "Control historic state retention and periodic snapshots.",
       "longDescription": [
-        "Configures how much historic state the network retains and when to create snapshots for fast node provisioning. Reduces disk usage while preserving operational needs.",
+        "Defines how much historic state the network retains and when to create snapshots for fast node provisioning. Reduces disk usage while preserving operational needs.",
         "Pick pruning horizons that match compliance and debugging requirements. Automate snapshot creation and distribution, and test restore time before production."
       ],
       "dependsOn": [],
@@ -5670,7 +5670,7 @@
     {
       "moduleId": "state-sync",
       "title": "State Sync",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "state-management",
       "tags": [
         "sync",
@@ -5710,7 +5710,7 @@
     {
       "moduleId": "node-permissioning",
       "title": "Node Permissioning",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "networking-security",
       "tags": [
         "permissioning",
@@ -5744,7 +5744,7 @@
     {
       "moduleId": "p2p-tls",
       "title": "P2P TLS",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "networking-security",
       "tags": [
         "tls",
@@ -5782,7 +5782,7 @@
     {
       "moduleId": "sentry-nodes",
       "title": "Sentry Nodes",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "networking-security",
       "tags": [
         "sentry",
@@ -5814,7 +5814,7 @@
     {
       "moduleId": "nat-traversal",
       "title": "NAT Traversal",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "networking-security",
       "tags": [
         "nat",
@@ -5851,7 +5851,7 @@
     {
       "moduleId": "rpc",
       "title": "RPC API",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "apis-devex",
       "tags": [
         "rpc",
@@ -5902,7 +5902,7 @@
     {
       "moduleId": "graphql-gateway",
       "title": "GraphQL Gateway",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "apis-devex",
       "tags": [
         "graphql",
@@ -5933,7 +5933,7 @@
     {
       "moduleId": "ws-subscriptions",
       "title": "WebSocket Subscriptions",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "apis-devex",
       "tags": [
         "websocket",
@@ -5964,7 +5964,7 @@
     {
       "moduleId": "faucet",
       "title": "Faucet",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "apis-devex",
       "tags": [
         "faucet",
@@ -5983,7 +5983,7 @@
         "analytics"
       ],
       "reasonByDepId": {
-        "governance-economics": "Faucet issuance policies must respect the network's token supply and economics settings."
+        "governance-economics": "Faucet issuance policies must respect the network's token supply and economics parameters."
       },
       "configSchema": {
         "type": "object",
@@ -6004,7 +6004,7 @@
     {
       "moduleId": "contract-verification",
       "title": "Contract Verification",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "apis-devex",
       "tags": [
         "verification",
@@ -6038,7 +6038,7 @@
     {
       "moduleId": "metrics-dashboards",
       "title": "Metrics & Dashboards",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "observability-ops",
       "tags": [
         "metrics",
@@ -6070,7 +6070,7 @@
     {
       "moduleId": "alerts-paging",
       "title": "Alerts & Paging",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "observability-ops",
       "tags": [
         "alerts",
@@ -6109,7 +6109,7 @@
     {
       "moduleId": "log-shipping",
       "title": "Log Shipping",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "observability-ops",
       "tags": [
         "logs",
@@ -6144,7 +6144,7 @@
     {
       "moduleId": "backups-restore",
       "title": "Backups & Restore",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "observability-ops",
       "tags": [
         "backups",
@@ -6152,7 +6152,7 @@
       ],
       "blurb": "Schedule backups and test restores routinely.",
       "longDescription": [
-        "Automates backups for critical data such as snapshots and operator configs and provides restore workflows. Reduces RTO/RPO during incidents.",
+        "Automates backups for critical data such as snapshots and operator definitions and provides restore workflows. Reduces RTO/RPO during incidents.",
         "Encrypt backups with KMS or provider keys and test restores on a schedule. Track results in dashboards and alerts."
       ],
       "dependsOn": [],
@@ -6181,7 +6181,7 @@
     {
       "moduleId": "health-probes",
       "title": "Health & Readiness Probes",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "observability-ops",
       "tags": [
         "health",
@@ -6218,7 +6218,7 @@
     {
       "moduleId": "kms-signing",
       "title": "KMS / HSM Signing",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "security-compliance",
       "tags": [
         "kms",
@@ -6259,7 +6259,7 @@
     {
       "moduleId": "secrets-manager-adapter",
       "title": "Secrets Manager Adapter",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "security-compliance",
       "tags": [
         "secrets",
@@ -6297,7 +6297,7 @@
     {
       "moduleId": "private-tx",
       "title": "Permissioned Private Transactions",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "security-compliance",
       "tags": [
         "privacy",
@@ -6340,7 +6340,7 @@
     {
       "moduleId": "metrics-monitoring",
       "title": "Metrics & Monitoring",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Observability & Ops",
       "tags": [
         "metrics",
@@ -6383,7 +6383,7 @@
     {
       "moduleId": "api-gateway",
       "title": "API Gateway",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Networking & APIs",
       "tags": [
         "gateway",
@@ -6427,7 +6427,7 @@
     {
       "moduleId": "indexer-sink",
       "title": "Indexer Sink",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Observability & Ops",
       "tags": [
         "indexer",
@@ -6471,7 +6471,7 @@
     {
       "moduleId": "chain-params-governance",
       "title": "Chain Parameters & Governance",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Governance",
       "tags": [
         "governance",
@@ -6480,7 +6480,7 @@
       ],
       "blurb": "Managed updates to fees, limits, and protocol params.",
       "longDescription": [
-        "On-chain configuration for economic and protocol parameters with auditable changes and role/consensus gating.",
+        "On-chain parameters for economic and protocol parameters with auditable changes and role/consensus gating.",
         "Supports proposals, voting, timelocks, and staged rollouts."
       ],
       "dependsOn": [
@@ -6510,7 +6510,7 @@
     {
       "moduleId": "faucet-ext",
       "title": "Testnet Faucet",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Networking & APIs",
       "tags": [
         "testnet",
@@ -6550,14 +6550,14 @@
     {
       "moduleId": "mempool-policy",
       "title": "Mempool Policy",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Core Architecture",
       "tags": [
         "mempool",
         "spam",
         "tx-policy"
       ],
-      "blurb": "Configurable acceptance policies for pending txs.",
+      "blurb": "Adjustable acceptance policies for pending txs.",
       "longDescription": [
         "Controls admission, replacement, and prioritization rules for the mempool.",
         "Helps mitigate spam, enforce fee floors, and coordinate with PBS/MEV policies."
@@ -6590,7 +6590,7 @@
     {
       "moduleId": "privacy-compliance",
       "title": "Privacy & Compliance Guard",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Security & Compliance",
       "tags": [
         "privacy",
@@ -6632,7 +6632,7 @@
     {
       "moduleId": "device-attestation",
       "title": "Device Attestation",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Sector Ledgers",
       "tags": [
         "iot",
@@ -6674,7 +6674,7 @@
     {
       "moduleId": "rollup-sequencer",
       "title": "Rollup Sequencer",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Rollups & Interop",
       "tags": [
         "rollup",
@@ -6720,7 +6720,7 @@
     {
       "moduleId": "rollup-prover",
       "title": "Rollup Prover (ZK)",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Rollups & Interop",
       "tags": [
         "rollup",
@@ -6764,7 +6764,7 @@
     {
       "moduleId": "rollup-batcher",
       "title": "Rollup Batcher",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Rollups & Interop",
       "tags": [
         "rollup",
@@ -6804,7 +6804,7 @@
     {
       "moduleId": "rollup-fault-proofs",
       "title": "Fault/Fraud Proofs (Optimistic)",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Rollups & Interop",
       "tags": [
         "rollup",
@@ -6843,7 +6843,7 @@
     {
       "moduleId": "da-adapter-eth",
       "title": "DA Adapter (Ethereum calldata / blobs)",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Rollups & Interop",
       "tags": [
         "da",
@@ -6878,7 +6878,7 @@
     {
       "moduleId": "da-adapter-celestia",
       "title": "DA Adapter (Celestia)",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Rollups & Interop",
       "tags": [
         "da",
@@ -6907,7 +6907,7 @@
     {
       "moduleId": "bridge-contracts-l1l2",
       "title": "Bridge Contracts (L1↔L2)",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Rollups & Interop",
       "tags": [
         "bridge",
@@ -6934,7 +6934,7 @@
     {
       "moduleId": "shared-sequencer-adapter",
       "title": "Shared Sequencer Adapter",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Rollups & Interop",
       "tags": [
         "sequencer",
@@ -6964,7 +6964,7 @@
     {
       "moduleId": "xchain-messaging",
       "title": "Cross-Chain Messaging",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Rollups & Interop",
       "tags": [
         "cross-chain",
@@ -7002,7 +7002,7 @@
     {
       "moduleId": "pbs-engine",
       "title": "PBS / Block Builder Engine",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "MEV & Mempool",
       "tags": [
         "pbs",
@@ -7034,7 +7034,7 @@
     {
       "moduleId": "mev-relay-adapter",
       "title": "MEV Relay Adapter",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "MEV & Mempool",
       "tags": [
         "mev",
@@ -7071,7 +7071,7 @@
     {
       "moduleId": "fhe-executor",
       "title": "FHE Executor",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Privacy",
       "tags": [
         "fhe",
@@ -7110,7 +7110,7 @@
     {
       "moduleId": "provenance-notary",
       "title": "Provenance Notary",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Identity & Registry",
       "tags": [
         "notary",
@@ -7140,7 +7140,7 @@
     {
       "moduleId": "did-vc-ledger",
       "title": "DID/VC Ledger",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Identity & Registry",
       "tags": [
         "did",
@@ -7174,7 +7174,7 @@
     {
       "moduleId": "civil-registry",
       "title": "Civil Registry",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Identity & Registry",
       "tags": [
         "registry",
@@ -7204,7 +7204,7 @@
     {
       "moduleId": "land-title-registry",
       "title": "Land Title Registry",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Identity & Registry",
       "tags": [
         "property",
@@ -7234,7 +7234,7 @@
     {
       "moduleId": "spectrum-registry",
       "title": "Spectrum Registry",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Identity & Registry",
       "tags": [
         "spectrum",
@@ -7264,7 +7264,7 @@
     {
       "moduleId": "number-registry",
       "title": "Number Allocation Registry",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Identity & Registry",
       "tags": [
         "numbers",
@@ -7293,7 +7293,7 @@
     {
       "moduleId": "mpc-wallet-kit",
       "title": "MPC Wallet Kit",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Wallets & Accounts",
       "tags": [
         "mpc",
@@ -7331,7 +7331,7 @@
     {
       "moduleId": "aa-policy-wallet",
       "title": "Account Abstraction Policy Wallet",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Wallets & Accounts",
       "tags": [
         "aa",
@@ -7366,7 +7366,7 @@
     {
       "moduleId": "core-banking-accounts",
       "title": "Core Banking Accounts",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Finance & Settlement",
       "tags": [
         "banking",
@@ -7407,7 +7407,7 @@
     {
       "moduleId": "rtgs-settlement",
       "title": "RTGS Settlement",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Finance & Settlement",
       "tags": [
         "rtgs",
@@ -7429,7 +7429,7 @@
       ],
       "reasonByDepId": {
         "fees": "Charges network and processing fees for settlements.",
-        "evm-config": "Configures gas/limits suitable for cyclical windows."
+        "evm-config": "Defines gas/limits suitable for cyclical windows."
       },
       "configSchema": {
         "type": "object",
@@ -7448,7 +7448,7 @@
     {
       "moduleId": "securities-lifecycle",
       "title": "Securities Lifecycle",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Capital Markets",
       "tags": [
         "securities",
@@ -7479,7 +7479,7 @@
     {
       "moduleId": "fund-admin",
       "title": "Fund Administration",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Capital Markets",
       "tags": [
         "funds",
@@ -7509,7 +7509,7 @@
     {
       "moduleId": "trade-finance-docs",
       "title": "Trade Finance Documents",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Trade & Commerce",
       "tags": [
         "lc",
@@ -7539,7 +7539,7 @@
     {
       "moduleId": "escrow-settlement",
       "title": "Escrow & Conditional Settlement",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Finance & Settlement",
       "tags": [
         "escrow",
@@ -7576,7 +7576,7 @@
     {
       "moduleId": "payments-rails",
       "title": "Payments Rails",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Payments",
       "tags": [
         "rtp",
@@ -7608,7 +7608,7 @@
     {
       "moduleId": "payroll-ledger",
       "title": "Payroll Ledger",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Enterprise Finance",
       "tags": [
         "payroll",
@@ -7638,7 +7638,7 @@
     {
       "moduleId": "expense-manager",
       "title": "Expense Manager",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Enterprise Finance",
       "tags": [
         "expenses",
@@ -7668,7 +7668,7 @@
     {
       "moduleId": "procurement-ledger",
       "title": "Procurement Ledger",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Trade & Commerce",
       "tags": [
         "rfp",
@@ -7699,7 +7699,7 @@
     {
       "moduleId": "compliance-attestations",
       "title": "Compliance Attestations",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Compliance",
       "tags": [
         "attestations",
@@ -7729,7 +7729,7 @@
     {
       "moduleId": "loyalty-ledger",
       "title": "Loyalty & Rewards Ledger",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Commerce & Loyalty",
       "tags": [
         "loyalty",
@@ -7759,7 +7759,7 @@
     {
       "moduleId": "royalty-clearing",
       "title": "Royalty Clearing",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Media & IP",
       "tags": [
         "royalties",
@@ -7791,7 +7791,7 @@
     {
       "moduleId": "ad-measurement",
       "title": "Ad Measurement & Anti-Fraud",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Media & IP",
       "tags": [
         "ads",
@@ -7821,7 +7821,7 @@
     {
       "moduleId": "recs-registry",
       "title": "Renewable Energy Certificates Registry",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Energy & Environment",
       "tags": [
         "energy",
@@ -7851,7 +7851,7 @@
     {
       "moduleId": "carbon-credits-registry",
       "title": "Carbon Credits MRV & Registry",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Energy & Environment",
       "tags": [
         "carbon",
@@ -7881,7 +7881,7 @@
     {
       "moduleId": "energy-meter-oracle",
       "title": "Energy Meter Oracle",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Energy & Environment",
       "tags": [
         "metering",
@@ -7919,7 +7919,7 @@
     {
       "moduleId": "microgrid-settlement",
       "title": "Microgrid Settlement",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Energy & Environment",
       "tags": [
         "microgrid",
@@ -7955,7 +7955,7 @@
     {
       "moduleId": "traceability-ledger",
       "title": "Traceability Ledger",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Supply Chain",
       "tags": [
         "traceability",
@@ -7985,7 +7985,7 @@
     {
       "moduleId": "cold-chain-monitoring",
       "title": "Cold-Chain Monitoring",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Supply Chain",
       "tags": [
         "cold-chain",
@@ -8015,7 +8015,7 @@
     {
       "moduleId": "port-customs-events",
       "title": "Port & Customs Events",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Supply Chain",
       "tags": [
         "ports",
@@ -8045,7 +8045,7 @@
     {
       "moduleId": "quality-recall-ledger",
       "title": "Quality & Recall Ledger",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Supply Chain",
       "tags": [
         "quality",
@@ -8074,7 +8074,7 @@
     {
       "moduleId": "roaming-clearing",
       "title": "Roaming & Clearing",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Mobility",
       "tags": [
         "roaming",
@@ -8106,7 +8106,7 @@
     {
       "moduleId": "state-channels",
       "title": "State Channels",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Payments",
       "tags": [
         "channels",
@@ -8140,7 +8140,7 @@
     {
       "moduleId": "parametric-insurance",
       "title": "Parametric Insurance",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Insurance",
       "tags": [
         "insurance",
@@ -8177,7 +8177,7 @@
     {
       "moduleId": "oracles-chain",
       "title": "Oracle Feeds",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Oracles",
       "tags": [
         "oracles",
@@ -8206,7 +8206,7 @@
     {
       "moduleId": "evidence-chain",
       "title": "Evidence Chain",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Identity & Registry",
       "tags": [
         "evidence",
@@ -8236,7 +8236,7 @@
     {
       "moduleId": "kyc-utility-registry",
       "title": "KYC/AML Utility Registry",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Identity & Registry",
       "tags": [
         "kyc",
@@ -8265,7 +8265,7 @@
     {
       "moduleId": "itam-asset-inventory",
       "title": "IT Asset Inventory",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Enterprise",
       "tags": [
         "itam",
@@ -8295,7 +8295,7 @@
     {
       "moduleId": "warranty-returns",
       "title": "Warranty & Returns",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Retail",
       "tags": [
         "warranty",
@@ -8324,7 +8324,7 @@
     {
       "moduleId": "otc-rfq-ledger",
       "title": "OTC / RFQ Ledger",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Markets",
       "tags": [
         "otc",
@@ -8354,7 +8354,7 @@
     {
       "moduleId": "farm-subsidy-ledger",
       "title": "Farm Subsidy Ledger",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Agriculture",
       "tags": [
         "subsidy",
@@ -8384,7 +8384,7 @@
     {
       "moduleId": "produce-grades",
       "title": "Produce Grades & Certificates",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Agriculture",
       "tags": [
         "grades",
@@ -8414,7 +8414,7 @@
     {
       "moduleId": "gov-citizen-identity",
       "title": "Citizen Identity Verification",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Government",
       "tags": [
         "govt",
@@ -8433,7 +8433,7 @@
     {
       "moduleId": "gov-grievance-redressal",
       "title": "Grievance Handling & Escalation",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Government",
       "tags": [
         "govt",
@@ -8452,7 +8452,7 @@
     {
       "moduleId": "gov-cbc-pramaan",
       "title": "CBC-PRAMAAN Procurement Rules",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Government",
       "tags": [
         "govt",
@@ -8471,7 +8471,7 @@
     {
       "moduleId": "gov-land-cadastre",
       "title": "Land Cadastre & Mutation Lock",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Government",
       "tags": [
         "govt",
@@ -8490,7 +8490,7 @@
     {
       "moduleId": "gov-welfare-dbt",
       "title": "Direct Benefit Transfer Ledger",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Government",
       "tags": [
         "govt",
@@ -8509,7 +8509,7 @@
     {
       "moduleId": "gov-health-consent",
       "title": "Health Consent & Purpose Gate",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Government",
       "tags": [
         "govt",
@@ -8528,7 +8528,7 @@
     {
       "moduleId": "gov-permits-licensing",
       "title": "Statutory Permits & Inspection",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Government",
       "tags": [
         "govt",
@@ -8547,7 +8547,7 @@
     {
       "moduleId": "gov-grant-utilisation",
       "title": "Grant Allocation & Utilisation",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Government",
       "tags": [
         "govt",
@@ -8566,7 +8566,7 @@
     {
       "moduleId": "gov-inter-dept-bridge",
       "title": "Inter-Department Transfer Bridge",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Government",
       "tags": [
         "govt",
@@ -8585,7 +8585,7 @@
     {
       "moduleId": "gov-transparency-portal",
       "title": "Public Transparency Portal Feed",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Government",
       "tags": [
         "govt",
@@ -8622,10 +8622,10 @@
     {
       "moduleId": "cerulea-ext-module-02",
       "title": "Cerulea Capability Module 3",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Governance",
       "tags": [
-        "blockchain",
+        "Blockchain",
         "cerulea"
       ],
       "blurb": "Standard Cerulea capability module 3.",
@@ -8658,10 +8658,10 @@
     {
       "moduleId": "cerulea-ext-module-04",
       "title": "Cerulea Capability Module 5",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Governance",
       "tags": [
-        "blockchain",
+        "Blockchain",
         "cerulea"
       ],
       "blurb": "Standard Cerulea capability module 5.",
@@ -8694,10 +8694,10 @@
     {
       "moduleId": "cerulea-ext-module-06",
       "title": "Cerulea Capability Module 7",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Governance",
       "tags": [
-        "blockchain",
+        "Blockchain",
         "cerulea"
       ],
       "blurb": "Standard Cerulea capability module 7.",
@@ -8730,10 +8730,10 @@
     {
       "moduleId": "cerulea-ext-module-08",
       "title": "Cerulea Capability Module 9",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Governance",
       "tags": [
-        "blockchain",
+        "Blockchain",
         "cerulea"
       ],
       "blurb": "Standard Cerulea capability module 9.",
@@ -8766,10 +8766,10 @@
     {
       "moduleId": "cerulea-ext-module-10",
       "title": "Cerulea Capability Module 11",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Governance",
       "tags": [
-        "blockchain",
+        "Blockchain",
         "cerulea"
       ],
       "blurb": "Standard Cerulea capability module 11.",
@@ -8802,10 +8802,10 @@
     {
       "moduleId": "cerulea-ext-module-12",
       "title": "Cerulea Capability Module 13",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Governance",
       "tags": [
-        "blockchain",
+        "Blockchain",
         "cerulea"
       ],
       "blurb": "Standard Cerulea capability module 13.",
@@ -8838,10 +8838,10 @@
     {
       "moduleId": "cerulea-ext-module-14",
       "title": "Cerulea Capability Module 15",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Governance",
       "tags": [
-        "blockchain",
+        "Blockchain",
         "cerulea"
       ],
       "blurb": "Standard Cerulea capability module 15.",
@@ -8874,10 +8874,10 @@
     {
       "moduleId": "cerulea-ext-module-16",
       "title": "Cerulea Capability Module 17",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Governance",
       "tags": [
-        "blockchain",
+        "Blockchain",
         "cerulea"
       ],
       "blurb": "Standard Cerulea capability module 17.",
@@ -8910,10 +8910,10 @@
     {
       "moduleId": "cerulea-ext-module-18",
       "title": "Cerulea Capability Module 19",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Governance",
       "tags": [
-        "blockchain",
+        "Blockchain",
         "cerulea"
       ],
       "blurb": "Standard Cerulea capability module 19.",
@@ -8946,10 +8946,10 @@
     {
       "moduleId": "cerulea-ext-module-20",
       "title": "Cerulea Capability Module 21",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Governance",
       "tags": [
-        "blockchain",
+        "Blockchain",
         "cerulea"
       ],
       "blurb": "Standard Cerulea capability module 21.",
@@ -8982,10 +8982,10 @@
     {
       "moduleId": "cerulea-ext-module-22",
       "title": "Cerulea Capability Module 23",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Governance",
       "tags": [
-        "blockchain",
+        "Blockchain",
         "cerulea"
       ],
       "blurb": "Standard Cerulea capability module 23.",
@@ -9018,10 +9018,10 @@
     {
       "moduleId": "cerulea-ext-module-24",
       "title": "Cerulea Capability Module 25",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Governance",
       "tags": [
-        "blockchain",
+        "Blockchain",
         "cerulea"
       ],
       "blurb": "Standard Cerulea capability module 25.",
@@ -9054,10 +9054,10 @@
     {
       "moduleId": "cerulea-ext-module-26",
       "title": "Cerulea Capability Module 27",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Governance",
       "tags": [
-        "blockchain",
+        "Blockchain",
         "cerulea"
       ],
       "blurb": "Standard Cerulea capability module 27.",
@@ -9090,10 +9090,10 @@
     {
       "moduleId": "cerulea-ext-module-28",
       "title": "Cerulea Capability Module 29",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Governance",
       "tags": [
-        "blockchain",
+        "Blockchain",
         "cerulea"
       ],
       "blurb": "Standard Cerulea capability module 29.",
@@ -9126,10 +9126,10 @@
     {
       "moduleId": "cerulea-ext-module-30",
       "title": "Cerulea Capability Module 31",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Governance",
       "tags": [
-        "blockchain",
+        "Blockchain",
         "cerulea"
       ],
       "blurb": "Standard Cerulea capability module 31.",
@@ -9162,10 +9162,10 @@
     {
       "moduleId": "cerulea-ext-module-32",
       "title": "Cerulea Capability Module 33",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Governance",
       "tags": [
-        "blockchain",
+        "Blockchain",
         "cerulea"
       ],
       "blurb": "Standard Cerulea capability module 33.",
@@ -9198,10 +9198,10 @@
     {
       "moduleId": "cerulea-ext-module-34",
       "title": "Cerulea Capability Module 35",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Governance",
       "tags": [
-        "blockchain",
+        "Blockchain",
         "cerulea"
       ],
       "blurb": "Standard Cerulea capability module 35.",
@@ -9234,10 +9234,10 @@
     {
       "moduleId": "cerulea-ext-module-36",
       "title": "Cerulea Capability Module 37",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Governance",
       "tags": [
-        "blockchain",
+        "Blockchain",
         "cerulea"
       ],
       "blurb": "Standard Cerulea capability module 37.",
@@ -9270,10 +9270,10 @@
     {
       "moduleId": "cerulea-ext-module-38",
       "title": "Cerulea Capability Module 39",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Governance",
       "tags": [
-        "blockchain",
+        "Blockchain",
         "cerulea"
       ],
       "blurb": "Standard Cerulea capability module 39.",
@@ -9306,10 +9306,10 @@
     {
       "moduleId": "cerulea-ext-module-40",
       "title": "Cerulea Capability Module 41",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Governance",
       "tags": [
-        "blockchain",
+        "Blockchain",
         "cerulea"
       ],
       "blurb": "Standard Cerulea capability module 41.",

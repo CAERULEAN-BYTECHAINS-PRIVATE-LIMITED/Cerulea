@@ -1,34 +1,35 @@
 import type { Metadata } from 'next';
 import React from 'react';
 import { DashboardAuthProvider } from '../components/DashboardAuthProvider';
+import './globals.css';
 
 export const metadata: Metadata = {
-  title: 'Cerulea Dashboard',
+  title: 'Cerulea Operations Console',
   description: 'Operational control surface for deployed systems on Cerulea.',
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en">
-      <body
-        style={{
-          margin: 0,
-          fontFamily: "Inter, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
-          WebkitFontSmoothing: 'antialiased',
-          MozOsxFontSmoothing: 'grayscale',
-          lineHeight: 1.5,
-        }}
-      >
-        <style>{`
-          *, *::before, *::after { box-sizing: border-box; }
-          button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible, a:focus-visible {
-            outline: 2px solid #004AAD;
-            outline-offset: 2px;
-          }
-          @media (prefers-reduced-motion: reduce) {
-            *, *::before, *::after { transition: none !important; animation: none !important; }
-          }
-        `}</style>
+    <html lang="en" data-theme="light">
+      <head>
+        <link
+          href="https://fonts.googleapis.com/css2?family=Red+Hat+Text:wght@600;700&display=swap"
+          rel="stylesheet"
+        />
+        <link
+          href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&display=swap"
+          rel="stylesheet"
+        />
+        <link
+          href="https://fonts.googleapis.com/css2?family=Source+Code+Pro:wght@400;500&display=swap"
+          rel="stylesheet"
+        />
+        <link
+          href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=block"
+          rel="stylesheet"
+        />
+      </head>
+      <body>
         <DashboardAuthProvider>{children}</DashboardAuthProvider>
       </body>
     </html>

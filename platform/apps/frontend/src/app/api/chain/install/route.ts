@@ -34,7 +34,7 @@ export async function POST(req: NextRequest) {
       : envRpc;
     if (!rpcUrl) {
       return NextResponse.json(
-        { ok: false, error: 'CERULEA_NODE_RPC_URL is not configured and no valid targetRpcUrl was provided.' },
+        { ok: false, error: 'CERULEA_NODE_RPC_URL is not set and no valid targetRpcUrl was provided.' },
         { status: 503 }
       );
     }

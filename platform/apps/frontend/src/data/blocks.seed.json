@@ -1278,7 +1278,7 @@
     {
       "id": "runtime-set-param",
       "title": "Runtime: Set Param",
-      "track": "blockchain",
+      "track": "Blockchain",
       "category": "runtime",
       "description": "Change param.",
       "ports": {
@@ -1308,7 +1308,7 @@
     {
       "id": "validator-score",
       "title": "Validator: Score",
-      "track": "blockchain",
+      "track": "Blockchain",
       "category": "validators",
       "description": "Update score.",
       "ports": {
@@ -1338,7 +1338,7 @@
     {
       "id": "staking-reward",
       "title": "Staking: Reward",
-      "track": "blockchain",
+      "track": "Blockchain",
       "category": "staking",
       "description": "Distribute reward.",
       "ports": {
@@ -1368,7 +1368,7 @@
     {
       "id": "fee-set-model",
       "title": "Fees: Set Model",
-      "track": "blockchain",
+      "track": "Blockchain",
       "category": "fees",
       "description": "Apply fee model.",
       "ports": {
@@ -1398,7 +1398,7 @@
     {
       "id": "evm-param",
       "title": "EVM: Param",
-      "track": "blockchain",
+      "track": "Blockchain",
       "category": "evm",
       "description": "Set EVM param.",
       "ports": {
@@ -1428,7 +1428,7 @@
     {
       "id": "genesis-alloc",
       "title": "Genesis: Alloc",
-      "track": "blockchain",
+      "track": "Blockchain",
       "category": "genesis",
       "description": "Edit alloc.",
       "ports": {
@@ -1458,7 +1458,7 @@
     {
       "id": "rpc-throttle",
       "title": "RPC: Throttle",
-      "track": "blockchain",
+      "track": "Blockchain",
       "category": "rpc",
       "description": "Throttle endpoint.",
       "ports": {
@@ -1488,7 +1488,7 @@
     {
       "id": "explorer-index",
       "title": "Explorer: Index Block",
-      "track": "blockchain",
+      "track": "Blockchain",
       "category": "explorer",
       "description": "Index block.",
       "ports": {
@@ -1515,7 +1515,7 @@
     {
       "id": "govern-proposal",
       "title": "Governance: Proposal",
-      "track": "blockchain",
+      "track": "Blockchain",
       "category": "governance",
       "description": "Create proposal.",
       "ports": {
@@ -1545,7 +1545,7 @@
     {
       "id": "bridge-transfer",
       "title": "Bridge: Transfer",
-      "track": "blockchain",
+      "track": "Blockchain",
       "category": "bridge",
       "description": "Bridge asset.",
       "ports": {
@@ -1575,7 +1575,7 @@
     {
       "id": "poi-submit",
       "title": "PoI: Submit Inference",
-      "track": "blockchain",
+      "track": "Blockchain",
       "category": "ai",
       "description": "Submit inference result.",
       "ports": {

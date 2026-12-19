@@ -1129,7 +1129,7 @@
     },
     {
       "id": "chain-evm-poa",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "title": "Sovereign EVM (PoA)",
       "description": "General-purpose private EVM chain with authority-based finality and a standard tool stack.",
       "tags": [
@@ -1181,7 +1181,7 @@
     },
     {
       "id": "chain-staking-pos",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "title": "Staking Chain (PoS)",
       "description": "Delegated staking with validator set management, rewards, and governance policies.",
       "tags": [
@@ -1236,7 +1236,7 @@
     },
     {
       "id": "chain-consortium-evm",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "title": "Consortium EVM",
       "description": "Multi-organization chain with curated validator governance and access policies.",
       "tags": [
@@ -1284,7 +1284,7 @@
     },
     {
       "id": "chain-payments-ht",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "title": "High-Throughput Payments",
       "description": "Payments-tuned chain with fast finality and fee controls for low-latency retail flows.",
       "tags": [
@@ -1330,7 +1330,7 @@
     },
     {
       "id": "chain-supply-provenance",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "title": "Supply Chain Provenance",
       "description": "Track-and-trace events with batch genealogy and permissioned read APIs.",
       "tags": [
@@ -1377,7 +1377,7 @@
     },
     {
       "id": "chain-notary-timestamps",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "title": "Document Notarization",
       "description": "Immutable timestamping and proof of existence for documents and records.",
       "tags": [
@@ -1420,7 +1420,7 @@
     },
     {
       "id": "chain-identity-ssi",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "title": "Identity & Credentials (DID/VC)",
       "description": "Ledgers for decentralized identity, credential issuance, and revocation.",
       "tags": [
@@ -1463,9 +1463,9 @@
     },
     {
       "id": "chain-enterprise-defi-l2",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "title": "Enterprise DeFi L2 (Private)",
-      "description": "Private EVM environment for internal markets with configurable fees and monitoring.",
+      "description": "Private EVM environment for internal markets with adjustable fees and monitoring.",
       "tags": [
         "defi",
         "l2",
@@ -1509,7 +1509,7 @@
     },
     {
       "id": "chain-gaming-sidechain",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "title": "Gaming Sidechain",
       "description": "Low-fee, fast-finality chain for gaming workloads and asset economies.",
       "tags": [
@@ -1554,7 +1554,7 @@
     },
     {
       "id": "chain-iot-telemetry",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "title": "IoT / Telemetry Ledger",
       "description": "Device identities and high-volume small payload attestations.",
       "tags": [
@@ -1598,7 +1598,7 @@
     },
     {
       "id": "chain-audit-compliance",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "title": "Audit & Compliance Ledger",
       "description": "Tamper-evident event logging with retention and query tooling.",
       "tags": [
@@ -1640,7 +1640,7 @@
     },
     {
       "id": "chain-health-records",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "title": "Healthcare Records Anchor",
       "description": "Anchoring for patient records with consented verification and audit trails.",
       "tags": [
@@ -1684,7 +1684,7 @@
     },
     {
       "id": "chain-zk-rollup-l2",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "title": "Validity Rollup (ZK Rollup) L2",
       "description": "Execution on L2 with validity proofs posted to L1; pluggable prover and DA adapters.",
       "tags": [
@@ -1732,7 +1732,7 @@
     },
     {
       "id": "chain-optimistic-rollup-l2",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "title": "Optimistic Rollup L2",
       "description": "Optimistic execution with fraud/fault proofs and challenge windows.",
       "tags": [
@@ -1780,7 +1780,7 @@
     },
     {
       "id": "chain-app-rollup-l3",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "title": "App-Chain Rollup (L3)",
       "description": "Domain-specific rollup layered on an L2; slim execution with app-focused parameters.",
       "tags": [
@@ -1821,7 +1821,7 @@
     },
     {
       "id": "chain-shared-sequencer",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "title": "Shared Sequencer Network",
       "description": "Neutral sequencing layer for multiple rollups to reduce MEV and reorgs.",
       "tags": [
@@ -1859,7 +1859,7 @@
     },
     {
       "id": "chain-pbs-mev",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "title": "PBS / MEV-Aware Chain",
       "description": "Proposer–Builder Separation with relay integration and MEV policies.",
       "tags": [
@@ -1901,7 +1901,7 @@
     },
     {
       "id": "chain-fhe-first",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "title": "FHE-First Confidential Compute Chain",
       "description": "Encrypted-state compute using FHE with aggregation/execution adapters.",
       "tags": [
@@ -1940,7 +1940,7 @@
     },
     {
       "id": "chain-data-availability",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "title": "Data Availability Chain",
       "description": "Optimized for publishing and sampling large blobs of data for rollups.",
       "tags": [
@@ -1979,7 +1979,7 @@
     },
     {
       "id": "chain-oracle-utility",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "title": "Oracle / Data Feeds Utility Chain",
       "description": "Specialized network for publishing curated price and data feeds.",
       "tags": [
@@ -2019,7 +2019,7 @@
     },
     {
       "id": "chain-bridge-hub",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "title": "Cross-Chain Hub / Bridge Coordination Chain",
       "description": "Hub for routing messages and assets across multiple chains with attestations.",
       "tags": [
@@ -2058,7 +2058,7 @@
     },
     {
       "id": "chain-mpc-custody",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "title": "Key Custody / MPC Wallet Backbone",
       "description": "Custodial backbone for multiparty key management and policy wallets.",
       "tags": [
@@ -2097,7 +2097,7 @@
     },
     {
       "id": "chain-pki-ct",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "title": "PKI / Certificate Transparency Ledger",
       "description": "Auditable registry of certificates and key events for Internet PKI.",
       "tags": [
@@ -2137,7 +2137,7 @@
     },
     {
       "id": "chain-research-reproducibility",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "title": "Scientific Reproducibility Ledger",
       "description": "Methods, datasets, and results hashed with review/replication attestations.",
       "tags": [
@@ -2178,7 +2178,7 @@
     },
     {
       "id": "chain-land-title-registry",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "title": "Land & Property Registry",
       "description": "Parcel records, transfers, liens, and title history with public verification.",
       "tags": [
@@ -2223,7 +2223,7 @@
     },
     {
       "id": "chain-voting-audit",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "title": "Voting & Auditable Tallies",
       "description": "Auditable ballots with verifiable counts, proofs, and public results.",
       "tags": [
@@ -2265,7 +2265,7 @@
     },
     {
       "id": "chain-procurement-grants",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "title": "Public Procurement & Grants Transparency",
       "description": "Open tenders, awards, and grants with immutable audit trails and documents.",
       "tags": [
@@ -2306,7 +2306,7 @@
     },
     {
       "id": "chain-benefits-subsidy",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "title": "Benefits/Subsidy Disbursement Ledger",
       "description": "Eligibility, approvals, and payout records with transparent reporting.",
       "tags": [
@@ -2347,7 +2347,7 @@
     },
     {
       "id": "chain-court-evidence",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "title": "Court Records & Evidence Chain",
       "description": "Evidence hashing and chain-of-custody with access logs and verification.",
       "tags": [
@@ -2389,7 +2389,7 @@
     },
     {
       "id": "chain-carbon-credits",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "title": "Carbon Credits MRV & Registry",
       "description": "Issuance, transfers, and retirements with measurement and verification records.",
       "tags": [
@@ -2430,7 +2430,7 @@
     },
     {
       "id": "chain-rec-registry",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "title": "Renewable Energy Certificates (REC)",
       "description": "REC issuance, transfers, and retirements with auditable provenance.",
       "tags": [
@@ -2470,7 +2470,7 @@
     },
     {
       "id": "chain-p2p-energy",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "title": "P2P Energy Trading / Microgrids",
       "description": "Metered production/consumption with P2P settlements and tariffs.",
       "tags": [
@@ -2512,7 +2512,7 @@
     },
     {
       "id": "chain-ev-charging",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "title": "EV Charging / Roaming Settlement",
       "description": "Inter-operator charging events and roaming settlements.",
       "tags": [
@@ -2552,7 +2552,7 @@
     },
     {
       "id": "chain-realestate-registry",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "title": "Real Estate Registry & Escrow",
       "description": "Property registry with escrowed settlements and compliance hooks.",
       "tags": [
@@ -2595,7 +2595,7 @@
     },
     {
       "id": "chain-construction-bim",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "title": "Construction Project Ledger (BIM Events)",
       "description": "BIM milestones, change orders, and approvals with audit trails.",
       "tags": [
@@ -2635,7 +2635,7 @@
     },
     {
       "id": "chain-telecom-roaming",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "title": "Roaming & Interconnect Settlement",
       "description": "CDR-based clearing and bilateral settlements among operators.",
       "tags": [
@@ -2675,7 +2675,7 @@
     },
     {
       "id": "chain-spectrum-number",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "title": "Spectrum/Number Allocation Registry",
       "description": "Allocations, leases, and transfers for spectrum and numbering resources.",
       "tags": [
@@ -2716,7 +2716,7 @@
     },
     {
       "id": "chain-royalty-licensing",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "title": "Content Licensing & Royalty Chain",
       "description": "Licensing registries, splits, and royalty clearing across participants.",
       "tags": [
@@ -2756,7 +2756,7 @@
     },
     {
       "id": "chain-ad-measurement",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "title": "Advertising Measurement & Anti-Fraud",
       "description": "Impression and conversion attestation with anti-fraud signals.",
       "tags": [
@@ -2796,7 +2796,7 @@
     },
     {
       "id": "chain-loyalty-coalition",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "title": "Coalition Loyalty & Rewards Interop",
       "description": "Shared ledger for earn/burn programs across multiple brands.",
       "tags": [
@@ -2836,7 +2836,7 @@
     },
     {
       "id": "chain-retail-warranty",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "title": "Warranty/Receipt & Returns Ledger",
       "description": "Receipts, warranties, and return authorizations with auditable histories.",
       "tags": [
@@ -2876,7 +2876,7 @@
     },
     {
       "id": "chain-marketplace-settlement",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "title": "Marketplace Settlement & Disputes",
       "description": "Settlement clearing for multi-party marketplaces with escrow and disputes.",
       "tags": [
@@ -2919,7 +2919,7 @@
     },
     {
       "id": "chain-supply-inventory-visibility",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "title": "Supply & Inventory Visibility Network",
       "description": "Shared stock levels and shipments across partners with permissions.",
       "tags": [
@@ -2962,7 +2962,7 @@
     },
     {
       "id": "chain-agri-traceability",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "title": "Farm-to-Fork Traceability",
       "description": "Produce origin, grades, and batch lineage with retailer verification.",
       "tags": [
@@ -3005,7 +3005,7 @@
     },
     {
       "id": "chain-agri-parametric-insurance",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "title": "Parametric Agri-Insurance",
       "description": "Weather/oracle-triggered payouts with farmer enrollment and audits.",
       "tags": [
@@ -3046,7 +3046,7 @@
     },
     {
       "id": "chain-agri-subsidy-ledger",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "title": "Subsidy/Benefit Distribution for Farmers",
       "description": "Eligibility, disbursement, and audits for agricultural support programs.",
       "tags": [
@@ -3087,7 +3087,7 @@
     },
     {
       "id": "chain-commodities-grades",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "title": "Commodities & Grades Registry",
       "description": "Commodity lots with grade attestations, transfers, and audit trails.",
       "tags": [
@@ -3129,7 +3129,7 @@
     },
     {
       "id": "chain-mobility-clearing",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "title": "Mobility-as-a-Service Clearing & Settlement",
       "description": "Trip aggregation and multi-operator clearing/settlement for MaaS.",
       "tags": [
@@ -3171,7 +3171,7 @@
     },
     {
       "id": "chain-toll-parking",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "title": "Tolling/Parking Micropayments Ledger",
       "description": "Micropayment channels for tolling, parking, and access control.",
       "tags": [
@@ -3213,7 +3213,7 @@
     },
     {
       "id": "chain-fleet-maintenance",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "title": "Fleet Maintenance & Parts History",
       "description": "Service records, parts provenance, and mileage/usage attestations.",
       "tags": [
@@ -3255,7 +3255,7 @@
     },
     {
       "id": "chain-core-banking",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "title": "Core Banking Ledger",
       "description": "Retail/commercial accounts, postings, end-of-day, and reconciliation hooks.",
       "tags": [
@@ -3298,7 +3298,7 @@
     },
     {
       "id": "chain-interbank-rtgs",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "title": "Interbank / RTGS Settlement",
       "description": "Gross/net settlement windows, queues, and liquidity controls for banks.",
       "tags": [
@@ -3340,7 +3340,7 @@
     },
     {
       "id": "chain-cbdc-controls",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "title": "CBDC Distribution & Controls",
       "description": "Tiered wallets, limits, and policy controls for central bank distribution.",
       "tags": [
@@ -3382,7 +3382,7 @@
     },
     {
       "id": "chain-securities-issuance",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "title": "Securities Issuance & Settlement",
       "description": "Equity/debt/funds lifecycle with corporate actions and transfer restrictions.",
       "tags": [
@@ -3425,7 +3425,7 @@
     },
     {
       "id": "chain-rwa-fund-admin",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "title": "Tokenized Assets & Fund Administration",
       "description": "NAV calculation, share registries, subscriptions/redemptions, and audits.",
       "tags": [
@@ -3465,7 +3465,7 @@
     },
     {
       "id": "chain-trade-finance",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "title": "Trade Finance (LCs, eBL, Invoices)",
       "description": "Letters of credit, electronic bills of lading, and invoice factoring flows.",
       "tags": [
@@ -3506,7 +3506,7 @@
     },
     {
       "id": "chain-collateral-repo",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "title": "Collateral, Repo & Margin Chain",
       "description": "Collateral schedules, rehypothecation rules, and margin calls.",
       "tags": [
@@ -3548,7 +3548,7 @@
     },
     {
       "id": "chain-insurance-claims",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "title": "Insurance Claims & Parametric Payouts",
       "description": "Claims lifecycle with parametric triggers and auditability.",
       "tags": [
@@ -3589,7 +3589,7 @@
     },
     {
       "id": "chain-private-exchange",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "title": "Private Exchange Infrastructure (RFQ/OTC)",
       "description": "OTC and RFQ matching with settlement and surveillance feeds.",
       "tags": [
@@ -3631,7 +3631,7 @@
     },
     {
       "id": "chain-kyc-utility",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "title": "KYC/AML Utility Ledger",
       "description": "Shared identity attestations with expiry, refresh, and revocation.",
       "tags": [
@@ -3671,7 +3671,7 @@
     },
     {
       "id": "chain-merchant-rails",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "title": "Payments & Merchant Acquiring",
       "description": "RTP flows, refunds/chargebacks, and settlement routing for merchants.",
       "tags": [
@@ -3713,7 +3713,7 @@
     },
     {
       "id": "chain-enterprise-ops",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "title": "Enterprise Ops: Payroll & Expenses",
       "description": "Payroll cycles, benefits, and expense reimbursements with audit trails.",
       "tags": [
@@ -3754,7 +3754,7 @@
     },
     {
       "id": "chain-procurement-ledger",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "title": "Vendor/Sourcing & Procurement",
       "description": "RFPs, bids, POs, and receiving with immutable audit trails.",
       "tags": [
@@ -3794,7 +3794,7 @@
     },
     {
       "id": "chain-itam-inventory",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "title": "Internal Asset Inventory (ITAM)",
       "description": "Equipment and software assets with lifecycle events and audits.",
       "tags": [
@@ -3836,7 +3836,7 @@
     },
     {
       "id": "chain-compliance-attest",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "title": "Compliance Attestations Ledger",
       "description": "Policies, attestations, and evidence with time-bound reviews.",
       "tags": [
@@ -3876,7 +3876,7 @@
     },
     {
       "id": "chain-sports-membership",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "title": "Sports Clubs: Membership & Governance",
       "description": "Fans/members registry, voting, and club policies with payouts.",
       "tags": [
@@ -3918,7 +3918,7 @@
     },
     {
       "id": "chain-royalty-contracts",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "title": "Talent/Contract & Royalty Agreements",
       "description": "Contract registries, splits, and time-based payouts for talent deals.",
       "tags": [
@@ -3958,7 +3958,7 @@
     },
     {
       "id": "chain-venue-ops",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "title": "Venue/League Operations Ledger",
       "description": "Scheduling, results, stats, and settlements between venues and teams.",
       "tags": [
@@ -4000,7 +4000,7 @@
     },
     {
       "id": "chain-ai-provenance",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "title": "Dataset/Model Provenance & Licensing",
       "description": "Model/dataset lineage, licensing, and audit trails for usage.",
       "tags": [
@@ -4041,7 +4041,7 @@
     },
     {
       "id": "chain-data-clean-room",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "title": "Data Clean-Room / Controlled Sharing",
       "description": "Access-controlled queries over shared datasets with signed outputs.",
       "tags": [
@@ -4081,7 +4081,7 @@
     },
     {
       "id": "chain-analytics-federation",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "title": "Federation of Analytics Results",
       "description": "Signed analytics outputs with lineage and reproducibility anchors.",
       "tags": [
@@ -4121,7 +4121,7 @@
     },
     {
       "id": "chain-devnet",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "title": "Developer Devnet",
       "description": "Single-validator dev network with hot reloads and local explorer.",
       "tags": [
@@ -4160,7 +4160,7 @@
     },
     {
       "id": "chain-public-testnet",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "title": "Public Testnet Preset",
       "description": "Multi-validator preset with faucets, explorers, and permissive params.",
       "tags": [
@@ -4204,7 +4204,7 @@
     },
     {
       "id": "chain-research-sandbox",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "title": "Research Sandbox",
       "description": "Open parameters for rapid experimentation with STF hooks.",
       "tags": [
@@ -4245,7 +4245,7 @@
     },
     {
       "id": "chain-blank",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "title": "Blank Chain",
       "description": "A clean slate with core services; add modules freely in Step 1.",
       "tags": [
@@ -4276,7 +4276,7 @@
       "id": "govt-public-procurement",
       "title": "Public Procurement (CBC-PRAMAAN)",
       "division": "govt",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Government",
       "description": "Public Procurement (CBC-PRAMAAN) sovereign Blueprint template.",
       "moduleIds": [
@@ -4288,7 +4288,7 @@
       "id": "govt-land-registry",
       "title": "Land Title Administration",
       "division": "govt",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Government",
       "description": "Land Title Administration sovereign Blueprint template.",
       "moduleIds": [
@@ -4300,7 +4300,7 @@
       "id": "govt-public-health",
       "title": "Public Health Records Exchange",
       "division": "govt",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Government",
       "description": "Public Health Records Exchange sovereign Blueprint template.",
       "moduleIds": [
@@ -4312,7 +4312,7 @@
       "id": "govt-welfare-delivery",
       "title": "Direct Welfare & Subsidy Delivery",
       "division": "govt",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Government",
       "description": "Direct Welfare & Subsidy Delivery sovereign Blueprint template.",
       "moduleIds": [
@@ -4324,7 +4324,7 @@
       "id": "govt-licensing-permits",
       "title": "Statutory Licensing & Permits",
       "division": "govt",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Government",
       "description": "Statutory Licensing & Permits sovereign Blueprint template.",
       "moduleIds": [
@@ -4336,7 +4336,7 @@
       "id": "govt-grants-management",
       "title": "Public Grants & Utilisation",
       "division": "govt",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Government",
       "description": "Public Grants & Utilisation sovereign Blueprint template.",
       "moduleIds": [
@@ -4348,7 +4348,7 @@
       "id": "govt-inter-dept-transfer",
       "title": "Inter-Department Record & Fund Transfer",
       "division": "govt",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Government",
       "description": "Inter-Department Record & Fund Transfer sovereign Blueprint template.",
       "moduleIds": [
@@ -4360,7 +4360,7 @@
       "id": "govt-citizen-grievance",
       "title": "Citizen Grievance & Redressal",
       "division": "govt",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Government",
       "description": "Citizen Grievance & Redressal sovereign Blueprint template.",
       "moduleIds": [
@@ -4372,7 +4372,7 @@
       "id": "govt-court-evidence",
       "title": "Judicial Chain-of-Custody & Evidence",
       "division": "govt",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Government",
       "description": "Judicial Chain-of-Custody & Evidence sovereign Blueprint template.",
       "moduleIds": [
@@ -4384,7 +4384,7 @@
       "id": "govt-tax-compliance",
       "title": "Municipal & Sovereign Tax Ledger",
       "division": "govt",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Government",
       "description": "Municipal & Sovereign Tax Ledger sovereign Blueprint template.",
       "moduleIds": [
@@ -4396,7 +4396,7 @@
       "id": "govt-civil-registry",
       "title": "Civil Vital Events Registry",
       "division": "govt",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Government",
       "description": "Civil Vital Events Registry sovereign Blueprint template.",
       "moduleIds": [
@@ -4408,7 +4408,7 @@
       "id": "govt-environmental-permits",
       "title": "Environmental Clearance & Monitoring",
       "division": "govt",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Government",
       "description": "Environmental Clearance & Monitoring sovereign Blueprint template.",
       "moduleIds": [
@@ -4420,7 +4420,7 @@
       "id": "govt-education-credentials",
       "title": "National Academic & Skill Credentials",
       "division": "govt",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Government",
       "description": "National Academic & Skill Credentials sovereign Blueprint template.",
       "moduleIds": [
@@ -4434,16 +4434,16 @@
       "division": "dapps",
       "projectType": "dapp",
       "category": "Web3",
-      "description": "Pre-configured Cerulea template 2.",
+      "description": "Prepared Cerulea template 2.",
       "moduleIds": []
     },
     {
       "id": "cerulea-ext-template-02",
       "title": "Cerulea Enterprise Template 3",
       "division": "enterprise",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Enterprise",
-      "description": "Pre-configured Cerulea template 3.",
+      "description": "Prepared Cerulea template 3.",
       "moduleIds": []
     },
     {
@@ -4452,16 +4452,16 @@
       "division": "dapps",
       "projectType": "dapp",
       "category": "Web3",
-      "description": "Pre-configured Cerulea template 4.",
+      "description": "Prepared Cerulea template 4.",
       "moduleIds": []
     },
     {
       "id": "cerulea-ext-template-04",
       "title": "Cerulea Enterprise Template 5",
       "division": "enterprise",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Enterprise",
-      "description": "Pre-configured Cerulea template 5.",
+      "description": "Prepared Cerulea template 5.",
       "moduleIds": []
     },
     {
@@ -4470,16 +4470,16 @@
       "division": "dapps",
       "projectType": "dapp",
       "category": "Web3",
-      "description": "Pre-configured Cerulea template 6.",
+      "description": "Prepared Cerulea template 6.",
       "moduleIds": []
     },
     {
       "id": "cerulea-ext-template-06",
       "title": "Cerulea Enterprise Template 7",
       "division": "enterprise",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Enterprise",
-      "description": "Pre-configured Cerulea template 7.",
+      "description": "Prepared Cerulea template 7.",
       "moduleIds": []
     },
     {
@@ -4488,16 +4488,16 @@
       "division": "dapps",
       "projectType": "dapp",
       "category": "Web3",
-      "description": "Pre-configured Cerulea template 8.",
+      "description": "Prepared Cerulea template 8.",
       "moduleIds": []
     },
     {
       "id": "cerulea-ext-template-08",
       "title": "Cerulea Enterprise Template 9",
       "division": "enterprise",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Enterprise",
-      "description": "Pre-configured Cerulea template 9.",
+      "description": "Prepared Cerulea template 9.",
       "moduleIds": []
     },
     {
@@ -4506,16 +4506,16 @@
       "division": "dapps",
       "projectType": "dapp",
       "category": "Web3",
-      "description": "Pre-configured Cerulea template 10.",
+      "description": "Prepared Cerulea template 10.",
       "moduleIds": []
     },
     {
       "id": "cerulea-ext-template-10",
       "title": "Cerulea Enterprise Template 11",
       "division": "enterprise",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Enterprise",
-      "description": "Pre-configured Cerulea template 11.",
+      "description": "Prepared Cerulea template 11.",
       "moduleIds": []
     },
     {
@@ -4524,16 +4524,16 @@
       "division": "dapps",
       "projectType": "dapp",
       "category": "Web3",
-      "description": "Pre-configured Cerulea template 12.",
+      "description": "Prepared Cerulea template 12.",
       "moduleIds": []
     },
     {
       "id": "cerulea-ext-template-12",
       "title": "Cerulea Enterprise Template 13",
       "division": "enterprise",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Enterprise",
-      "description": "Pre-configured Cerulea template 13.",
+      "description": "Prepared Cerulea template 13.",
       "moduleIds": []
     },
     {
@@ -4542,16 +4542,16 @@
       "division": "dapps",
       "projectType": "dapp",
       "category": "Web3",
-      "description": "Pre-configured Cerulea template 14.",
+      "description": "Prepared Cerulea template 14.",
       "moduleIds": []
     },
     {
       "id": "cerulea-ext-template-14",
       "title": "Cerulea Enterprise Template 15",
       "division": "enterprise",
-      "projectType": "blockchain",
+      "projectType": "Blockchain",
       "category": "Enterprise",
-      "description": "Pre-configured Cerulea template 15.",
+      "description": "Prepared Cerulea template 15.",
       "moduleIds": []
     },
     {
@@ -4560,7 +4560,7 @@
       "division": "dapps",
       "projectType": "dapp",
       "category": "Web3",
-      "description": "Pre-configured Cerulea template 16.",
+      "description": "Prepared Cerulea template 16.",
       "moduleIds": []
     }
   ]

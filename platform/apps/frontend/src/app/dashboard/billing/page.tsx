@@ -167,7 +167,7 @@ export default function BillingPage() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ action: 'update-addons', payload: { addOns: enabledAddOns } }),
     });
-    setNotice('Add-on configuration saved via Cerulea APIs.');
+    setNotice('Add-on selections saved via Cerulea APIs.');
   };
 
   const handleExportCharge = async () => {

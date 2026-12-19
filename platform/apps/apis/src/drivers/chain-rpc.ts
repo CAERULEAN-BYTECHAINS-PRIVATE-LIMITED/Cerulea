@@ -16,7 +16,7 @@ export interface ChainRpcStatus {
 }
 
 /**
- * Compact-u32 SCALE encoder for Substrate runtime `state_call` and extrinsic payloads.
+ * Compact-u32 SCALE encoder for Cerulea runtime `state_call` and extrinsic payloads.
  */
 export function scaleEncodeCompactU32(value: number): Buffer {
   if (value < 0x40) {
@@ -100,6 +100,60 @@ export class CeruleaNodeRpcClient {
 
   async getValidatorWeights(): Promise<Array<[string, number]>> {
     return this.call<Array<[string, number]>>('cerulea_getValidatorWeights');
+  }
+
+  async getNodes(): Promise<Array<{
+    id: string;
+    name: string;
+    chain: string;
+    role: string;
+    status: string;
+    version: string;
+    peers: number;
+    isSyncing: boolean;
+    finalizedHeight?: number;
+    isLiveNode: true;
+  }>> {
+    const [peerId, name, chain, roles, version, health, peers, finalizedHeight] = await Promise.all([
+      this.call<string>('system_localPeerId'),
+      this.call<string>('system_name'),
+      this.call<string>('system_chain'),
+      this.call<string[]>('system_nodeRoles'),
+      this.call<string>('system_version'),
+      this.call<{ peers?: number; isSyncing?: boolean }>('system_health'),
+      this.call<Array<{ peerId: string; roles?: string; bestNumber?: number }>>('system_peers'),
+      this.call<number>('cerulea_getFinalizedHead').catch(() => undefined),
+    ]);
+
+    const localNode = {
+      id: peerId,
+      name,
+      chain,
+      role: Array.isArray(roles) && roles.length > 0 ? roles.join(', ') : '',
+      status: health?.isSyncing ? 'syncing' : 'running',
+      version,
+      peers: typeof health?.peers === 'number' ? health.peers : Array.isArray(peers) ? peers.length : 0,
+      isSyncing: Boolean(health?.isSyncing),
+      ...(typeof finalizedHeight === 'number' ? { finalizedHeight } : {}),
+      isLiveNode: true as const,
+    };
+
+    const peerNodes = Array.isArray(peers)
+      ? peers.map((p) => ({
+          id: p.peerId,
+          name: 'Peer Node',
+          chain,
+          role: p.roles ?? '',
+          status: 'connected',
+          version: '',
+          peers: 0,
+          isSyncing: false,
+          ...(typeof p.bestNumber === 'number' ? { finalizedHeight: p.bestNumber } : {}),
+          isLiveNode: true as const,
+        }))
+      : [];
+
+    return [localNode, ...peerNodes];
   }
 
   async stateCall(runtimeMethod: string, args: Buffer | string = Buffer.alloc(0)): Promise<string> {

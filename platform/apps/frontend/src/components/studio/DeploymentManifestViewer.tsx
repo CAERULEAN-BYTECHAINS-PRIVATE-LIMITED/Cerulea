@@ -264,7 +264,7 @@ export default function DeploymentManifestViewer({
             const firstItem = group.items[0];
             const summaryText =
               group.items.length === 0
-                ? 'Configured with division defaults.'
+                ? 'Initialised with division defaults.'
                 : group.items
                     .slice(0, 2)
                     .map((i) => i.title)

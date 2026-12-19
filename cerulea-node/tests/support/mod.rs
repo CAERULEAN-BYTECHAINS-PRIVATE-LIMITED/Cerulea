@@ -126,6 +126,11 @@ pub fn load(path: &Path) -> Fragment {
 }
 
 /// Every fragment of the catalogue and of the Government set, by file name.
+///
+/// When the external `content/modules` and `content/government/modules`
+/// fragment directories exist, loads every JSON fragment from disk.
+/// Otherwise loads all 275 catalogue modules from
+/// `platform/apps/frontend/src/data/modules.seed.json` inside this repository.
 pub fn fragment_library() -> BTreeMap<String, Fragment> {
     let mut held: BTreeMap<String, Fragment> = BTreeMap::new();
     for directory in fragment_dirs() {
@@ -133,6 +138,107 @@ pub fn fragment_library() -> BTreeMap<String, Fragment> {
             let fragment = load(&path);
             held.insert(fragment.name.clone(), fragment);
         }
+    }
+    if held.is_empty() {
+        if let Some(root) = workspace_root() {
+            let seed_path = root
+                .join("platform")
+                .join("apps")
+                .join("frontend")
+                .join("src")
+                .join("data")
+                .join("modules.seed.json");
+            if seed_path.is_file() {
+                held = load_modules_seed(&seed_path);
+            }
+        }
+    }
+    held
+}
+
+/// Load the 275 in-repo catalogue modules from `modules.seed.json` into
+/// `Fragment` entries so ACC-007 runs without an external sibling content repo.
+pub fn load_modules_seed(path: &Path) -> BTreeMap<String, Fragment> {
+    let text = fs::read_to_string(path)
+        .unwrap_or_else(|error| panic!("{} fails to open: {error}", path.display()));
+    let root: serde_json::Value = serde_json::from_str(&text)
+        .unwrap_or_else(|error| panic!("{} fails to parse as JSON: {error}", path.display()));
+    let items = root
+        .get("modules")
+        .and_then(|value| value.as_array())
+        .or_else(|| root.as_array())
+        .unwrap_or_else(|| panic!("{} contains no modules array", path.display()));
+
+    let mut held: BTreeMap<String, Fragment> = BTreeMap::new();
+    for entry in items {
+        let Some(module_id) = entry.get("moduleId").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        let title = entry
+            .get("title")
+            .and_then(|v| v.as_str())
+            .unwrap_or(module_id);
+        let summary = entry
+            .get("blurb")
+            .and_then(|v| v.as_str())
+            .unwrap_or("Catalogue module.");
+        let deps: Vec<serde_json::Value> = entry
+            .get("dependsOn")
+            .and_then(|v| v.as_array())
+            .map(|list| {
+                list.iter()
+                    .filter_map(|dep| dep.as_str())
+                    .map(|dep| {
+                        serde_json::json!({
+                            "kind": "requires",
+                            "fragment": format!("{dep}.json"),
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let name = format!("{module_id}.json");
+        let raw = serde_json::json!({
+            "moduleId": module_id,
+            "title": title,
+            "dependencies": deps,
+        });
+        let blueprint = Blueprint {
+            meta: cerulea_blueprint::BlueprintMeta::new(title, summary, "cerulea"),
+            types: Vec::new(),
+            collections: Vec::new(),
+            identities: cerulea_blueprint::identities::Identities::default(),
+            permissions: cerulea_blueprint::permissions::Permissions::default(),
+            rules: cerulea_blueprint::rules::Rules::default(),
+            actions: Vec::new(),
+            workflows: Vec::new(),
+            events: Vec::new(),
+            views: Vec::new(),
+            integrations: cerulea_blueprint::integrations::Integrations::default(),
+            governance: cerulea_blueprint::governance::Governance::default(),
+            economics: None,
+            blocks: Vec::new(),
+            interface: None,
+            composition: cerulea_blueprint::BlueprintComposition {
+                outcomes: Vec::new(),
+                modules: vec![cerulea_blueprint::SelectedModule {
+                    id: module_id.to_string(),
+                    name: Some(title.to_string()),
+                    params: std::collections::BTreeMap::new(),
+                }],
+                links: Vec::new(),
+                contributions: Vec::new(),
+            },
+            encrypted_fields: Vec::new(),
+        };
+        held.insert(
+            name.clone(),
+            Fragment {
+                raw,
+                blueprint,
+                name,
+            },
+        );
     }
     held
 }

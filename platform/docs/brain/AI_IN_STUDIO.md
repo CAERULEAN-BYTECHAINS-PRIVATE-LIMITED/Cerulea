@@ -4,7 +4,7 @@ AI is real and powered by Gemini.
 
 AI role:
 
-- configuration explanation
+- parameter explanation
 - decision support
 - option clarification
 

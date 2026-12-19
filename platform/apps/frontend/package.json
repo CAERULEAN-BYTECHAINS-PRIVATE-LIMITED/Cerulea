@@ -8,6 +8,7 @@
     "start": "next start",
     "lint": "next lint",
     "test": "vitest run --run",
+    "test:coverage": "vitest run --coverage",
     "fix:step-dupes": "node scripts/fix-step-dupes.cjs"
   },
   "dependencies": {

@@ -6,7 +6,7 @@
 .DESCRIPTION
     Mirrors scripts/setup-build-env.sh for Windows:
       1. Checks whether WSL2 and an Ubuntu WSL distribution are installed and initialized.
-      2. If WSL or Ubuntu is missing or incomplete, attempts to install and configure it first
+      2. If WSL or Ubuntu is missing or incomplete, attempts to install and prepare it first
          (requesting elevation if needed, and handling reboot-required states cleanly).
       3. Runs scripts/setup-build-env.sh inside the Ubuntu WSL distribution against this
          repository (safely handling Windows CRLF line endings without modifying repo files).
@@ -447,7 +447,7 @@ if (-not (Test-Path $CargoConfig)) {
 # 1. Check and set up WSL core
 Write-Step "[1/4] Checking WSL2 installation..."
 if (-not (Test-WslCoreReady)) {
-    Write-Warn "WSL2 is not installed or not fully configured."
+    Write-Warn "WSL2 is not installed or not fully initialized."
     Enable-WslCore
 }
 else {

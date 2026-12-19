@@ -33,7 +33,6 @@ use sp_runtime::traits::{Block as BlockTrait, Header as HeaderT, NumberFor, Satu
 use std::{sync::Arc, time::Duration};
 use tokio::time::sleep;
 // Import lifecycle tracer
-use crate::lifecycle_tracer::{LifecycleTracer, TraceMetadata};
 
 /// DCF consensus engine implementation
 pub struct DcfConsensus<B, C, P, TP>
@@ -183,29 +182,9 @@ where
             if self.last_authored_slot != Some(slot) && self.should_produce_block() {
                 let block_number = self.client.info().best_number.saturated_into::<u32>() + 1;
 
-                let mut metadata = TraceMetadata::new();
-                metadata.block_number = Some(block_number);
-                LifecycleTracer::global().trace_step(
-                    40,
-                    "dcf.rs::run",
-                    &format!("Slot {} opened for block {}", slot.0, block_number),
-                    Some(metadata),
-                );
 
                 match self.open_author_gate(slot, moment_ms) {
                     Ok(GateDecision::Author(ticket)) => {
-                        let mut metadata = TraceMetadata::new();
-                        metadata.block_number = Some(block_number);
-                        metadata.author = Some(format!("{:?}", ticket.keys.seal));
-                        LifecycleTracer::global().trace_step(
-                            43,
-                            "dcf.rs::run",
-                            &format!(
-                                "The gate opened at rank {} for block {}",
-                                ticket.rank.0, block_number
-                            ),
-                            Some(metadata),
-                        );
 
                         let current_best: u32 =
                             self.client.info().best_number.saturated_into::<u32>();
@@ -222,13 +201,7 @@ where
                                     "Authoring Engine: block {} sealed at rank {}",
                                     block_number, ticket.rank.0
                                 ),
-                                Err(e) => {
-                                    LifecycleTracer::global().trace_error(
-                                        44,
-                                        "dcf.rs::run",
-                                        &e,
-                                        "Block production failed",
-                                    );
+                                Err(_e) => {
                                     let author = AccountId::from(ticket.keys.seal.0);
                                     if let Err(state_err) =
                                         self.handle_block_production_failure(&author).await
@@ -423,14 +396,6 @@ where
                     );
                 }
             }
-        }
-    }
-
-    /// Record reward distribution in consensus metrics
-    pub fn record_reward_distribution(&self, amount: u128) {
-        if let Some(ref metrics) = self.consensus_metrics {
-            metrics.record_reward_distribution(amount);
-            debug!("DCF: Recorded reward distribution of {}", amount);
         }
     }
 
@@ -762,60 +727,12 @@ where
             );
         }
 
-        // STEP 53: Consensus state updated after block production
-        let mut metadata = TraceMetadata::new();
-        metadata.block_number = Some(block_number);
-        metadata.author = Some(format!("{:?}", author));
-        metadata
-            .custom
-            .insert("slot".to_string(), self.current_slot.to_string());
-        metadata.custom.insert(
-            "total_blocks".to_string(),
-            self.metrics.total_blocks.to_string(),
-        );
-        LifecycleTracer::global().trace_step(
-            53,
-            "dcf.rs::update_consensus_state",
-            &format!(
-                "Consensus state updated after block production (block: {}, slot: {}, total: {})",
-                block_number, self.current_slot, self.metrics.total_blocks
-            ),
-            Some(metadata),
-        );
-
         // Update validator performance in runtime
         if let Ok(Some(profile)) = api.get_validator_profile(best_hash, author.clone()) {
             let trust_score = profile.trust_score;
             let uptime = self.calculate_validator_uptime(author);
             let (participation_rate, missed_blocks) =
                 self.get_validator_participation_metrics(author);
-
-            // STEP 54: Author scores updated
-            let mut metadata = TraceMetadata::new();
-            metadata.block_number = Some(block_number);
-            metadata.author = Some(format!("{:?}", author));
-            metadata
-                .custom
-                .insert("trust_score".to_string(), trust_score.to_string());
-            metadata
-                .custom
-                .insert("uptime".to_string(), uptime.to_string());
-            metadata.custom.insert(
-                "participation_rate".to_string(),
-                participation_rate.to_string(),
-            );
-            metadata
-                .custom
-                .insert("missed_blocks".to_string(), missed_blocks.to_string());
-            LifecycleTracer::global().trace_step(
-                54,
-                "dcf.rs::update_consensus_state",
-                &format!(
-                    "Author scores updated - TrustScore: {}, Uptime: {}, Participation: {}%, Missed: {}",
-                    trust_score, uptime, participation_rate, missed_blocks
-                ),
-                Some(metadata),
-            );
 
             debug!(
                 "Block #{} produced successfully by {:?}",

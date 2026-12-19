@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { nanoid } from 'nanoid';
 import type { ApisStore, Division } from '../db/store.js';
-import { canonicalHash, sha256Hex } from '../security/crypto.js';
+import { blueprintContentAddress, sha256Hex } from '../security/crypto.js';
 
 /**
  * Production 17-Table Migration & Studio Seeder (MIG-001..MIG-013, MIG-017).
@@ -421,7 +421,7 @@ export async function runProductionImport(params: {
       ],
     };
     const bpJson = JSON.stringify(bp);
-    const bpHash = canonicalHash(bp);
+    const bpHash = blueprintContentAddress(bp);
     const newProjId = `prj_${nanoid(12)}`;
     projIdMap.set(p.id, { id: newProjId, workspaceId: targetWsId });
     report.projectsCreated += 1;
@@ -460,7 +460,7 @@ export async function runProductionImport(params: {
       const snaps = data.snapshots.filter((s) => s.projectId === p.id);
       for (const s of snaps) {
         const sJson = JSON.stringify(s.blueprint);
-        const sHash = canonicalHash(s.blueprint);
+        const sHash = blueprintContentAddress(s.blueprint);
         await params.store.createCheckpoint({
           id: `cp_${nanoid(12)}`,
           projectId: newProjId,
@@ -662,7 +662,7 @@ export async function seedStudioProjects(params: {
       ],
     };
     const bpJson = JSON.stringify(blueprint);
-    const bpHash = canonicalHash(blueprint);
+    const bpHash = blueprintContentAddress(blueprint);
     const wsId = spec.division === 'govt' ? params.govtWorkspaceId : params.enterpriseWorkspaceId;
     const found = existing.find((p) => p.slug === spec.slug);
 

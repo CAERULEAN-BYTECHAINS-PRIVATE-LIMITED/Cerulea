@@ -1,58 +1,780 @@
 {
   "dapp": [
-    { "id": "trigger.user", "kind": "trigger", "primitive": "Effect.OnUserAction", "category": "Triggers", "label": "Trigger: User Action", "formula": "actor.authenticated == true", "configSchema": { "event": { "type": "enum", "values": ["click", "submit", "routeEnter"] } } },
-    { "id": "trigger.webhook", "kind": "trigger", "primitive": "Effect.OnWebhook", "category": "Triggers", "label": "Trigger: Webhook", "formula": "webhook.signatureValid == true", "configSchema": { "path": { "type": "string" }, "secretRef": { "type": "string" } } },
-    { "id": "trigger.timer", "kind": "trigger", "primitive": "Time.OnInterval", "category": "Time", "label": "Trigger: Timer Schedule", "formula": "nowMillis >= nextRunMillis", "configSchema": { "intervalMs": { "type": "number" } } },
-    { "id": "data.read", "kind": "data", "primitive": "Effect.ReadRecord", "category": "Data", "label": "Data: Read", "formula": "collection.exists(key)", "configSchema": { "entity": { "type": "entity" }, "where": { "type": "formula" } } },
-    { "id": "data.create", "kind": "data", "primitive": "Effect.WriteRecord", "category": "Data", "label": "Data: Create", "formula": "record.valid == true", "configSchema": { "entity": { "type": "entity" }, "values": { "type": "formula" } } },
-    { "id": "data.update", "kind": "data", "primitive": "Effect.UpdateRecord", "category": "Data", "label": "Data: Update", "formula": "record.owner == actor.id", "configSchema": { "entity": { "type": "entity" }, "where": { "type": "formula" }, "values": { "type": "formula" } } },
-    { "id": "data.delete", "kind": "data", "primitive": "Effect.DeleteRecord", "category": "Data", "label": "Data: Delete", "formula": "record.erasable == true", "configSchema": { "entity": { "type": "entity" }, "where": { "type": "formula" } } },
-    { "id": "data.construct", "kind": "data", "primitive": "Data.ConstructRecord", "category": "Data", "label": "Data: Construct Record", "formula": "Record.make(fields)", "configSchema": { "typeName": { "type": "string" } } },
-    { "id": "data.project", "kind": "data", "primitive": "Data.ProjectField", "category": "Data", "label": "Data: Project Field", "formula": "record.field", "configSchema": { "field": { "type": "string" } } },
-    { "id": "data.optional", "kind": "data", "primitive": "Data.UnwrapOptional", "category": "Data", "label": "Data: Unwrap Optional", "formula": "Optional.orDefault(val, fallback)", "configSchema": { "fallback": { "type": "formula" } } },
-    { "id": "control.if", "kind": "control", "primitive": "Control.If", "category": "Control", "label": "Control: Conditional Branch", "formula": "record.amount > 0", "configSchema": { "expr": { "type": "formula" } } },
-    { "id": "control.match", "kind": "control", "primitive": "Control.Match", "category": "Control", "label": "Control: Pattern Match", "formula": "match(variant)", "configSchema": { "target": { "type": "formula" } } },
-    { "id": "control.fold", "kind": "control", "primitive": "Control.Fold", "category": "Control", "label": "Control: Bounded Fold", "formula": "fold(items, 0, acc + item.amount)", "configSchema": { "list": { "type": "ref" }, "limit": { "type": "number" } } },
-    { "id": "control.guard", "kind": "rule", "primitive": "Rule.Precondition", "category": "Rules", "label": "Rule: Precondition Guard", "formula": "record.status == 'open'", "configSchema": { "expr": { "type": "formula" }, "message": { "type": "string" } } },
-    { "id": "control.invariant", "kind": "rule", "primitive": "Rule.Invariant", "category": "Rules", "label": "Rule: State Invariant", "formula": "record.balance >= 0", "configSchema": { "expr": { "type": "formula" }, "message": { "type": "string" } } },
-    { "id": "error.abort", "kind": "error", "primitive": "Error.Abort", "category": "Errors", "label": "Error: Abort with Sentence", "formula": "abort('Action rejected')", "configSchema": { "reason": { "type": "string" } } },
-    { "id": "error.compensate", "kind": "error", "primitive": "Error.Compensate", "category": "Errors", "label": "Error: Compensate Step", "formula": "compensate(priorStep)", "configSchema": { "stepId": { "type": "string" } } },
-    { "id": "identity.checkRole", "kind": "identity", "primitive": "Identity.HasRole", "category": "Identity", "label": "Identity: Check Role", "formula": "Identity.hasRole(actor, 'approver')", "configSchema": { "role": { "type": "string" } } },
-    { "id": "identity.delegation", "kind": "identity", "primitive": "Identity.CheckDelegation", "category": "Identity", "label": "Identity: Verify Delegation", "formula": "delegation.expiresAt > nowMillis", "configSchema": { "scope": { "type": "string" } } },
-    { "id": "time.now", "kind": "time", "primitive": "Time.CurrentMillis", "category": "Time", "label": "Time: Current Timestamp", "formula": "nowMillis", "configSchema": {} },
-    { "id": "time.deadline", "kind": "time", "primitive": "Time.CheckDeadline", "category": "Time", "label": "Time: Check Deadline", "formula": "nowMillis <= record.deadline", "configSchema": { "deadlineField": { "type": "string" } } },
-    { "id": "integration.http", "kind": "integration", "primitive": "Effect.CallIntegration", "category": "Integrations", "label": "Integration: HTTP Recipe", "formula": "integration.status == 200", "configSchema": { "method": { "type": "enum", "values": ["GET", "POST"] }, "providerId": { "type": "string" } } },
-    { "id": "email.send", "kind": "integration", "primitive": "Effect.SendEmail", "category": "Integrations", "label": "Email: Send Notice", "formula": "email.delivered == true", "configSchema": { "provider": { "type": "enum", "values": ["resend", "ses", "sendgrid"] }, "to": { "type": "string" }, "subject": { "type": "string" } } },
-    { "id": "notify.push", "kind": "integration", "primitive": "Effect.EmitNotification", "category": "Integrations", "label": "Notification: Push", "formula": "notify.queued == true", "configSchema": { "channel": { "type": "enum", "values": ["fcm", "onesignal"] }, "target": { "type": "string" } } },
-    { "id": "storage.pin", "kind": "integration", "primitive": "Effect.StoreExternalPayload", "category": "Integrations", "label": "Storage: Pin External Payload", "formula": "sha256(payload) == commitment", "configSchema": { "fileRef": { "type": "ref" }, "pinName": { "type": "string" } } },
-    { "id": "oracle.price", "kind": "integration", "primitive": "Effect.ReadOracleFeed", "category": "Integrations", "label": "Oracle: Price Feed", "formula": "oracle.fresh == true", "configSchema": { "symbol": { "type": "string" }, "maxAgeMs": { "type": "number" } } }
+    {
+      "id": "trigger.user",
+      "kind": "trigger",
+      "primitive": "Effect.OnUserAction",
+      "category": "Triggers",
+      "label": "Trigger: User Action",
+      "formula": "actor.authenticated == true",
+      "configSchema": {
+        "event": {
+          "type": "enum",
+          "values": [
+            "click",
+            "submit",
+            "routeEnter"
+          ]
+        }
+      }
+    },
+    {
+      "id": "trigger.webhook",
+      "kind": "trigger",
+      "primitive": "Effect.OnWebhook",
+      "category": "Triggers",
+      "label": "Trigger: Webhook",
+      "formula": "webhook.signatureValid == true",
+      "configSchema": {
+        "path": {
+          "type": "string"
+        },
+        "secretRef": {
+          "type": "string"
+        }
+      }
+    },
+    {
+      "id": "trigger.timer",
+      "kind": "trigger",
+      "primitive": "Time.OnInterval",
+      "category": "Time",
+      "label": "Trigger: Timer Schedule",
+      "formula": "nowMillis >= nextRunMillis",
+      "configSchema": {
+        "intervalMs": {
+          "type": "number"
+        }
+      }
+    },
+    {
+      "id": "data.read",
+      "kind": "data",
+      "primitive": "Effect.ReadRecord",
+      "category": "Data",
+      "label": "Data: Read",
+      "formula": "collection.exists(key)",
+      "configSchema": {
+        "entity": {
+          "type": "entity"
+        },
+        "where": {
+          "type": "formula"
+        }
+      }
+    },
+    {
+      "id": "data.create",
+      "kind": "data",
+      "primitive": "Effect.WriteRecord",
+      "category": "Data",
+      "label": "Data: Create",
+      "formula": "record.valid == true",
+      "configSchema": {
+        "entity": {
+          "type": "entity"
+        },
+        "values": {
+          "type": "formula"
+        }
+      }
+    },
+    {
+      "id": "data.update",
+      "kind": "data",
+      "primitive": "Effect.UpdateRecord",
+      "category": "Data",
+      "label": "Data: Update",
+      "formula": "record.owner == actor.id",
+      "configSchema": {
+        "entity": {
+          "type": "entity"
+        },
+        "where": {
+          "type": "formula"
+        },
+        "values": {
+          "type": "formula"
+        }
+      }
+    },
+    {
+      "id": "data.delete",
+      "kind": "data",
+      "primitive": "Effect.DeleteRecord",
+      "category": "Data",
+      "label": "Data: Delete",
+      "formula": "record.erasable == true",
+      "configSchema": {
+        "entity": {
+          "type": "entity"
+        },
+        "where": {
+          "type": "formula"
+        }
+      }
+    },
+    {
+      "id": "data.construct",
+      "kind": "data",
+      "primitive": "Data.ConstructRecord",
+      "category": "Data",
+      "label": "Data: Construct Record",
+      "formula": "Record.make(fields)",
+      "configSchema": {
+        "typeName": {
+          "type": "string"
+        }
+      }
+    },
+    {
+      "id": "data.project",
+      "kind": "data",
+      "primitive": "Data.ProjectField",
+      "category": "Data",
+      "label": "Data: Project Field",
+      "formula": "record.field",
+      "configSchema": {
+        "field": {
+          "type": "string"
+        }
+      }
+    },
+    {
+      "id": "data.optional",
+      "kind": "data",
+      "primitive": "Data.UnwrapOptional",
+      "category": "Data",
+      "label": "Data: Unwrap Optional",
+      "formula": "Optional.orDefault(val, fallback)",
+      "configSchema": {
+        "fallback": {
+          "type": "formula"
+        }
+      }
+    },
+    {
+      "id": "control.if",
+      "kind": "control",
+      "primitive": "Control.If",
+      "category": "Control",
+      "label": "Control: Conditional Branch",
+      "formula": "record.amount > 0",
+      "configSchema": {
+        "expr": {
+          "type": "formula"
+        }
+      }
+    },
+    {
+      "id": "control.match",
+      "kind": "control",
+      "primitive": "Control.Match",
+      "category": "Control",
+      "label": "Control: Pattern Match",
+      "formula": "match(variant)",
+      "configSchema": {
+        "target": {
+          "type": "formula"
+        }
+      }
+    },
+    {
+      "id": "control.fold",
+      "kind": "control",
+      "primitive": "Control.Fold",
+      "category": "Control",
+      "label": "Control: Bounded Fold",
+      "formula": "fold(items, 0, acc + item.amount)",
+      "configSchema": {
+        "list": {
+          "type": "ref"
+        },
+        "limit": {
+          "type": "number"
+        }
+      }
+    },
+    {
+      "id": "control.guard",
+      "kind": "rule",
+      "primitive": "Rule.Precondition",
+      "category": "Rules",
+      "label": "Rule: Precondition Guard",
+      "formula": "record.status == 'open'",
+      "configSchema": {
+        "expr": {
+          "type": "formula"
+        },
+        "message": {
+          "type": "string"
+        }
+      }
+    },
+    {
+      "id": "control.invariant",
+      "kind": "rule",
+      "primitive": "Rule.Invariant",
+      "category": "Rules",
+      "label": "Rule: State Invariant",
+      "formula": "record.balance >= 0",
+      "configSchema": {
+        "expr": {
+          "type": "formula"
+        },
+        "message": {
+          "type": "string"
+        }
+      }
+    },
+    {
+      "id": "error.abort",
+      "kind": "error",
+      "primitive": "Error.Abort",
+      "category": "Errors",
+      "label": "Error: Abort with Sentence",
+      "formula": "abort('Action rejected')",
+      "configSchema": {
+        "reason": {
+          "type": "string"
+        }
+      }
+    },
+    {
+      "id": "error.compensate",
+      "kind": "error",
+      "primitive": "Error.Compensate",
+      "category": "Errors",
+      "label": "Error: Compensate Step",
+      "formula": "compensate(priorStep)",
+      "configSchema": {
+        "stepId": {
+          "type": "string"
+        }
+      }
+    },
+    {
+      "id": "identity.checkRole",
+      "kind": "identity",
+      "primitive": "Identity.HasRole",
+      "category": "Identity",
+      "label": "Identity: Check Role",
+      "formula": "Identity.hasRole(actor, 'approver')",
+      "configSchema": {
+        "role": {
+          "type": "string"
+        }
+      }
+    },
+    {
+      "id": "identity.delegation",
+      "kind": "identity",
+      "primitive": "Identity.CheckDelegation",
+      "category": "Identity",
+      "label": "Identity: Verify Delegation",
+      "formula": "delegation.expiresAt > nowMillis",
+      "configSchema": {
+        "scope": {
+          "type": "string"
+        }
+      }
+    },
+    {
+      "id": "time.now",
+      "kind": "time",
+      "primitive": "Time.CurrentMillis",
+      "category": "Time",
+      "label": "Time: Current Timestamp",
+      "formula": "nowMillis",
+      "configSchema": {}
+    },
+    {
+      "id": "time.deadline",
+      "kind": "time",
+      "primitive": "Time.CheckDeadline",
+      "category": "Time",
+      "label": "Time: Check Deadline",
+      "formula": "nowMillis <= record.deadline",
+      "configSchema": {
+        "deadlineField": {
+          "type": "string"
+        }
+      }
+    },
+    {
+      "id": "integration.http",
+      "kind": "integration",
+      "primitive": "Effect.CallIntegration",
+      "category": "Integrations",
+      "label": "Integration: HTTP Recipe",
+      "formula": "integration.status == 200",
+      "configSchema": {
+        "method": {
+          "type": "enum",
+          "values": [
+            "GET",
+            "POST"
+          ]
+        },
+        "providerId": {
+          "type": "string"
+        }
+      }
+    },
+    {
+      "id": "email.send",
+      "kind": "integration",
+      "primitive": "Effect.SendEmail",
+      "category": "Integrations",
+      "label": "Email: Send Notice",
+      "formula": "email.delivered == true",
+      "configSchema": {
+        "provider": {
+          "type": "enum",
+          "values": [
+            "resend",
+            "ses",
+            "sendgrid"
+          ]
+        },
+        "to": {
+          "type": "string"
+        },
+        "subject": {
+          "type": "string"
+        }
+      }
+    },
+    {
+      "id": "notify.push",
+      "kind": "integration",
+      "primitive": "Effect.EmitNotification",
+      "category": "Integrations",
+      "label": "Notification: Push",
+      "formula": "notify.queued == true",
+      "configSchema": {
+        "channel": {
+          "type": "enum",
+          "values": [
+            "fcm",
+            "onesignal"
+          ]
+        },
+        "target": {
+          "type": "string"
+        }
+      }
+    },
+    {
+      "id": "storage.pin",
+      "kind": "integration",
+      "primitive": "Effect.StoreExternalPayload",
+      "category": "Integrations",
+      "label": "Storage: Pin External Payload",
+      "formula": "sha256(payload) == commitment",
+      "configSchema": {
+        "fileRef": {
+          "type": "ref"
+        },
+        "pinName": {
+          "type": "string"
+        }
+      }
+    },
+    {
+      "id": "oracle.price",
+      "kind": "integration",
+      "primitive": "Effect.ReadOracleFeed",
+      "category": "Integrations",
+      "label": "Oracle: Price Feed",
+      "formula": "oracle.fresh == true",
+      "configSchema": {
+        "symbol": {
+          "type": "string"
+        },
+        "maxAgeMs": {
+          "type": "number"
+        }
+      }
+    }
   ],
   "blockchain": [
-    { "id": "trigger.block", "kind": "trigger", "primitive": "Time.OnBlock", "category": "Triggers", "label": "Trigger: New Block", "formula": "blockNumber % everyN == 0", "configSchema": { "everyN": { "type": "number" } } },
-    { "id": "trigger.extrinsic", "kind": "trigger", "primitive": "Effect.OnActionCall", "category": "Triggers", "label": "Trigger: Action Invoked", "formula": "action.authorised == true", "configSchema": { "call": { "type": "string" } } },
-    { "id": "trigger.workflowTransition", "kind": "trigger", "primitive": "Workflow.OnTransition", "category": "Workflows", "label": "Trigger: Workflow Transition", "formula": "workflow.to == 'approved'", "configSchema": { "workflow": { "type": "string" }, "toState": { "type": "string" } } },
-    { "id": "state.read", "kind": "state", "primitive": "State.Read", "category": "State", "label": "State: Read Record", "formula": "State.exists(collection, key)", "configSchema": { "collection": { "type": "entity" }, "key": { "type": "string" } } },
-    { "id": "state.write", "kind": "state", "primitive": "State.Write", "category": "State", "label": "State: Write Record", "formula": "State.write(collection, key, value)", "configSchema": { "collection": { "type": "entity" }, "key": { "type": "string" } } },
-    { "id": "state.indexUpdate", "kind": "state", "primitive": "State.UpdateIndex", "category": "State", "label": "State: Maintain Index", "formula": "Index.sync(collection, key)", "configSchema": { "index": { "type": "string" } } },
-    { "id": "state.inclusionProof", "kind": "state", "primitive": "State.InclusionProof", "category": "State", "label": "State: Verify Inclusion Proof", "formula": "Proof.verify(root, leaf, siblings)", "configSchema": { "collection": { "type": "entity" } } },
-    { "id": "privacy.sealField", "kind": "privacy", "primitive": "Privacy.SealField", "category": "Privacy", "label": "Privacy: Seal Field Value", "formula": "Privacy.seal(field, roleKey)", "configSchema": { "field": { "type": "string" }, "role": { "type": "string" } } },
-    { "id": "privacy.checkPurpose", "kind": "privacy", "primitive": "Privacy.CheckPurpose", "category": "Privacy", "label": "Privacy: Enforce Read Purpose", "formula": "request.purpose in collection.purposes", "configSchema": { "purpose": { "type": "string" } } },
-    { "id": "privacy.checkConsent", "kind": "privacy", "primitive": "Privacy.CheckConsent", "category": "Privacy", "label": "Privacy: Verify Subject Consent", "formula": "Consent.active(subject, scope)", "configSchema": { "scope": { "type": "string" } } },
-    { "id": "privacy.eraseSubject", "kind": "privacy", "primitive": "Privacy.EraseSubject", "category": "Privacy", "label": "Privacy: Erase Subject PII", "formula": "Erasure.commit(subjectId)", "configSchema": { "subjectField": { "type": "string" } } },
-    { "id": "runtime.validate", "kind": "runtime", "primitive": "Action.ValidateManifest", "category": "Runtime", "label": "Runtime: Validate Access Manifest", "formula": "manifest.readsValid && manifest.writesValid", "configSchema": { "expr": { "type": "formula" } } },
-    { "id": "runtime.execute", "kind": "runtime", "primitive": "Action.ExecuteDomain", "category": "Runtime", "label": "Runtime: Execute Conflict Domain", "formula": "domain.deterministic == true", "configSchema": { "expr": { "type": "formula" } } },
-    { "id": "audit.emitEvent", "kind": "audit", "primitive": "Audit.Emit", "category": "Audit", "label": "Audit: Emit Typed Event", "formula": "Audit.emit(actor, action, outcome)", "configSchema": { "eventName": { "type": "string" } } },
-    { "id": "audit.compensate", "kind": "audit", "primitive": "Audit.Compensate", "category": "Audit", "label": "Audit: Emit Compensating Entry", "formula": "Audit.compensate(priorEventId)", "configSchema": { "reason": { "type": "string" } } },
-    { "id": "gov.checkQuorum", "kind": "governance", "primitive": "Governance.CheckQuorum", "category": "Governance", "label": "Governance: Check Class Quorum", "formula": "votesWeight >= requiredWeight", "configSchema": { "txClass": { "type": "enum", "values": ["routine", "financial", "structural", "constitutional"] } } },
-    { "id": "gov.constitutionalDelay", "kind": "governance", "primitive": "Governance.WaitWindow", "category": "Governance", "label": "Governance: Constitutional Window", "formula": "currentBlock >= effectiveBlock", "configSchema": { "delayBlocks": { "type": "number" } } },
-    { "id": "gov.multiOrgApprove", "kind": "governance", "primitive": "Governance.MultiOrgAgreement", "category": "Governance", "label": "Governance: Multi-Org Approval", "formula": "approvingOrgs >= requiredOrgs", "configSchema": { "orgs": { "type": "string" } } },
-    { "id": "workflow.advance", "kind": "workflow", "primitive": "Workflow.Advance", "category": "Workflows", "label": "Workflow: Guarded Transition", "formula": "Workflow.transition(from, to)", "configSchema": { "from": { "type": "string" }, "to": { "type": "string" } } },
-    { "id": "workflow.deadlineMiss", "kind": "workflow", "primitive": "Workflow.OnDeadlineMiss", "category": "Workflows", "label": "Workflow: Deadline Escalation", "formula": "nowMillis > deadlineMillis", "configSchema": { "onMiss": { "type": "string" } } },
-    { "id": "decimal.add", "kind": "math", "primitive": "Decimal.Add", "category": "Fixed-Point Math", "label": "Decimal: Scaled Add", "formula": "Decimal.add(a, b, scale)", "configSchema": { "scale": { "type": "number" } } },
-    { "id": "decimal.mul", "kind": "math", "primitive": "Decimal.Multiply", "category": "Fixed-Point Math", "label": "Decimal: Scaled Multiply", "formula": "Decimal.mul(a, b, scale)", "configSchema": { "scale": { "type": "number" } } },
-    { "id": "bridge.lock", "kind": "chain", "primitive": "Bridge.LockAsset", "category": "Bridges", "label": "Bridge: Lock & Prove", "formula": "amount > 0 && expiry > nowMillis", "configSchema": { "asset": { "type": "string" }, "amount": { "type": "number" }, "remoteChain": { "type": "string" } } },
-    { "id": "bridge.mint", "kind": "chain", "primitive": "Bridge.VerifyAndRelease", "category": "Bridges", "label": "Bridge: Verify & Release", "formula": "Bridge.verifyProof(proof, root)", "configSchema": { "asset": { "type": "string" }, "amount": { "type": "number" }, "recipient": { "type": "address" } } },
-    { "id": "relayer.verifyIntent", "kind": "relayer", "primitive": "Relayer.VerifyAuthorisation", "category": "Relayer", "label": "Relayer: Verify User Intent", "formula": "nonceUnused && nowMillis <= expiresAt", "configSchema": { "maxWindowMs": { "type": "number" } } },
-    { "id": "chain.transfer", "kind": "chain", "primitive": "Settlement.Transfer", "category": "Settlement", "label": "Settlement: Fiat-Anchored Transfer", "formula": "balance >= amount", "configSchema": { "to": { "type": "address" }, "amount": { "type": "number" }, "asset": { "type": "string" } } }
+    {
+      "id": "trigger.block",
+      "kind": "trigger",
+      "primitive": "Time.OnBlock",
+      "category": "Triggers",
+      "label": "Trigger: New Block",
+      "formula": "blockNumber % everyN == 0",
+      "configSchema": {
+        "everyN": {
+          "type": "number"
+        }
+      }
+    },
+    {
+      "id": "trigger.extrinsic",
+      "kind": "trigger",
+      "primitive": "Effect.OnActionCall",
+      "category": "Triggers",
+      "label": "Trigger: Action Invoked",
+      "formula": "action.authorised == true",
+      "configSchema": {
+        "call": {
+          "type": "string"
+        }
+      }
+    },
+    {
+      "id": "trigger.workflowTransition",
+      "kind": "trigger",
+      "primitive": "Workflow.OnTransition",
+      "category": "Workflows",
+      "label": "Trigger: Workflow Transition",
+      "formula": "workflow.to == 'approved'",
+      "configSchema": {
+        "workflow": {
+          "type": "string"
+        },
+        "toState": {
+          "type": "string"
+        }
+      }
+    },
+    {
+      "id": "state.read",
+      "kind": "state",
+      "primitive": "State.Read",
+      "category": "State",
+      "label": "State: Read Record",
+      "formula": "State.exists(collection, key)",
+      "configSchema": {
+        "collection": {
+          "type": "entity"
+        },
+        "key": {
+          "type": "string"
+        }
+      }
+    },
+    {
+      "id": "state.write",
+      "kind": "state",
+      "primitive": "State.Write",
+      "category": "State",
+      "label": "State: Write Record",
+      "formula": "State.write(collection, key, value)",
+      "configSchema": {
+        "collection": {
+          "type": "entity"
+        },
+        "key": {
+          "type": "string"
+        }
+      }
+    },
+    {
+      "id": "state.indexUpdate",
+      "kind": "state",
+      "primitive": "State.UpdateIndex",
+      "category": "State",
+      "label": "State: Maintain Index",
+      "formula": "Index.sync(collection, key)",
+      "configSchema": {
+        "index": {
+          "type": "string"
+        }
+      }
+    },
+    {
+      "id": "state.inclusionProof",
+      "kind": "state",
+      "primitive": "State.InclusionProof",
+      "category": "State",
+      "label": "State: Verify Inclusion Proof",
+      "formula": "Proof.verify(root, leaf, siblings)",
+      "configSchema": {
+        "collection": {
+          "type": "entity"
+        }
+      }
+    },
+    {
+      "id": "privacy.sealField",
+      "kind": "privacy",
+      "primitive": "Privacy.SealField",
+      "category": "Privacy",
+      "label": "Privacy: Seal Field Value",
+      "formula": "Privacy.seal(field, roleKey)",
+      "configSchema": {
+        "field": {
+          "type": "string"
+        },
+        "role": {
+          "type": "string"
+        }
+      }
+    },
+    {
+      "id": "privacy.checkPurpose",
+      "kind": "privacy",
+      "primitive": "Privacy.CheckPurpose",
+      "category": "Privacy",
+      "label": "Privacy: Enforce Read Purpose",
+      "formula": "request.purpose in collection.purposes",
+      "configSchema": {
+        "purpose": {
+          "type": "string"
+        }
+      }
+    },
+    {
+      "id": "privacy.checkConsent",
+      "kind": "privacy",
+      "primitive": "Privacy.CheckConsent",
+      "category": "Privacy",
+      "label": "Privacy: Verify Subject Consent",
+      "formula": "Consent.active(subject, scope)",
+      "configSchema": {
+        "scope": {
+          "type": "string"
+        }
+      }
+    },
+    {
+      "id": "privacy.eraseSubject",
+      "kind": "privacy",
+      "primitive": "Privacy.EraseSubject",
+      "category": "Privacy",
+      "label": "Privacy: Erase Subject PII",
+      "formula": "Erasure.commit(subjectId)",
+      "configSchema": {
+        "subjectField": {
+          "type": "string"
+        }
+      }
+    },
+    {
+      "id": "runtime.validate",
+      "kind": "runtime",
+      "primitive": "Action.ValidateManifest",
+      "category": "Runtime",
+      "label": "Runtime: Validate Access Manifest",
+      "formula": "manifest.readsValid && manifest.writesValid",
+      "configSchema": {
+        "expr": {
+          "type": "formula"
+        }
+      }
+    },
+    {
+      "id": "runtime.execute",
+      "kind": "runtime",
+      "primitive": "Action.ExecuteDomain",
+      "category": "Runtime",
+      "label": "Runtime: Execute Conflict Domain",
+      "formula": "domain.deterministic == true",
+      "configSchema": {
+        "expr": {
+          "type": "formula"
+        }
+      }
+    },
+    {
+      "id": "audit.emitEvent",
+      "kind": "audit",
+      "primitive": "Audit.Emit",
+      "category": "Audit",
+      "label": "Audit: Emit Typed Event",
+      "formula": "Audit.emit(actor, action, outcome)",
+      "configSchema": {
+        "eventName": {
+          "type": "string"
+        }
+      }
+    },
+    {
+      "id": "audit.compensate",
+      "kind": "audit",
+      "primitive": "Audit.Compensate",
+      "category": "Audit",
+      "label": "Audit: Emit Compensating Entry",
+      "formula": "Audit.compensate(priorEventId)",
+      "configSchema": {
+        "reason": {
+          "type": "string"
+        }
+      }
+    },
+    {
+      "id": "gov.checkQuorum",
+      "kind": "governance",
+      "primitive": "Governance.CheckQuorum",
+      "category": "Governance",
+      "label": "Governance: Check Class Quorum",
+      "formula": "votesWeight >= requiredWeight",
+      "configSchema": {
+        "txClass": {
+          "type": "enum",
+          "values": [
+            "routine",
+            "financial",
+            "structural",
+            "constitutional"
+          ]
+        }
+      }
+    },
+    {
+      "id": "gov.constitutionalDelay",
+      "kind": "governance",
+      "primitive": "Governance.WaitWindow",
+      "category": "Governance",
+      "label": "Governance: Constitutional Window",
+      "formula": "currentBlock >= effectiveBlock",
+      "configSchema": {
+        "delayBlocks": {
+          "type": "number"
+        }
+      }
+    },
+    {
+      "id": "gov.multiOrgApprove",
+      "kind": "governance",
+      "primitive": "Governance.MultiOrgAgreement",
+      "category": "Governance",
+      "label": "Governance: Multi-Org Approval",
+      "formula": "approvingOrgs >= requiredOrgs",
+      "configSchema": {
+        "orgs": {
+          "type": "string"
+        }
+      }
+    },
+    {
+      "id": "workflow.advance",
+      "kind": "workflow",
+      "primitive": "Workflow.Advance",
+      "category": "Workflows",
+      "label": "Workflow: Guarded Transition",
+      "formula": "Workflow.transition(from, to)",
+      "configSchema": {
+        "from": {
+          "type": "string"
+        },
+        "to": {
+          "type": "string"
+        }
+      }
+    },
+    {
+      "id": "workflow.deadlineMiss",
+      "kind": "workflow",
+      "primitive": "Workflow.OnDeadlineMiss",
+      "category": "Workflows",
+      "label": "Workflow: Deadline Escalation",
+      "formula": "nowMillis > deadlineMillis",
+      "configSchema": {
+        "onMiss": {
+          "type": "string"
+        }
+      }
+    },
+    {
+      "id": "decimal.add",
+      "kind": "math",
+      "primitive": "Decimal.Add",
+      "category": "Fixed-Point Math",
+      "label": "Decimal: Scaled Add",
+      "formula": "Decimal.add(a, b, scale)",
+      "configSchema": {
+        "scale": {
+          "type": "number"
+        }
+      }
+    },
+    {
+      "id": "decimal.mul",
+      "kind": "math",
+      "primitive": "Decimal.Multiply",
+      "category": "Fixed-Point Math",
+      "label": "Decimal: Scaled Multiply",
+      "formula": "Decimal.mul(a, b, scale)",
+      "configSchema": {
+        "scale": {
+          "type": "number"
+        }
+      }
+    },
+    {
+      "id": "bridge.lock",
+      "kind": "chain",
+      "primitive": "Bridge.LockAsset",
+      "category": "Bridges",
+      "label": "Bridge: Lock & Prove",
+      "formula": "amount > 0 && expiry > nowMillis",
+      "configSchema": {
+        "asset": {
+          "type": "string"
+        },
+        "amount": {
+          "type": "number"
+        },
+        "remoteChain": {
+          "type": "string"
+        }
+      }
+    },
+    {
+      "id": "bridge.mint",
+      "kind": "chain",
+      "primitive": "Bridge.VerifyAndRelease",
+      "category": "Bridges",
+      "label": "Bridge: Verify & Release",
+      "formula": "Bridge.verifyProof(proof, root)",
+      "configSchema": {
+        "asset": {
+          "type": "string"
+        },
+        "amount": {
+          "type": "number"
+        },
+        "recipient": {
+          "type": "address"
+        }
+      }
+    },
+    {
+      "id": "relayer.verifyIntent",
+      "kind": "relayer",
+      "primitive": "Relayer.VerifyAuthorisation",
+      "category": "Relayer",
+      "label": "Relayer: Verify User Intent",
+      "formula": "nonceUnused && nowMillis <= expiresAt",
+      "configSchema": {
+        "maxWindowMs": {
+          "type": "number"
+        }
+      }
+    },
+    {
+      "id": "chain.transfer",
+      "kind": "chain",
+      "primitive": "Settlement.Transfer",
+      "category": "Settlement",
+      "label": "Settlement: Fiat-Anchored Transfer",
+      "formula": "balance >= amount",
+      "configSchema": {
+        "to": {
+          "type": "address"
+        },
+        "amount": {
+          "type": "number"
+        },
+        "asset": {
+          "type": "string"
+        }
+      }
+    }
   ]
 }

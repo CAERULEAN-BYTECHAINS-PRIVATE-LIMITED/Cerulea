@@ -220,7 +220,7 @@ function ModuleNode({ data, selected }: { data: ModuleNodeData; selected: boolea
       )}
       <Box sx={{ mt: 1, pt: 1, borderTop: '1px solid', borderColor: 'divider' }}>
         <Typography variant="caption" sx={{ opacity: 0.55, fontStyle: 'italic' }}>
-          Click the node to configure parameters
+          Click the node to edit parameters
         </Typography>
       </Box>
     </Box>
@@ -354,7 +354,7 @@ function SchemaForm({ schema, value, onChange }: { schema: any; value: Record<st
   const entries = Object.entries<any>(props);
   if (!entries.length) return (
     <Box sx={{ textAlign: 'center', py: 2 }}>
-      <Typography variant="caption" sx={{ opacity: 0.5, display: 'block' }}>No configuration needed</Typography>
+      <Typography variant="caption" sx={{ opacity: 0.5, display: 'block' }}>No parameters needed</Typography>
       <Typography variant="caption" sx={{ opacity: 0.35, display: 'block', mt: 0.5 }}>This module works with its default settings.</Typography>
     </Box>
   );
@@ -899,7 +899,7 @@ function Step1Inner({ goPrev, goNext }: { goPrev?: () => void; goNext?: () => vo
         steps={[
           { first: 'Select outcomes', next: 'Choose outcomes from the left catalogue to install module bundles with their dependencies.' },
           { first: 'Connect modules', next: 'Drag between handles to create Feeds or Triggers links. Requires and Governs links are derived automatically.' },
-          { first: 'Configure parameters', next: 'Click any module node to inspect its three sentences and edit its schema parameters.' },
+          { first: 'Edit parameters', next: 'Click any module node to inspect its three sentences and edit its schema parameters.' },
         ]}
         tip="Start with outcomes or use the Spotlight search (Add Extra Modules). Every change autosaves to your build state and Blueprint."
       />
@@ -1366,8 +1366,8 @@ function Step1Inner({ goPrev, goNext }: { goPrev?: () => void; goNext?: () => vo
                </Box>
                <Divider />
                <Box>
-                  <Typography variant="subtitle2" fontWeight={700} color="text.primary">2. Configuration</Typography>
-                  <Typography variant="body2">Select any module on the canvas to open the <b>Inspector</b>. Here you can configure parameters and see dependencies.</Typography>
+                  <Typography variant="subtitle2" fontWeight={700} color="text.primary">2. Parameters</Typography>
+                  <Typography variant="body2">Select any module on the canvas to open the <b>Inspector</b>. Here operators can edit parameters and inspect dependencies.</Typography>
                </Box>
                <Divider />
                <Box>
