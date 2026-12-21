@@ -40,7 +40,7 @@ use cerulea_runtime::{AccountId, RuntimeCall};
 use clap::Parser;
 use codec::Encode;
 use frame_support::BoundedVec;
-use pallet_cerulea_commit::CeruleaAuthoringApi;
+use pallet_cerulea_registry::CeruleaAuthoringApi;
 use pallet_cerulea_permission::{CapabilityKey, GrantPayload};
 use pallet_cerulea_schema::primitives::{name_of, BoundedName, DeploymentId};
 use sc_consensus::{BlockImport, BlockImportParams, ForkChoiceStrategy, ImportResult};

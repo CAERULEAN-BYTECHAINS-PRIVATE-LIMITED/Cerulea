@@ -55,6 +55,7 @@ where
     metrics: Option<Arc<CommitMetrics>>,
     checkpoint_times: Arc<std::sync::RwLock<std::collections::HashMap<u32, std::time::Instant>>>,
     transaction_pool: Arc<TP>,
+    block_class_resolver: Option<Arc<dyn Fn(Block::Hash) -> TransactionClass + Send + Sync>>,
     _phantom: std::marker::PhantomData<Backend>,
 }
 
@@ -114,8 +115,20 @@ where
             metrics: None,
             checkpoint_times: Arc::new(std::sync::RwLock::new(std::collections::HashMap::new())),
             transaction_pool,
+            block_class_resolver: None,
             _phantom: std::marker::PhantomData,
         }
+    }
+
+    /// Attaches a resolver returning the highest [`TransactionClass`] present
+    /// in a candidate block so Commit Engine enforces 51% / 67% / 80% / 90%
+    /// per-class thresholds instead of a flat 67% gate (`CHN-014`, `CHN-027`, `CHN-030`).
+    pub fn with_block_class_resolver(
+        mut self,
+        resolver: Arc<dyn Fn(Block::Hash) -> TransactionClass + Send + Sync>,
+    ) -> Self {
+        self.block_class_resolver = Some(resolver);
+        self
     }
 
     /// Sets the metrics for this service
@@ -277,14 +290,28 @@ where
             self.vote_pool.total_votes()
         );
 
-        // Track the best candidate (highest weight that meets threshold)
-        let mut best_candidate: Option<Block::Hash> = None;
+        // Track the best candidate (highest weight that meets its class threshold)
+        let mut best_candidate: Option<(Block::Hash, TransactionClass, u8)> = None;
         let mut best_weight: u128 = 0;
 
         // Check each candidate block
         for block_hash in candidate_blocks {
             let accumulated_weight =
                 self.calculate_accumulated_weight(current_round, &block_hash)?;
+
+            let block_class = self
+                .block_class_resolver
+                .as_ref()
+                .map(|resolve| resolve(block_hash))
+                .unwrap_or(TransactionClass::Financial);
+            let required_percent = threshold_table.percent_for(block_class);
+            let required_weight = if self.block_class_resolver.is_some() {
+                total_weight
+                    .saturating_mul(required_percent as u128)
+                    .div_ceil(100)
+            } else {
+                finality_threshold
+            };
 
             let mut hash_bytes = [0u8; 32];
             let raw_hash = block_hash.as_ref();
@@ -310,19 +337,27 @@ where
                         );
                     }
                 }
-                let settlement = committer.settle(0, TransactionClass::Financial);
+                let settlement = committer.settle(0, block_class);
                 settlement.committed
             } else {
                 false
             };
 
+            let meets_threshold = if self.block_class_resolver.is_some() {
+                accumulated_weight >= required_weight && committer_crossed
+            } else {
+                accumulated_weight >= finality_threshold && committer_crossed
+            };
+
             info!(
-                "Commit Engine Vote Aggregator: Block {:?} has accumulated weight {} (threshold: {}, committer_crossed: {}, reached: {})",
+                "Commit Engine Vote Aggregator: Block {:?} has accumulated weight {} (class: {:?} {}%, threshold: {}, committer_crossed: {}, reached: {})",
                 block_hash,
                 accumulated_weight,
-                finality_threshold,
+                block_class,
+                required_percent,
+                required_weight,
                 committer_crossed,
-                accumulated_weight >= finality_threshold
+                meets_threshold
             );
 
             // Update accumulated weight metric
@@ -330,18 +365,14 @@ where
                 metrics.update_accumulated_weight(&format!("{:?}", block_hash), accumulated_weight);
             }
 
-            // Check if threshold is reached (both Commit Engine runtime threshold and DomainCommitter settlement)
-            if accumulated_weight >= finality_threshold && committer_crossed {
-                // Select block with highest weight if multiple reach threshold
-                if accumulated_weight > best_weight {
-                    best_candidate = Some(block_hash);
-                    best_weight = accumulated_weight;
-                }
+            if meets_threshold && accumulated_weight > best_weight {
+                best_candidate = Some((block_hash, block_class, required_percent));
+                best_weight = accumulated_weight;
             }
         }
 
         // If we found a candidate that reached threshold, trigger justification
-        if let Some(block_hash) = best_candidate {
+        if let Some((block_hash, block_class, required_percent)) = best_candidate {
             // Check if this block is already committed to avoid re-finalization attempts.
             // We use the Commit Engine finalized block number (not Substrate client finalized) because
             // DCF progressive finality advances the Substrate finalized head before Commit Engine acts,
@@ -385,8 +416,9 @@ where
             }
 
             info!(
-                "Commit Engine Vote Aggregator: Block {:?} reached finality threshold! Weight: {}, Threshold: {}",
-                block_hash, best_weight, finality_threshold
+                "Commit Engine Vote Aggregator: Block {:?} reached finality threshold! Class: {:?} ({}%), Weight: {}, Threshold: {}",
+                block_hash, block_class, required_percent, best_weight,
+                threshold_table.percent_for(block_class) as u128 * total_weight / 100
             );
 
             // Record checkpoint time for latency measurement
@@ -396,8 +428,15 @@ where
             }
 
             // Trigger justification construction with retry logic
+            let class_label = format!("{:?}", block_class);
             match self
-                .trigger_justification_construction(current_round, block_hash, best_weight)
+                .trigger_justification_construction(
+                    current_round,
+                    block_hash,
+                    best_weight,
+                    required_percent,
+                    &class_label,
+                )
                 .await
             {
                 Ok(_) => {
@@ -458,17 +497,29 @@ where
         round: u32,
         block_hash: Block::Hash,
         accumulated_weight: u128,
+        required_percent: u8,
+        class_label: &str,
     ) -> Result<(), String> {
         info!(
-            "Commit Engine Vote Aggregator: Triggering justification construction for block {:?} (round: {}, weight: {})",
-            block_hash, round, accumulated_weight
+            "Commit Engine Vote Aggregator: Triggering justification construction for block {:?} (round: {}, class: {} {}%, weight: {})",
+            block_hash, round, class_label, required_percent, accumulated_weight
         );
 
         // Construct justification using the justification builder
-        let justification = self
-            .justification_builder
-            .construct_justification(round, block_hash)
-            .map_err(|e| format!("Failed to construct justification: {}", e))?;
+        let justification = if self.block_class_resolver.is_some() {
+            self.justification_builder
+                .construct_justification_for_percent(
+                    round,
+                    block_hash,
+                    required_percent,
+                    class_label,
+                )
+                .map_err(|e| format!("Failed to construct justification: {}", e))?
+        } else {
+            self.justification_builder
+                .construct_justification(round, block_hash)
+                .map_err(|e| format!("Failed to construct justification: {}", e))?
+        };
 
         info!(
             "Commit Engine Vote Aggregator: Successfully constructed justification with {} votes",

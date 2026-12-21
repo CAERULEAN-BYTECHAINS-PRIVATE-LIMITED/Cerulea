@@ -221,6 +221,16 @@ impl AggregateSignature {
         self.encode().len()
     }
 
+    /// The fixed-size wire footprint of a SCHEME_BLS_V2 aggregate payload
+    /// (96-byte BLS12-381 signature plus packed signer bitmap bytes).
+    pub fn bls_wire_footprint(&self) -> Option<usize> {
+        if self.scheme == SCHEME_BLS_V2 && self.bls_aggregate.is_some() {
+            Some(BLS_SIGNATURE_BYTES + self.signers.bits.len())
+        } else {
+            None
+        }
+    }
+
     /// Check the envelope against the validator set.
     ///
     /// The set arrives in the same order the collector held. Each signature

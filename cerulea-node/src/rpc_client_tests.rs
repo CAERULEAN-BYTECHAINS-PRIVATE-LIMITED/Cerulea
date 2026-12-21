@@ -211,6 +211,7 @@ async fn the_chain_name_method_answers_with_the_chain_name() {
 
     let direct = ChainApiServer::into_rpc(ChainApiImpl {
         client: fixture().client.clone(),
+        rate_limiter: crate::rpc::RateLimiter::new(60, 1000),
     })
     .remove_context();
     let name: String = call(&direct, "chain_getChainName", rpc_params![])
@@ -283,7 +284,7 @@ async fn the_unified_methods_compose_the_validator_profile() {
     assert_eq!(profile.account, alice());
     assert_eq!(
         profile.standing_score,
-        api.get_validator_score(best, alice()).unwrap()
+        api.get_validator_profile(best, alice()).unwrap().unwrap().standing_score
     );
     assert!(matches!(
         profile.status,

@@ -170,31 +170,55 @@ where
         let total_weight: u128 = weight_map.values().sum();
         let threshold = finality_threshold_perbill * total_weight;
 
-        debug!(
-            "Commit Engine Justification Builder: Total weight: {}, Threshold: {}",
-            total_weight, threshold
-        );
+        self.pick_votes_up_to(weighted_votes, total_weight, threshold)
+    }
 
-        // 6. Select minimum votes needed to reach threshold
+    /// Selects the minimum descending-weight votes needed to meet an explicit
+    /// percentage threshold (51, 67, 80, or 90) for the block transaction class.
+    pub fn select_votes_for_percent(
+        &self,
+        round: u32,
+        block_hash: &Block::Hash,
+        required_percent: u8,
+    ) -> Result<Vec<CommitVoteMessage<Block::Hash, AccountId>>, String> {
+        let votes = self.vote_pool.get_votes(round, block_hash);
+        if votes.is_empty() {
+            return Err(format!("No votes found for block {:?} in round {}", block_hash, round));
+        }
+        let api = self.client.runtime_api();
+        let best_hash = self.client.info().best_hash;
+        let validator_weights = api
+            .get_validator_weights(best_hash)
+            .map_err(|e| format!("Failed to get validator weights: {:?}", e))?;
+        let weight_map: std::collections::HashMap<_, _> = validator_weights.into_iter().collect();
+        let mut weighted_votes: Vec<(CommitVoteMessage<Block::Hash, AccountId>, u128)> = votes
+            .into_iter()
+            .filter_map(|vote| weight_map.get(&vote.validator_account_id).map(|&w| (vote, w)))
+            .collect();
+        if weighted_votes.is_empty() {
+            return Err(format!("No votes from active validators for block {:?} in round {}", block_hash, round));
+        }
+        weighted_votes.sort_by(|a, b| b.1.cmp(&a.1));
+        let total_weight: u128 = weight_map.values().sum();
+        let threshold = total_weight.saturating_mul(required_percent.clamp(51, 100) as u128).div_ceil(100);
+        self.pick_votes_up_to(weighted_votes, total_weight, threshold)
+    }
+
+    fn pick_votes_up_to(
+        &self,
+        weighted_votes: Vec<(CommitVoteMessage<Block::Hash, AccountId>, u128)>,
+        total_weight: u128,
+        threshold: u128,
+    ) -> Result<Vec<CommitVoteMessage<Block::Hash, AccountId>>, String> {
+        debug!("Commit Engine Justification Builder: Total weight: {}, Threshold: {}", total_weight, threshold);
         let mut selected_votes = Vec::new();
         let mut accumulated_weight = 0u128;
-
         for (vote, weight) in weighted_votes {
             selected_votes.push(vote);
             accumulated_weight = accumulated_weight.saturating_add(weight);
-
-            if accumulated_weight >= threshold {
-                break;
-            }
+            if accumulated_weight >= threshold { break; }
         }
-
-        info!(
-            "Commit Engine Justification Builder: Selected {} votes with accumulated weight {} (threshold: {})",
-            selected_votes.len(),
-            accumulated_weight,
-            threshold
-        );
-
+        info!("Commit Engine Justification Builder: Selected {} votes with accumulated weight {} (threshold: {})", selected_votes.len(), accumulated_weight, threshold);
         Ok(selected_votes)
     }
 }
@@ -311,6 +335,45 @@ where
         // 5. Enforce size limits
         self.enforce_size_limits(&justification)?;
 
+        Ok(justification)
+    }
+
+    /// Constructs a justification verified against the block transaction-class
+    /// threshold (Routine 51%, Financial 67%, Structural 80%, Constitutional 90%).
+    pub fn construct_justification_for_percent(
+        &self,
+        round: u32,
+        block_hash: Block::Hash,
+        required_percent: u8,
+        class_label: &str,
+    ) -> Result<CommitJustification<Block::Hash, AccountId>, String> {
+        let clamped = required_percent.clamp(51, 100);
+        info!("Commit Engine Justification Builder: Constructing justification for block {:?} in round {} (class: {}, required: {}%)", block_hash, round, class_label, clamped);
+        let selected_votes = self.select_votes_for_percent(round, &block_hash, clamped)?;
+        let mut seen_validators = HashSet::new();
+        for vote in &selected_votes {
+            if !seen_validators.insert(vote.validator_account_id.clone()) {
+                return Err(format!("Duplicate validator {:?} in selected votes", vote.validator_account_id));
+            }
+        }
+        let justification = CommitJustification { round_number: round, block_hash, votes: selected_votes };
+        let api = self.client.runtime_api();
+        let best_hash = self.client.info().best_hash;
+        let validator_weights = api.get_validator_weights(best_hash).map_err(|e| format!("Failed to get validator weights: {:?}", e))?;
+        let weight_map: std::collections::HashMap<_, _> = validator_weights.into_iter().collect();
+        let mut accumulated_weight = 0u128;
+        for vote in &justification.votes {
+            if let Some(&weight) = weight_map.get(&vote.validator_account_id) {
+                accumulated_weight = accumulated_weight.saturating_add(weight);
+            }
+        }
+        let total_weight: u128 = weight_map.values().sum();
+        let threshold = total_weight.saturating_mul(clamped as u128).div_ceil(100);
+        if accumulated_weight < threshold {
+            return Err(format!("Accumulated weight {} does not meet {} ({}%) threshold {}", accumulated_weight, class_label, clamped, threshold));
+        }
+        info!("Commit Engine Justification Builder: Constructed justification with {} votes, accumulated weight {} (class: {}, threshold: {} / {}%)", justification.votes.len(), accumulated_weight, class_label, threshold, clamped);
+        self.enforce_size_limits(&justification)?;
         Ok(justification)
     }
 

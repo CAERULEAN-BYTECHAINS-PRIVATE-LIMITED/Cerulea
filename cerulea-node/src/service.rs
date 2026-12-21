@@ -557,7 +557,7 @@ where
             });
     }
 
-    // A validator answers the custody challenges that name it.
+    // A validator answers the custody challenges that name it and runs verification sampling.
     if config.role.is_authority() {
         crate::custody_answer::spawn(
             &task_manager.spawn_handle(),
@@ -566,6 +566,7 @@ where
             transaction_pool.clone(),
             keystore_container.keystore(),
         );
+        crate::verification_sampling::spawn(&task_manager.spawn_handle(), client.clone());
     }
 
     // Start Registry Vote Creator Service (if node is authority)
@@ -734,14 +735,53 @@ where
                 ),
             );
 
-            // Start Registry Vote Aggregator Service
+            // Start Registry Vote Aggregator Service with live per-block transaction-class
+            // threshold resolution (Routine 51%, Financial 67%, Structural 80%, Constitutional 90%).
+            let resolver_client = client.clone();
+            let block_class_resolver = Arc::new(move |block_hash: Hash| {
+                use pallet_cerulea_dcf::DcfApi as RuntimeDcfApi;
+                use sp_api::ProvideRuntimeApi;
+                let mut highest = cerulea_consensus::engines::TransactionClass::Routine;
+                let Ok(Some(header)) = resolver_client.header(block_hash) else {
+                    return highest;
+                };
+                let parent_hash = header.parent_hash;
+                let Ok(Some(body)) = sc_client_api::BlockBackend::block_body(
+                    &*resolver_client,
+                    block_hash,
+                ) else {
+                    return highest;
+                };
+                let api = resolver_client.runtime_api();
+                for (idx, tx) in body.iter().enumerate() {
+                    if api
+                        .is_inherent_extrinsic(parent_hash, tx.clone())
+                        .unwrap_or(false)
+                    {
+                        continue;
+                    }
+                    if let Some(pending) = cerulea_consensus::classify_extrinsic_manifest(
+                        &*api,
+                        parent_hash,
+                        idx,
+                        tx,
+                    ) {
+                        if pending.manifest.class > highest {
+                            highest = pending.manifest.class;
+                        }
+                    }
+                }
+                highest
+            });
+
             let vote_aggregator = cerulea_consensus::VoteAggregatorService::new(
                 client.clone(),
                 commit_gossip_pool.clone(),
                 justification_builder,
                 transaction_pool.clone(),
                 std::time::Duration::from_millis(150), // Sub-second polling cadence (CHN-077)
-            );
+            )
+            .with_block_class_resolver(block_class_resolver);
 
             task_manager
                 .spawn_essential_handle()
@@ -809,7 +849,7 @@ where
 
     let consensus_params = ConsensusParams {
         author_selection_mode: AuthorSelectionMode::RoundRobin,
-        finality_threshold: 10,
+        finality_threshold: 1, // Per-block commit cadence; class thresholds (51/67/80/90%) come from runtime AssuranceClassTable
         block_time: 1500,
         max_block_size: 2 * 1024 * 1024,
         max_transactions_per_block: 1000,

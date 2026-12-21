@@ -211,7 +211,7 @@ async fn a_checkpoint_below_the_threshold_stays_open() {
         200.0
     );
     assert!(logs.has(
-        "has accumulated weight 200 (threshold: 670, committer_crossed: false, reached: false)"
+        "has accumulated weight 200 (class: Financial 67%, threshold: 670, committer_crossed: false, reached: false)"
     ));
 }
 
@@ -219,15 +219,20 @@ async fn a_checkpoint_below_the_threshold_stays_open() {
 async fn the_heaviest_candidate_past_the_threshold_wins() {
     let scene = scene();
     scene.chain.answers.set(
-        "CommitApi_get_finality_threshold_perbill",
+        "DcfApi_get_assurance_thresholds",
         (),
-        Perbill::from_percent(20),
+        (51u8, 67u8, 80u8, 90u8),
     );
     let ten = scene.chain.hash_at(10);
     let eleven = scene.chain.hash_at(11);
+    // Block 10 gets 800/1000 (voters 0 + 1); block 11 gets 700/1000 (voters 0 + 2).
+    // Both cross Financial (67%); block 10 carries more weight and must win.
     scene
         .pool
         .insert_vote(scene.voters[0].vote(1, 1, 5, 10, ten));
+    scene
+        .pool
+        .insert_vote(scene.voters[1].vote(1, 1, 5, 10, ten));
     scene
         .pool
         .insert_vote(scene.voters[2].vote(1, 1, 5, 11, eleven));
@@ -688,4 +693,117 @@ async fn the_running_pruner_acts_on_each_commitment_message() {
         "the pruner listens until the runtime stops"
     );
     assert_eq!(scene.pool.size(), 1);
+}
+
+#[tokio::test]
+async fn routine_block_commits_at_51_percent_even_below_67() {
+    let scene = scene();
+    let logs = capture_logs();
+    scene
+        .chain
+        .answers
+        .set("DcfApi_get_assurance_thresholds", (), (51u8, 67u8, 80u8, 90u8));
+    scene.chain.answers.set(
+        "CommitApi_get_validator_weights",
+        (),
+        vec![
+            (scene.voters[0].account.clone(), 550u128),
+            (scene.voters[1].account.clone(), 450u128),
+        ],
+    );
+    let block_hash = scene.chain.hash_at(4);
+    assert!(scene
+        .pool
+        .insert_vote(scene.voters[0].vote(1, 1, 5, 4, block_hash)));
+
+    let agg = aggregator(&scene).with_block_class_resolver(Arc::new(|_| TransactionClass::Routine));
+    agg.check_vote_accumulation().await.unwrap();
+
+    assert_eq!(
+        scene.chain.info().finalized_hash,
+        block_hash,
+        "logs: {:?}",
+        logs.lines()
+    );
+    assert_eq!(*agg.last_triggered_block.read().unwrap(), 4);
+}
+
+#[tokio::test]
+async fn structural_and_constitutional_blocks_wait_for_80_and_90_percent() {
+    let scene = scene();
+    let logs = capture_logs();
+    scene
+        .chain
+        .answers
+        .set("DcfApi_get_assurance_thresholds", (), (51u8, 67u8, 80u8, 90u8));
+    // Weights: 500 + 300 + 200 = 1000. 700 crosses 67% but not 80% or 90%.
+    let block_hash = scene.chain.hash_at(6);
+    assert!(scene
+        .pool
+        .insert_vote(scene.voters[0].vote(1, 1, 5, 6, block_hash)));
+    assert!(scene
+        .pool
+        .insert_vote(scene.voters[2].vote(1, 1, 5, 6, block_hash)));
+
+    let agg_struct =
+        aggregator(&scene).with_block_class_resolver(Arc::new(|_| TransactionClass::Structural));
+    agg_struct.check_vote_accumulation().await.unwrap();
+    assert_eq!(
+        scene.chain.info().finalized_hash,
+        scene.chain.hash_at(0),
+        "70% must NOT commit a Structural (80%) block"
+    );
+
+    // Adding voter 1 reaches 1000 >= 800, committing the Structural block.
+    assert!(scene
+        .pool
+        .insert_vote(scene.voters[1].vote(1, 1, 5, 6, block_hash)));
+    agg_struct.check_vote_accumulation().await.unwrap();
+    assert_eq!(
+        scene.chain.info().finalized_hash,
+        block_hash,
+        "logs: {:?}",
+        logs.lines()
+    );
+    assert_eq!(*agg_struct.last_triggered_block.read().unwrap(), 6);
+}
+
+#[tokio::test]
+async fn constitutional_block_rejects_80_percent_and_commits_at_90() {
+    let scene = scene();
+    let logs = capture_logs();
+    scene
+        .chain
+        .answers
+        .set("DcfApi_get_assurance_thresholds", (), (51u8, 67u8, 80u8, 90u8));
+    // Weights: 500 + 300 = 800 (80%) -> must NOT commit Constitutional (90%).
+    let block_hash = scene.chain.hash_at(8);
+    assert!(scene
+        .pool
+        .insert_vote(scene.voters[0].vote(1, 1, 5, 8, block_hash)));
+    assert!(scene
+        .pool
+        .insert_vote(scene.voters[1].vote(1, 1, 5, 8, block_hash)));
+
+    let agg_const =
+        aggregator(&scene).with_block_class_resolver(Arc::new(|_| TransactionClass::Constitutional));
+    agg_const.check_vote_accumulation().await.unwrap();
+    assert_eq!(
+        scene.chain.info().finalized_hash,
+        scene.chain.hash_at(0),
+        "80% must NOT commit a Constitutional (90%) block"
+    );
+
+    // Adding voter 2 reaches 1000 >= 900.
+    assert!(scene
+        .pool
+        .insert_vote(scene.voters[2].vote(1, 1, 5, 8, block_hash)));
+    agg_const.check_vote_accumulation().await.unwrap();
+    assert_eq!(
+        scene.chain.info().finalized_hash,
+        block_hash,
+        "logs: {:?}",
+        logs.lines()
+    );
+    assert_eq!(*agg_const.last_triggered_block.read().unwrap(), 8);
 }
