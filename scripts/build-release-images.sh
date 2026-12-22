@@ -15,7 +15,7 @@ mkdir -p "$OUT_DIR"
 SERVICES=(
   "node:Dockerfile:."
   "apis:platform/apps/apis/Dockerfile:platform"
-  "studio:platform/apps/frontend/Dockerfile:platform"
+  "studio:platform/apps/studio/Dockerfile:platform"
   "dashboard:platform/apps/dashboard/Dockerfile:platform"
   "explorer:platform/apps/explorer/Dockerfile:platform"
 )

@@ -123,6 +123,7 @@ pub fn new_test_ext_with_config(config: MockRuntimeConfig) -> sp_io::TestExterna
                 .map(|((validator, stake), score)| (validator, stake, score as u128 * 10_000_000))
                 .collect(),
             initial_validator_keys: alloc::vec![],
+            initial_validator_bls_keys: alloc::vec![],
             strict_validation: false,
             validator_licence_key: None,
             required_licence_class: 0,

@@ -259,6 +259,7 @@ fn testnet_genesis_with_stakes_and_names(
         registry: pallet_cerulea_registry::GenesisConfig {
             initial_validator_weights: initial_weights,
             initial_validator_keys: validator_keys,
+            initial_validator_bls_keys: vec![],
             // A production chain spec names its genesis validators, so
             // genesis stops on a spec that names none.
             strict_validation: true,

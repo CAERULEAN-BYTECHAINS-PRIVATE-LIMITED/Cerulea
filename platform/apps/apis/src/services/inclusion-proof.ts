@@ -1,4 +1,4 @@
-import crypto from 'node:crypto';
+import { blake2b256Hex } from '../security/crypto.js';
 
 export interface InclusionProofStep {
   position: 'left' | 'right';
@@ -21,12 +21,12 @@ export interface ProofRecordInput {
   dataJson: string;
 }
 
-function sha256Hex(input: string): string {
-  return crypto.createHash('sha256').update(input).digest('hex');
+function digestHex(input: string): string {
+  return blake2b256Hex(input);
 }
 
 export function hashRecordLeaf(record: ProofRecordInput): string {
-  return `0x${sha256Hex(
+  return `0x${digestHex(
     `cerulea.record.leaf.v1:${JSON.stringify([
       record.deploymentId,
       record.collection,
@@ -37,7 +37,7 @@ export function hashRecordLeaf(record: ProofRecordInput): string {
 }
 
 export function hashMerklePair(leftHash: string, rightHash: string): string {
-  return `0x${sha256Hex(`cerulea.record.node.v1:${leftHash}:${rightHash}`)}`;
+  return `0x${digestHex(`cerulea.record.node.v1:${leftHash}:${rightHash}`)}`;
 }
 
 function sortRecordsDeterministically<T extends ProofRecordInput>(records: T[]): T[] {
@@ -52,7 +52,7 @@ function sortRecordsDeterministically<T extends ProofRecordInput>(records: T[]):
 
 export function computeDeploymentStateRoot(records: ProofRecordInput[]): string {
   if (records.length === 0) {
-    return `0x${sha256Hex('cerulea.record.empty.v1')}`;
+    return `0x${digestHex('cerulea.record.empty.v1')}`;
   }
   const ordered = sortRecordsDeterministically(records);
   let level = ordered.map(hashRecordLeaf);

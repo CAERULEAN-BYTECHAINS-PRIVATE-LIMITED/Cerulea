@@ -597,7 +597,8 @@ export async function runProductionImport(params: {
     writeArchive('plan_selections.json', data.plan_selections);
 
     const secretsPath = path.join(params.runDir, 'access-keys.json');
-    fs.writeFileSync(secretsPath, JSON.stringify(freshSecrets, null, 2));
+    fs.writeFileSync(secretsPath, JSON.stringify(freshSecrets, null, 2), { mode: 0o600 });
+    fs.chmodSync(secretsPath, 0o600);
     report.freshSecretsFile = secretsPath;
 
     const reportPath = path.join(params.runDir, 'migration-report.json');
@@ -655,8 +656,44 @@ export async function seedStudioProjects(params: {
     const blueprint = {
       schemaVersion: '1.0.0',
       meta: { name: spec.name, templateId: spec.templateId, modules },
+      types: collections.map((c) => ({
+        name: c.name,
+        fields: [
+          { name: 'id', kind: 'text', required: true },
+          { name: 'status', kind: 'text', required: true },
+          { name: 'recordedAt', kind: 'text', required: true },
+        ],
+      })),
       collections,
+      identities:
+        spec.division === 'govt'
+          ? [{ role: 'officer', label: 'Officer' }, { role: 'auditor', label: 'Credentialed Auditor' }, { role: 'citizen', label: 'Citizen' }]
+          : [{ role: 'admin', label: 'Administrator' }, { role: 'operator', label: 'Operator' }, { role: 'viewer', label: 'Viewer' }],
+      permissions: collections.map((c) => ({
+        role: spec.division === 'govt' ? 'officer' : 'operator',
+        collection: c.name,
+        read: true,
+        create: true,
+        update: true,
+      })),
+      rules:
+        spec.division === 'govt'
+          ? [{ name: 'ministry_procurement_approval', description: 'Every procurement award requires officer submission and credentialed auditor verification.' }]
+          : [{ name: 'provenance_chain', description: 'Every custody transition records an immutable timestamped entry.' }],
+      actions: [
+        {
+          name: `record_${spec.slug}_entry`,
+          collection: collections[0].name,
+          transactionClass: spec.division === 'govt' ? 'structural' : 'routine',
+        },
+      ],
+      events: [{ name: `${spec.slug}_entry_recorded`, collection: collections[0].name }],
+      views: [{ name: `${spec.name} Records`, collection: collections[0].name, kind: 'table' }],
       workflows,
+      governance: {
+        defaultThreshold: spec.division === 'govt' ? 'constitutional' : 'structural',
+        auditRetentionDays: spec.division === 'govt' ? 3650 : 365,
+      },
       integrations: [
         { providerId: 'local-erp', endpoint: 'local-value-erp-connector' },
       ],

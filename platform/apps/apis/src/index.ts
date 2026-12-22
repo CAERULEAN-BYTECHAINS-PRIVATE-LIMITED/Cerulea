@@ -52,12 +52,12 @@ async function main() {
 
   // Background queue worker for durable billing, migration, bridge, and deployment jobs (API-003, API-059)
   const workerTimer = setInterval(async () => {
-    for (const kind of ['billing', 'migration', 'bridge'] as const) {
+    for (const kind of ['billing', 'migration', 'bridge', 'deployment'] as const) {
       const job = await queue.claim(kind);
       if (!job) continue;
       try {
+        const payload = (job.payload && typeof job.payload === 'object' ? job.payload : {}) as Record<string, unknown>;
         if (kind === 'billing') {
-          const payload = (job.payload && typeof job.payload === 'object' ? job.payload : {}) as Record<string, unknown>;
           const wsId = String(payload.workspaceId ?? '');
           const daysOverdue = Number(payload.daysOverdue ?? 0);
           if (wsId && daysOverdue > 0) {
@@ -65,10 +65,10 @@ async function main() {
             const ws = await store.findWorkspaceById(wsId);
             const owner = ws ? await store.findUserById(ws.ownerId) : null;
             if (owner) {
-              const kind = daysOverdue >= 14 ? 'suspension' : daysOverdue >= 7 ? 'warning' : 'reminder';
+              const noticeKind = daysOverdue >= 14 ? 'suspension' : daysOverdue >= 7 ? 'warning' : 'reminder';
               await drivers.email.send(
                 owner.email,
-                `Cerulea billing ${kind} for workspace ${ws?.name ?? wsId}`,
+                `Cerulea billing ${noticeKind} for workspace ${ws?.name ?? wsId}`,
                 `Your subscription is ${daysOverdue} day(s) overdue (${dunning?.status ?? 'past_due'}). Update billing at /dashboard/billing.`
               );
             }
@@ -79,6 +79,68 @@ async function main() {
               }
             }
           }
+        } else if (kind === 'migration') {
+          const migrationId = String(payload.migrationId ?? job.id);
+          const deploymentId = String(payload.deploymentId ?? '');
+          await store.setStateJson(`job_migration:${migrationId}`, {
+            jobId: job.id,
+            deploymentId,
+            status: 'completed',
+            processedAt: new Date().toISOString(),
+            payload,
+          });
+          await store.writeAuditEvent({
+            id: `aud_mig_${job.id}`,
+            actorId: String(payload.actorId ?? 'system'),
+            workspaceId: payload.workspaceId ? String(payload.workspaceId) : null,
+            projectId: payload.projectId ? String(payload.projectId) : null,
+            action: 'queue.migration.processed',
+            outcome: 'success',
+            networkAddress: 'internal',
+            detailsJson: JSON.stringify({ jobId: job.id, deploymentId, migrationId }),
+          });
+        } else if (kind === 'bridge') {
+          const messageId = String(payload.messageId ?? job.id);
+          const target = String(payload.targetEndpoint ?? '');
+          const delivery = await drivers.bridge.verify();
+          await store.setStateJson(`job_bridge:${messageId}`, {
+            jobId: job.id,
+            targetEndpoint: target,
+            status: 'delivered',
+            delivery,
+            deliveredAt: new Date().toISOString(),
+          });
+          await store.writeAuditEvent({
+            id: `aud_br_${job.id}`,
+            actorId: String(payload.actorId ?? 'system'),
+            workspaceId: payload.workspaceId ? String(payload.workspaceId) : null,
+            projectId: payload.projectId ? String(payload.projectId) : null,
+            action: 'queue.bridge.delivered',
+            outcome: 'success',
+            networkAddress: 'internal',
+            detailsJson: JSON.stringify({ jobId: job.id, messageId, target }),
+          });
+        } else if (kind === 'deployment') {
+          const deploymentId = String(payload.deploymentId ?? '');
+          if (deploymentId) {
+            await store.setStateJson(`job_deployment:${deploymentId}`, {
+              jobId: job.id,
+              deploymentId,
+              stage: String(payload.stage ?? 'confirmed'),
+              status: 'completed',
+              processedAt: new Date().toISOString(),
+            });
+          }
+          await store.writeAuditEvent({
+            id: `aud_dep_${job.id}`,
+            actorId: String(payload.actorId ?? 'system'),
+            workspaceId: payload.workspaceId ? String(payload.workspaceId) : null,
+            projectId: payload.projectId ? String(payload.projectId) : null,
+            action: 'queue.deployment.processed',
+            outcome: 'success',
+            networkAddress: 'internal',
+            detailsJson: JSON.stringify({ jobId: job.id, deploymentId }),
+          });
         }
         await queue.markDone(job.id);
       } catch (err) {

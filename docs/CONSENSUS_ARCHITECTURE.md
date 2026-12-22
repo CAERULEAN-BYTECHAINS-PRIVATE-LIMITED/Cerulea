@@ -558,7 +558,7 @@ chain/cerulea-pallets/pallet-cerulea-dcf/src/engines/
   standing/     score, accumulate, sampling, decay, reset
   amendment/    policies, solver, limits, amend
 
-chain/cerulea-pallets/pallet-cerulea-dvf/src/engines/
+chain/cerulea-pallets/pallet-cerulea-registry/src/engines/
   admission/    public, private, licence, exit
 
 chain/cerulea-pallets/pallet-cerulea-custody/src/

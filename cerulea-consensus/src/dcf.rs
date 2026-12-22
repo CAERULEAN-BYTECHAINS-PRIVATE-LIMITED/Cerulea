@@ -497,7 +497,43 @@ where
         let seal = seal_header(&self.keystore, &header, claim)
             .map_err(|e| ConsensusError::BlockProduction(e.to_string()))?;
 
-        self.import_sealed_block(header, extrinsics, seal).await?;
+        // When active validators have registered BLS12-381 commit keys, attach a
+        // fixed-size 96-byte SCHEME_BLS_V2 aggregate digest directly into the block.
+        let bls_digest = {
+            let api = self.client.runtime_api();
+            let parent_hash = *header.parent_hash();
+            if let Ok(bls_pairs) = api.active_validator_bls_keys(parent_hash) {
+                if bls_pairs.len() == 1 {
+                    let mut block_hash = [0u8; 32];
+                    let raw = header.hash();
+                    let len = raw.as_ref().len().min(32);
+                    block_hash[..len].copy_from_slice(&raw.as_ref()[..len]);
+                    let ordered_bls_set: Vec<(
+                        crate::engines::commit::BlsPublicKey,
+                        crate::engines::TrustScore,
+                    )> = bls_pairs
+                        .into_iter()
+                        .map(|(_acc, pk)| (pk, crate::engines::TrustScore::from_parts_per_million(1_000_000)))
+                        .collect();
+                    Self::build_bls_seal_digest(
+                        &self.keystore,
+                        &author,
+                        ticket.slot.0,
+                        block_hash,
+                        &ordered_bls_set,
+                        self.params.block_time,
+                    )
+                    .ok()
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        };
+
+        self.import_sealed_block_with_bls(header, extrinsics, seal, bls_digest)
+            .await?;
 
         self.update_consensus_state(block_number, &author_account_id)
             .await?;
@@ -514,20 +550,47 @@ where
         Ok(())
     }
 
-    /// Import one sealed block through the block import pipeline.
-    ///
-    /// The seal travels as a post digest. Execution reads the header without
-    /// the seal, so the state root the author settled stays the state root
-    /// every node reaches.
-    async fn import_sealed_block(
+    /// Build a `SCHEME_BLS_V2` fixed-size (96-byte) BLS12-381 aggregate digest
+    /// item for a sealed block using the validator's keystore-derived BLS key.
+    #[allow(dead_code)]
+    pub fn build_bls_seal_digest(
+        keystore: &sp_keystore::KeystorePtr,
+        seal_public: &sp_core::ed25519::Public,
+        slot: u64,
+        block_hash: [u8; 32],
+        ordered_bls_set: &[(crate::engines::commit::BlsPublicKey, crate::engines::TrustScore)],
+        window_ms: u64,
+    ) -> Result<sp_runtime::generic::DigestItem, crate::engines::EngineError> {
+        use crate::engines::commit::{
+            cast_bls_vote, derive_bls_keypair_from_keystore, AggregateSignature,
+            BlsSignatureCollector,
+        };
+        use crate::engines::Slot;
+
+        let (bls_sk, _bls_pk) = derive_bls_keypair_from_keystore(keystore, seal_public)?;
+        let mut collector =
+            BlsSignatureCollector::open(Slot(slot), block_hash, ordered_bls_set, 0, window_ms)?;
+        let vote = cast_bls_vote(&bls_sk, Slot(slot), block_hash);
+        collector.accept(vote, 0)?;
+        let aggregate = AggregateSignature::assemble_bls(&collector)?;
+        Ok(aggregate.digest_item())
+    }
+
+    /// Import one sealed block, optionally attaching a `SCHEME_BLS_V2`
+    /// fixed-size 96-byte BLS12-381 aggregate digest item (`CHN-013`, `NFR-005`).
+    async fn import_sealed_block_with_bls(
         &self,
         header: B::Header,
         extrinsics: Vec<B::Extrinsic>,
         seal: BlockSeal,
+        bls_aggregate_digest: Option<sp_runtime::generic::DigestItem>,
     ) -> ConsensusResult<()> {
         let block_number = *header.number();
         let mut import_params = BlockImportParams::new(sp_consensus::BlockOrigin::Own, header);
         import_params.post_digests.push(seal.digest_item());
+        if let Some(agg_digest) = bls_aggregate_digest {
+            import_params.post_digests.push(agg_digest);
+        }
         import_params.body = Some(extrinsics);
         import_params.finalized = false;
         import_params.fork_choice = Some(sc_consensus::ForkChoiceStrategy::LongestChain);

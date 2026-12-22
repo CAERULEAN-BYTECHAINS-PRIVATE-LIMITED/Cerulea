@@ -16,8 +16,10 @@ logs/
 node_output_*
 *.pdf
 Cerulea-SRS.pdf
-platform/apps/frontend/.data/
+platform/apps/studio/.data/
 *.sqlite
 *.sqlite-shm
 *.sqlite-wal
 tsconfig.tsbuildinfo
+.github/workflows/nightly.yml
+.github/workflows/weekly.yml

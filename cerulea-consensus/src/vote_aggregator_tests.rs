@@ -807,3 +807,52 @@ async fn constitutional_block_rejects_80_percent_and_commits_at_90() {
     );
     assert_eq!(*agg_const.last_triggered_block.read().unwrap(), 8);
 }
+
+#[tokio::test]
+async fn same_block_split_finality_commits_routine_domain_ahead_of_constitutional() {
+    let scene = scene();
+    scene
+        .chain
+        .answers
+        .set("DcfApi_get_assurance_thresholds", (), (51u8, 67u8, 80u8, 90u8));
+    // Weights: 500 + 300 + 200 = 1000.
+    // 700 (voters 0 + 2) crosses Routine (51%) but NOT Constitutional (90%).
+    let block_hash = scene.chain.hash_at(9);
+    assert!(scene
+        .pool
+        .insert_vote(scene.voters[0].vote(1, 1, 5, 9, block_hash)));
+    assert!(scene
+        .pool
+        .insert_vote(scene.voters[2].vote(1, 1, 5, 9, block_hash)));
+
+    let agg = aggregator(&scene)
+        .with_block_class_resolver(Arc::new(|_| TransactionClass::Constitutional))
+        .with_block_domains_resolver(Arc::new(|_| {
+            vec![
+                (0, TransactionClass::Routine),
+                (1, TransactionClass::Constitutional),
+            ]
+        }));
+
+    agg.check_vote_accumulation().await.unwrap();
+    // Domain 0 (Routine 51%) committed early; whole block stays open waiting for Domain 1 (90%).
+    assert_eq!(
+        agg.committed_domains_for(&block_hash),
+        vec![(0, TransactionClass::Routine)]
+    );
+    assert_eq!(scene.chain.info().finalized_hash, scene.chain.hash_at(0));
+
+    // Adding voter 1 reaches 1000 >= 900 -> Domain 1 and the block both commit.
+    assert!(scene
+        .pool
+        .insert_vote(scene.voters[1].vote(1, 1, 5, 9, block_hash)));
+    agg.check_vote_accumulation().await.unwrap();
+    assert_eq!(
+        agg.committed_domains_for(&block_hash),
+        vec![
+            (0, TransactionClass::Routine),
+            (1, TransactionClass::Constitutional),
+        ]
+    );
+    assert_eq!(scene.chain.info().finalized_hash, block_hash);
+}

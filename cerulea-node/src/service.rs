@@ -642,6 +642,17 @@ where
                         "Cerulea: seal key {} and draw key recorded",
                         pair.public().to_ss58check()
                     );
+                    if let Ok((_bls_sk, bls_pk)) =
+                        cerulea_consensus::engines::commit::derive_bls_keypair_from_keystore(
+                            &keystore,
+                            &pair.public(),
+                        )
+                    {
+                        log::info!(
+                            "Cerulea: BLS12-381 commit key ready (48 bytes): 0x{}",
+                            hex::encode(bls_pk)
+                        );
+                    }
                 }
                 None => {
                     // A node name outside the well known list takes a fresh random

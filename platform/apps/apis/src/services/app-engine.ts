@@ -49,6 +49,9 @@ export function runAccessibilityGate(
   if (!/name="viewport"/i.test(html)) {
     violations.push('Document is missing a responsive viewport meta tag.');
   }
+  if (/<input\b(?![^>]*\b(aria-label|id)=)/i.test(html)) {
+    violations.push('One or more form inputs are missing an explicit label or aria-label.');
+  }
   return { passed: violations.length === 0, contrastRatio, violations };
 }
 
@@ -75,6 +78,9 @@ export function renderGeneratedApplicationHtml(params: {
   appName: string;
   blueprintHash: string;
   screen?: string;
+  authenticatedRole?: string;
+  /** Optional CSP nonce attached to inline script tags (SEC-003, API-086). */
+  cspNonce?: string;
   role?: string;
   interfaceConfig?: BlueprintInterfaceConfig;
   collections: Array<{ name?: string; fields?: Array<{ name?: string; kind?: string }> }>;
@@ -91,7 +97,15 @@ export function renderGeneratedApplicationHtml(params: {
   const tabletBp = Number(params.interfaceConfig?.breakpoints?.tablet ?? 768);
   const desktopBp = Number(params.interfaceConfig?.breakpoints?.desktop ?? 1080);
   const activeScreen = params.screen || 'list';
-  const activeRole = params.role || 'member';
+  // API-086: Bind authorization strictly to the signed-in identity role (never URL ?role= override).
+  const activeRole = params.authenticatedRole || 'viewer';
+  const nonceAttr = params.cspNonce ? ` nonce="${escapeHtml(params.cspNonce)}"` : '';
+  const allActionsHtml = (params.actions.length > 0 ? params.actions : [{ name: 'create_record', transactionClass: 'routine' }])
+    .map(
+      (a) =>
+        `<span class="badge">${escapeHtml(String(a.name ?? 'action'))} (${escapeHtml(String(a.transactionClass ?? 'routine'))})</span>`
+    )
+    .join(' ');
   const firstAction = escapeHtml(String(params.actions[0]?.name ?? 'create_record'));
   const firstCollection = escapeHtml(String(params.collections[0]?.name ?? 'records'));
   const perms = params.permissions ?? [];
@@ -173,12 +187,12 @@ export function renderGeneratedApplicationHtml(params: {
       const fname = escapeHtml(String(f.name ?? 'field'));
       const fnameLower = String(f.name ?? '').toLowerCase();
       const fkind = String(f.inputType ?? f.kind ?? 'text');
-      if (fkind === 'file' || fnameLower.includes('file') || fnameLower.includes('doc')) return `<label>${fname} (File)<input type="file" name="${fname}" data-field-kind="file"></label>`;
+      if (fkind === 'file' || fnameLower.includes('file') || fnameLower.includes('doc')) return `<label>${fname} (File)<input type="file" name="${fname}" aria-label="${fname}" data-field-kind="file"></label>`;
       if (fkind === 'signature' || fnameLower.includes('sig')) return `<label>${fname} (Signature)<canvas data-field-kind="signature" width="220" height="48" style="border:1px solid var(--border)"></canvas></label>`;
-      if (fkind === 'camera' || fnameLower.includes('photo')) return `<label>${fname} (Camera)<input type="file" accept="image/*" capture="environment" data-field-kind="camera"></label>`;
-      if (fkind === 'barcode' || fnameLower.includes('barcode')) return `<label>${fname} (Barcode)<input type="text" data-field-kind="barcode" placeholder="Scan barcode"></label>`;
-      if (fkind === 'sum') return `<label>${fname} (Variant)<select data-field-kind="sum"><option value="default">default</option></select></label>`;
-      return `<label>${fname}<input type="${fkind === 'integer' || fkind === 'decimal' ? 'number' : 'text'}" name="${fname}" data-field-kind="${escapeHtml(fkind)}"></label>`;
+      if (fkind === 'camera' || fnameLower.includes('photo')) return `<label>${fname} (Camera)<input type="file" accept="image/*" capture="environment" aria-label="${fname}" data-field-kind="camera"></label>`;
+      if (fkind === 'barcode' || fnameLower.includes('barcode')) return `<label>${fname} (Barcode)<input type="text" aria-label="${fname}" data-field-kind="barcode" placeholder="Scan barcode"></label>`;
+      if (fkind === 'sum') return `<label>${fname} (Variant)<select aria-label="${fname}" data-field-kind="sum"><option value="default">default</option></select></label>`;
+      return `<label>${fname}<input type="${fkind === 'integer' || fkind === 'decimal' ? 'number' : 'text'}" name="${fname}" aria-label="${fname}" data-field-kind="${escapeHtml(fkind)}"></label>`;
     })
     .join('');
 
@@ -244,6 +258,10 @@ export function renderGeneratedApplicationHtml(params: {
         <div class="grid" data-component="kanban">${kanbanCols}</div>
         ${timelineHtml}
       </section>
+      <section aria-label="Declared actions">
+        <h2>Actions (${params.actions.length})</h2>
+        <div>${allActionsHtml}</div>
+      </section>
       ${
         canCreate
           ? `<section aria-label="Create record">
@@ -292,8 +310,9 @@ export function renderGeneratedApplicationHtml(params: {
       </section>
     </main>
   </div>
-  <script>
+  <script${nonceAttr}>
     const OUTBOX_KEY = 'cerulea_outbox_${escapeHtml(params.deploymentId)}';
+    const CONFLICTS_KEY = 'cerulea_conflicts_${escapeHtml(params.deploymentId)}';
     const statusEl = document.getElementById('net-status');
     const formStatus = document.getElementById('form-status');
     function updateNet() { statusEl.textContent = navigator.onLine ? 'Online' : 'Offline (capturing to outbox)'; }
@@ -304,15 +323,27 @@ export function renderGeneratedApplicationHtml(params: {
       const queue = JSON.parse(localStorage.getItem(OUTBOX_KEY) || '[]');
       if (!queue.length || !navigator.onLine) return;
       const remaining = [];
+      const conflicts = JSON.parse(localStorage.getItem(CONFLICTS_KEY) || '[]');
       for (const item of queue) {
         try {
           const r = await fetch('/api/v1/deployments/${escapeHtml(params.deploymentId)}/actions/${firstAction}', {
-            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(item)
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ ...item, conflictStrategy: item.conflictStrategy || 'server_wins_on_conflict' })
           });
-          if (!r.ok) remaining.push(item);
+          if (r.status === 409) {
+            const detail = await r.json().catch(() => ({}));
+            conflicts.push({ item, server: detail, detectedAt: new Date().toISOString() });
+          } else if (!r.ok) {
+            remaining.push(item);
+          }
         } catch { remaining.push(item); }
       }
       localStorage.setItem(OUTBOX_KEY, JSON.stringify(remaining));
+      localStorage.setItem(CONFLICTS_KEY, JSON.stringify(conflicts));
+      if (conflicts.length > 0 && formStatus) {
+        formStatus.textContent = conflicts.length + ' offline update conflict(s) recorded for review.';
+      }
     }
     document.getElementById('record-form').addEventListener('submit', async (e) => {
       e.preventDefault();

@@ -130,7 +130,7 @@ pub fn load(path: &Path) -> Fragment {
 /// When the external `content/modules` and `content/government/modules`
 /// fragment directories exist, loads every JSON fragment from disk.
 /// Otherwise loads all 275 catalogue modules from
-/// `platform/apps/frontend/src/data/modules.seed.json` inside this repository.
+/// `platform/apps/studio/src/data/modules.seed.json` inside this repository.
 pub fn fragment_library() -> BTreeMap<String, Fragment> {
     let mut held: BTreeMap<String, Fragment> = BTreeMap::new();
     for directory in fragment_dirs() {
@@ -144,7 +144,7 @@ pub fn fragment_library() -> BTreeMap<String, Fragment> {
             let seed_path = root
                 .join("platform")
                 .join("apps")
-                .join("frontend")
+                .join("studio")
                 .join("src")
                 .join("data")
                 .join("modules.seed.json");

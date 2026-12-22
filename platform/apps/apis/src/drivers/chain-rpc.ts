@@ -111,10 +111,23 @@ export class CeruleaNodeRpcClient {
     version: string;
     peers: number;
     isSyncing: boolean;
+    bestHeight?: number;
     finalizedHeight?: number;
     isLiveNode: true;
   }>> {
-    const [peerId, name, chain, roles, version, health, peers, finalizedHeight] = await Promise.all([
+    const parseHeaderNumber = (header: { number?: string | number } | null | undefined): number | undefined => {
+      if (!header || header.number === undefined || header.number === null) return undefined;
+      if (typeof header.number === 'number' && Number.isFinite(header.number)) return header.number;
+      if (typeof header.number === 'string') {
+        const parsed = header.number.startsWith('0x')
+          ? parseInt(header.number, 16)
+          : parseInt(header.number, 10);
+        return Number.isFinite(parsed) ? parsed : undefined;
+      }
+      return undefined;
+    };
+
+    const [peerId, name, chain, roles, version, health, peers, bestHeader, finalizedFromCerulea, finalizedHash] = await Promise.all([
       this.call<string>('system_localPeerId'),
       this.call<string>('system_name'),
       this.call<string>('system_chain'),
@@ -122,8 +135,19 @@ export class CeruleaNodeRpcClient {
       this.call<string>('system_version'),
       this.call<{ peers?: number; isSyncing?: boolean }>('system_health'),
       this.call<Array<{ peerId: string; roles?: string; bestNumber?: number }>>('system_peers'),
+      this.call<{ number?: string | number }>('chain_getHeader').catch(() => undefined),
       this.call<number>('cerulea_getFinalizedHead').catch(() => undefined),
+      this.call<string>('chain_getFinalizedHead').catch(() => undefined),
     ]);
+
+    const bestHeight = parseHeaderNumber(bestHeader);
+    let finalizedHeight = typeof finalizedFromCerulea === 'number' && Number.isFinite(finalizedFromCerulea)
+      ? finalizedFromCerulea
+      : undefined;
+    if (finalizedHeight === undefined && typeof finalizedHash === 'string' && finalizedHash.startsWith('0x')) {
+      const finHeader = await this.call<{ number?: string | number }>('chain_getHeader', [finalizedHash]).catch(() => undefined);
+      finalizedHeight = parseHeaderNumber(finHeader);
+    }
 
     const localNode = {
       id: peerId,
@@ -134,6 +158,7 @@ export class CeruleaNodeRpcClient {
       version,
       peers: typeof health?.peers === 'number' ? health.peers : Array.isArray(peers) ? peers.length : 0,
       isSyncing: Boolean(health?.isSyncing),
+      ...(typeof bestHeight === 'number' ? { bestHeight } : {}),
       ...(typeof finalizedHeight === 'number' ? { finalizedHeight } : {}),
       isLiveNode: true as const,
     };

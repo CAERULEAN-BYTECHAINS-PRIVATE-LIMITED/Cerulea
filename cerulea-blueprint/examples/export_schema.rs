@@ -30,7 +30,7 @@ fn main() {
     let schema = pretty(&blueprint_document());
     let copies = [
         root.join("cerulea-blueprint/schema/blueprint.schema.json"),
-        root.join("platform/apps/frontend/src/schema/blueprint.schema.json"),
+        root.join("platform/apps/studio/src/schema/blueprint.schema.json"),
         root.join("platform/apps/apis/src/schema/blueprint.schema.json"),
     ];
     for target in copies {

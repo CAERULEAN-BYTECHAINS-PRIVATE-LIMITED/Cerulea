@@ -1037,7 +1037,7 @@ fn plain_language_of(breach: &LimitBreach) -> &'static str {
 // Criterion 7. All 275 modules install.
 // ---------------------------------------------------------------------------
 
-/// Every module in the catalogue (`platform/apps/frontend/src/data/modules.seed.json`
+/// Every module in the catalogue (`platform/apps/studio/src/data/modules.seed.json`
 /// or the external `content/modules` + `content/government/modules` fragments when present).
 const CRITERION_SEVEN_FRAGMENTS: usize = 275;
 
@@ -1052,7 +1052,7 @@ fn criterion_seven_every_module_installs_and_executes() {
     let library = fragment_library();
     assert!(
         !library.is_empty(),
-        "No catalogue modules loaded from content/ or platform/apps/frontend/src/data/modules.seed.json."
+        "No catalogue modules loaded from content/ or platform/apps/studio/src/data/modules.seed.json."
     );
     assert!(
         library.len() >= CRITERION_SEVEN_FRAGMENTS,

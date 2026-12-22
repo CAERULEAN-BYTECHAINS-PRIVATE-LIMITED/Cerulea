@@ -840,6 +840,8 @@ pub mod pallet {
         pub initial_validator_weights: Vec<(T::AccountId, u128, u128)>,
         /// The draw key and the seal key of each validator present at genesis.
         pub initial_validator_keys: Vec<(T::AccountId, crate::keys::ValidatorKeySet)>,
+        /// Optional compressed 48-byte BLS12-381 commit vote public keys for genesis validators.
+        pub initial_validator_bls_keys: Vec<(T::AccountId, Vec<u8>)>,
         /// Whether genesis demands a validator set at block zero.
         ///
         /// A production chain spec sets this true, so a spec naming no
@@ -882,6 +884,18 @@ pub mod pallet {
             for (validator, keys) in &self.initial_validator_keys {
                 ValidatorKeyRecords::<T>::insert(validator, keys);
                 DrawKeyOwner::<T>::insert(keys.draw, validator.clone());
+            }
+
+            for (validator, raw_bls) in &self.initial_validator_bls_keys {
+                assert!(
+                    raw_bls.len() == 48,
+                    "Registry genesis BLS12-381 public key for {:?} must be 48 bytes (got {})",
+                    validator,
+                    raw_bls.len()
+                );
+                let mut bls_key = [0u8; 48];
+                bls_key.copy_from_slice(raw_bls);
+                ValidatorBlsKeys::<T>::insert(validator, bls_key);
             }
 
             if let Some(key) = self.validator_licence_key {

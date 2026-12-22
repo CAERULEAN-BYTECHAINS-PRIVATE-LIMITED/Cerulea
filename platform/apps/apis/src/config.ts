@@ -88,10 +88,29 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ApisConfig {
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean),
-    allowedOrigins: (env.CERULEA_ALLOWED_ORIGINS || 'http://127.0.0.1:3000,http://localhost:3000,http://127.0.0.1:3001,http://localhost:3001,http://127.0.0.1:3002,http://localhost:3002')
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean),
+    allowedOrigins: (() => {
+      const parsed = (env.CERULEA_ALLOWED_ORIGINS || 'http://127.0.0.1:3000,http://localhost:3000,http://127.0.0.1:3001,http://localhost:3001,http://127.0.0.1:3002,http://localhost:3002')
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      if (mode === 'live') {
+        const filtered = parsed.filter((origin) => {
+          try {
+            const host = new URL(origin).hostname.toLowerCase();
+            return host !== 'localhost' && host !== '127.0.0.1' && host !== '::1' && host !== '[::1]';
+          } catch {
+            return false;
+          }
+        });
+        if (filtered.length === 0) {
+          throw new Error(
+            'Startup stopped in live mode: CERULEA_ALLOWED_ORIGINS must include at least one non-local origin (localhost/127.0.0.1 are disallowed in live mode).'
+          );
+        }
+        return filtered;
+      }
+      return parsed;
+    })(),
     egressAllowList: (env.CERULEA_EGRESS_ALLOW_LIST || '')
       .split(',')
       .map((s) => s.trim())

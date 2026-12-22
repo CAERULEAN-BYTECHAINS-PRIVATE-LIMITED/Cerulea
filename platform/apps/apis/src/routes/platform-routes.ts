@@ -162,7 +162,6 @@ export const PLATFORM_ROUTE_MANIFEST: RouteManifestEntry[] = [
   { method: 'PUT', path: '/api/projects/:id/draft', auth: 'session', summary: 'Save Studio draft' },
   { method: 'DELETE', path: '/api/projects/:id/draft', auth: 'session', summary: 'Discard Studio draft' },
   { method: 'POST', path: '/api/projects/:id/checkpoints', auth: 'session', summary: 'Create named Blueprint checkpoint' },
-  { method: 'DELETE', path: '/api/projects/:id/checkpoints/:cpId', auth: 'session', summary: 'Delete Blueprint checkpoint' },
   { method: 'GET', path: '/api/projects/:id/checkpoints/:cpId/diff', auth: 'session', summary: 'Diff checkpoint against current Blueprint' },
   { method: 'GET', path: '/api/projects/:id/export', auth: 'session', summary: 'Export project Blueprint bundle' },
   { method: 'POST', path: '/api/projects/import', auth: 'session', summary: 'Import project from Blueprint bundle' },
@@ -207,6 +206,7 @@ export const PLATFORM_ROUTE_MANIFEST: RouteManifestEntry[] = [
   { method: 'GET', path: '/api/deployments/:id/validators', auth: 'session', summary: 'List deployment validators' },
   { method: 'POST', path: '/api/deployments/:id/validators', auth: 'session', summary: 'Register validator on deployment' },
   { method: 'GET', path: '/api/deployments/:id/snapshots', auth: 'session', summary: 'List deployment state snapshots' },
+  { method: 'GET', path: '/api/deployments/:id/migrations', auth: 'session', summary: 'List deployment migration history and rollback windows' },
   { method: 'POST', path: '/api/deployments/:id/snapshots', auth: 'session', summary: 'Create deployment state snapshot' },
   { method: 'POST', path: '/api/deployments/:id/snapshots/:snapId/restore', auth: 'session', summary: 'Restore deployment snapshot' },
   { method: 'GET', path: '/api/deployments/:id/genesis', auth: 'session', summary: 'Read deployment genesis specification' },
@@ -736,8 +736,12 @@ export async function handlePlatformRoutes(
     const [, projId, cpId, diff] = cpItem;
     const proj = await getProjectOwned(ctx, projId, claims.sub);
     if (method === 'DELETE' && !diff) {
-      await ctx.store.setStateJson(`cp_deleted:${cpId}`, true);
-      return sendJson(res, 200, { ok: true }), true;
+      throw new ApiError(
+        405,
+        'CHECKPOINT_IMMUTABLE',
+        'Checkpoints are renamed and never deleted.',
+        'Use PATCH to rename a checkpoint instead.'
+      );
     }
     if (method === 'GET' && diff) {
       const cps = await ctx.store.listCheckpoints(proj.id);

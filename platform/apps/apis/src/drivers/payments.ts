@@ -29,10 +29,58 @@ export interface AddOnDefinition {
   division: Division | 'dapps_pay_per_use';
   priceUsd: number;
   interval: 'month' | 'once' | 'per_use';
+  /** Optional recurring monthly fee billed alongside a one-time setup fee (Appendix C). */
+  monthlyFeeUsd?: number;
   eligibleTiers: string[];
   maxQuantity: number;
   grantKey: string;
   unitValue: number;
+}
+
+/** Metered overage pricing rules for Enterprise & Government tiers (API-053, API-062). */
+export const METERED_OVERAGE_RATES = {
+  /** USD per 1,000 transactions above included quota (or all transactions on metered plans). */
+  transactionsPerThousandUsd: 0.25,
+  /** USD per 10,000 generated API requests on metered plans. */
+  requestsPerTenThousandUsd: 0.5,
+} as const;
+
+/** Computes metered transaction & request overage invoice lines. */
+export function computeMeteredOverageLines(params: {
+  tierId: string;
+  transactions: number;
+  requests: number;
+}): Array<{ itemId: string; name: string; quantity: number; unitPriceUsd: number }> {
+  const tier = CATALOGUE_TIERS.find((t) => t.id === params.tierId);
+  if (!tier) return [];
+  const lines: Array<{ itemId: string; name: string; quantity: number; unitPriceUsd: number }> = [];
+  if (tier.limits.transactionsPerMonth === -1 && params.transactions > 0) {
+    const blocks = Math.ceil(params.transactions / 1000);
+    lines.push({
+      itemId: 'metered_transactions',
+      name: 'Metered transactions (per 1,000)',
+      quantity: blocks,
+      unitPriceUsd: METERED_OVERAGE_RATES.transactionsPerThousandUsd,
+    });
+  } else if (tier.limits.transactionsPerMonth > 0 && params.transactions > tier.limits.transactionsPerMonth) {
+    const overageBlocks = Math.ceil((params.transactions - tier.limits.transactionsPerMonth) / 1000);
+    lines.push({
+      itemId: 'overage_transactions',
+      name: 'Transaction overage (per 1,000)',
+      quantity: overageBlocks,
+      unitPriceUsd: METERED_OVERAGE_RATES.transactionsPerThousandUsd,
+    });
+  }
+  if (tier.limits.transactionsPerMonth === -1 && params.requests > 0) {
+    const reqBlocks = Math.ceil(params.requests / 10_000);
+    lines.push({
+      itemId: 'metered_requests',
+      name: 'Metered requests (per 10,000)',
+      quantity: reqBlocks,
+      unitPriceUsd: METERED_OVERAGE_RATES.requestsPerTenThousandUsd,
+    });
+  }
+  return lines;
 }
 
 /**
@@ -140,7 +188,7 @@ export const CATALOGUE_ADDONS: AddOnDefinition[] = [
   { id: 'dapps_storage_10gb', name: '+10 GB storage', division: 'dapps', priceUsd: 3, interval: 'month', eligibleTiers: ['private_dapps', 'private_dapps_pro'], maxQuantity: 20, grantKey: 'storageGb', unitValue: 10 },
   { id: 'dapps_dedicated_read', name: 'Dedicated node for reads', division: 'dapps', priceUsd: 12, interval: 'month', eligibleTiers: ['private_dapps'], maxQuantity: 1, grantKey: 'dedicatedReadNode', unitValue: 1 },
   { id: 'dapps_custom_domain', name: 'Custom domain for the application', division: 'dapps', priceUsd: 35, interval: 'once', eligibleTiers: ['private_dapps', 'private_dapps_pro'], maxQuantity: 1, grantKey: 'customDomain', unitValue: 1 },
-  { id: 'dapps_branded_explorer', name: 'Branded block explorer', division: 'dapps', priceUsd: 40, interval: 'once', eligibleTiers: ['private_dapps', 'private_dapps_pro'], maxQuantity: 1, grantKey: 'brandedExplorer', unitValue: 1 },
+  { id: 'dapps_branded_explorer', name: 'Branded block explorer', division: 'dapps', priceUsd: 40, interval: 'once', monthlyFeeUsd: 7, eligibleTiers: ['private_dapps', 'private_dapps_pro'], maxQuantity: 1, grantKey: 'brandedExplorer', unitValue: 1 },
   { id: 'dapps_access_key', name: 'Additional access key', division: 'dapps', priceUsd: 15, interval: 'month', eligibleTiers: ['private_dapps', 'private_dapps_pro'], maxQuantity: 20, grantKey: 'accessKeys', unitValue: 1 },
   { id: 'dapps_seat', name: 'Additional Studio seat', division: 'dapps', priceUsd: 10, interval: 'month', eligibleTiers: ['public_dapps', 'private_dapps', 'private_dapps_pro'], maxQuantity: 50, grantKey: 'seats', unitValue: 1 },
   // Enterprise (17)
@@ -383,6 +431,14 @@ export class LocalPaymentsDriver implements PaymentsDriver {
       const boundedQty = Math.min(qty, def.maxQuantity);
       cleanAddOns[addOnId] = boundedQty;
       lines.push({ itemId: def.id, name: def.name, quantity: boundedQty, unitPriceUsd: def.priceUsd });
+      if (def.monthlyFeeUsd && def.monthlyFeeUsd > 0) {
+        lines.push({
+          itemId: `${def.id}_monthly`,
+          name: `${def.name} (monthly recurring)`,
+          quantity: boundedQty,
+          unitPriceUsd: def.monthlyFeeUsd,
+        });
+      }
     }
 
     const totalUsd = lines.reduce((sum, l) => sum + l.quantity * l.unitPriceUsd, 0);

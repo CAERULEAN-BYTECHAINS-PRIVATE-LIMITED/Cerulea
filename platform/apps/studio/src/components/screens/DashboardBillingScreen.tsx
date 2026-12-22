@@ -1,0 +1,436 @@
+'use client';
+
+import React, { useCallback, useEffect, useState } from 'react';
+import Link from 'next/link';
+import { EmptyState, ErrorBanner, LoadingState, Modal, StatusBadge, statusTone } from './SharedStates';
+import { extractArray, fetchJson, formatDate } from './api';
+import type { SubscriptionInfo } from './types';
+
+interface AddOnItem {
+  id: string;
+  name?: string;
+  title?: string;
+  description?: string;
+  priceUsd?: number;
+  monthlyPriceUsd?: number;
+  interval?: string;
+  billing?: string;
+  category?: string;
+}
+
+interface InvoiceItem {
+  id: string;
+  amountUsd?: number;
+  amountCents?: number;
+  currency?: string;
+  status?: string;
+  createdAt?: string;
+  issuedAt?: string;
+  description?: string;
+}
+
+interface PaymentMethodItem {
+  id: string;
+  brand?: string;
+  last4?: string;
+  expMonth?: number;
+  expYear?: number;
+  isDefault?: boolean;
+}
+
+interface BillingPayload {
+  workspaceId?: string | null;
+  subscription?: (SubscriptionInfo & { cancelAtPeriodEnd?: boolean; tierId?: string }) | null;
+  invoices?: InvoiceItem[];
+  addOns?: AddOnItem[];
+}
+
+const TAX_ID_TYPES = [
+  'US EIN (Employer Identification Number)',
+  'EU VAT',
+  'UK VAT',
+  'CA BN',
+  'AU ABN',
+  'IN GST',
+  'SG UEN',
+  'JP Corporate Number',
+];
+
+export function DashboardBillingScreen() {
+  const [data, setData] = useState<BillingPayload | null>(null);
+  const [paymentMethods, setPaymentMethods] = useState<PaymentMethodItem[]>([]);
+  const [taxIdType, setTaxIdType] = useState(TAX_ID_TYPES[0]);
+  const [taxIdValue, setTaxIdValue] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [confirmCancel, setConfirmCancel] = useState(false);
+  const [docModal, setDocModal] = useState<{ id: string; content: string } | null>(null);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    const [sumRes, pmRes] = await Promise.all([
+      fetchJson<BillingPayload>('/api/billing'),
+      fetchJson<unknown>('/api/billing?action=payment-methods'),
+    ]);
+    if (!sumRes.ok) {
+      setError(sumRes.error || 'Could not load billing status.');
+      setData(null);
+    } else {
+      setData(sumRes.data);
+    }
+    if (pmRes.ok) {
+      setPaymentMethods(extractArray<PaymentMethodItem>(pmRes.data, ['paymentMethods', 'items', 'data']));
+    } else {
+      setPaymentMethods([]);
+    }
+    setLoading(false);
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  async function handleSubscriptionAction(action: 'cancel' | 'resume') {
+    if (!data?.workspaceId) return;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    const res = await fetchJson('/api/billing', {
+      method: 'POST',
+      body: JSON.stringify({ action, payload: { workspaceId: data.workspaceId } }),
+    });
+    setBusy(false);
+    setConfirmCancel(false);
+    if (!res.ok) {
+      setError(res.error || `Could not ${action} subscription.`);
+      return;
+    }
+    setNotice(action === 'cancel' ? 'Subscription cancellation scheduled.' : 'Subscription resumed.');
+    await load();
+  }
+
+  async function handleViewInvoice(id: string) {
+    setError(null);
+    const res = await fetchJson<unknown>(`/api/billing?action=invoice-document&id=${encodeURIComponent(id)}`);
+    if (!res.ok) {
+      setError(res.error || 'Could not retrieve invoice document.');
+      return;
+    }
+    setDocModal({ id, content: JSON.stringify(res.data, null, 2) });
+  }
+
+  const sub = data?.subscription || null;
+  const invoices = data?.invoices || [];
+  const addOns = data?.addOns || [];
+  const isCancelPending = Boolean(sub?.cancelAtPeriodEnd);
+  const planTitle = sub ? sub.planName || sub.planId || sub.tierId || '-' : '-';
+  const rateDisplay =
+    sub && typeof sub.priceUsd === 'number'
+      ? `$${sub.priceUsd.toFixed(2)}${sub.interval ? `/${sub.interval}` : ''}`
+      : '-';
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
+      <header className="cs-between" style={{ flexWrap: 'wrap', gap: 12 }}>
+        <div>
+          <span className="st-eyebrow">BILLING & SUBSCRIPTIONS</span>
+          <h1 className="st-h1">Billing & Invoices</h1>
+        </div>
+        <div className="cs-row">
+          {data?.workspaceId ? (
+            <span className="font-mono cs-help" style={{ padding: '4px 10px', background: 'var(--surface-low)', border: '1px solid var(--outline-variant)', borderRadius: 9999 }}>
+              WS: {data.workspaceId}
+            </span>
+          ) : null}
+          <button type="button" className="st-btn-outline" onClick={() => void load()}>
+            Refresh
+          </button>
+          <Link href="/pricing" className="st-btn-primary">
+            Change Plan
+          </Link>
+        </div>
+      </header>
+
+      {error ? <ErrorBanner message={error} onRetry={() => void load()} /> : null}
+      {notice ? (
+        <div className="cs-alert cs-alert-success">
+          <span className="material-symbols-outlined" style={{ fontSize: 18 }}>check_circle</span>
+          <span>{notice}</span>
+        </div>
+      ) : null}
+
+      <section className="st-grid-4" aria-label="Billing summary">
+        <div className="st-card" style={{ padding: 18, gap: 6 }}>
+          <span className="cs-help" style={{ fontWeight: 600 }}>Current Plan</span>
+          <span className="st-h2" style={{ fontSize: 20 }}>{planTitle}</span>
+        </div>
+        <div className="st-card" style={{ padding: 18, gap: 6 }}>
+          <span className="cs-help" style={{ fontWeight: 600 }}>Billing Rate</span>
+          <span className="st-h2 tabular-nums" style={{ fontSize: 20 }}>{rateDisplay}</span>
+        </div>
+        <div className="st-card" style={{ padding: 18, gap: 6 }}>
+          <span className="cs-help" style={{ fontWeight: 600 }}>Status</span>
+          <div>
+            {sub?.status ? (
+              <StatusBadge label={sub.status} tone={statusTone(sub.status)} />
+            ) : (
+              <span className="st-h2" style={{ fontSize: 20 }}>-</span>
+            )}
+          </div>
+        </div>
+        <div className="st-card" style={{ padding: 18, gap: 6 }}>
+          <span className="cs-help" style={{ fontWeight: 600 }}>Valid Through</span>
+          <span className="st-h2 tabular-nums" style={{ fontSize: 18 }}>
+            {formatDate(sub?.currentPeriodEnd)}
+          </span>
+        </div>
+      </section>
+
+      {loading ? (
+        <LoadingState />
+      ) : (
+        <>
+          <section className="st-grid-12" style={{ gap: 18 }}>
+            <article className="st-card st-col-8" style={{ gap: 16 }}>
+              <div className="cs-between" style={{ flexWrap: 'wrap', gap: 8 }}>
+                <div>
+                  <h2 className="st-title-lg" style={{ fontSize: 16 }}>Subscription Details</h2>
+                  <p className="cs-help">Active plan entitlements, renewal window, and lifecycle controls.</p>
+                </div>
+                {sub ? (
+                  isCancelPending ? (
+                    <button
+                      type="button"
+                      className="st-btn-primary"
+                      disabled={busy}
+                      onClick={() => void handleSubscriptionAction('resume')}
+                    >
+                      {busy ? 'Updating...' : 'Resume Subscription'}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="st-btn-outline"
+                      style={{ color: 'var(--error)', borderColor: 'var(--error)' }}
+                      disabled={busy}
+                      onClick={() => setConfirmCancel(true)}
+                    >
+                      Cancel Plan
+                    </button>
+                  )
+                ) : (
+                  <Link href="/pricing" className="st-btn-primary">Select a Plan</Link>
+                )}
+              </div>
+
+              <div className="cs-kv-list">
+                <div className="cs-kv-row">
+                  <span className="cs-kv-key">Plan Identifier</span>
+                  <span className="cs-kv-val font-mono">{sub?.planId || sub?.tierId || '-'}</span>
+                </div>
+                <div className="cs-kv-row">
+                  <span className="cs-kv-key">Billing Interval</span>
+                  <span className="cs-kv-val" style={{ textTransform: 'capitalize' }}>{sub?.interval || '-'}</span>
+                </div>
+                <div className="cs-kv-row">
+                  <span className="cs-kv-key">Period Start</span>
+                  <span className="cs-kv-val tabular-nums">{formatDate(sub?.currentPeriodStart)}</span>
+                </div>
+                <div className="cs-kv-row">
+                  <span className="cs-kv-key">Period End</span>
+                  <span className="cs-kv-val tabular-nums">{formatDate(sub?.currentPeriodEnd)}</span>
+                </div>
+                <div className="cs-kv-row">
+                  <span className="cs-kv-key">Renewal State</span>
+                  <span className="cs-kv-val">
+                    {sub ? (isCancelPending ? 'Cancels at period end' : 'Auto-renew active') : '-'}
+                  </span>
+                </div>
+              </div>
+            </article>
+
+            <aside className="st-col-4" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+              <section className="st-card" style={{ gap: 10 }}>
+                <h2 className="st-title-lg" style={{ fontSize: 16 }}>Payment Methods</h2>
+                {paymentMethods.length === 0 ? (
+                  <p className="cs-help">No saved payment methods returned for this workspace.</p>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    {paymentMethods.map((pm) => (
+                      <div key={pm.id} className="st-card-inner" style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                        <span className="font-mono" style={{ fontSize: 12, fontWeight: 600 }}>
+                          {pm.brand ? pm.brand.toUpperCase() : 'CARD'} •••• {pm.last4 || '----'}
+                        </span>
+                        <span className="cs-help tabular-nums">
+                          {pm.expMonth && pm.expYear ? `${String(pm.expMonth).padStart(2, '0')}/${String(pm.expYear).slice(-2)}` : '-'}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+
+              <section className="st-card" style={{ gap: 10 }}>
+                <h2 className="st-title-lg" style={{ fontSize: 16 }}>Tax Profile (8 Types)</h2>
+                <label className="cs-field">
+                  <span className="cs-label">Tax ID Type</span>
+                  <select aria-label="Tax ID type" className="cs-select" value={taxIdType} onChange={(e) => setTaxIdType(e.target.value)}>
+                    {TAX_ID_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
+                  </select>
+                </label>
+                <label className="cs-field">
+                  <span className="cs-label">Registration Number</span>
+                  <input
+                    className="cs-input font-mono"
+                    value={taxIdValue}
+                    onChange={(e) => setTaxIdValue(e.target.value)}
+                    placeholder="Enter tax identifier"
+                  />
+                </label>
+              </section>
+            </aside>
+          </section>
+
+          <section className="st-card" style={{ gap: 14 }}>
+            <div className="cs-between">
+              <div>
+                <h2 className="st-title-lg" style={{ fontSize: 16 }}>Available Add-ons</h2>
+                <p className="cs-help">Optional capacity and service extensions from Cerulea APIs.</p>
+              </div>
+              <span className="cs-help tabular-nums">{addOns.length} available</span>
+            </div>
+            {addOns.length === 0 ? (
+              <EmptyState icon="extension" title="No add-ons returned" description="Available add-ons from Cerulea APIs appear here." />
+            ) : (
+              <div className="st-grid-3" style={{ gap: 14 }}>
+                {addOns.map((addon) => {
+                  const price = addon.priceUsd ?? addon.monthlyPriceUsd;
+                  const cycle = addon.interval ?? addon.billing;
+                  return (
+                    <article key={addon.id} className="st-card-inner" style={{ gap: 8, padding: 16 }}>
+                      <div className="cs-between" style={{ gap: 8 }}>
+                        <span style={{ fontSize: 14, fontWeight: 700, color: 'var(--on-surface)' }}>
+                          {addon.name || addon.title || addon.id}
+                        </span>
+                        {addon.category ? (
+                          <span className="cs-help" style={{ textTransform: 'capitalize' }}>{addon.category}</span>
+                        ) : null}
+                      </div>
+                      {addon.description ? (
+                        <p style={{ fontSize: 12, color: 'var(--on-surface-variant)' }}>{addon.description}</p>
+                      ) : null}
+                      <div className="cs-between" style={{ marginTop: 4 }}>
+                        <span className="font-mono tabular-nums" style={{ fontSize: 14, fontWeight: 700, color: 'var(--primary)' }}>
+                          {typeof price === 'number' ? `$${price.toFixed(2)}${cycle ? `/${cycle}` : ''}` : '-'}
+                        </span>
+                        <Link href="/pricing" style={{ fontSize: 12, fontWeight: 600, color: 'var(--primary)', textDecoration: 'none' }}>
+                          View in Pricing
+                        </Link>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+
+          <section className="st-card" style={{ gap: 14 }}>
+            <div className="cs-between">
+              <div>
+                <h2 className="st-title-lg" style={{ fontSize: 16 }}>Invoices & Billing History</h2>
+                <p className="cs-help">Authenticated invoice records issued for this workspace.</p>
+              </div>
+              <span className="cs-help tabular-nums">{invoices.length} records</span>
+            </div>
+            {invoices.length === 0 ? (
+              <EmptyState icon="receipt_long" title="No invoices yet" description="Invoices appear after checkout or metered billing cycles." />
+            ) : (
+              <div className="cs-table-wrap">
+                <table className="cs-table">
+                  <thead>
+                    <tr>
+                      <th>Invoice ID</th>
+                      <th>Issued</th>
+                      <th>Description</th>
+                      <th>Amount</th>
+                      <th>Status</th>
+                      <th>Document</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {invoices.map((inv) => {
+                      const amt =
+                        typeof inv.amountUsd === 'number'
+                          ? inv.amountUsd
+                          : typeof inv.amountCents === 'number'
+                          ? inv.amountCents / 100
+                          : undefined;
+                      return (
+                        <tr key={inv.id}>
+                          <td className="font-mono">{inv.id}</td>
+                          <td className="tabular-nums">{formatDate(inv.createdAt || inv.issuedAt)}</td>
+                          <td>{inv.description || '-'}</td>
+                          <td className="font-mono tabular-nums">
+                            {amt !== undefined ? `$${amt.toFixed(2)}` : '-'}
+                          </td>
+                          <td><StatusBadge label={inv.status || '-'} tone={statusTone(inv.status)} /></td>
+                          <td>
+                            <button
+                              type="button"
+                              className="st-btn-outline"
+                              style={{ padding: '4px 10px', fontSize: 12 }}
+                              onClick={() => void handleViewInvoice(inv.id)}
+                            >
+                              View
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        </>
+      )}
+
+      {confirmCancel ? (
+        <Modal title="Cancel Subscription" onClose={() => setConfirmCancel(false)}>
+          <div className="cs-stack-sm" style={{ gap: 14 }}>
+            <p style={{ fontSize: 13, color: 'var(--on-surface-variant)' }}>
+              Cancellation takes effect at the end of the current billing period. Your existing records remain readable and exportable.
+            </p>
+            <div className="cs-row" style={{ justifyContent: 'flex-end' }}>
+              <button type="button" className="st-btn-outline" onClick={() => setConfirmCancel(false)}>Keep Plan</button>
+              <button
+                type="button"
+                className="cs-btn cs-btn-danger"
+                disabled={busy}
+                onClick={() => void handleSubscriptionAction('cancel')}
+              >
+                {busy ? 'Cancelling...' : 'Confirm Cancellation'}
+              </button>
+            </div>
+          </div>
+        </Modal>
+      ) : null}
+
+      {docModal ? (
+        <Modal title={`Invoice ${docModal.id}`} onClose={() => setDocModal(null)}>
+          <div className="cs-stack-sm">
+            <pre className="st-card-inner font-mono" style={{ fontSize: 12, maxHeight: 360, overflow: 'auto', margin: 0 }}>
+              {docModal.content}
+            </pre>
+            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+              <button type="button" className="st-btn-primary" onClick={() => setDocModal(null)}>Close</button>
+            </div>
+          </div>
+        </Modal>
+      ) : null}
+    </div>
+  );
+}

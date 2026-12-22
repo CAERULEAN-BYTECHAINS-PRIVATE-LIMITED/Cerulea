@@ -3,6 +3,7 @@ import { ApisStore, DeploymentRow } from '../db/store.js';
 import type { DriverBundle } from '../drivers/integrations.js';
 import { QueueDriver } from '../drivers/queue.js';
 import { selectChainSubstrate, type ChainActionDeployment } from './chain-action.js';
+import { spawnPrivateChainCluster, stopPrivateChainNode } from './private-chain.js';
 import { compileBlueprint, type SubstrateSelection } from './compiler.js';
 import { buildRecordInclusionProof, computeDeploymentStateRoot, verifyRecordInclusionProof } from './inclusion-proof.js';
 import type { TelemetryService } from './telemetry.js';
@@ -214,9 +215,40 @@ export async function executeAtomicDeployment(params: {
           createdStateKeys.push(`dep_nodes:${dep.id}`);
           stages[i].detail = `Joined existing network validator${params.chain?.rpcUrl ? ` at ${params.chain.rpcUrl}` : ''} and verified relayer endowment.`;
         } else {
-          await params.store.setStateJson(`dep_nodes:${dep.id}`, [{ id: `val_${dep.id.slice(-6)}`, role: 'validator', target: params.target }]);
-          createdStateKeys.push(`dep_nodes:${dep.id}`);
-          stages[i].detail = `Validator peering and block production confirmed (${params.target}).`;
+          const shouldSpawnPrivate =
+            (params.division === 'enterprise' || params.division === 'govt') &&
+            process.env.CERULEA_SPAWN_PRIVATE_CHAINS !== '0' &&
+            !params.chain?.rpcUrl;
+          if (shouldSpawnPrivate) {
+            const requestedValidators =
+              Array.isArray(params.placement) && params.placement.length > 0
+                ? params.placement.reduce((sum, p) => sum + (Number(p?.validators ?? 0) || 0), 0)
+                : 1;
+            const nodes = await spawnPrivateChainCluster({
+              deploymentId: dep.id,
+              validatorCount: requestedValidators > 0 ? requestedValidators : 1,
+            });
+            await params.store.setStateJson(`dep_nodes:${dep.id}`, nodes);
+            createdStateKeys.push(`dep_nodes:${dep.id}`);
+            const primary = nodes[0];
+            stages[i].detail =
+              nodes.length > 1
+                ? `Spawned ${nodes.length} peer-connected private cerulea-node validators (bootnode ${primary.rpcUrl}, pid ${primary.pid}).`
+                : `Spawned dedicated private cerulea-node (pid ${primary.pid}) at ${primary.rpcUrl} (p2p ${primary.p2pPort}).`;
+          } else {
+            await params.store.setStateJson(`dep_nodes:${dep.id}`, [
+              {
+                id: `val_${dep.id.slice(-6)}`,
+                role: 'validator',
+                target: params.target,
+                ...(params.chain?.rpcUrl ? { rpcUrl: params.chain.rpcUrl } : {}),
+              },
+            ]);
+            createdStateKeys.push(`dep_nodes:${dep.id}`);
+            stages[i].detail = params.chain?.rpcUrl
+              ? `Connected to live validator at ${params.chain.rpcUrl} (${params.target}).`
+              : `Recorded validator boundary (${params.target}); no separate private node spawned.`;
+          }
         }
       } else if (stageName === 'install') {
         const sub = params.substrate?.target ?? 'native';
@@ -239,6 +271,7 @@ export async function executeAtomicDeployment(params: {
           installedAt: new Date().toISOString(),
         });
         createdStateKeys.push(`dep_installed:${dep.id}`);
+        let onChainInstalled = false;
         if (params.chain?.status === 'active' && params.chain.deploymentId && params.chain.rpcUrl) {
           await selectChainSubstrate(params.chain, sub);
           for (const act of bpInstall.actions ?? []) {
@@ -247,8 +280,11 @@ export async function executeAtomicDeployment(params: {
               await selectChainSubstrate(params.chain, moduleOverrides[modId], act.name);
             }
           }
+          onChainInstalled = true;
         }
-        stages[i].detail = `Installed Blueprint ${compiled.blueprintHash.slice(0, 12)} on ${sub} substrate${overrideCount > 0 ? ` (${overrideCount} module override(s))` : ''} and seeded permissions.`;
+        stages[i].detail = onChainInstalled
+          ? `Installed Blueprint ${compiled.blueprintHash.slice(0, 12)} on live chain (${params.chain!.deploymentId}) using ${sub} substrate${overrideCount > 0 ? ` (${overrideCount} module override(s))` : ''}.`
+          : `Saved Blueprint ${compiled.blueprintHash.slice(0, 12)} in control plane (${sub} substrate); live chain install skipped because no active chain deployment reference is attached.`;
       } else if (stageName === 'publish') {
         const bpForPublish = (params.blueprint && typeof params.blueprint === 'object' ? params.blueprint : {}) as {
           meta?: { name?: string };
@@ -369,6 +405,7 @@ export async function executeAtomicDeployment(params: {
 
   if (failureReason) {
     // Roll back preceding stages in reverse order (API-037)
+    stopPrivateChainNode(dep.id);
     for (let k = createdStateKeys.length - 1; k >= 0; k--) {
       await params.store.deleteStateKey(createdStateKeys[k]).catch(() => undefined);
     }

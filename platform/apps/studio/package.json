@@ -1,0 +1,44 @@
+{
+  "name": "studio",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "next lint",
+    "test": "vitest run --run",
+    "test:coverage": "vitest run --coverage",
+    "fix:step-dupes": "node scripts/fix-step-dupes.cjs"
+  },
+  "dependencies": {
+    "@emotion/react": "^11.14.0",
+    "@emotion/styled": "^11.14.1",
+    "@hello-pangea/dnd": "^18.0.1",
+    "@mui/icons-material": "^7.2.0",
+    "@mui/material": "^7.2.0",
+    "@xyflow/react": "^12.10.0",
+    "framer-motion": "^12.23.22",
+    "jose": "^4.15.9",
+    "nanoid": "^3.3.11",
+    "next": "^16.4.6",
+    "next-auth": "^4.24.11",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "react-grid-layout": "^1.5.1",
+    "react-resizable": "^3.0.5",
+    "reactflow": "^11.11.4",
+    "slugify": "^1.6.6",
+    "turbo": "2.11.13",
+    "zod": "^4.1.11"
+  },
+  "devDependencies": {
+    "@types/node": "^20",
+    "@types/react": "^18.3.3",
+    "@types/react-dom": "^18.3.0",
+    "@types/react-grid-layout": "^1.3.5",
+    "@types/react-resizable": "^3.0.8",
+    "dotenv": "^17.2.2",
+    "typescript": "^5.9.3"
+  }
+}

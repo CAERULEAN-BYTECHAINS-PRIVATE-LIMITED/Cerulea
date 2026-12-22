@@ -575,10 +575,17 @@ fn first_json_difference(
     }
 }
 
-async fn submit_signed_calls(
+struct SubmittedCallReceipt {
+    tx_hash: String,
+    block_hash: String,
+    block_number: u32,
+    events: Vec<String>,
+}
+
+async fn submit_signed_calls_with_receipts(
     rpc_url: &str,
     calls: Vec<cerulea_runtime::RuntimeCall>,
-) -> Result<Vec<String>> {
+) -> Result<Vec<SubmittedCallReceipt>> {
     let client = HttpClientBuilder::default().build(rpc_url)?;
     let signer_uri = std::env::var("CERULEA_BRIDGE_SIGNER_URI")
         .context("CERULEA_BRIDGE_SIGNER_URI must identify the account authorised to submit this transaction")?;
@@ -665,6 +672,8 @@ async fn submit_signed_calls(
     let mut events_storage_key = sp_core::twox_128(b"System").to_vec();
     events_storage_key.extend_from_slice(&sp_core::twox_128(b"Events"));
     let events_key = encode_hex(&events_storage_key);
+    let mut receipts: std::collections::BTreeMap<String, SubmittedCallReceipt> =
+        std::collections::BTreeMap::new();
     while !pending.is_empty() && tokio::time::Instant::now() < deadline {
         let finalized_hash: String = client.request("chain_getFinalizedHead", rpc_params![]).await?;
         let finalized: serde_json::Value = client.request("chain_getHeader", rpc_params![finalized_hash]).await?;
@@ -688,7 +697,7 @@ async fn submit_signed_calls(
             }
             if !included.is_empty() {
                 let encoded_events: Option<String> = client.request(
-                    "state_getStorage", rpc_params![events_key.clone(), block_hash],
+                    "state_getStorage", rpc_params![events_key.clone(), &block_hash],
                 ).await?;
                 let events = encoded_events.ok_or_else(|| anyhow!("System events are unavailable for block {}", next_height))?;
                 let events = decode_hex_bytes(&events)?;
@@ -700,10 +709,12 @@ async fn submit_signed_calls(
                     return Err(anyhow!("The block's dispatch events contain trailing bytes"));
                 }
                 for (hash, index) in included {
+                    let mut tx_events: Vec<String> = Vec::new();
                     let outcome = records.iter().find_map(|record| {
                         if record.phase != frame_system::Phase::ApplyExtrinsic(index) {
                             return None;
                         }
+                        tx_events.push(format!("{:?}", record.event));
                         match &record.event {
                             cerulea_runtime::RuntimeEvent::System(frame_system::Event::ExtrinsicSuccess { .. }) => Some(Ok(())),
                             cerulea_runtime::RuntimeEvent::System(frame_system::Event::ExtrinsicFailed { dispatch_error, .. }) => {
@@ -713,6 +724,15 @@ async fn submit_signed_calls(
                         }
                     }).ok_or_else(|| anyhow!("Transaction {} was included without a dispatch outcome", hash))?;
                     outcome?;
+                    receipts.insert(
+                        hash.clone(),
+                        SubmittedCallReceipt {
+                            tx_hash: hash.clone(),
+                            block_hash: block_hash.clone(),
+                            block_number: next_height,
+                            events: tx_events,
+                        },
+                    );
                     pending.remove(&hash);
                 }
             }
@@ -726,7 +746,27 @@ async fn submit_signed_calls(
         return Err(anyhow!("Transactions were submitted but did not execute before the confirmation deadline: {}",
             pending.into_iter().collect::<Vec<_>>().join(", ")));
     }
-    Ok(hashes)
+    let ordered = hashes
+        .into_iter()
+        .map(|h| {
+            let key = h.to_ascii_lowercase();
+            receipts.remove(&key).unwrap_or(SubmittedCallReceipt {
+                tx_hash: h,
+                block_hash: String::new(),
+                block_number: 0,
+                events: Vec::new(),
+            })
+        })
+        .collect();
+    Ok(ordered)
+}
+
+async fn submit_signed_calls(
+    rpc_url: &str,
+    calls: Vec<cerulea_runtime::RuntimeCall>,
+) -> Result<Vec<String>> {
+    let receipts = submit_signed_calls_with_receipts(rpc_url, calls).await?;
+    Ok(receipts.into_iter().map(|r| r.tx_hash).collect())
 }
 
 #[tokio::main]
@@ -1073,8 +1113,12 @@ async fn main() -> Result<()> {
                     substrate: substrate.into(),
                 },
             )];
-            let hashes = submit_signed_calls(&rpc, calls).await?;
-            let tx_hash = hashes.into_iter().next().unwrap_or_default();
+            let receipts = submit_signed_calls_with_receipts(&rpc, calls).await?;
+            let receipt = receipts.into_iter().next();
+            let tx_hash = receipt.as_ref().map(|r| r.tx_hash.clone()).unwrap_or_default();
+            let block_hash = receipt.as_ref().map(|r| r.block_hash.clone()).unwrap_or_default();
+            let block_number = receipt.as_ref().map(|r| r.block_number).unwrap_or(0);
+            let events = receipt.map(|r| r.events).unwrap_or_default();
 
             let installed = installed_blueprint(&rpc, dep_bytes).await?;
             if installed != bp || installed.id().0 != dep_bytes {
@@ -1107,6 +1151,9 @@ async fn main() -> Result<()> {
                     "ok": true,
                     "deploymentId": deployment_id,
                     "txHash": tx_hash,
+                    "blockHash": block_hash,
+                    "blockNumber": block_number,
+                    "events": events,
                     "submissionStatus": "finalized",
                     "substrate": SubstrateTarget::from(substrate).label(),
                     "collections": bp.collections.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(),
@@ -1138,8 +1185,12 @@ async fn main() -> Result<()> {
                     target: target_ver,
                 },
             )];
-            let hashes = submit_signed_calls(&rpc, calls).await?;
-            let tx_hash = hashes.into_iter().next().unwrap_or_default();
+            let receipts = submit_signed_calls_with_receipts(&rpc, calls).await?;
+            let receipt = receipts.into_iter().next();
+            let tx_hash = receipt.as_ref().map(|r| r.tx_hash.clone()).unwrap_or_default();
+            let block_hash = receipt.as_ref().map(|r| r.block_hash.clone()).unwrap_or_default();
+            let block_number = receipt.as_ref().map(|r| r.block_number).unwrap_or(0);
+            let events = receipt.map(|r| r.events).unwrap_or_default();
             println!(
                 "{}",
                 serde_json::json!({
@@ -1149,6 +1200,9 @@ async fn main() -> Result<()> {
                     "fromSchema": format!("{}", migrated.from),
                     "toSchema": format!("{}", migrated.to),
                     "txHash": tx_hash,
+                    "blockHash": block_hash,
+                    "blockNumber": block_number,
+                    "events": events,
                     "submissionStatus": "finalized",
                 })
             );

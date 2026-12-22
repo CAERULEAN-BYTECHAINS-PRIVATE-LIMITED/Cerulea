@@ -56,6 +56,9 @@ where
     checkpoint_times: Arc<std::sync::RwLock<std::collections::HashMap<u32, std::time::Instant>>>,
     transaction_pool: Arc<TP>,
     block_class_resolver: Option<Arc<dyn Fn(Block::Hash) -> TransactionClass + Send + Sync>>,
+    block_domains_resolver:
+        Option<Arc<dyn Fn(Block::Hash) -> Vec<(usize, TransactionClass)> + Send + Sync>>,
+    committed_domains: std::sync::RwLock<std::collections::BTreeMap<(Block::Hash, usize), TransactionClass>>,
     _phantom: std::marker::PhantomData<Backend>,
 }
 
@@ -116,8 +119,36 @@ where
             checkpoint_times: Arc::new(std::sync::RwLock::new(std::collections::HashMap::new())),
             transaction_pool,
             block_class_resolver: None,
+            block_domains_resolver: None,
+            committed_domains: std::sync::RwLock::new(std::collections::BTreeMap::new()),
             _phantom: std::marker::PhantomData,
         }
+    }
+
+    /// Attaches a per-block conflict-domain resolver enabling same-block split
+    /// finality (`CHN-030`): each conflict domain commits as soon as accumulated
+    /// weight crosses its own class threshold (e.g. Routine 51% ahead of
+    /// Constitutional 90% inside the same block).
+    pub fn with_block_domains_resolver(
+        mut self,
+        resolver: Arc<dyn Fn(Block::Hash) -> Vec<(usize, TransactionClass)> + Send + Sync>,
+    ) -> Self {
+        self.block_domains_resolver = Some(resolver);
+        self
+    }
+
+    /// Reports the conflict domains already committed for `block_hash`.
+    pub fn committed_domains_for(&self, block_hash: &Block::Hash) -> Vec<(usize, TransactionClass)> {
+        self.committed_domains
+            .read()
+            .ok()
+            .map(|map| {
+                map.iter()
+                    .filter(|((h, _), _)| h == block_hash)
+                    .map(|((_, d), c)| (*d, *c))
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     /// Attaches a resolver returning the highest [`TransactionClass`] present
@@ -335,6 +366,29 @@ where
                             sp_core::ed25519::Public::from_raw(key_bytes),
                             TrustScore::from_parts_per_million(weight as u32),
                         );
+                    }
+                }
+                if let Some(ref domains_resolver) = self.block_domains_resolver {
+                    let domains = domains_resolver(block_hash);
+                    if let Ok(mut committed_map) = self.committed_domains.write() {
+                        for (domain_idx, domain_class) in domains {
+                            let res = committer.settle(domain_idx, domain_class);
+                            if res.committed
+                                && committed_map
+                                    .insert((block_hash, domain_idx), domain_class)
+                                    .is_none()
+                            {
+                                info!(
+                                    "Commit Engine Split Finality: block {:?} domain {} ({:?} {}%) committed early at weight {}/{}",
+                                    block_hash,
+                                    domain_idx,
+                                    domain_class,
+                                    res.required_percent,
+                                    res.signed_weight,
+                                    res.total_weight
+                                );
+                            }
+                        }
                     }
                 }
                 let settlement = committer.settle(0, block_class);

@@ -46,7 +46,7 @@ pnpm-debug.log*
 Thumbs.db
 
 
-apps/frontend/.data/
+apps/studio/.data/
 *.sqlite
 *.sqlite3
 *.db

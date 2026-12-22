@@ -191,7 +191,7 @@ start_app() {
   local app="$1" port="$2"
   [ -d "$ROOT/$app" ] || return 0
   local home="$ROOT/$app"
-  [ -d "$home/apps/frontend" ] && home="$home/apps/frontend"
+  [ -d "$home/apps/studio" ] && home="$home/apps/studio"
   local runner="$home/node_modules/next/dist/bin/next"
   [ -f "$runner" ] || runner="$ROOT/$app/node_modules/next/dist/bin/next"
   if [ ! -d "$home/.next" ]; then

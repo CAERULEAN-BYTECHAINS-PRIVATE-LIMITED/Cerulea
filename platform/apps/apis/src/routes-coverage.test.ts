@@ -264,7 +264,7 @@ describe('Cerulea APIs 246-route gate and coverage suite', () => {
     expect(cpRes.status).toBe(201);
     const { checkpoint } = cpRes.json() as { checkpoint: { id: string } };
     expect((await ctx.call('GET', `/api/projects/${project.id}/checkpoints/${checkpoint.id}/diff`, { headers: user.headers })).status).toBe(200);
-    expect((await ctx.call('DELETE', `/api/projects/${project.id}/checkpoints/${checkpoint.id}`, { headers: user.headers })).status).toBe(200);
+    expect((await ctx.call('DELETE', `/api/projects/${project.id}/checkpoints/${checkpoint.id}`, { headers: user.headers })).status).toBe(405);
     expect((await ctx.call('GET', `/api/projects/${project.id}/export`, { headers: user.headers })).status).toBe(200);
     expect((await ctx.call('POST', '/api/projects/import', { headers: user.headers, body: { name: 'Imported', blueprint: { collections: [] } } })).status).toBe(201);
     expect((await ctx.call('POST', '/api/projects/import', { headers: user.headers, body: { name: 'Invalid Import', blueprint: { schemaVersion: '9.0.0' } } })).status).toBe(400);

@@ -1695,10 +1695,103 @@ export function createRequestHandler(ctx: ApisContext) {
           if (!ctx.config.chainRpcUrl) {
             throw new ApiError(503, 'CHAIN_RPC_UNSET', 'Chain RPC endpoint is not set.', 'Set CERULEA_CHAIN_SOCKET to the running node RPC URL.');
           }
+          const targets: Array<{ rpcUrl: string; deploymentId: string | null; label: string }> = [
+            { rpcUrl: ctx.config.chainRpcUrl, deploymentId: null, label: 'Public Chain' },
+          ];
+          const seenRpcs = new Set<string>([ctx.config.chainRpcUrl.replace(/\/+$/, '')]);
+          for (const d of deps) {
+            const proj = await ctx.store.findProjectById(d.projectId);
+            if (!proj || (proj.status || '').toLowerCase() === 'closed') continue;
+            const spawned = (await ctx.store.getStateJson<Array<{ rpcUrl?: string; pid?: number; chain?: string }>>(`dep_nodes:${d.id}`)) ?? [];
+            for (const n of spawned) {
+              if (n.rpcUrl && !seenRpcs.has(n.rpcUrl.replace(/\/+$/, ''))) {
+                seenRpcs.add(n.rpcUrl.replace(/\/+$/, ''));
+                targets.push({ rpcUrl: n.rpcUrl, deploymentId: d.id, label: `${proj.name || d.id} (Private)` });
+              }
+            }
+          }
+          const settled = await Promise.allSettled(
+            targets.map(async (t) => {
+              const rpc = new CeruleaNodeRpcClient(t.rpcUrl);
+              const list = await rpc.getNodes();
+              return list.map((node) => ({
+                ...node,
+                id: t.deploymentId ? `${t.deploymentId}:${node.id}` : node.id,
+                network: t.label,
+                deploymentId: t.deploymentId,
+                rpcUrl: t.rpcUrl,
+              }));
+            }),
+          );
+          const nodes = settled.flatMap((r) => (r.status === 'fulfilled' ? r.value : []));
+          if (nodes.length === 0) {
+            throw new ApiError(
+              502,
+              'CHAIN_RPC_UNREACHABLE',
+              'Could not reach any running chain node.',
+              'Verify cerulea-node is running with --enable-cerulea-extensions.'
+            );
+          }
+          return sendJson(res, 200, { ok: true, nodes });
+        }
+
+        if (section === 'consensus') {
+          if (!ctx.config.chainRpcUrl) {
+            throw new ApiError(503, 'CHAIN_RPC_UNSET', 'Chain RPC endpoint is not set.', 'Set CERULEA_CHAIN_SOCKET to the running node RPC URL.');
+          }
           try {
             const rpc = new CeruleaNodeRpcClient(ctx.config.chainRpcUrl);
-            const nodes = await rpc.getNodes();
-            return sendJson(res, 200, { ok: true, nodes });
+            const [
+              bestHeader,
+              finalizedHead,
+              finalizedHash,
+              currentEpoch,
+              currentRound,
+              validatorSetId,
+              validatorWeights,
+              consensusProfile,
+            ] = await Promise.all([
+              rpc.call<{ number?: string | number }>('chain_getHeader').catch(() => undefined),
+              rpc.call<number>('cerulea_getFinalizedHead').catch(() => undefined),
+              rpc.call<string>('cerulea_getFinalizedHash').catch(() => undefined),
+              rpc.call<number>('cerulea_getCurrentEpoch').catch(() => undefined),
+              rpc.call<number>('cerulea_getCurrentRound').catch(() => undefined),
+              rpc.call<number>('cerulea_getValidatorSetId').catch(() => undefined),
+              rpc.getValidatorWeights().catch(() => undefined),
+              rpc.call<Record<string, unknown>>('cerulea_getConsensusProfile', [null]).catch(() => undefined),
+            ]);
+            const accumulatedWeight =
+              typeof finalizedHash === 'string' && finalizedHash.startsWith('0x')
+                ? await rpc.call<number | string>('cerulea_getAccumulatedWeight', [finalizedHash]).catch(() => undefined)
+                : undefined;
+            const bestHeight =
+              bestHeader?.number !== undefined
+                ? typeof bestHeader.number === 'number'
+                  ? bestHeader.number
+                  : parseInt(bestHeader.number, bestHeader.number.startsWith('0x') ? 16 : 10)
+                : undefined;
+            const slotCommittee = await rpc
+              .call<unknown>('cerulea_getSlotCommittee', [typeof bestHeight === 'number' ? bestHeight : null])
+              .catch(() => undefined);
+            const weights = Array.isArray(validatorWeights)
+              ? validatorWeights.map(([account, weight]) => ({ account: String(account), weight: Number(weight) }))
+              : [];
+            return sendJson(res, 200, {
+              ok: true,
+              section,
+              consensus: {
+                ...(typeof bestHeight === 'number' && Number.isFinite(bestHeight) ? { bestHeight } : {}),
+                ...(typeof finalizedHead === 'number' ? { finalizedHeight: finalizedHead } : {}),
+                ...(typeof finalizedHash === 'string' ? { finalizedHash } : {}),
+                ...(typeof currentEpoch === 'number' ? { currentEpoch } : {}),
+                ...(typeof currentRound === 'number' ? { currentRound } : {}),
+                ...(typeof validatorSetId === 'number' ? { validatorSetId } : {}),
+                ...(accumulatedWeight !== undefined ? { accumulatedWeight: String(accumulatedWeight) } : {}),
+                ...(consensusProfile !== undefined ? { profile: consensusProfile } : {}),
+                ...(slotCommittee !== undefined ? { slotCommittee } : {}),
+                validatorWeights: weights,
+              },
+            });
           } catch (err) {
             throw new ApiError(
               502,
@@ -1860,27 +1953,26 @@ export function createRequestHandler(ctx: ApisContext) {
 
         if (section === 'validators') {
           const vals: Array<Record<string, unknown>> = [];
-          for (const d of deps.slice(0, 10)) {
-            const stored = (await ctx.store.getStateJson<Array<{ id: string; pubKey: string }>>(`dep_vals:${d.id}`)) ?? [];
-            for (const v of stored) {
-              vals.push({
-                id: v.id,
-                identity: v.pubKey,
-                deploymentId: d.id,
-                standing: 100,
-                breakdown: { service: 40, performance: 30, custody: 20, sampling: 10 },
-                uptimePct: 100,
-                authoredBlocks: 0,
-                missedSlots: 0,
-                participationPct: 100,
-                custodyChallenges: { answered: 0, missed: 0, history: [] },
-                penalties: 0,
-              });
+          const valTargets: Array<{ rpcUrl: string; deploymentId: string; label: string }> = [];
+          const seenValRpcs = new Set<string>();
+          if (ctx.config.chainRpcUrl) {
+            seenValRpcs.add(ctx.config.chainRpcUrl.replace(/\/+$/, ''));
+            valTargets.push({ rpcUrl: ctx.config.chainRpcUrl, deploymentId: 'public-chain', label: 'Public Chain' });
+          }
+          for (const d of deps) {
+            const proj = await ctx.store.findProjectById(d.projectId);
+            if (!proj || (proj.status || '').toLowerCase() === 'closed') continue;
+            const spawned = (await ctx.store.getStateJson<Array<{ rpcUrl?: string }>>(`dep_nodes:${d.id}`)) ?? [];
+            for (const n of spawned) {
+              if (n.rpcUrl && !seenValRpcs.has(n.rpcUrl.replace(/\/+$/, ''))) {
+                seenValRpcs.add(n.rpcUrl.replace(/\/+$/, ''));
+                valTargets.push({ rpcUrl: n.rpcUrl, deploymentId: d.id, label: `${proj.name || d.id} (Private)` });
+              }
             }
           }
-          if (vals.length === 0 && ctx.config.chainRpcUrl) {
+          for (const target of valTargets) {
             try {
-              const rpc = new CeruleaNodeRpcClient(ctx.config.chainRpcUrl);
+              const rpc = new CeruleaNodeRpcClient(target.rpcUrl);
               const details = await rpc.call<Array<{
                 account: string;
                 trustScore: number;
@@ -1915,9 +2007,11 @@ export function createRequestHandler(ctx: ApisContext) {
                   } catch { /* optional custody history */ }
                   const totalSlots = v.authoredBlocks + v.missedSlots;
                   vals.push({
-                    id: `node-val-${i + 1}`,
+                    id: `${target.deploymentId}-val-${i + 1}`,
                     identity: v.account,
-                    deploymentId: 'local-chain',
+                    deploymentId: target.deploymentId,
+                    network: target.label,
+                    rpcUrl: target.rpcUrl,
                     standing: v.trustScore,
                     epochWeight: weightMap.get(v.account) ?? null,
                     breakdown: { service: v.standing, performance: v.performance, custody: v.custody },
@@ -1992,31 +2086,40 @@ export function createRequestHandler(ctx: ApisContext) {
 
         if (section === 'contracts') {
           const contracts: Array<Record<string, unknown>> = [];
-          for (const d of deps.slice(0, 10)) {
+          const seenChainDeps = new Set<string>();
+          for (const d of deps) {
             const proj = await ctx.store.findProjectById(d.projectId);
-            const bs = proj ? (JSON.parse(proj.buildStateJson || '{}') as { substrate?: { target?: string; modules?: Record<string, string> } | string }) : {};
+            if (!proj || (proj.status || '').toLowerCase() === 'closed') continue;
+            const bs = JSON.parse(proj.buildStateJson || '{}') as {
+              substrate?: { target?: string; modules?: Record<string, string> } | string;
+              chainDeployment?: { deploymentId?: string; txHash?: string; status?: string };
+            };
             const selectedSubstrate = typeof bs.substrate === 'string'
               ? bs.substrate
               : bs.substrate?.target;
             const moduleSubstrates = typeof bs.substrate === 'object' && bs.substrate?.modules ? bs.substrate.modules : {};
-            const bp = proj ? (JSON.parse(proj.blueprintJson) as { collections?: Array<{ name?: string }>; actions?: Array<{ name?: string }> }) : {};
+            const bp = JSON.parse(proj.blueprintJson || '{}') as { collections?: Array<{ name?: string }>; actions?: Array<{ name?: string }> };
+            const onChainId = bs.chainDeployment?.deploymentId;
+            if (onChainId) seenChainDeps.add(onChainId.toLowerCase());
             contracts.push({
               id: `ctr_${d.id}`,
-              deploymentId: d.id,
-              name: proj?.name ?? d.id,
+              deploymentId: onChainId || d.id,
+              controlPlaneDeploymentId: d.id,
+              txHash: bs.chainDeployment?.txHash ?? null,
+              name: proj.name || d.id,
               substrate: selectedSubstrate === 'evm' || selectedSubstrate === 'wasm' ? selectedSubstrate : 'native',
               moduleSubstrates,
               blueprintHash: d.blueprintHash,
-              status: d.status,
+              status: bs.chainDeployment?.status === 'active' ? 'active' : d.status,
               artefacts: {
                 collections: (bp.collections ?? []).map((c) => c.name ?? 'record'),
                 actions: (bp.actions ?? []).map((a) => a.name ?? 'action'),
-                codeHash: d.blueprintHash,
+                codeHash: onChainId || d.blueprintHash,
               },
               updatedAt: d.updatedAt,
             });
           }
-          if (contracts.length === 0 && ctx.config.chainRpcUrl) {
+          if (ctx.config.chainRpcUrl) {
             try {
               const rpc = new CeruleaNodeRpcClient(ctx.config.chainRpcUrl);
               const [chainDepsRes, colsRes] = await Promise.allSettled([
@@ -2026,6 +2129,7 @@ export function createRequestHandler(ctx: ApisContext) {
               const chainDeps = chainDepsRes.status === 'fulfilled' && Array.isArray(chainDepsRes.value) ? chainDepsRes.value : [];
               const cols = colsRes.status === 'fulfilled' && Array.isArray(colsRes.value) ? colsRes.value : [];
               for (const depHash of chainDeps) {
+                if (seenChainDeps.has(depHash.toLowerCase())) continue;
                 let chainSubstrate: 'native' | 'wasm' | 'evm' = 'native';
                 try {
                   const sub = await rpc.call<string | null>('cerulea_getDeploymentSubstrate', [depHash], 1000);
