@@ -318,6 +318,12 @@ pub fn canonicalise(blueprint: &mut Blueprint) {
         economics
             .limits
             .sort_by(|left, right| left.role.cmp(&right.role));
+        if let Some(commercial) = economics.commercial.as_mut() {
+            commercial
+                .revenue
+                .tiers
+                .sort_by(|left, right| left.name.cmp(&right.name));
+        }
     }
 
     blueprint.composition.outcomes.sort_by(|left, right| left.id.cmp(&right.id));

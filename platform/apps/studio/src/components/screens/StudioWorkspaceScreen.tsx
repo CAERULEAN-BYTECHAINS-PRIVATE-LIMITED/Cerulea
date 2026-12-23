@@ -11,9 +11,9 @@ import { Step1FoundationScreen, type FoundationState } from './Step1FoundationSc
 import { Step2BlueprintScreen } from './Step2BlueprintScreen';
 import { Step3ADataModelScreen, type CollectionModel } from './Step3ADataModelScreen';
 import { Step3BAccessRolesScreen, type RolePermissionMatrix } from './Step3BAccessRolesScreen';
-import { Step3CLogicWorkflowsScreen, type LogicRule } from './Step3CLogicWorkflowsScreen';
+import { Step3CLogicWorkflowsScreen, type ActionModel, type ComposedBlockModel, type EventModel, type LogicRule, type ViewModel, type WorkflowModel } from './Step3CLogicWorkflowsScreen';
 import { Step4EconomicsScreen, type EconomicsState } from './Step4EconomicsScreen';
-import { Step5IntegrationsScreen } from './Step5IntegrationsScreen';
+import { Step5IntegrationsScreen, type IntegrationConfigModel } from './Step5IntegrationsScreen';
 import { Step6AInterfaceBuilderScreen } from './Step6AInterfaceBuilderScreen';
 import { Step6BVerifyDeployScreen } from './Step6BVerifyDeployScreen';
 import { DeploymentManifestScreen } from './DeploymentManifestScreen';
@@ -91,11 +91,19 @@ export function StudioWorkspaceScreen() {
 
   const [foundation, setFoundation] = useState<Partial<FoundationState>>({ division: initialDivision });
   const [modules, setModules] = useState<string[]>([]);
+  const [outcomes, setOutcomes] = useState<unknown[]>([]);
+  const [links, setLinks] = useState<unknown[]>([]);
   const [collections, setCollections] = useState<CollectionModel[]>([]);
   const [roleMatrix, setRoleMatrix] = useState<RolePermissionMatrix>({ roles: [], permissions: {} });
   const [rules, setRules] = useState<LogicRule[]>([]);
+  const [actions, setActions] = useState<ActionModel[]>([]);
+  const [workflows, setWorkflows] = useState<WorkflowModel[]>([]);
+  const [events, setEvents] = useState<EventModel[]>([]);
+  const [views, setViews] = useState<ViewModel[]>([]);
+  const [composedBlocks, setComposedBlocks] = useState<ComposedBlockModel[]>([]);
   const [economics, setEconomics] = useState<Partial<EconomicsState>>({});
   const [providers, setProviders] = useState<string[]>([]);
+  const [integrationConfigs, setIntegrationConfigs] = useState<IntegrationConfigModel[]>([]);
 
   // Keep active step & project ID synced in URL so refreshing never jumps back to Step 1
   useEffect(() => {
@@ -142,6 +150,8 @@ export function StudioWorkspaceScreen() {
           setFoundation((prev) => ({ ...prev, ...(bp.foundation as Partial<FoundationState>) }));
         }
         if (Array.isArray(bp.modules)) setModules(bp.modules as string[]);
+        if (Array.isArray(bp.outcomes)) setOutcomes(bp.outcomes);
+        if (Array.isArray(bp.links)) setLinks(bp.links);
         if (Array.isArray(bp.collections)) setCollections(bp.collections as CollectionModel[]);
         if (bp.roles && typeof bp.roles === 'object') setRoleMatrix(bp.roles as RolePermissionMatrix);
         if (Array.isArray(bp.rules)) setRules(bp.rules as LogicRule[]);
@@ -178,6 +188,8 @@ export function StudioWorkspaceScreen() {
           name: fName,
           kind: mapChainKind(f.kind),
           required: Boolean(f.required) || (Boolean(primaryKey) && fName === primaryKey),
+          ...(f.kind === 'decimal' && typeof f.scale === 'number' ? { scale: f.scale } : {}),
+          ...(f.kind === 'reference' && f.target ? { target: toSnake(f.target) } : {}),
         };
       });
       const privacyClass = col.privacyClass === 'commitment_only' ? 'hash_only' : col.privacyClass;
@@ -186,6 +198,18 @@ export function StudioWorkspaceScreen() {
         recordType,
         ...(primaryKey ? { primaryKey } : {}),
         ...(col.purpose?.trim() ? { purpose: toSnake(col.purpose) } : {}),
+        ...(col.retention?.trim() ? { retention: col.retention.trim() } : {}),
+        ...(Array.isArray(col.indexes) && col.indexes.length > 0
+          ? { indexes: col.indexes.map((idx) => toSnake(idx)).filter(Boolean) }
+          : {}),
+        ...(col.personalData
+          ? {
+              personalData: true,
+              ...(col.lawfulBasis ? { lawfulBasis: col.lawfulBasis } : {}),
+              ...(col.consentTracking?.trim() ? { consentTracking: toSnake(col.consentTracking) } : {}),
+              ...(col.erasureRule?.trim() ? { erasureRule: toSnake(col.erasureRule) } : {}),
+            }
+          : {}),
         privacyClass,
         fields,
       };
@@ -196,32 +220,339 @@ export function StudioWorkspaceScreen() {
       fields: col.fields.map((f) => ({ name: f.name, kind: f.kind })),
     }));
     const validEconomics =
-      economics && typeof economics === 'object'
-        ? (() => {
-            const raw = economics as Record<string, unknown>;
-            const out: Record<string, unknown> = {};
-            if (raw.currency !== undefined) out.currency = raw.currency;
-            if (raw.revenue !== undefined) out.revenue = raw.revenue;
-            if (raw.payments !== undefined) out.payments = raw.payments;
-            return Object.keys(out).length > 0 ? out : undefined;
-          })()
+      economics && economics.usesUnitOfAccount && economics.currency && /^[A-Z]{3}$/.test(economics.currency)
+        ? {
+            currency: economics.currency,
+            ...(economics.paymentProvider?.trim()
+              ? {
+                  revenue: {
+                    billingModel: economics.billingModel || 'subscription',
+                    currency: economics.currency,
+                    trialDays: Math.max(0, Math.floor(Number(economics.trialDays) || 0)),
+                    meteredRate: economics.meteredRate?.trim() || '0',
+                    meteredUnit: economics.meteredUnit?.trim() || 'unit',
+                    meteredCap: Math.max(0, Math.floor(Number(economics.meteredCap) || 0)),
+                    tiers: [],
+                  },
+                  payments: {
+                    fiatProvider: toSnake(economics.paymentProvider),
+                    checkoutChoice: economics.checkoutChoice || 'hosted',
+                  },
+                }
+              : {}),
+          }
         : undefined;
     return {
       schemaVersion: '1.0.0',
       types: canonicalTypes,
       collections: canonicalCollections,
-      identities: [],
-      permissions: [],
-      rules,
-      actions: [],
-      workflows: [],
-      events: [],
-      views: [],
-      integrations: providers,
-      governance: {},
+      identities: roleMatrix.roles.map((r, idx) => {
+        const roleId = toSnake(r);
+        const unit = roleMatrix.roleUnits?.[r] ? toSnake(roleMatrix.roleUnits[r]) : undefined;
+        const reqCreds = (roleMatrix.roleCredentials?.[r] || []).map(toSnake).filter(Boolean);
+        const defs = idx === 0 ? (roleMatrix.credentials || []).map((c) => ({
+          id: toSnake(c.id),
+          ...(c.issuerKind === 'issuerUnit' ? { issuerUnit: toSnake(c.issuerValue) } : {}),
+          ...(c.issuerKind === 'issuerRole' ? { issuerRole: toSnake(c.issuerValue) } : {}),
+          ...(c.issuerKind === 'externalAuthority' ? { externalAuthority: toSnake(c.issuerValue) } : {}),
+          ...(c.untilRevoked ? { untilRevoked: true } : { validityMillis: c.validityMillis }),
+          attests: c.attests,
+        })) : [];
+        const roleDels = (roleMatrix.delegations || [])
+          .filter((d) => toSnake(d.from) === roleId)
+          .map((d) => ({
+            id: toSnake(d.id),
+            to: toSnake(d.to),
+            scope: d.scope.map(toSnake).filter(Boolean),
+            maximumMillis: d.maximumMillis,
+          }));
+        return {
+          name: roleId,
+          ...(unit ? { unit } : {}),
+          ...(reqCreds.length > 0 ? { credentials: reqCreds } : {}),
+          ...(defs.length > 0 ? { credentialDefinitions: defs } : {}),
+          ...(roleDels.length > 0 ? { delegations: roleDels } : {}),
+        };
+      }),
+      permissions: Object.entries(roleMatrix.permissions || {}).flatMap(([role, colMap]) =>
+        Object.entries(colMap || {})
+          .map(([col, cell]) => {
+            const read = Boolean(cell.read);
+            const create = Boolean(cell.create ?? cell.write);
+            const update = Boolean(cell.update ?? cell.write);
+            const del = Boolean(cell.delete);
+            if (!read && !create && !update && !del) return null;
+            let parsedFilter: Record<string, unknown> | undefined;
+            if (cell.rowFilter?.trim()) {
+              try {
+                const candidate = JSON.parse(cell.rowFilter);
+                if (candidate && typeof candidate === 'object' && !Array.isArray(candidate)) {
+                  parsedFilter = candidate as Record<string, unknown>;
+                }
+              } catch {
+                parsedFilter = undefined;
+              }
+            }
+            return {
+              role: toSnake(role),
+              collection: toSnake(col),
+              read,
+              create,
+              update,
+              delete: del,
+              ...(Array.isArray(cell.fields) && cell.fields.length > 0
+                ? { fields: cell.fields.map((f) => f.trim()).filter(Boolean) }
+                : {}),
+              ...(parsedFilter ? { rowFilter: parsedFilter } : {}),
+            };
+          })
+          .filter((entry): entry is NonNullable<typeof entry> => entry !== null),
+      ),
+      rules: rules
+        .map((r) => {
+          if (!r.kind || !r.plainSentence || !r.fix || !r.formal) return null;
+          let parsedFormal: Record<string, unknown> | null = null;
+          try {
+            const candidate = JSON.parse(r.formal);
+            if (candidate && typeof candidate === 'object' && !Array.isArray(candidate)) {
+              parsedFormal = candidate as Record<string, unknown>;
+            }
+          } catch {
+            return null;
+          }
+          if (!parsedFormal) return null;
+          return {
+            name: toSnake(r.name),
+            kind: r.kind,
+            ...(r.kind === 'invariant' && r.collection ? { collection: toSnake(r.collection) } : {}),
+            ...(r.kind === 'precondition'
+              ? {
+                  inputs: (r.inputs || []).map((inp) => ({
+                    name: toSnake(inp.name),
+                    kind: inp.kind,
+                    ...(typeof inp.scale === 'number' ? { scale: inp.scale } : {}),
+                    ...(inp.target ? { target: toSnake(inp.target) } : {}),
+                  })),
+                }
+              : {}),
+            plainSentence: r.plainSentence,
+            fix: r.fix,
+            formal: parsedFormal,
+          };
+        })
+        .filter((entry): entry is NonNullable<typeof entry> => entry !== null),
+      actions: actions.map((a) => {
+        let parsedEffects: unknown[] = [];
+        try {
+          const candidate = JSON.parse(a.effectsJson || '[]');
+          if (Array.isArray(candidate)) parsedEffects = candidate;
+        } catch {
+          parsedEffects = [];
+        }
+        return {
+          name: toSnake(a.name),
+          summary: a.summary,
+          transactionClass: a.transactionClass,
+          parameters: a.parameters.map((p) => ({
+            name: toSnake(p.name),
+            kind: p.kind,
+            ...(typeof p.scale === 'number' ? { scale: p.scale } : {}),
+            ...(p.target ? { target: toSnake(p.target) } : {}),
+          })),
+          preconditions: a.preconditions.map(toSnake).filter(Boolean),
+          effects: parsedEffects,
+          emittedEvents: a.emittedEvents.map(toSnake).filter(Boolean),
+          permittedRoles: a.permittedRoles.map(toSnake).filter(Boolean),
+        };
+      }),
+      workflows: workflows.map((wf) => {
+        let parsedTransitions: unknown[] = [];
+        let parsedDeadlines: unknown[] = [];
+        try {
+          const t = JSON.parse(wf.transitionsJson || '[]');
+          if (Array.isArray(t)) parsedTransitions = t;
+        } catch { parsedTransitions = []; }
+        try {
+          const d = JSON.parse(wf.deadlinesJson || '[]');
+          if (Array.isArray(d)) parsedDeadlines = d;
+        } catch { parsedDeadlines = []; }
+        return {
+          name: toSnake(wf.name),
+          collection: toSnake(wf.collection),
+          stateField: toSnake(wf.stateField),
+          initialState: toSnake(wf.initialState),
+          states: wf.states.map(toSnake).filter(Boolean),
+          terminalStates: wf.terminalStates.map(toSnake).filter(Boolean),
+          transitions: parsedTransitions,
+          ...(parsedDeadlines.length > 0 ? { deadlines: parsedDeadlines } : {}),
+        };
+      }),
+      events: events.map((ev) => ({
+        name: toSnake(ev.name),
+        summary: ev.summary,
+        audit: ev.audit,
+        fields: ev.fields.map((f) => ({ name: toSnake(f.name), kind: f.kind })),
+        subscribers: ev.subscribers.map((s) => ({
+          targetKind: s.targetKind,
+          targetId: toSnake(s.targetId),
+          summary: s.summary,
+        })),
+      })),
+      views: views.map((vw) => {
+        const parseArr = (raw: string) => {
+          try {
+            const p = JSON.parse(raw || '[]');
+            return Array.isArray(p) ? p : [];
+          } catch {
+            return [];
+          }
+        };
+        let parsedFilter: Record<string, unknown> | undefined;
+        if (vw.filterJson.trim()) {
+          try {
+            const p = JSON.parse(vw.filterJson);
+            if (p && typeof p === 'object' && !Array.isArray(p)) parsedFilter = p as Record<string, unknown>;
+          } catch {
+            parsedFilter = undefined;
+          }
+        }
+        const sort = parseArr(vw.sortJson);
+        const aggregate = parseArr(vw.aggregateJson);
+        const join = parseArr(vw.joinJson);
+        return {
+          name: toSnake(vw.name),
+          collection: toSnake(vw.collection),
+          summary: vw.summary,
+          projection: vw.projection.map(toSnake).filter(Boolean),
+          ...(parsedFilter ? { filter: parsedFilter } : {}),
+          ...(sort.length > 0 ? { sort } : {}),
+          ...(aggregate.length > 0 ? { aggregate } : {}),
+          ...(join.length > 0 ? { join } : {}),
+          ...(vw.groupBy.length > 0 ? { groupBy: vw.groupBy.map(toSnake).filter(Boolean) } : {}),
+          ...(typeof vw.limit === 'number' && vw.limit > 0 ? { limit: vw.limit } : {}),
+        };
+      }),
+      integrations: providers.map((pid) => {
+        const cfg = integrationConfigs.find((c) => c.providerId === pid);
+        const att = cfg?.attestation
+          ? {
+              signers: cfg.attestation.signers,
+              roles: cfg.attestation.roles.map(toSnake).filter(Boolean),
+              credentials: cfg.attestation.credentials.map(toSnake).filter(Boolean),
+            }
+          : undefined;
+        return {
+          providerId: toSnake(pid),
+          ...(cfg?.category ? { category: toSnake(cfg.category) } : {}),
+          environment: cfg?.environment ?? 'test',
+          enabled: cfg?.enabled ?? true,
+          ...(cfg?.credentialRef ? { credentialRef: toSnake(cfg.credentialRef) } : {}),
+          ...(cfg?.attestationRequired !== undefined ? { attestationRequired: cfg.attestationRequired } : {}),
+          ...(att ? { attestation: att } : {}),
+          ...(cfg?.feed && cfg.feed.id && cfg.feed.target && cfg.feed.recordType && cfg.feed.summary && att
+            ? {
+                feed: {
+                  id: toSnake(cfg.feed.id),
+                  target: toSnake(cfg.feed.target),
+                  recordType: toSnake(cfg.feed.recordType),
+                  refreshMillis: cfg.feed.refreshMillis,
+                  attestation: att,
+                  summary: cfg.feed.summary,
+                },
+              }
+            : {}),
+          ...(cfg?.bridge && cfg.bridge.id && cfg.bridge.network && cfg.bridge.collection && cfg.bridge.summary && att
+            ? {
+                bridge: {
+                  id: toSnake(cfg.bridge.id),
+                  network: toSnake(cfg.bridge.network),
+                  direction: cfg.bridge.direction,
+                  collection: toSnake(cfg.bridge.collection),
+                  attestation: att,
+                  summary: cfg.bridge.summary,
+                },
+              }
+            : {}),
+          ...(cfg?.externalTrigger && cfg.externalTrigger.id && cfg.externalTrigger.action && cfg.externalTrigger.summary && att
+            ? {
+                externalTrigger: {
+                  id: toSnake(cfg.externalTrigger.id),
+                  action: toSnake(cfg.externalTrigger.action),
+                  attestation: att,
+                  summary: cfg.externalTrigger.summary,
+                },
+              }
+            : {}),
+        };
+      }),
+      governance: {
+        authority: {
+          roles: (economics.authorityRoles || []).map(toSnake).filter(Boolean),
+          threshold_percent: economics.authorityThresholdPercent ?? 0,
+          minimum_voters: economics.authorityMinVoters ?? 0,
+          ...(economics.multiOrgEnabled && (economics.organisations || []).length > 0
+            ? {
+                multi_org: {
+                  organisations: (economics.organisations || []).map((o) => ({
+                    id: toSnake(o.id),
+                    roles: o.roles.map(toSnake).filter(Boolean),
+                    minimum_approvals: o.minimumApprovals,
+                  })),
+                  required_organisations: economics.requiredOrganisations ?? 2,
+                },
+              }
+            : {}),
+        },
+        quorum: (economics.quorumRules || []).map((r) => ({
+          class: r.class,
+          threshold_percent: r.thresholdPercent,
+          minimum_voters: r.minimumVoters,
+          delay_millis: r.delayMillis,
+        })),
+        process: {
+          stages: (economics.processStages || []).map((st) => ({
+            id: toSnake(st.id),
+            roles: st.roles.map(toSnake).filter(Boolean),
+            duration_millis: st.durationMillis,
+            summary: st.summary,
+          })),
+        },
+      },
       ...(validEconomics ? { economics: validEconomics } : {}),
       foundation,
       modules,
+      ...(outcomes.length > 0 ? { outcomes } : {}),
+      ...(links.length > 0 ? { links } : {}),
+      ...(composedBlocks.length > 0
+        ? {
+            composedBlocks: composedBlocks.map((b) => {
+              let parsedEffects: unknown[] = [];
+              try {
+                const effs = JSON.parse(b.effectsJson || '[]');
+                if (Array.isArray(effs)) parsedEffects = effs;
+              } catch { parsedEffects = []; }
+              return {
+                id: toSnake(b.id),
+                summary: b.summary,
+                inputs: b.inputs.map((inp) => ({
+                  name: toSnake(inp.name),
+                  kind: inp.kind,
+                  ...(typeof inp.scale === 'number' ? { scale: inp.scale } : {}),
+                  ...(inp.target ? { target: toSnake(inp.target) } : {}),
+                })),
+                outputs: b.outputs.map((out) => {
+                  let val: Record<string, unknown> = { Literal: { Bool: true } };
+                  try {
+                    const p = JSON.parse(out.valueJson);
+                    if (p && typeof p === 'object' && !Array.isArray(p)) val = p as Record<string, unknown>;
+                  } catch { /* keep typed fallback */ }
+                  return { name: toSnake(out.name), kind: out.kind, value: val };
+                }),
+                effects: parsedEffects,
+              };
+            }),
+          }
+        : {}),
       roles: roleMatrix,
       lastStep: step,
       ...payload,
@@ -366,6 +697,8 @@ export function StudioWorkspaceScreen() {
                       setFoundation((prev) => ({ ...prev, ...(bp.foundation as Partial<FoundationState>) }));
                     }
                     if (Array.isArray(bp.modules)) setModules(bp.modules as string[]);
+                    if (Array.isArray(bp.outcomes)) setOutcomes(bp.outcomes);
+                    if (Array.isArray(bp.links)) setLinks(bp.links);
                     if (Array.isArray(bp.collections)) setCollections(bp.collections as CollectionModel[]);
                     if (bp.roles && typeof bp.roles === 'object') setRoleMatrix(bp.roles as RolePermissionMatrix);
                     if (Array.isArray(bp.rules)) setRules(bp.rules as LogicRule[]);
@@ -614,10 +947,40 @@ export function StudioWorkspaceScreen() {
 
           {mode === 'step3c' ? (
             <Step3CLogicWorkflowsScreen
+              collections={collections.map((c) => c.name)}
+              schemaCollections={collections.map((c) => ({
+                name: c.name,
+                fields: c.fields.map((f) => ({ name: f.name, type: f.kind })),
+              }))}
               rules={rules}
+              actions={actions}
+              workflows={workflows}
+              events={events}
+              views={views}
+              blocks={composedBlocks}
               onChange={(next) => {
                 setRules(next);
                 void saveDraft('step3c_logic', { rules: next });
+              }}
+              onActionsChange={(next) => {
+                setActions(next);
+                void saveDraft('step3c_actions', { actions: next });
+              }}
+              onWorkflowsChange={(next) => {
+                setWorkflows(next);
+                void saveDraft('step3c_workflows', { workflows: next });
+              }}
+              onEventsChange={(next) => {
+                setEvents(next);
+                void saveDraft('step3c_events', { events: next });
+              }}
+              onViewsChange={(next) => {
+                setViews(next);
+                void saveDraft('step3c_views', { views: next });
+              }}
+              onBlocksChange={(next) => {
+                setComposedBlocks(next);
+                void saveDraft('step3c_blocks', { composedBlocks: next });
               }}
               onSwitchSubtab={(tab) => setMode(tab)}
               onPrev={() => setMode('step3b')}
@@ -640,9 +1003,15 @@ export function StudioWorkspaceScreen() {
           {mode === 'step5' ? (
             <Step5IntegrationsScreen
               selectedProviders={providers}
+              integrationConfigs={integrationConfigs}
+              collections={collections.map((c) => c.name)}
               onChangeProviders={(next) => {
                 setProviders(next);
-                void saveDraft('step5_integrations', { providers: next });
+                void saveDraft('step5_integrations', { providers: next, integrationConfigs });
+              }}
+              onChangeConfigs={(next) => {
+                setIntegrationConfigs(next);
+                void saveDraft('step5_integrations', { providers, integrationConfigs: next });
               }}
               onPrev={() => setMode('step4')}
               onNext={() => setMode('step6a')}
@@ -680,7 +1049,15 @@ export function StudioWorkspaceScreen() {
                   storageClass: c.storageClass,
                   fields: c.fields,
                 })),
-                actions: [],
+                actions: actions.map((a) => ({
+                  name: a.name,
+                  summary: a.summary,
+                  transactionClass: a.transactionClass,
+                  parameters: a.parameters,
+                  preconditions: a.preconditions,
+                  emittedEvents: a.emittedEvents,
+                  permittedRoles: a.permittedRoles,
+                })),
               }}
               compiledManifest={null}
               onBack={() => setMode('step6b')}

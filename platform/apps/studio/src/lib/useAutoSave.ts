@@ -26,6 +26,7 @@ export interface UseAutoSaveOptions<T> {
 export interface UseAutoSaveReturn<T> {
   status: AutoSaveStatus;
   lastSavedAt: number | null;
+  errorMessage: string | null;
   loadLocal: () => T | null;
   clearLocal: () => void;
   saveNow: () => Promise<void>;
@@ -47,6 +48,7 @@ export function useAutoSave<T>({
 }: UseAutoSaveOptions<T>): UseAutoSaveReturn<T> {
   const [status, setStatus] = useState<AutoSaveStatus>('idle');
   const [lastSavedAt, setLastSavedAt] = useState<number | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -151,32 +153,36 @@ export function useAutoSave<T>({
           return;
         }
 
-        // Handle optimistic concurrency version sync
+        // Handle optimistic concurrency version conflict
         if (res.status === 409) {
-          const conflict = (await res.json().catch(() => null)) as { currentVersion?: number } | null;
-          if (typeof conflict?.currentVersion === 'number') {
-            expectedVersionRef.current = conflict.currentVersion;
-          }
+          const conflict = (await res.json().catch(() => null)) as {
+            error?: { message?: string; fix?: string };
+          } | null;
+          setErrorMessage(
+            conflict?.error?.fix ?? conflict?.error?.message ?? 'Version conflict (HTTP 409).'
+          );
           setStatus('error');
-          return;
+          return false;
         }
 
         // Don’t keep hammering on auth/validation errors either
         if (res.status === 401 || res.status === 403 || res.status === 400) {
           remoteDisabledRef.current = true;
-          return;
+          return false;
         }
 
         if (!res.ok) throw new Error(`Remote save failed: ${res.status}`);
         const savedJson = (await res.json().catch(() => null)) as { version?: number } | null;
         if (typeof savedJson?.version === 'number') {
           expectedVersionRef.current = savedJson.version;
-        } else {
-          expectedVersionRef.current += 1;
         }
+        setErrorMessage(null);
+        return true;
       } catch (e: any) {
-        if (e?.name === 'AbortError') return; // normal during rapid changes
+        if (e?.name === 'AbortError') return false; // normal during rapid changes
+        setErrorMessage(e instanceof Error ? e.message : 'Remote save failed.');
         setStatus('error');
+        return false;
       }
     },
     [projectId, remote]
@@ -188,8 +194,8 @@ export function useAutoSave<T>({
 
     setStatus('saving');
     writeLocal(data);
-    await sendRemote(data);
-    setStatus('saved');
+    const ok = await sendRemote(data);
+    if (ok !== false) setStatus('saved');
   }, [data, storageKey, writeLocal, sendRemote]);
 
   // Debounced autosave on data changes
@@ -224,5 +230,5 @@ export function useAutoSave<T>({
     await performSave();
   }, [storageKey, performSave]);
 
-  return { status, lastSavedAt, loadLocal, clearLocal, saveNow, loadRemoteNow };
+  return { status, lastSavedAt, errorMessage, loadLocal, clearLocal, saveNow, loadRemoteNow };
 }

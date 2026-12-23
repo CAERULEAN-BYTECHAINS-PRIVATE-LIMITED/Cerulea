@@ -484,26 +484,41 @@ describe('Cerulea APIs 246-route gate and coverage suite', () => {
 
   it('covers queue, telemetry, compiler, live-drivers, and error formatting branches', async () => {
     // Queue (Local + RedisQueueDriver via mock)
-    const lq = new LocalQueueDriver();
-    const j1 = await lq.enqueue('billing', { a: 1 });
-    const j2 = await lq.enqueue('migration', { b: 2 });
+    const lq = new LocalQueueDriver({ visibilityTimeoutMs: 50 });
+    const j1 = await lq.enqueue('billing', { a: 1 }, { idempotencyKey: 'bill-1', maxAttempts: 2, baseBackoffMs: 1 });
+    const j1Dup = await lq.enqueue('billing', { a: 99 }, { idempotencyKey: 'bill-1' });
+    expect(j1Dup.id).toBe(j1.id);
+    const j2 = await lq.enqueue('migration', { b: 2 }, { maxAttempts: 2, baseBackoffMs: 1 });
     expect((await lq.claim('billing'))?.id).toBe(j1.id);
     await lq.markDone(j1.id);
     expect((await lq.claim())?.id).toBe(j2.id);
+    await lq.markFailed(j2.id, 'transient', { retry: true });
+    expect((await lq.getJob(j2.id))?.status).toBe('queued');
+    await new Promise((r) => setTimeout(r, 10));
+    expect((await lq.claim('migration'))?.id).toBe(j2.id);
     await lq.markFailed(j2.id, 'boom');
     expect((await lq.getJob(j2.id))?.status).toBe('failed');
+    expect((await lq.getStats()).deadLetter.migration).toBe(1);
+    const j3 = await lq.enqueue('deployment', { c: 3 }, { maxAttempts: 2 });
+    expect((await lq.claim('deployment'))?.id).toBe(j3.id);
+    expect(await lq.requeueExpired(Date.now() + 1000)).toBe(1);
+    expect((await lq.getJob(j3.id))?.status).toBe('queued');
     expect(await lq.ping()).toBe(true);
     await lq.close();
 
     expect(() => createQueueDriver('live', null)).toThrow();
-    const rq = new RedisQueueDriver('redis://127.0.0.1:6379');
+    const rq = new RedisQueueDriver('redis://127.0.0.1:6379', { visibilityTimeoutMs: 50 });
     (rq as unknown as { redis: { on: (e: string, cb: () => void) => void; disconnect: () => void } }).redis.on('error', () => {});
     (rq as unknown as { redis: { disconnect: () => void } }).redis.disconnect();
     const kv = new Map<string, string>();
     const lists = new Map<string, string[]>();
     (rq as unknown as { redis: unknown }).redis = {
       ping: async () => 'PONG',
-      set: async (k: string, v: string) => void kv.set(k, v),
+      set: async (k: string, v: string, _ex?: string, _ttl?: number, nx?: string) => {
+        if (nx === 'NX' && kv.has(k)) return null;
+        kv.set(k, v);
+        return 'OK';
+      },
       get: async (k: string) => kv.get(k) ?? null,
       rpush: async (k: string, v: string) => {
         const arr = lists.get(k) ?? [];
@@ -511,15 +526,35 @@ describe('Cerulea APIs 246-route gate and coverage suite', () => {
         lists.set(k, arr);
       },
       lpop: async (k: string) => (lists.get(k) ?? []).shift() ?? null,
-      lrange: async (k: string) => lists.get(k) ?? [],
+      lmove: async (src: string, dst: string) => {
+        const val = (lists.get(src) ?? []).shift() ?? null;
+        if (val) {
+          const arr = lists.get(dst) ?? [];
+          arr.push(val);
+          lists.set(dst, arr);
+        }
+        return val;
+      },
+      lrem: async (k: string, _count: number, val: string) => {
+        const arr = lists.get(k) ?? [];
+        lists.set(k, arr.filter((item) => item !== val));
+      },
+      lrange: async (k: string) => [...(lists.get(k) ?? [])],
+      llen: async (k: string) => (lists.get(k) ?? []).length,
       quit: async () => 'OK',
     };
     expect(await rq.ping()).toBe(true);
-    const rj = await rq.enqueue('bridge', { tx: '0x1' });
+    const rj = await rq.enqueue('bridge', { tx: '0x1' }, { idempotencyKey: 'br-1', maxAttempts: 2, baseBackoffMs: 1 });
+    expect((await rq.enqueue('bridge', { tx: '0x2' }, { idempotencyKey: 'br-1' })).id).toBe(rj.id);
+    expect((await rq.claim('bridge'))?.id).toBe(rj.id);
+    expect((await rq.getStats()).processing.bridge).toBe(1);
+    expect(await rq.requeueExpired(Date.now() + 1000)).toBe(1);
     expect((await rq.claim('bridge'))?.id).toBe(rj.id);
     await rq.markDone(rj.id);
+    expect((await rq.getStats()).processing.bridge).toBe(0);
     await rq.markFailed(rj.id, 'err');
     expect((await rq.getJob(rj.id))?.status).toBe('failed');
+    expect((await rq.getStats()).deadLetter.bridge).toBe(1);
     await rq.close();
 
     // Telemetry

@@ -3,10 +3,30 @@
 import React, { useState } from 'react';
 import { EmptyState, Modal } from './SharedStates';
 
+export type CanonicalFieldKind =
+  | 'text'
+  | 'integer'
+  | 'decimal'
+  | 'boolean'
+  | 'bytes'
+  | 'timestamp'
+  | 'identity'
+  | 'hash'
+  | 'reference'
+  | 'list'
+  | 'map'
+  | 'enum'
+  | 'sum'
+  | 'record';
+
 export interface CollectionField {
   name: string;
-  kind: 'text' | 'number' | 'boolean' | 'date' | 'hash' | 'account';
+  kind: CanonicalFieldKind | 'number' | 'date' | 'account';
   required: boolean;
+  /** Explicit decimal scale (required when kind === 'decimal'). */
+  scale?: number;
+  /** Target collection name (required when kind === 'reference'). */
+  target?: string;
 }
 
 export interface CollectionModel {
@@ -14,6 +34,12 @@ export interface CollectionModel {
   recordType?: string;
   primaryKey?: string;
   purpose?: string;
+  retention?: string;
+  indexes?: string[];
+  personalData?: boolean;
+  lawfulBasis?: 'consent' | 'contract' | 'legal_obligation' | 'vital_interest' | 'public_task' | 'legitimate_interest';
+  consentTracking?: string;
+  erasureRule?: string;
   privacyClass: 'open' | 'encrypted' | 'commitment_only';
   storageClass: 'primary' | 'archive' | 'ephemeral';
   fields: CollectionField[];
@@ -37,7 +63,9 @@ export function Step3ADataModelScreen({
   const [newName, setNewName] = useState('');
   const [newPrivacy, setNewPrivacy] = useState<CollectionModel['privacyClass']>('commitment_only');
   const [fieldName, setFieldName] = useState('');
-  const [fieldKind, setFieldKind] = useState<CollectionField['kind']>('text');
+  const [fieldKind, setFieldKind] = useState<CanonicalFieldKind>('text');
+  const [fieldScale, setFieldScale] = useState<string>('2');
+  const [fieldTarget, setFieldTarget] = useState<string>('');
   const [fieldRequired, setFieldRequired] = useState(true);
 
   const active = collections[activeIdx] || null;
@@ -63,9 +91,18 @@ export function Step3ADataModelScreen({
     if (!active) return;
     const cleaned = fieldName.trim().toLowerCase().replace(/[^a-z0-9_]+/g, '_');
     if (!cleaned || active.fields.some((f) => f.name === cleaned)) return;
+    const parsedScale = Math.max(0, Math.min(18, Math.floor(Number(fieldScale) || 0)));
+    if (fieldKind === 'reference' && !fieldTarget) return;
+    const nextField: CollectionField = {
+      name: cleaned,
+      kind: fieldKind,
+      required: fieldRequired,
+      ...(fieldKind === 'decimal' ? { scale: parsedScale } : {}),
+      ...(fieldKind === 'reference' ? { target: fieldTarget } : {}),
+    };
     onChange(
       collections.map((c, i) =>
-        i === activeIdx ? { ...c, fields: [...c.fields, { name: cleaned, kind: fieldKind, required: fieldRequired }] } : c,
+        i === activeIdx ? { ...c, fields: [...c.fields, nextField] } : c,
       ),
     );
     setFieldName('');
@@ -110,7 +147,7 @@ export function Step3ADataModelScreen({
 
           <div style={{ marginTop: 'auto', paddingTop: 12, borderTop: '1px solid var(--outline-variant)' }}>
             <span className="cs-help" style={{ fontWeight: 600, display: 'block', marginBottom: 4 }}>13 Supported Field Kinds</span>
-            <p className="cs-help">Text, LongText, Integer, Decimal, Boolean, Date, Timestamp, Email, URL, FileHash, OptionList, Reference, JSON.</p>
+            <p className="cs-help">Typed Blueprint kinds: Text, Integer, Decimal (explicit scale), Boolean, Bytes, Timestamp, Identity, Hash, Reference, List, Map, Enum, Sum, Record. Floating point never appears in a Blueprint.</p>
           </div>
         </aside>
 
@@ -153,6 +190,104 @@ export function Step3ADataModelScreen({
                       }
                     />
                   </label>
+                  <label className="cs-field">
+                    <span className="cs-label">Retention Rule</span>
+                    <input
+                      className="cs-input font-mono"
+                      value={active.retention || ''}
+                      placeholder="e.g. indefinite or 365d"
+                      onChange={(e) =>
+                        onChange(collections.map((c, i) => (i === activeIdx ? { ...c, retention: e.target.value } : c)))
+                      }
+                    />
+                  </label>
+                  <label className="cs-field">
+                    <span className="cs-label">Secondary Indexes (comma-separated field names)</span>
+                    <input
+                      className="cs-input font-mono"
+                      value={(active.indexes || []).join(', ')}
+                      placeholder="e.g. owner, created_at"
+                      onChange={(e) => {
+                        const parsed = e.target.value
+                          .split(',')
+                          .map((s) => s.trim().toLowerCase().replace(/[^a-z0-9_]+/g, '_'))
+                          .filter(Boolean);
+                        onChange(collections.map((c, i) => (i === activeIdx ? { ...c, indexes: parsed } : c)));
+                      }}
+                    />
+                  </label>
+                </div>
+                <div className="st-card" style={{ padding: 14, gap: 10 }}>
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 600 }}>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(active.personalData)}
+                      onChange={(e) =>
+                        onChange(
+                          collections.map((c, i) =>
+                            i === activeIdx
+                              ? {
+                                  ...c,
+                                  personalData: e.target.checked,
+                                  ...(e.target.checked ? {} : { lawfulBasis: undefined, consentTracking: undefined, erasureRule: undefined }),
+                                }
+                              : c,
+                          ),
+                        )
+                      }
+                    />
+                    Contains Personal Data (requires lawful basis, consent tracking, purpose, retention, and erasure rule)
+                  </label>
+                  {active.personalData ? (
+                    <div className="st-grid-3" style={{ gap: 12 }}>
+                      <label className="cs-field">
+                        <span className="cs-label">Lawful Basis</span>
+                        <select
+                          className="cs-select"
+                          value={active.lawfulBasis || ''}
+                          onChange={(e) =>
+                            onChange(
+                              collections.map((c, i) =>
+                                i === activeIdx
+                                  ? { ...c, lawfulBasis: (e.target.value || undefined) as CollectionModel['lawfulBasis'] }
+                                  : c,
+                              ),
+                            )
+                          }
+                        >
+                          <option value="">Select lawful basis...</option>
+                          <option value="consent">Consent</option>
+                          <option value="contract">Contract</option>
+                          <option value="legal_obligation">Legal Obligation</option>
+                          <option value="vital_interest">Vital Interest</option>
+                          <option value="public_task">Public Task</option>
+                          <option value="legitimate_interest">Legitimate Interest</option>
+                        </select>
+                      </label>
+                      <label className="cs-field">
+                        <span className="cs-label">Consent Tracking Rule</span>
+                        <input
+                          className="cs-input font-mono"
+                          value={active.consentTracking || ''}
+                          placeholder="e.g. verify_user_consent"
+                          onChange={(e) =>
+                            onChange(collections.map((c, i) => (i === activeIdx ? { ...c, consentTracking: e.target.value } : c)))
+                          }
+                        />
+                      </label>
+                      <label className="cs-field">
+                        <span className="cs-label">Erasure Rule</span>
+                        <input
+                          className="cs-input font-mono"
+                          value={active.erasureRule || ''}
+                          placeholder="e.g. erase_personal_record"
+                          onChange={(e) =>
+                            onChange(collections.map((c, i) => (i === activeIdx ? { ...c, erasureRule: e.target.value } : c)))
+                          }
+                        />
+                      </label>
+                    </div>
+                  ) : null}
                 </div>
                 <div className="st-grid-4">
                   {[
@@ -183,14 +318,50 @@ export function Step3ADataModelScreen({
               <section className="st-card" style={{ padding: 16, gap: 12 }}>
                 <form onSubmit={addField} className="cs-row">
                   <input className="cs-input" style={{ flex: 1, minWidth: 160 }} placeholder="Field name" value={fieldName} onChange={(e) => setFieldName(e.target.value)} />
-                  <select className="cs-select" style={{ width: 150 }} value={fieldKind} onChange={(e) => setFieldKind(e.target.value as CollectionField['kind'])}>
+                  <select className="cs-select" style={{ width: 170 }} value={fieldKind} onChange={(e) => setFieldKind(e.target.value as CanonicalFieldKind)}>
                     <option value="text">Text</option>
-                    <option value="number">Number</option>
+                    <option value="integer">Integer</option>
+                    <option value="decimal">Decimal (fixed-point)</option>
                     <option value="boolean">Boolean</option>
-                    <option value="date">Date</option>
-                    <option value="hash">FileHash</option>
-                    <option value="account">Account</option>
+                    <option value="bytes">Bytes</option>
+                    <option value="timestamp">Timestamp</option>
+                    <option value="identity">Identity</option>
+                    <option value="hash">Hash (32-byte)</option>
+                    <option value="reference">Reference</option>
+                    <option value="list">List</option>
+                    <option value="map">Map</option>
+                    <option value="enum">Enumeration</option>
+                    <option value="sum">Sum Type</option>
+                    <option value="record">Record</option>
                   </select>
+                  {fieldKind === 'decimal' ? (
+                    <input
+                      type="number"
+                      min={0}
+                      max={18}
+                      step={1}
+                      className="cs-input"
+                      style={{ width: 88 }}
+                      placeholder="Scale"
+                      title="Digits after the decimal point (0-18)"
+                      value={fieldScale}
+                      onChange={(e) => setFieldScale(e.target.value)}
+                    />
+                  ) : null}
+                  {fieldKind === 'reference' ? (
+                    <select
+                      className="cs-select"
+                      style={{ width: 160 }}
+                      value={fieldTarget}
+                      onChange={(e) => setFieldTarget(e.target.value)}
+                      required
+                    >
+                      <option value="">Target collection...</option>
+                      {collections.map((c) => (
+                        <option key={c.name} value={c.name}>{c.name}</option>
+                      ))}
+                    </select>
+                  ) : null}
                   <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
                     <input type="checkbox" checked={fieldRequired} onChange={(e) => setFieldRequired(e.target.checked)} />
                     Required
@@ -215,7 +386,11 @@ export function Step3ADataModelScreen({
                         active.fields.map((f) => (
                           <tr key={f.name}>
                             <td className="font-mono">{f.name}</td>
-                            <td>{f.kind}</td>
+                            <td className="font-mono">
+                              {f.kind}
+                              {f.kind === 'decimal' && typeof f.scale === 'number' ? `(scale=${f.scale})` : ''}
+                              {f.kind === 'reference' && f.target ? ` -> ${f.target}` : ''}
+                            </td>
                             <td>{f.required ? 'Required' : 'Optional'}</td>
                             <td>{active.privacyClass}</td>
                           </tr>

@@ -81,7 +81,7 @@ export async function saveBlueprintWithVersion(params: {
   projectId: string;
   blueprint: Record<string, unknown>;
   expectedVersion: number;
-}): Promise<{ ok: boolean; version?: number; conflict?: boolean; error?: string }> {
+}): Promise<{ ok: boolean; version?: number; contentAddress?: string; unchanged?: boolean; conflict?: boolean; error?: string }> {
   const res = await fetch(`/api/projects/${encodeURIComponent(params.projectId)}/blueprint`, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
@@ -93,7 +93,7 @@ export async function saveBlueprintWithVersion(params: {
 
   if (res.status === 409) {
     const data = await res.json().catch(() => null);
-    return { ok: false, conflict: true, error: data?.error?.fix ?? 'Blueprint version conflict; reload before saving.' };
+    return { ok: false, conflict: true, error: data?.error?.fix ?? `Blueprint version conflict (HTTP 409).` };
   }
   if (!res.ok) {
     const data = await res.json().catch(() => null);
@@ -101,7 +101,15 @@ export async function saveBlueprintWithVersion(params: {
     return { ok: false, error: error?.message ? `${error.message} ${error.fix ?? ''}`.trim() : `Blueprint save failed (HTTP ${res.status})` };
   }
   const data = await res.json().catch(() => null);
-  return { ok: true, version: Number(data?.version ?? params.expectedVersion + 1) };
+  if (typeof data?.version !== 'number' || typeof data?.contentAddress !== 'string') {
+    return { ok: false, error: 'Blueprint save response missing version or contentAddress.' };
+  }
+  return {
+    ok: true,
+    version: data.version,
+    contentAddress: data.contentAddress,
+    ...(data.unchanged === true ? { unchanged: true } : {}),
+  };
 }
 
 export async function saveBuildStatePatch(

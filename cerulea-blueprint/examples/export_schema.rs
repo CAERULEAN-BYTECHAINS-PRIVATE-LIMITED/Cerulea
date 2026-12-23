@@ -360,7 +360,7 @@ fn definitions() -> Vec<(String, Json)> {
         "SelectedOutcome",
         record("One selected outcome.", vec![
             ("id", sentence("The selected outcome identifier.")),
-            ("title", nullable(s("A title for the outcome."))),
+            ("title", nullable(obj(vec![("type", s("string")), ("description", s("A title for the outcome."))]))),
             ("moduleIds", arr(sentence("A selected module identifier."))),
         ]),
     );
@@ -368,7 +368,7 @@ fn definitions() -> Vec<(String, Json)> {
         "SelectedModule",
         record("One installed module and its typed parameters.", vec![
             ("id", sentence("The selected module identifier.")),
-            ("name", nullable(s("A display name for the module."))),
+            ("name", nullable(obj(vec![("type", s("string")), ("description", s("A display name for the module."))]))),
             ("params", obj(vec![
                 ("type", s("object")),
                 ("additionalProperties", r("Value")),
@@ -1947,13 +1947,13 @@ fn definitions() -> Vec<(String, Json)> {
         "ProviderSelection",
         record("An external provider selection without credentials.", vec![
             ("id", r("Identifier")),
-            ("category", nullable(s("string"))),
+            ("category", nullable(obj(vec![("type", s("string"))]))),
             ("environment", names("The provider environment.", &["Test", "Live"])),
             ("enabled", obj(vec![("type", s("boolean"))])),
-            ("credential_ref", nullable(s("string"))),
-            ("oracle_feed", nullable(s("string"))),
-            ("bridge_endpoint", nullable(s("string"))),
-            ("trigger", nullable(s("string"))),
+            ("credential_ref", nullable(obj(vec![("type", s("string"))]))),
+            ("oracle_feed", nullable(obj(vec![("type", s("string"))]))),
+            ("bridge_endpoint", nullable(obj(vec![("type", s("string"))]))),
+            ("trigger", nullable(obj(vec![("type", s("string"))]))),
             ("attestation_required", obj(vec![("type", s("boolean"))])),
             ("attestation", nullable(r("AttestationRequirement"))),
         ]),
@@ -2154,7 +2154,7 @@ fn definitions() -> Vec<(String, Json)> {
             ("name", sentence("The tier name.")),
             ("monthly", r("Decimal")),
             ("annual", r("Decimal")),
-            ("limit", s("string")),
+            ("limit", obj(vec![("type", s("string"))])),
         ]),
     );
     push(
@@ -2163,7 +2163,7 @@ fn definitions() -> Vec<(String, Json)> {
             ("billing_model", r("BillingModel")),
             ("trial_days", obj(vec![("type", s("integer")), ("minimum", n(0))])),
             ("metered_rate", r("Decimal")),
-            ("metered_unit", s("string")),
+            ("metered_unit", obj(vec![("type", s("string"))])),
             ("metered_cap", obj(vec![("type", s("integer")), ("minimum", n(0))])),
             ("tiers", arr(r("PricingTier"))),
         ]),

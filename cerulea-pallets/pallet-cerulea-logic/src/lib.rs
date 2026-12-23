@@ -412,6 +412,10 @@ pub mod pallet {
             from: cerulea_blueprint::SchemaVersion,
             /// The schema version after migration.
             to: cerulea_blueprint::SchemaVersion,
+            /// Number of records migrated across all collections in this call.
+            migrated_records: u32,
+            /// True when at least one collection reached `MaxRowsPerRead` and still has unmigrated rows.
+            truncated: bool,
         },
         /// An expression produced a result.
         ExpressionEvaluated {
@@ -561,6 +565,11 @@ pub mod pallet {
         BlueprintAboveBound,
         /// The action writes more record data than one transaction permits.
         RecordChangeLimit,
+        /// The source or target Blueprint schema version is not supported for migration.
+        MigrationVersionUnsupported,
+        /// Rolling back would discard fields introduced in a newer schema version.
+        /// Remove those declarations explicitly before rolling back.
+        RollbackWouldLoseData,
     }
 
     #[pallet::call]
@@ -648,31 +657,67 @@ pub mod pallet {
             );
             let migrated = existing
                 .migrate_schema(target)
-                .map_err(|_| Error::<T>::BlueprintInvalid)?;
+                .map_err(|diag| {
+                    if diag.location.0 == "meta.version.schema" {
+                        Error::<T>::MigrationVersionUnsupported
+                    } else if diag.code == cerulea_blueprint::DiagnosticCode::SchemaVersionMismatch {
+                        Error::<T>::RollbackWouldLoseData
+                    } else {
+                        Error::<T>::BlueprintInvalid
+                    }
+                })?;
             let new_deployment = migrated.blueprint.id().0;
-            ensure!(
-                Installed::<T>::get(new_deployment).is_none(),
-                Error::<T>::BlueprintPresent
-            );
-            T::Schema::register_blueprint(&new_deployment, &migrated.blueprint)?;
-            let substrate = DeploymentSubstrates::<T>::get(deployment)
-                .unwrap_or(migrated.blueprint.meta.substrate);
-            InstalledBy::<T>::insert(new_deployment, &who);
-            DeploymentSubstrates::<T>::insert(new_deployment, substrate);
-            T::Setup::install(&new_deployment, &who, &migrated.blueprint)?;
+            ensure!(new_deployment != deployment, Error::<T>::BlueprintPresent);
+            let target_installed = Installed::<T>::get(new_deployment).is_some();
+            if target_installed {
+                // Allow the original installer to roll back onto their own previously installed
+                // deployment ID while blocking collisions with another account's deployment.
+                ensure!(
+                    InstalledBy::<T>::get(new_deployment).as_ref() == Some(&who),
+                    Error::<T>::BlueprintPresent
+                );
+            } else {
+                T::Schema::register_blueprint(&new_deployment, &migrated.blueprint)?;
+                let substrate = DeploymentSubstrates::<T>::get(deployment)
+                    .unwrap_or(migrated.blueprint.meta.substrate);
+                InstalledBy::<T>::insert(new_deployment, &who);
+                DeploymentSubstrates::<T>::insert(new_deployment, substrate);
+                T::Setup::install(&new_deployment, &who, &migrated.blueprint)?;
+            }
+            let max_rows = T::MaxRowsPerRead::get();
+            let mut migrated_records: u32 = 0;
+            let mut truncated = false;
             for col in &migrated.blueprint.collections {
-                let keys = T::Records::keys(&deployment, &col.id, T::MaxRowsPerRead::get());
+                let keys = T::Records::keys(&deployment, &col.id, max_rows);
+                if u32::try_from(keys.len()).unwrap_or(u32::MAX) >= max_rows {
+                    truncated = true;
+                }
+                let existing_keys: alloc::collections::BTreeSet<_> = if target_installed {
+                    T::Records::keys(&new_deployment, &col.id, max_rows)
+                        .into_iter()
+                        .collect()
+                } else {
+                    alloc::collections::BTreeSet::new()
+                };
                 for key in keys {
+                    if target_installed && existing_keys.contains(&key) {
+                        continue;
+                    }
                     T::Records::migrate_record(&deployment, &new_deployment, &col.id, &who, &key)?;
+                    migrated_records = migrated_records.saturating_add(1);
                 }
             }
-            Installed::<T>::insert(new_deployment, migrated.blueprint);
-            InstalledAt::<T>::insert(new_deployment, frame_system::Pallet::<T>::block_number());
+            if !target_installed {
+                Installed::<T>::insert(new_deployment, migrated.blueprint);
+                InstalledAt::<T>::insert(new_deployment, frame_system::Pallet::<T>::block_number());
+            }
             Self::deposit_event(Event::BlueprintSchemaMigrated {
                 from_deployment: deployment,
                 to_deployment: new_deployment,
                 from: migrated.from,
                 to: migrated.to,
+                migrated_records,
+                truncated,
             });
             Ok(())
         }

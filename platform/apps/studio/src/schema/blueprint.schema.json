@@ -154,7 +154,10 @@
             {
               "type": "null"
             },
-            "A title for the outcome."
+            {
+              "type": "string",
+              "description": "A title for the outcome."
+            }
           ]
         },
         "moduleIds": {
@@ -187,7 +190,10 @@
             {
               "type": "null"
             },
-            "A display name for the module."
+            {
+              "type": "string",
+              "description": "A display name for the module."
+            }
           ]
         },
         "params": {
@@ -3925,7 +3931,9 @@
             {
               "type": "null"
             },
-            "string"
+            {
+              "type": "string"
+            }
           ]
         },
         "environment": {
@@ -3944,7 +3952,9 @@
             {
               "type": "null"
             },
-            "string"
+            {
+              "type": "string"
+            }
           ]
         },
         "oracle_feed": {
@@ -3952,7 +3962,9 @@
             {
               "type": "null"
             },
-            "string"
+            {
+              "type": "string"
+            }
           ]
         },
         "bridge_endpoint": {
@@ -3960,7 +3972,9 @@
             {
               "type": "null"
             },
-            "string"
+            {
+              "type": "string"
+            }
           ]
         },
         "trigger": {
@@ -3968,7 +3982,9 @@
             {
               "type": "null"
             },
-            "string"
+            {
+              "type": "string"
+            }
           ]
         },
         "attestation_required": {
@@ -4295,7 +4311,9 @@
         "annual": {
           "$ref": "#/$defs/Decimal"
         },
-        "limit": "string"
+        "limit": {
+          "type": "string"
+        }
       },
       "required": [
         "name",
@@ -4319,7 +4337,9 @@
         "metered_rate": {
           "$ref": "#/$defs/Decimal"
         },
-        "metered_unit": "string",
+        "metered_unit": {
+          "type": "string"
+        },
         "metered_cap": {
           "type": "integer",
           "minimum": 0

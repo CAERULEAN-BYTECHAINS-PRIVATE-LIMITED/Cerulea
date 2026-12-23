@@ -164,12 +164,13 @@ export const authOptions: NextAuthOptions = {
         }
 
         if (!credentials?.email || !credentials?.password || !credentials?.totpCode) {
-          return null;
+          throw new Error("Enter your email, password, and 6-digit authenticator code.");
         }
         const loginRes = await proxyToCeruleaApis<{
           ok?: boolean;
           accessToken?: string;
           refreshToken?: string;
+          error?: { code?: string; message?: string } | string;
           user?: { id: string; email: string; name?: string | null; isOperator?: boolean };
         }>("/api/auth/login", {
           method: "POST",
@@ -182,8 +183,15 @@ export const authOptions: NextAuthOptions = {
           }),
         });
 
-        if (!loginRes.proxied || !loginRes.ok || !loginRes.data?.accessToken || !loginRes.data?.user) {
-          return null;
+        if (!loginRes.proxied) {
+          throw new Error("Cerulea APIs is unreachable on port 4000. Start platform/apps/apis and retry.");
+        }
+        if (!loginRes.ok || !loginRes.data?.accessToken || !loginRes.data?.user) {
+          const msg =
+            typeof loginRes.data?.error === "string"
+              ? loginRes.data.error
+              : loginRes.data?.error?.message || loginRes.error || "Invalid email, password, or authenticator code.";
+          throw new Error(msg);
         }
 
         const user = loginRes.data.user;

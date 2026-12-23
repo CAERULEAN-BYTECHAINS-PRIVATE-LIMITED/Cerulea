@@ -103,11 +103,15 @@ export async function executeAtomicDeployment(params: {
     durationMs: null,
   });
 
-  const job = await params.queue.enqueue('deployment', {
-    deploymentId: dep.id,
-    projectId: params.projectId,
-    blueprintHash: compiled.blueprintHash,
-  });
+  const job = await params.queue.enqueue(
+    'deployment',
+    {
+      deploymentId: dep.id,
+      projectId: params.projectId,
+      blueprintHash: compiled.blueprintHash,
+    },
+    { idempotencyKey: `deploy:${dep.id}`, maxAttempts: 3 }
+  );
   await params.queue.claim('deployment');
 
   const completedIndexes: number[] = [];

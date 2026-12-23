@@ -1220,7 +1220,7 @@ fn installed_blueprint_migrates_forward_and_rolls_back_on_chain() {
         let keys_after = <State as RecordStore>::keys(&v1_1_deployment, &CollectionId::new("parcel"), 16);
         assert_eq!(keys_after, keys_before);
 
-        // Unsupported schema version is rejected.
+        // Unsupported schema version is rejected with the explicit error variant.
         assert_noop!(
             Logic::migrate_blueprint_schema(
                 RuntimeOrigin::signed(STEWARD),
@@ -1231,7 +1231,16 @@ fn installed_blueprint_migrates_forward_and_rolls_back_on_chain() {
                     patch: 0,
                 },
             ),
-            Error::<Test>::BlueprintInvalid
+            Error::<Test>::MigrationVersionUnsupported
         );
+
+        // Installer rolls back 1.1.0 -> 1.0.0 onto their previously installed v1.0.0 deployment.
+        assert_ok!(Logic::migrate_blueprint_schema(
+            RuntimeOrigin::signed(STEWARD),
+            v1_1_deployment,
+            cerulea_blueprint::migrate::SCHEMA_VERSION_1_0,
+        ));
+        let keys_rolled_back = <State as RecordStore>::keys(&v1_0_deployment, &CollectionId::new("parcel"), 16);
+        assert_eq!(keys_rolled_back, keys_before);
     });
 }

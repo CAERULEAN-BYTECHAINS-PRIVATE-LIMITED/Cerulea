@@ -949,7 +949,7 @@ function events(doc: JsonObject, declaredTypeNames: Set<string>): { definitions:
   for (const [index, raw] of array(doc.events ?? [], '$.events').entries()) {
     const path = `$.events[${index}]`;
     const item = object(raw, path);
-    onlyKeys(item, path, ['name', 'fields']);
+    onlyKeys(item, path, ['name', 'fields', 'audit', 'subscribers', 'summary']);
     const id = name(item.name, `${path}.name`);
     const payload = `${id}_payload`;
     if (declaredTypeNames.has(payload)) {
@@ -963,8 +963,25 @@ function events(doc: JsonObject, declaredTypeNames: Set<string>): { definitions:
       const fieldName = name(field.name, `${fieldPath}.name`);
   return { name: fieldName, ty: typeExpr(field.kind, field.scale, field.target, fieldPath), summary: fieldName };
     });
+    const auditRaw = item.audit ?? 'Keep';
+    if (auditRaw !== 'Keep' && auditRaw !== 'Expire') {
+      throw new BlueprintConversionError(`${path}.audit`, 'Choose Keep or Expire for event audit policy.');
+    }
+    const subscribers = array(item.subscribers ?? [], `${path}.subscribers`).map((rawSub, subIndex) => {
+      const subPath = `${path}.subscribers[${subIndex}]`;
+      const sub = object(rawSub, subPath);
+      onlyKeys(sub, subPath, ['targetKind', 'targetId', 'summary']);
+      const targetKind = sub.targetKind;
+      if (targetKind !== 'Workflow' && targetKind !== 'View' && targetKind !== 'Integration') {
+        throw new BlueprintConversionError(`${subPath}.targetKind`, 'Choose Workflow, View, or Integration.');
+      }
+      const targetId = name(sub.targetId, `${subPath}.targetId`);
+      const summary = typeof sub.summary === 'string' && sub.summary.trim() ? sub.summary.trim() : `${targetKind} ${targetId}`;
+      return { target: { [targetKind]: targetId }, summary };
+    });
+    const summary = typeof item.summary === 'string' && item.summary.trim() ? item.summary.trim() : id;
     payloadTypes.push({ Record: { id: payload, fields, summary: `${id} event payload` } });
-    definitions.push({ id, payload, audit: 'Keep', subscribers: [], summary: id });
+    definitions.push({ id, payload, audit: auditRaw, subscribers, summary });
   }
   return { definitions, payloadTypes };
 }

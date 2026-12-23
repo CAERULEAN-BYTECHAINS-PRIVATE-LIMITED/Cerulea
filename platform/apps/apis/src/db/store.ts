@@ -169,7 +169,7 @@ export interface ApisStore {
     blueprintJson: string,
     blueprintHash: string,
     checkpoint: Omit<CheckpointRow, 'createdAt' | 'updatedAt' | 'rowVersion'>
-  ): Promise<{ updated: boolean; currentVersion: number; project: ProjectRow | null }>;
+  ): Promise<{ updated: boolean; unchanged?: boolean; currentVersion: number; project: ProjectRow | null }>;
   updateProjectBuildState(
     projectId: string,
     buildStateJson: string,
@@ -1413,14 +1413,18 @@ export class PgApisStore implements ApisStore {
     blueprintJson: string,
     blueprintHash: string,
     checkpoint: Omit<CheckpointRow, 'createdAt' | 'updatedAt' | 'rowVersion'>
-  ): Promise<{ updated: boolean; currentVersion: number; project: ProjectRow | null }> {
+  ): Promise<{ updated: boolean; unchanged?: boolean; currentVersion: number; project: ProjectRow | null }> {
     if (checkpoint.projectId !== projectId || checkpoint.contentAddress !== blueprintHash || checkpoint.blueprintJson !== blueprintJson) {
       throw new Error('Blueprint checkpoint does not match the version being saved.');
     }
     const saved = await this.orm.transaction(async (tx) => {
       const rows = await tx.update(pgSchema.projects)
         .set({ blueprintJson, blueprintHash, blueprintVersion: sql`${pgSchema.projects.blueprintVersion} + 1`, updatedAt: new Date(), rowVersion: sql`${pgSchema.projects.rowVersion} + 1` })
-        .where(and(eq(pgSchema.projects.id, projectId), eq(pgSchema.projects.blueprintVersion, expectedVersion)))
+        .where(and(
+          eq(pgSchema.projects.id, projectId),
+          eq(pgSchema.projects.blueprintVersion, expectedVersion),
+          sql`${pgSchema.projects.blueprintHash} <> ${blueprintHash}`
+        ))
         .returning();
       if (!rows[0]) return null;
       await tx.insert(pgSchema.checkpoints).values(checkpoint);
@@ -1431,7 +1435,8 @@ export class PgApisStore implements ApisStore {
       return { updated: true, currentVersion: project.blueprintVersion, project };
     }
     const current = await this.findProjectById(projectId);
-    return { updated: false, currentVersion: current?.blueprintVersion ?? 0, project: current };
+    const unchanged = Boolean(current && current.blueprintVersion === expectedVersion && current.blueprintHash === blueprintHash);
+    return { updated: false, ...(unchanged ? { unchanged: true } : {}), currentVersion: current?.blueprintVersion ?? 0, project: current };
   }
 
   async updateProjectBuildState(projectId: string, buildStateJson: string, status?: string): Promise<ProjectRow | null> {
@@ -2293,14 +2298,14 @@ export class SqliteApisStore implements ApisStore {
     blueprintJson: string,
     blueprintHash: string,
     checkpoint: Omit<CheckpointRow, 'createdAt' | 'updatedAt' | 'rowVersion'>
-  ): Promise<{ updated: boolean; currentVersion: number; project: ProjectRow | null }> {
+  ): Promise<{ updated: boolean; unchanged?: boolean; currentVersion: number; project: ProjectRow | null }> {
     if (checkpoint.projectId !== projectId || checkpoint.contentAddress !== blueprintHash || checkpoint.blueprintJson !== blueprintJson) {
       throw new Error('Blueprint checkpoint does not match the version being saved.');
     }
     const updated = this.db.transaction(() => {
       const info = this.db.prepare(
-        `UPDATE projects SET blueprint_json = ?, blueprint_hash = ?, blueprint_version = blueprint_version + 1, updated_at = datetime('now'), row_version = row_version + 1 WHERE id = ? AND blueprint_version = ?`
-      ).run(blueprintJson, blueprintHash, projectId, expectedVersion);
+        `UPDATE projects SET blueprint_json = ?, blueprint_hash = ?, blueprint_version = blueprint_version + 1, updated_at = datetime('now'), row_version = row_version + 1 WHERE id = ? AND blueprint_version = ? AND blueprint_hash != ?`
+      ).run(blueprintJson, blueprintHash, projectId, expectedVersion, blueprintHash);
       if (info.changes === 0) return false;
       this.db.prepare(
         `INSERT INTO checkpoints (id, project_id, content_address, blueprint_json, patch_json, cause, author_id, author_kind, label) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
@@ -2308,7 +2313,8 @@ export class SqliteApisStore implements ApisStore {
       return true;
     })();
     const current = await this.findProjectById(projectId);
-    return { updated, currentVersion: current?.blueprintVersion ?? 0, project: current };
+    const unchanged = !updated && Boolean(current && current.blueprintVersion === expectedVersion && current.blueprintHash === blueprintHash);
+    return { updated, ...(unchanged ? { unchanged: true } : {}), currentVersion: current?.blueprintVersion ?? 0, project: current };
   }
 
   async updateProjectBuildState(projectId: string, buildStateJson: string, status?: string): Promise<ProjectRow | null> {

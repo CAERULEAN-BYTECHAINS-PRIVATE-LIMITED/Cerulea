@@ -3,9 +3,50 @@
 import React, { useState } from 'react';
 import { EmptyState, Modal } from './SharedStates';
 
+export interface OrgUnitModel {
+  id: string;
+  name: string;
+  parent?: string;
+}
+
+export interface CredentialModel {
+  id: string;
+  issuerKind: 'issuerUnit' | 'issuerRole' | 'externalAuthority';
+  issuerValue: string;
+  untilRevoked: boolean;
+  validityMillis?: number;
+  attests: string;
+}
+
+export interface DelegationModel {
+  id: string;
+  from: string;
+  to: string;
+  scope: string[];
+  maximumMillis: number;
+}
+
+export interface PermissionCell {
+  read: boolean;
+  /** Legacy draft alias mapped to create/update on export. */
+  write?: boolean;
+  create?: boolean;
+  update?: boolean;
+  delete: boolean;
+  /** Optional field-level allowlist (empty = every field). */
+  fields?: string[];
+  /** Optional row-level JSON predicate expression (e.g. {"Field":"owner"}). */
+  rowFilter?: string;
+}
+
 export interface RolePermissionMatrix {
   roles: string[];
-  permissions: Record<string, Record<string, { read: boolean; write: boolean; delete: boolean }>>;
+  permissions: Record<string, Record<string, PermissionCell>>;
+  units?: OrgUnitModel[];
+  roleUnits?: Record<string, string>;
+  credentials?: CredentialModel[];
+  roleCredentials?: Record<string, string[]>;
+  delegations?: DelegationModel[];
 }
 
 export function Step3BAccessRolesScreen({
@@ -25,6 +66,80 @@ export function Step3BAccessRolesScreen({
 }) {
   const [showRoleModal, setShowRoleModal] = useState(false);
   const [roleName, setRoleName] = useState('');
+  const [unitId, setUnitId] = useState('');
+  const [unitParent, setUnitParent] = useState('');
+  const [credId, setCredId] = useState('');
+  const [credIssuerKind, setCredIssuerKind] = useState<CredentialModel['issuerKind']>('externalAuthority');
+  const [credIssuerValue, setCredIssuerValue] = useState('');
+  const [credUntilRevoked, setCredUntilRevoked] = useState(true);
+  const [credValidityMs, setCredValidityMs] = useState('86400000');
+  const [credAttests, setCredAttests] = useState('');
+  const [delId, setDelId] = useState('');
+  const [delFrom, setDelFrom] = useState('');
+  const [delTo, setDelTo] = useState('');
+  const [delScope, setDelScope] = useState('');
+  const [delMaxMs, setDelMaxMs] = useState('3600000');
+
+  const units = value.units || [];
+  const credentials = value.credentials || [];
+  const delegations = value.delegations || [];
+  const roleUnits = value.roleUnits || {};
+  const roleCredentials = value.roleCredentials || {};
+
+  const toSlug = (raw: string) => raw.trim().toLowerCase().replace(/[^a-z0-9_]+/g, '_').replace(/^_+|_+$/g, '');
+
+  const addUnit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const id = toSlug(unitId);
+    if (!id || units.some((u) => u.id === id)) return;
+    onChange({
+      ...value,
+      units: [...units, { id, name: unitId.trim(), ...(unitParent ? { parent: unitParent } : {}) }],
+    });
+    setUnitId('');
+    setUnitParent('');
+  };
+
+  const addCredential = (e: React.FormEvent) => {
+    e.preventDefault();
+    const id = toSlug(credId);
+    const issuerVal = toSlug(credIssuerValue);
+    if (!id || !issuerVal || !credAttests.trim() || credentials.some((c) => c.id === id)) return;
+    const ms = Math.floor(Number(credValidityMs) || 0);
+    if (!credUntilRevoked && ms <= 0) return;
+    onChange({
+      ...value,
+      credentials: [
+        ...credentials,
+        {
+          id,
+          issuerKind: credIssuerKind,
+          issuerValue: issuerVal,
+          untilRevoked: credUntilRevoked,
+          ...(!credUntilRevoked ? { validityMillis: ms } : {}),
+          attests: credAttests.trim(),
+        },
+      ],
+    });
+    setCredId('');
+    setCredIssuerValue('');
+    setCredAttests('');
+  };
+
+  const addDelegation = (e: React.FormEvent) => {
+    e.preventDefault();
+    const id = toSlug(delId);
+    const maxMs = Math.floor(Number(delMaxMs) || 0);
+    const scopeList = delScope.split(',').map(toSlug).filter(Boolean);
+    if (!id || !delFrom || !delTo || delFrom === delTo || maxMs <= 0 || scopeList.length === 0) return;
+    if (delegations.some((d) => d.id === id)) return;
+    onChange({
+      ...value,
+      delegations: [...delegations, { id, from: delFrom, to: delTo, scope: scopeList, maximumMillis: maxMs }],
+    });
+    setDelId('');
+    setDelScope('');
+  };
 
   const addRole = (e: React.FormEvent) => {
     e.preventDefault();
@@ -38,16 +153,41 @@ export function Step3BAccessRolesScreen({
     setShowRoleModal(false);
   };
 
-  const togglePerm = (role: string, col: string, key: 'read' | 'write' | 'delete') => {
+  const togglePerm = (role: string, col: string, key: 'read' | 'create' | 'update' | 'delete') => {
     const roleMap = value.permissions[role] || {};
-    const cur = roleMap[col] || { read: false, write: false, delete: false };
+    const cur = roleMap[col] || { read: false, create: false, update: false, delete: false };
+    const currentVal =
+      key === 'create' || key === 'update'
+        ? Boolean(cur[key] ?? cur.write)
+        : Boolean(cur[key]);
     onChange({
       ...value,
       permissions: {
         ...value.permissions,
         [role]: {
           ...roleMap,
-          [col]: { ...cur, [key]: !cur[key] },
+          [col]: {
+            ...cur,
+            create: cur.create ?? Boolean(cur.write),
+            update: cur.update ?? Boolean(cur.write),
+            [key]: !currentVal,
+            write: undefined,
+          },
+        },
+      },
+    });
+  };
+
+  const updateCellMeta = (role: string, col: string, patch: Pick<PermissionCell, 'fields' | 'rowFilter'>) => {
+    const roleMap = value.permissions[role] || {};
+    const cur = roleMap[col] || { read: false, create: false, update: false, delete: false };
+    onChange({
+      ...value,
+      permissions: {
+        ...value.permissions,
+        [role]: {
+          ...roleMap,
+          [col]: { ...cur, ...patch },
         },
       },
     });
@@ -106,16 +246,46 @@ export function Step3BAccessRolesScreen({
                     <tr key={c}>
                       <td className="font-mono" style={{ fontWeight: 600 }}>{c}</td>
                       {value.roles.map((r) => {
-                        const cell = value.permissions[r]?.[c] || { read: false, write: false, delete: false };
+                        const cell = value.permissions[r]?.[c] || { read: false, create: false, update: false, delete: false };
+                        const flags: Array<{ k: 'read' | 'create' | 'update' | 'delete'; label: string; checked: boolean }> = [
+                          { k: 'read', label: 'R', checked: Boolean(cell.read) },
+                          { k: 'create', label: 'C', checked: Boolean(cell.create ?? cell.write) },
+                          { k: 'update', label: 'U', checked: Boolean(cell.update ?? cell.write) },
+                          { k: 'delete', label: 'D', checked: Boolean(cell.delete) },
+                        ];
                         return (
                           <td key={r}>
-                            <div className="cs-row" style={{ gap: 8 }}>
-                              {(['read', 'write', 'delete'] as const).map((k) => (
-                                <label key={k} style={{ fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                                  <input type="checkbox" checked={cell[k]} onChange={() => togglePerm(r, c, k)} />
-                                  {k[0].toUpperCase()}
-                                </label>
-                              ))}
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                              <div className="cs-row" style={{ gap: 8 }}>
+                                {flags.map((f) => (
+                                  <label key={f.k} style={{ fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                                    <input type="checkbox" checked={f.checked} onChange={() => togglePerm(r, c, f.k)} />
+                                    {f.label}
+                                  </label>
+                                ))}
+                              </div>
+                              <input
+                                className="cs-input font-mono"
+                                style={{ fontSize: 11, padding: '3px 6px' }}
+                                placeholder="Fields (blank=all)"
+                                title="Field-level allowlist (comma-separated)"
+                                value={(cell.fields || []).join(', ')}
+                                onChange={(e) => {
+                                  const nextFields = e.target.value
+                                    .split(',')
+                                    .map((s) => s.trim().toLowerCase().replace(/[^a-z0-9_.]+/g, '_'))
+                                    .filter(Boolean);
+                                  updateCellMeta(r, c, { fields: nextFields.length > 0 ? nextFields : undefined });
+                                }}
+                              />
+                              <input
+                                className="cs-input font-mono"
+                                style={{ fontSize: 11, padding: '3px 6px' }}
+                                placeholder='Row filter JSON'
+                                title='Optional typed predicate JSON with 1 key'
+                                value={cell.rowFilter || ''}
+                                onChange={(e) => updateCellMeta(r, c, { rowFilter: e.target.value.trim() ? e.target.value : undefined })}
+                              />
                             </div>
                           </td>
                         );
@@ -125,6 +295,155 @@ export function Step3BAccessRolesScreen({
                 </tbody>
               </table>
             </div>
+          )}
+        </section>
+
+        <section style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <h2 className="st-title-lg">Organisational Units & Role Assignment</h2>
+          <form onSubmit={addUnit} className="cs-row" style={{ flexWrap: 'wrap', gap: 8 }}>
+            <input className="cs-input font-mono" style={{ width: 200 }} placeholder="Unit name (e.g. finance_ops)" value={unitId} onChange={(e) => setUnitId(e.target.value)} />
+            <select className="cs-select" style={{ width: 180 }} value={unitParent} onChange={(e) => setUnitParent(e.target.value)}>
+              <option value="">Root unit (no parent)</option>
+              {units.map((u) => <option key={u.id} value={u.id}>{u.id}</option>)}
+            </select>
+            <button type="submit" className="st-btn-outline">Add Unit</button>
+          </form>
+          {units.length > 0 ? (
+            <div className="cs-row" style={{ flexWrap: 'wrap', gap: 6 }}>
+              {units.map((u) => (
+                <span key={u.id} className="st-chip font-mono" style={{ fontSize: 12 }}>
+                  {u.id}{u.parent ? ` (parent: ${u.parent})` : ''}
+                </span>
+              ))}
+            </div>
+          ) : (
+            <p className="cs-help">No organisational units defined yet.</p>
+          )}
+          {value.roles.length > 0 && units.length > 0 ? (
+            <div className="st-grid-3" style={{ gap: 10 }}>
+              {value.roles.map((r) => (
+                <label key={r} className="cs-field">
+                  <span className="cs-label font-mono">{r} unit</span>
+                  <select
+                    className="cs-select"
+                    value={roleUnits[r] || ''}
+                    onChange={(e) => {
+                      const nextUnits = { ...roleUnits };
+                      if (e.target.value) nextUnits[r] = e.target.value;
+                      else delete nextUnits[r];
+                      onChange({ ...value, roleUnits: nextUnits });
+                    }}
+                  >
+                    <option value="">Deployment-wide</option>
+                    {units.map((u) => <option key={u.id} value={u.id}>{u.id}</option>)}
+                  </select>
+                </label>
+              ))}
+            </div>
+          ) : null}
+        </section>
+
+        <section style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <h2 className="st-title-lg">Credential Requirements</h2>
+          <form onSubmit={addCredential} className="cs-row" style={{ flexWrap: 'wrap', gap: 8 }}>
+            <input className="cs-input font-mono" style={{ width: 160 }} placeholder="Credential ID" value={credId} onChange={(e) => setCredId(e.target.value)} />
+            <select className="cs-select" style={{ width: 170 }} value={credIssuerKind} onChange={(e) => setCredIssuerKind(e.target.value as CredentialModel['issuerKind'])}>
+              <option value="externalAuthority">External Authority</option>
+              <option value="issuerUnit">Issuer Unit</option>
+              <option value="issuerRole">Issuer Role</option>
+            </select>
+            <input className="cs-input font-mono" style={{ width: 160 }} placeholder="Issuer name" value={credIssuerValue} onChange={(e) => setCredIssuerValue(e.target.value)} />
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
+              <input type="checkbox" checked={credUntilRevoked} onChange={(e) => setCredUntilRevoked(e.target.checked)} />
+              Until revoked
+            </label>
+            {!credUntilRevoked ? (
+              <input type="number" min={1} className="cs-input" style={{ width: 130 }} placeholder="Validity (ms)" value={credValidityMs} onChange={(e) => setCredValidityMs(e.target.value)} />
+            ) : null}
+            <input className="cs-input" style={{ flex: 1, minWidth: 160 }} placeholder="What this credential attests" value={credAttests} onChange={(e) => setCredAttests(e.target.value)} />
+            <button type="submit" className="st-btn-outline">Add Credential</button>
+          </form>
+          {credentials.length > 0 ? (
+            <div className="cs-table-wrap">
+              <table className="cs-table">
+                <thead>
+                  <tr><th>Credential</th><th>Issuer</th><th>Validity</th><th>Attests</th><th>Required By Roles</th></tr>
+                </thead>
+                <tbody>
+                  {credentials.map((cred) => (
+                    <tr key={cred.id}>
+                      <td className="font-mono">{cred.id}</td>
+                      <td className="font-mono">{cred.issuerKind}: {cred.issuerValue}</td>
+                      <td>{cred.untilRevoked ? 'Until revoked' : `${cred.validityMillis} ms`}</td>
+                      <td>{cred.attests}</td>
+                      <td>
+                        <div className="cs-row" style={{ flexWrap: 'wrap', gap: 8 }}>
+                          {value.roles.map((r) => {
+                            const list = roleCredentials[r] || [];
+                            const checked = list.includes(cred.id);
+                            return (
+                              <label key={r} style={{ fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() => {
+                                    const nextList = checked ? list.filter((x) => x !== cred.id) : [...list, cred.id];
+                                    onChange({ ...value, roleCredentials: { ...roleCredentials, [r]: nextList } });
+                                  }}
+                                />
+                                {r}
+                              </label>
+                            );
+                          })}
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <p className="cs-help">No credential requirements declared yet.</p>
+          )}
+        </section>
+
+        <section style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <h2 className="st-title-lg">Delegation Chains (Scope & Expiry)</h2>
+          <form onSubmit={addDelegation} className="cs-row" style={{ flexWrap: 'wrap', gap: 8 }}>
+            <input className="cs-input font-mono" style={{ width: 150 }} placeholder="Rule ID" value={delId} onChange={(e) => setDelId(e.target.value)} />
+            <select className="cs-select" style={{ width: 140 }} value={delFrom} onChange={(e) => setDelFrom(e.target.value)}>
+              <option value="">From role...</option>
+              {value.roles.map((r) => <option key={r} value={r}>{r}</option>)}
+            </select>
+            <select className="cs-select" style={{ width: 140 }} value={delTo} onChange={(e) => setDelTo(e.target.value)}>
+              <option value="">To role...</option>
+              {value.roles.map((r) => <option key={r} value={r}>{r}</option>)}
+            </select>
+            <input className="cs-input font-mono" style={{ flex: 1, minWidth: 160 }} placeholder="Scoped actions (comma-separated)" value={delScope} onChange={(e) => setDelScope(e.target.value)} />
+            <input type="number" min={1} className="cs-input" style={{ width: 140 }} placeholder="Max expiry (ms)" value={delMaxMs} onChange={(e) => setDelMaxMs(e.target.value)} />
+            <button type="submit" className="st-btn-outline">Add Delegation</button>
+          </form>
+          {delegations.length > 0 ? (
+            <div className="cs-table-wrap">
+              <table className="cs-table">
+                <thead>
+                  <tr><th>Rule ID</th><th>From</th><th>To</th><th>Scope (Actions)</th><th>Max Expiry</th></tr>
+                </thead>
+                <tbody>
+                  {delegations.map((d) => (
+                    <tr key={d.id}>
+                      <td className="font-mono">{d.id}</td>
+                      <td className="font-mono">{d.from}</td>
+                      <td className="font-mono">{d.to}</td>
+                      <td className="font-mono">{d.scope.join(', ')}</td>
+                      <td className="tabular-nums">{d.maximumMillis} ms</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <p className="cs-help">No delegation rules defined yet.</p>
           )}
         </section>
 

@@ -265,12 +265,240 @@ export function blake2b256Hex(input: string | Uint8Array): string {
  * Note: for exact byte-for-byte parity with chain SCALE-encoded addresses,
  * callers should prefer the authoritative hash returned by `cerulea-blueprint`.
  */
+function sortArrayByKey(arr: unknown[], keys: string[]): unknown[] {
+  return [...arr].sort((a, b) => {
+    const ka = keyOfItem(a, keys);
+    const kb = keyOfItem(b, keys);
+    return ka < kb ? -1 : ka > kb ? 1 : 0;
+  });
+}
+
+function keyOfItem(item: unknown, keys: string[]): string {
+  if (item && typeof item === 'object' && !Array.isArray(item)) {
+    const rec = item as Record<string, unknown>;
+    const parts = keys
+      .map((k) => rec[k])
+      .filter((v) => v !== undefined && v !== null)
+      .map((v) => String(v));
+    if (parts.length > 0) return parts.join('\u0000');
+  }
+  return canonicalJsonStringify(item);
+}
+
+/**
+ * Mirror `cerulea-blueprint::address::canonicalise` on JSON Blueprint documents (`BLP-004`, `BLP-031`):
+ * - Normalizes `meta.substrate` to `'Native'` so delivery target never alters model identity.
+ * - Sorts all unordered sets deterministically while keeping ordered sequences (e.g. `effects`, `compensation`, `stages`) intact.
+ */
+function canonicalizeBlueprintObject(input: unknown): unknown {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    return input;
+  }
+  const src = input as Record<string, unknown>;
+  const out: Record<string, unknown> = { ...src };
+
+  if (src.meta && typeof src.meta === 'object' && !Array.isArray(src.meta)) {
+    out.meta = { ...(src.meta as Record<string, unknown>), substrate: 'Native' };
+  }
+  if (Array.isArray(src.types)) out.types = sortArrayByKey(src.types, ['id', 'name']);
+  if (Array.isArray(src.collections)) {
+    out.collections = sortArrayByKey(
+      src.collections.map((col) => {
+        if (!col || typeof col !== 'object' || Array.isArray(col)) return col;
+        const c = { ...(col as Record<string, unknown>) };
+        if (Array.isArray(c.indexes)) c.indexes = sortArrayByKey(c.indexes, ['name', 'id']);
+        return c;
+      }),
+      ['id', 'name']
+    );
+  }
+  if (Array.isArray(src.encrypted_fields)) {
+    out.encrypted_fields = sortArrayByKey(
+      src.encrypted_fields.map((p) => {
+        if (!p || typeof p !== 'object' || Array.isArray(p)) return p;
+        const policy = { ...(p as Record<string, unknown>) };
+        if (Array.isArray(policy.key_holders)) policy.key_holders = sortArrayByKey(policy.key_holders, []);
+        return policy;
+      }),
+      ['collection', 'field']
+    );
+  }
+  if (src.identities && typeof src.identities === 'object' && !Array.isArray(src.identities)) {
+    const id = { ...(src.identities as Record<string, unknown>) };
+    if (Array.isArray(id.units)) id.units = sortArrayByKey(id.units, ['id', 'name']);
+    if (Array.isArray(id.roles)) {
+      id.roles = sortArrayByKey(
+        id.roles.map((r) => {
+          if (!r || typeof r !== 'object' || Array.isArray(r)) return r;
+          const role = { ...(r as Record<string, unknown>) };
+          if (Array.isArray(role.requires)) role.requires = sortArrayByKey(role.requires, []);
+          return role;
+        }),
+        ['id', 'name']
+      );
+    }
+    if (Array.isArray(id.credentials)) id.credentials = sortArrayByKey(id.credentials, ['id', 'name']);
+    if (Array.isArray(id.delegations)) {
+      id.delegations = sortArrayByKey(
+        id.delegations.map((d) => {
+          if (!d || typeof d !== 'object' || Array.isArray(d)) return d;
+          const del = { ...(d as Record<string, unknown>) };
+          if (Array.isArray(del.scope)) del.scope = sortArrayByKey(del.scope, []);
+          return del;
+        }),
+        ['id', 'name']
+      );
+    }
+    out.identities = id;
+  }
+  if (Array.isArray(src.permissions)) {
+    out.permissions = sortArrayByKey(src.permissions, ['role', 'collection', 'action']);
+  } else if (src.permissions && typeof src.permissions === 'object') {
+    const perm = { ...(src.permissions as Record<string, unknown>) };
+    if (Array.isArray(perm.entries)) {
+      perm.entries = sortArrayByKey(
+        perm.entries.map((e) => {
+          if (!e || typeof e !== 'object' || Array.isArray(e)) return e;
+          const entry = { ...(e as Record<string, unknown>) };
+          if (Array.isArray(entry.purposes)) entry.purposes = sortArrayByKey(entry.purposes, []);
+          return entry;
+        }),
+        ['role', 'collection', 'action']
+      );
+    }
+    out.permissions = perm;
+  }
+  if (src.rules && typeof src.rules === 'object' && !Array.isArray(src.rules)) {
+    const rules = { ...(src.rules as Record<string, unknown>) };
+    if (Array.isArray(rules.invariants)) rules.invariants = sortArrayByKey(rules.invariants, ['id', 'name']);
+    if (Array.isArray(rules.preconditions)) rules.preconditions = sortArrayByKey(rules.preconditions, ['id', 'name']);
+    out.rules = rules;
+  } else if (Array.isArray(src.rules)) {
+    out.rules = sortArrayByKey(src.rules, ['id', 'name']);
+  }
+  if (Array.isArray(src.actions)) {
+    out.actions = sortArrayByKey(
+      src.actions.map((a) => {
+        if (!a || typeof a !== 'object' || Array.isArray(a)) return a;
+        const act = { ...(a as Record<string, unknown>) };
+        if (Array.isArray(act.emits)) act.emits = sortArrayByKey(act.emits, []);
+        if (Array.isArray(act.roles)) act.roles = sortArrayByKey(act.roles, []);
+        if (Array.isArray(act.preconditions)) act.preconditions = sortArrayByKey(act.preconditions, []);
+        return act;
+      }),
+      ['id', 'name']
+    );
+  }
+  if (Array.isArray(src.workflows)) {
+    out.workflows = sortArrayByKey(
+      src.workflows.map((w) => {
+        if (!w || typeof w !== 'object' || Array.isArray(w)) return w;
+        const wf = { ...(w as Record<string, unknown>) };
+        if (Array.isArray(wf.states)) wf.states = sortArrayByKey(wf.states, ['id', 'name']);
+        if (Array.isArray(wf.transitions)) {
+          wf.transitions = sortArrayByKey(
+            wf.transitions.map((t) => {
+              if (!t || typeof t !== 'object' || Array.isArray(t)) return t;
+              const tr = { ...(t as Record<string, unknown>) };
+              if (Array.isArray(tr.roles)) tr.roles = sortArrayByKey(tr.roles, []);
+              return tr;
+            }),
+            ['id', 'name']
+          );
+        }
+        if (Array.isArray(wf.timers)) wf.timers = sortArrayByKey(wf.timers, ['id', 'name']);
+        if (Array.isArray(wf.deadlines)) wf.deadlines = sortArrayByKey(wf.deadlines, ['id', 'name']);
+        return wf;
+      }),
+      ['id', 'name']
+    );
+  }
+  if (Array.isArray(src.events)) {
+    out.events = sortArrayByKey(
+      src.events.map((e) => {
+        if (!e || typeof e !== 'object' || Array.isArray(e)) return e;
+        const ev = { ...(e as Record<string, unknown>) };
+        if (Array.isArray(ev.subscribers)) ev.subscribers = sortArrayByKey(ev.subscribers, []);
+        return ev;
+      }),
+      ['id', 'name']
+    );
+  }
+  if (Array.isArray(src.views)) {
+    out.views = sortArrayByKey(
+      src.views.map((v) => {
+        if (!v || typeof v !== 'object' || Array.isArray(v)) return v;
+        const vw = { ...(v as Record<string, unknown>) };
+        if (Array.isArray(vw.purposes)) vw.purposes = sortArrayByKey(vw.purposes, []);
+        if (Array.isArray(vw.roles)) vw.roles = sortArrayByKey(vw.roles, []);
+        return vw;
+      }),
+      ['id', 'name']
+    );
+  }
+  if (src.integrations && typeof src.integrations === 'object' && !Array.isArray(src.integrations)) {
+    const intg = { ...(src.integrations as Record<string, unknown>) };
+    if (Array.isArray(intg.feeds)) intg.feeds = sortArrayByKey(intg.feeds, ['id', 'name']);
+    if (Array.isArray(intg.bridges)) intg.bridges = sortArrayByKey(intg.bridges, ['id', 'name']);
+    if (Array.isArray(intg.triggers)) intg.triggers = sortArrayByKey(intg.triggers, ['id', 'name']);
+    if (Array.isArray(intg.providers)) intg.providers = sortArrayByKey(intg.providers, ['id', 'name']);
+    out.integrations = intg;
+  }
+  if (src.governance && typeof src.governance === 'object' && !Array.isArray(src.governance)) {
+    const gov = { ...(src.governance as Record<string, unknown>) };
+    if (gov.authority && typeof gov.authority === 'object' && !Array.isArray(gov.authority)) {
+      const auth = { ...(gov.authority as Record<string, unknown>) };
+      if (Array.isArray(auth.roles)) auth.roles = sortArrayByKey(auth.roles, []);
+      gov.authority = auth;
+    }
+    if (Array.isArray(gov.quorum)) gov.quorum = sortArrayByKey(gov.quorum, ['class']);
+    out.governance = gov;
+  }
+  if (Array.isArray(src.blocks)) out.blocks = sortArrayByKey(src.blocks, ['id', 'name']);
+  if (src.economics && typeof src.economics === 'object' && !Array.isArray(src.economics)) {
+    const econ = { ...(src.economics as Record<string, unknown>) };
+    if (Array.isArray(econ.sheets)) econ.sheets = sortArrayByKey(econ.sheets, ['collection']);
+    if (Array.isArray(econ.amounts)) econ.amounts = sortArrayByKey(econ.amounts, ['action']);
+    if (Array.isArray(econ.limits)) econ.limits = sortArrayByKey(econ.limits, ['role']);
+    if (econ.commercial && typeof econ.commercial === 'object' && !Array.isArray(econ.commercial)) {
+      const comm = { ...(econ.commercial as Record<string, unknown>) };
+      if (comm.revenue && typeof comm.revenue === 'object' && !Array.isArray(comm.revenue)) {
+        const rev = { ...(comm.revenue as Record<string, unknown>) };
+        if (Array.isArray(rev.tiers)) rev.tiers = sortArrayByKey(rev.tiers, ['name']);
+        comm.revenue = rev;
+      }
+      econ.commercial = comm;
+    }
+    out.economics = econ;
+  }
+  if (src.composition && typeof src.composition === 'object' && !Array.isArray(src.composition)) {
+    const comp = { ...(src.composition as Record<string, unknown>) };
+    if (Array.isArray(comp.outcomes)) {
+      comp.outcomes = sortArrayByKey(
+        comp.outcomes.map((o) => {
+          if (!o || typeof o !== 'object' || Array.isArray(o)) return o;
+          const item = { ...(o as Record<string, unknown>) };
+          if (Array.isArray(item.module_ids)) item.module_ids = sortArrayByKey(item.module_ids, []);
+          return item;
+        }),
+        ['id', 'name']
+      );
+    }
+    if (Array.isArray(comp.modules)) comp.modules = sortArrayByKey(comp.modules, ['id', 'name']);
+    if (Array.isArray(comp.links)) comp.links = sortArrayByKey(comp.links, []);
+    if (Array.isArray(comp.contributions)) comp.contributions = sortArrayByKey(comp.contributions, []);
+    out.composition = comp;
+  }
+  return out;
+}
+
 export function blueprintContentAddress(blueprint: unknown): string {
   const prefix = Buffer.concat([
     Buffer.from(BLUEPRINT_DOMAIN, 'utf8'),
     Buffer.from([BLUEPRINT_ADDRESS_VERSION]),
   ]);
-  const payload = Buffer.from(canonicalJsonStringify(blueprint), 'utf8');
+  const normalized = canonicalizeBlueprintObject(blueprint);
+  const payload = Buffer.from(canonicalJsonStringify(normalized), 'utf8');
   return blake2b256Hex(Buffer.concat([prefix, payload]));
 }
 

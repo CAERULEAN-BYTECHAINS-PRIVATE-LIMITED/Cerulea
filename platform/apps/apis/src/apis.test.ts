@@ -2137,4 +2137,49 @@ describe('Cerulea APIs control plane', () => {
     expect(report.projectsCreated).toBeGreaterThan(0);
     expect(fsMod.existsSync(pathMod.join(runDir, 'migration-report.json'))).toBe(true);
   });
+
+  it('produces identical canonical content addresses regardless of unordered array/key order or substrate (BLP-004, BLP-031)', async () => {
+    const { blueprintContentAddress } = await import('./security/crypto.js');
+    const a = {
+      meta: { name: 'Ledger', substrate: 'Native', version: { schema: '1.2.0' } },
+      collections: [
+        { id: 'transfers', indexes: [{ name: 'idx_b' }, { name: 'idx_a' }] },
+        { id: 'accounts', indexes: [] },
+      ],
+      actions: [
+        { id: 'settle', roles: ['admin', 'member'], effects: [{ kind: 'insert' }, { kind: 'emit' }] },
+        { id: 'open', roles: ['member'], effects: [] },
+      ],
+      economics: {
+        commercial: {
+          revenue: { tiers: [{ name: 'pro', monthly: 99 }, { name: 'starter', monthly: 19 }] },
+        },
+      },
+    };
+    const b = {
+      economics: {
+        commercial: {
+          revenue: { tiers: [{ monthly: 19, name: 'starter' }, { monthly: 99, name: 'pro' }] },
+        },
+      },
+      actions: [
+        { effects: [], roles: ['member'], id: 'open' },
+        { effects: [{ kind: 'insert' }, { kind: 'emit' }], roles: ['member', 'admin'], id: 'settle' },
+      ],
+      collections: [
+        { indexes: [], id: 'accounts' },
+        { indexes: [{ name: 'idx_a' }, { name: 'idx_b' }], id: 'transfers' },
+      ],
+      meta: { version: { schema: '1.2.0' }, substrate: 'Evm', name: 'Ledger' },
+    };
+    const reorderedEffect = {
+      ...a,
+      actions: [
+        { id: 'settle', roles: ['admin', 'member'], effects: [{ kind: 'emit' }, { kind: 'insert' }] },
+        { id: 'open', roles: ['member'], effects: [] },
+      ],
+    };
+    expect(blueprintContentAddress(a)).toBe(blueprintContentAddress(b));
+    expect(blueprintContentAddress(a)).not.toBe(blueprintContentAddress(reorderedEffect));
+  });
 });

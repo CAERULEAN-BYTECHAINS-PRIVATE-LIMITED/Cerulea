@@ -111,6 +111,7 @@ export async function POST(req: NextRequest) {
       'views',
       'integrations',
       'governance',
+      'economics',
     ] as const;
     const canonicalBlueprint: Record<string, any> = {};
     for (const key of CANONICAL_KEYS) {
