@@ -316,6 +316,26 @@ export function SidebarAppShell({
   children: React.ReactNode;
 }) {
   const pathname = usePathname() || '';
+  const { data: session, status } = useSession();
+
+  useEffect(() => {
+    if (status === 'unauthenticated' || (status === 'authenticated' && !session?.accessToken)) {
+      if (typeof window !== 'undefined') {
+        const next = `${window.location.pathname}${window.location.search || ''}`;
+        window.location.replace(`/auth/login?next=${encodeURIComponent(next)}`);
+      }
+    }
+  }, [status, session?.accessToken]);
+
+  if (status === 'loading' || status === 'unauthenticated' || !session?.accessToken) {
+    return (
+      <div className="st-page" style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+        <span className="cs-help">
+          {status === 'loading' ? 'Checking session...' : 'Redirecting to sign in...'}
+        </span>
+      </div>
+    );
+  }
 
   return (
     <div className="cs-shell">

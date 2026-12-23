@@ -139,6 +139,24 @@ export async function POST(req: NextRequest) {
     ]);
 
     if (resolvedProjectId && parsed?.deploymentId) {
+      let genesisHash: string | undefined;
+      try {
+        const gRes = await fetch(rpcUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'chain_getBlockHash', params: [0] }),
+          signal: AbortSignal.timeout(2000),
+        });
+        if (gRes.ok) {
+          const gJson = (await gRes.json()) as { result?: unknown };
+          if (typeof gJson.result === 'string' && /^0x[0-9a-fA-F]{64}$/.test(gJson.result)) {
+            genesisHash = gJson.result;
+          }
+        }
+      } catch {
+        // Leave genesisHash unset if the RPC does not respond
+      }
+
       const saved = await proxyToCeruleaApis(
         `/api/projects/${encodeURIComponent(resolvedProjectId)}/build-state`,
         {
@@ -152,6 +170,7 @@ export async function POST(req: NextRequest) {
               rpcUrl,
               deploymentId: parsed.deploymentId,
               txHash: parsed.txHash,
+              ...(genesisHash ? { genesisHash } : {}),
               sourceBlueprintHash: row.blueprintHash,
               sourceBlueprintVersion: row.blueprintVersion,
             },

@@ -1267,7 +1267,7 @@ export async function handlePlatformRoutes(
   const defaultRpcClient = ctx.config.chainRpcUrl ? new CeruleaNodeRpcClient(ctx.config.chainRpcUrl) : null;
 
   if (method === 'GET' && pathname === '/api/explorer/chains') {
-    const chains: Array<{ id: string; label: string; kind: 'public' | 'private'; deploymentId?: string }> = [];
+    const chains: Array<{ id: string; label: string; kind: 'public' | 'private'; deploymentId?: string; rpcUrl?: string }> = [];
     if (ctx.config.chainRpcUrl) {
       chains.push({ id: 'public', label: 'Public Chain', kind: 'public' });
     }
@@ -1288,6 +1288,7 @@ export async function handlePlatformRoutes(
             label: `${proj.name || d.id} (Private)`,
             kind: 'private',
             deploymentId: d.id,
+            rpcUrl: liveNode.rpcUrl,
           });
         }
       }

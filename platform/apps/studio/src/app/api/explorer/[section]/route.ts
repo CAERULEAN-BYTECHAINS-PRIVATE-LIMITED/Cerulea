@@ -4,6 +4,7 @@ import { forwardToCeruleaApis } from '@/lib/cerulea-apis';
 export const dynamic = 'force-dynamic';
 
 const ALLOWED_SECTIONS = new Set([
+  'chains',
   'overview',
   'blocks',
   'transactions',

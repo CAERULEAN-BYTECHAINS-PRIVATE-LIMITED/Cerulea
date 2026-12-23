@@ -24,6 +24,14 @@ export async function fetchJson<T = unknown>(
     const body = isJson ? await res.json().catch(() => null) : null;
 
     if (!res.ok) {
+      if (res.status === 401 && typeof window !== 'undefined') {
+        const path = window.location.pathname || '/';
+        const isPublicPage = path.startsWith('/auth/') || path === '/' || path.startsWith('/pricing') || path.startsWith('/explorer');
+        if (!isPublicPage) {
+          const next = `${window.location.pathname}${window.location.search || ''}`;
+          window.location.replace(`/auth/login?next=${encodeURIComponent(next)}`);
+        }
+      }
       const msg =
         (body &&
           typeof body === 'object' &&

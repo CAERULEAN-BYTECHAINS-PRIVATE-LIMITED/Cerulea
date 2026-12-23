@@ -1020,7 +1020,10 @@ export function StudioWorkspaceScreen() {
 
           {mode === 'step6a' ? (
             <Step6AInterfaceBuilderScreen
+              projectName={project?.name || foundation.projectName}
               collections={collections}
+              actions={actions}
+              roles={roleMatrix.roles}
               onPrev={() => setMode('step5')}
               onNext={() => setMode('step6b')}
             />

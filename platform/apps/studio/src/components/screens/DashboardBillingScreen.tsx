@@ -41,9 +41,33 @@ interface PaymentMethodItem {
   isDefault?: boolean;
 }
 
+interface UsageMetrics {
+  projects?: number;
+  seats?: number;
+  accessKeys?: number;
+  storageMb?: number;
+  storageGb?: number;
+  transactions?: number;
+  requests?: number;
+  validators?: number;
+}
+
+interface PlanLimits {
+  projects?: number;
+  seats?: number;
+  accessKeys?: number;
+  storageGb?: number;
+  transactionsPerMonth?: number;
+  validators?: number;
+  auditRetentionDays?: number;
+  aiAnswersPerMonth?: number;
+}
+
 interface BillingPayload {
   workspaceId?: string | null;
   subscription?: (SubscriptionInfo & { cancelAtPeriodEnd?: boolean; tierId?: string }) | null;
+  usage?: UsageMetrics | null;
+  limits?: PlanLimits | null;
   invoices?: InvoiceItem[];
   addOns?: AddOnItem[];
 }
@@ -199,6 +223,57 @@ export function DashboardBillingScreen() {
             {formatDate(sub?.currentPeriodEnd)}
           </span>
         </div>
+      </section>
+
+      <section className="st-card" style={{ gap: 14 }} aria-label="Live plan usage">
+        <div className="cs-between">
+          <div>
+            <h2 className="st-title-lg" style={{ fontSize: 16 }}>Live Plan Usage & Quotas</h2>
+            <p className="cs-help">Measured in real time from Cerulea APIs against your {planTitle} plan.</p>
+          </div>
+        </div>
+        {data?.usage && data?.limits ? (
+          <div className="st-grid-3" style={{ gap: 12 }}>
+            {([
+              { label: 'Projects', used: data.usage.projects ?? 0, limit: data.limits.projects, unit: '' },
+              { label: 'Seats', used: data.usage.seats ?? 0, limit: data.limits.seats, unit: '' },
+              { label: 'Access Keys', used: data.usage.accessKeys ?? 0, limit: data.limits.accessKeys, unit: '' },
+              { label: 'Storage', used: data.usage.storageMb ?? 0, limit: typeof data.limits.storageGb === 'number' && data.limits.storageGb >= 0 ? data.limits.storageGb * 1024 : data.limits.storageGb, unit: ' MB' },
+              { label: 'Transactions / mo', used: data.usage.transactions ?? 0, limit: data.limits.transactionsPerMonth, unit: '' },
+              { label: 'Validators', used: data.usage.validators ?? 0, limit: data.limits.validators, unit: '' },
+            ]).map((item) => {
+              const unlimited = typeof item.limit !== 'number' || item.limit < 0;
+              const pct = !unlimited && item.limit! > 0 ? Math.min(100, Math.round((item.used / item.limit!) * 100)) : 0;
+              const remaining = !unlimited ? Math.max(0, Number((item.limit! - item.used).toFixed(2))) : null;
+              const isHigh = !unlimited && pct >= 90;
+              return (
+                <div key={item.label} className="st-card-inner" style={{ padding: 14, gap: 6 }}>
+                  <div className="cs-between">
+                    <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--on-surface)' }}>{item.label}</span>
+                    <span className="cs-help font-mono tabular-nums" style={{ fontSize: 11 }}>
+                      {unlimited ? 'Unlimited' : `${pct}% used`}
+                    </span>
+                  </div>
+                  <div className="font-mono tabular-nums" style={{ fontSize: 14, fontWeight: 700 }}>
+                    {item.used.toLocaleString()}{item.unit} / {unlimited ? 'Unlimited' : `${item.limit!.toLocaleString()}${item.unit}`}
+                  </div>
+                  {!unlimited ? (
+                    <>
+                      <div style={{ height: 6, borderRadius: 9999, background: 'var(--surface-container)', overflow: 'hidden' }}>
+                        <div style={{ height: '100%', width: `${pct}%`, background: isHigh ? 'var(--error, #b3261e)' : 'var(--primary)' }} />
+                      </div>
+                      <span className="cs-help tabular-nums" style={{ fontSize: 11 }}>
+                        {remaining!.toLocaleString()}{item.unit} remaining
+                      </span>
+                    </>
+                  ) : null}
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <p className="cs-help">Usage metrics are unavailable until a workspace subscription is loaded.</p>
+        )}
       </section>
 
       {loading ? (

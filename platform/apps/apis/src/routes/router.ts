@@ -200,6 +200,7 @@ const BlueprintSaveSchema = z.object({
 const DeployCreateSchema = z.object({
   projectId: z.string().min(1),
   target: z.enum(['local', 'live', 'existing']).default('local'),
+  existingDeploymentId: z.string().min(1).optional(),
   domain: z.string().min(3).optional(),
   zoneId: z.string().min(1).optional(),
   placement: z.record(z.string(), z.number().int().min(0)).optional(),
@@ -940,6 +941,29 @@ export function createRequestHandler(ctx: ApisContext) {
           }
         }
 
+        if (!claims.isOperator) {
+          if (ctx.payments.loadWorkspaceBilling) {
+            await ctx.payments.loadWorkspaceBilling(workspace.id);
+          }
+          const sub = await ctx.payments.getSubscription(workspace.id);
+          const effectiveTier = sub?.tierId ?? workspace.tier ?? 'public_dapps';
+          const entitlement = ctx.licensing.resolveEntitlement(effectiveTier, sub?.addOns ?? {}, false);
+          const projectLimit = entitlement.limits.projects;
+          if (typeof projectLimit === 'number' && projectLimit >= 0) {
+            const existingProjects = (await ctx.store.listProjectsForUser(claims.sub)).filter(
+              (p) => p.workspaceId === workspace!.id && (p.status || '').toLowerCase() !== 'closed'
+            );
+            if (existingProjects.length >= projectLimit) {
+              throw new ApiError(
+                403,
+                'PROJECT_LIMIT_REACHED',
+                `Your ${effectiveTier} plan allows up to ${projectLimit} active project${projectLimit === 1 ? '' : 's'} (you currently have ${existingProjects.length}).`,
+                'Delete an unused draft project or upgrade your plan in Billing to create more projects.'
+              );
+            }
+          }
+        }
+
         const blueprintJson = JSON.stringify(blueprintObj);
         const blueprintHash = blueprintContentAddress(blueprintObj);
         const projectId = `prj_${nanoid(12)}`;
@@ -1312,12 +1336,14 @@ export function createRequestHandler(ctx: ApisContext) {
             ? { target: buildState.substrate }
             : buildState.substrate;
         const wsForDep = await ctx.store.findWorkspaceById(project.workspaceId);
-        const DAPP_ONLY_TIERS = new Set(['public_dapps', 'private_dapps', 'custom_dapps', 'dapp', 'dapps']);
+        const wsSub = wsForDep ? await ctx.payments.getSubscription(wsForDep.id) : null;
+        const effectiveTier = (wsSub?.tierId || wsForDep?.tier || '').toLowerCase();
+        const DAPP_ONLY_TIERS = new Set(['public_dapps', 'private_dapps', 'private_dapps_pro', 'custom_dapps', 'dapp', 'dapps']);
+        const PRIVATE_CHAIN_DAPP_TIERS = new Set(['private_dapps', 'private_dapps_pro']);
         if ((project.division !== 'dapps' || project.projectType === 'blockchain') && wsForDep && !claims.isOperator) {
-          const wsSub = await ctx.payments.getSubscription(wsForDep.id);
-          const effectiveTier = (wsSub?.tierId || wsForDep.tier || '').toLowerCase();
           const hasEntitledSub = wsSub && ['active', 'trialing'].includes((wsSub.status || '').toLowerCase());
-          if (DAPP_ONLY_TIERS.has(effectiveTier) || (wsForDep.division !== 'dapps' && !hasEntitledSub)) {
+          const allowedPrivateDapp = project.division === 'dapps' && PRIVATE_CHAIN_DAPP_TIERS.has(effectiveTier);
+          if (!allowedPrivateDapp && (DAPP_ONLY_TIERS.has(effectiveTier) || (wsForDep.division !== 'dapps' && !hasEntitledSub))) {
             const userWorkspaces = await ctx.store.listWorkspacesForUser(claims.sub);
             const hasDappSubOnly = await (async () => {
               let sawDappSub = false;
@@ -1340,6 +1366,19 @@ export function createRequestHandler(ctx: ApisContext) {
             }
           }
         }
+        let resolvedChain = buildState.chain;
+        if (body.target === 'existing' && body.existingDeploymentId) {
+          const existingDep = await ctx.store.findDeploymentById(body.existingDeploymentId);
+          if (!existingDep || (!claims.isOperator && existingDep.actorId !== claims.sub)) {
+            throw new ApiError(404, 'EXISTING_CHAIN_NOT_FOUND', 'Selected private network was not found.', 'Choose a running private network from your workspace.');
+          }
+          const existingNodes = (await ctx.store.getStateJson<Array<{ rpcUrl?: string }>>(`dep_nodes:${existingDep.id}`)) ?? [];
+          const existingRpcUrl = existingNodes.find((n) => typeof n.rpcUrl === 'string' && n.rpcUrl.trim())?.rpcUrl?.trim();
+          if (!existingRpcUrl) {
+            throw new ApiError(422, 'EXISTING_CHAIN_NO_RPC', 'The selected private network has no active RPC endpoint.', 'Verify the private network is running before joining it.');
+          }
+          resolvedChain = { ...(buildState.chain ?? {}), rpcUrl: existingRpcUrl };
+        }
         const dep = await executeAtomicDeployment({
           store: ctx.store,
           queue: ctx.queue,
@@ -1354,9 +1393,9 @@ export function createRequestHandler(ctx: ApisContext) {
           placement: body.placement,
           substrate,
           division: project.division,
-          tierId: wsForDep?.tier,
+          tierId: effectiveTier || wsForDep?.tier,
           residency: ctx.config.residency,
-          chain: buildState.chain,
+          chain: resolvedChain,
           telemetry: ctx.telemetry,
           failAtStage: body.failAtStage,
         });
@@ -1530,10 +1569,72 @@ export function createRequestHandler(ctx: ApisContext) {
         const claims = await requireSession(req, ctx, networkGroup);
         const wsId = url.searchParams.get('workspaceId') || '';
         const ws = wsId ? await ctx.store.findWorkspaceById(wsId) : null;
-        if (!ws || ws.ownerId !== claims.sub) {
+        if (!ws || (ws.ownerId !== claims.sub && !claims.isOperator)) {
           throw new ApiError(404, 'WORKSPACE_NOT_FOUND', 'Workspace not found.', 'Provide workspaceId.');
         }
-        return sendJson(res, 200, { ok: true, workspaceId: ws.id, usage: ctx.licensing.getUsage(ws.id) });
+        if (ctx.payments.loadWorkspaceBilling) {
+          await ctx.payments.loadWorkspaceBilling(ws.id);
+        }
+        const sub = await ctx.payments.getSubscription(ws.id);
+        const effectiveTier = sub?.tierId ?? ws.tier ?? 'public_dapps';
+        const entitlement = ctx.licensing.resolveEntitlement(effectiveTier, sub?.addOns ?? {}, claims.isOperator);
+
+        const [userProjects, members, keys, allDeps, storedUsage] = await Promise.all([
+          ctx.store.listProjectsForUser(ws.ownerId),
+          ctx.store.listWorkspaceMembers(ws.id),
+          ctx.store.listAccessKeys(ws.id),
+          ctx.store.listDeployments(),
+          ctx.licensing.getUsageAsync(ws.id),
+        ]);
+
+        const wsProjects = userProjects.filter(
+          (p) => p.workspaceId === ws.id && (p.status || '').toLowerCase() !== 'closed'
+        );
+        const activeKeys = keys.filter((k) => !k.revokedAt);
+        const openProjectIds = new Set(wsProjects.map((p) => p.id));
+        const wsDeps = allDeps.filter((d) => d.workspaceId === ws.id && openProjectIds.has(d.projectId));
+
+        let totalBytes = 0;
+        for (const p of wsProjects) {
+          totalBytes += Buffer.byteLength(p.blueprintJson || '', 'utf8');
+          totalBytes += Buffer.byteLength(p.buildStateJson || '', 'utf8');
+        }
+        let validatorsUsed = 0;
+        const seenRpcUrls = new Set<string>();
+        for (const d of wsDeps) {
+          const recs = await ctx.store.listDeploymentRecords(d.id, undefined, 1000, 0);
+          for (const r of recs) {
+            totalBytes += Buffer.byteLength(r.dataJson || '', 'utf8');
+          }
+          const spawned = (await ctx.store.getStateJson<Array<{ rpcUrl?: string }>>(`dep_nodes:${d.id}`)) ?? [];
+          for (const node of spawned) {
+            const key = (node.rpcUrl || '').trim().replace(/\/+$/, '');
+            if (key && !seenRpcUrls.has(key)) {
+              seenRpcUrls.add(key);
+              validatorsUsed += 1;
+            }
+          }
+        }
+        const measuredStorageMb = Number((totalBytes / (1024 * 1024)).toFixed(4));
+        const storageMb = Math.max(measuredStorageMb, Number(storedUsage.storageMb ?? 0));
+        const seatsUsed = Math.max(1, members.length);
+
+        return sendJson(res, 200, {
+          ok: true,
+          workspaceId: ws.id,
+          tierId: effectiveTier,
+          limits: entitlement.limits,
+          usage: {
+            projects: wsProjects.length,
+            seats: seatsUsed,
+            accessKeys: activeKeys.length,
+            storageMb,
+            storageGb: Number((storageMb / 1024).toFixed(6)),
+            transactions: Number(storedUsage.transactions ?? 0),
+            requests: Number(storedUsage.requests ?? 0),
+            validators: validatorsUsed,
+          },
+        });
       }
 
       if (method === 'POST' && pathname === '/api/licensing/attestations') {

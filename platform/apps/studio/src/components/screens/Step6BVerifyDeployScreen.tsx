@@ -60,19 +60,75 @@ export function Step6BVerifyDeployScreen({
   const [chainInstall, setChainInstall] = useState<ChainInstallResult | null>(null);
   const [privateRpcUrl, setPrivateRpcUrl] = useState<string | null>(null);
   const [deployedEnvs, setDeployedEnvs] = useState<Record<string, DeploymentResult>>({});
+  const [chainReset, setChainReset] = useState(false);
+  const [activeTierId, setActiveTierId] = useState<string | null>(null);
+  const [privateChains, setPrivateChains] = useState<Array<{ id: string; label: string; deploymentId?: string; rpcUrl?: string }>>([]);
+  const [selectedPrivateChain, setSelectedPrivateChain] = useState<string>('');
   const [error, setError] = useState<string | null>(null);
   const [logs, setLogs] = useState<string[]>([]);
+
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      const [billRes, chainsRes] = await Promise.all([
+        fetchJson<{ subscription?: { tierId?: string; planId?: string } }>('/api/billing'),
+        fetchJson<{ chains?: Array<{ id: string; label: string; kind?: string; deploymentId?: string; rpcUrl?: string }> }>('/api/explorer/chains'),
+      ]);
+      if (!active) return;
+      if (billRes.ok) {
+        const tier = billRes.data?.subscription?.tierId || billRes.data?.subscription?.planId;
+        if (tier) setActiveTierId(tier.toLowerCase());
+      }
+      if (chainsRes.ok && Array.isArray(chainsRes.data?.chains)) {
+        const priv = chainsRes.data.chains.filter((c) => c.kind === 'private');
+        setPrivateChains(priv);
+        if (priv.length > 0) setSelectedPrivateChain((prev) => prev || priv[0].id);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (!projectId) return;
     let active = true;
     void (async () => {
-      const res = await fetchJson<{ deployments?: Array<DeploymentResult & { projectId?: string; environment?: string; target?: string }> }>(
-        `/api/deployments?projectId=${encodeURIComponent(projectId)}`,
-      );
-      if (!active || !res.ok || !Array.isArray(res.data?.deployments)) return;
+      const [depRes, projRes] = await Promise.all([
+        fetchJson<{ deployments?: Array<DeploymentResult & { projectId?: string; environment?: string; target?: string }> }>(
+          `/api/deployments?projectId=${encodeURIComponent(projectId)}`,
+        ),
+        fetchJson<{ project?: { buildStateJson?: string } }>(
+          `/api/projects/${encodeURIComponent(projectId)}`,
+        ),
+      ]);
+      if (!active) return;
+      let needsRedeploy = false;
+      let savedChainDep: { status?: string; deploymentId?: string; txHash?: string; rpcUrl?: string } | undefined;
+      try {
+        const bs = projRes.data?.project?.buildStateJson
+          ? (JSON.parse(projRes.data.project.buildStateJson) as { chainDeployment?: { status?: string; deploymentId?: string; txHash?: string; rpcUrl?: string } })
+          : undefined;
+        savedChainDep = bs?.chainDeployment;
+        needsRedeploy = savedChainDep?.status === 'needs_redeploy' || !savedChainDep?.deploymentId;
+      } catch {
+        needsRedeploy = false;
+      }
+      if (savedChainDep?.deploymentId && !needsRedeploy) {
+        setChainInstall((prev) => prev ?? {
+          ok: true,
+          deploymentId: savedChainDep?.deploymentId,
+          txHash: savedChainDep?.txHash,
+        });
+      }
+      if (needsRedeploy) {
+        setChainReset(true);
+        return;
+      }
+      if (!depRes.ok || !Array.isArray(depRes.data?.deployments)) return;
       const existing: Record<string, DeploymentResult> = {};
-      for (const dep of res.data.deployments) {
+      for (const dep of depRes.data.deployments) {
+        if (dep.projectId && dep.projectId !== projectId) continue;
         const st = (dep.status || '').toLowerCase();
         if (st !== 'deployed' && st !== 'active') continue;
         const envKey = (dep.environment || (dep.target === 'live' ? 'production' : 'development')).toLowerCase();
@@ -94,10 +150,18 @@ export function Step6BVerifyDeployScreen({
   }, [projectId]);
 
   const currentEnvDeployed = deployedEnvs[environment.toLowerCase()];
-  const isAlreadyDeployed = Boolean(currentEnvDeployed);
+  const isAlreadyDeployed = !chainReset && Boolean(currentEnvDeployed);
 
+  const isPrivateDappPlan = activeTierId === 'private_dapps' || activeTierId === 'private_dapps_pro';
+  const [targetMode, setTargetMode] = useState<'new_private' | 'existing_private'>('new_private');
+  const useExistingPrivateChain =
+    isPrivateDappPlan && division === 'dapps' && targetMode === 'existing_private' && privateChains.length > 0;
   const isPrivateChain =
-    portMode === 'full_port' || division === 'enterprise' || division === 'govt';
+    !useExistingPrivateChain &&
+    (portMode === 'full_port' ||
+      division === 'enterprise' ||
+      division === 'govt' ||
+      isPrivateDappPlan);
 
   async function handleDeploy() {
     if (!projectId) {
@@ -122,6 +186,67 @@ export function Step6BVerifyDeployScreen({
         setLogs((prev) => [...prev, `[${ts()}] [FAILED] Could not save Blueprint before deploy.`]);
         return;
       }
+    }
+
+    if (useExistingPrivateChain) {
+      const targetChain = privateChains.find((c) => c.id === selectedPrivateChain);
+      if (!targetChain?.rpcUrl) {
+        setError('Selected private network has no active RPC endpoint.');
+        setDeploying(false);
+        return;
+      }
+      setLogs((prev) => [
+        ...prev,
+        `[${ts()}] Step 1/2: Joining existing private network ${targetChain.label} (${targetChain.rpcUrl})...`,
+      ]);
+      const depRes = await fetchJson<{ deployment?: DeploymentResult } & DeploymentResult>('/api/deployments', {
+        method: 'POST',
+        body: JSON.stringify({
+          projectId,
+          target: 'existing',
+          existingDeploymentId: targetChain.id,
+          environment,
+        }),
+      });
+      if (!depRes.ok || !depRes.data) {
+        const msg = depRes.error || 'Failed to join existing private network.';
+        setError(msg);
+        setLogs((prev) => [...prev, `[${ts()}] [FAILED] Join private network: ${msg}`]);
+        setDeploying(false);
+        return;
+      }
+      const dep = depRes.data.deployment || depRes.data;
+      setResult(dep);
+      setPrivateRpcUrl(targetChain.rpcUrl);
+      const stageLogs = Array.isArray(dep.stages)
+        ? dep.stages.map(
+            (st) => `[${ts()}] [${(st.status || '-').toUpperCase()}] ${st.stage || st.name || 'stage'}${st.detail ? `: ${st.detail}` : ''}`,
+          )
+        : [];
+      setLogs((prev) => [
+        ...prev,
+        ...stageLogs,
+        `[${ts()}] Step 2/2: Installing signed Blueprint onto ${targetChain.label}...`,
+      ]);
+      const chainRes = await fetchJson<ChainInstallResult>('/api/chain/install', {
+        method: 'POST',
+        body: JSON.stringify({ projectId, targetRpcUrl: targetChain.rpcUrl }),
+      });
+      setDeploying(false);
+      if (!chainRes.ok || !chainRes.data?.deploymentId) {
+        const msg = chainRes.error || chainRes.data?.error || 'On-chain Blueprint installation failed.';
+        setError(msg);
+        setLogs((prev) => [...prev, `[${ts()}] [FAILED] On-chain install: ${msg}`]);
+        return;
+      }
+      setChainInstall(chainRes.data);
+      setChainReset(false);
+      setDeployedEnvs((prev) => ({ ...prev, [environment.toLowerCase()]: dep }));
+      setLogs((prev) => [
+        ...prev,
+        `[${ts()}] [FINALIZED] On-chain Blueprint installed on ${targetChain.label}: ${chainRes.data?.deploymentId}${chainRes.data?.txHash ? ` (tx: ${chainRes.data.txHash})` : ''}`,
+      ]);
+      return;
     }
 
     if (isPrivateChain) {
@@ -227,6 +352,7 @@ export function Step6BVerifyDeployScreen({
     }
     const dep = res.data.deployment || res.data;
     setResult(dep);
+    setChainReset(false);
     if ((dep.status || '').toLowerCase() === 'deployed' || (dep.status || '').toLowerCase() === 'active') {
       setDeployedEnvs((prev) => ({ ...prev, [environment.toLowerCase()]: dep }));
     }
@@ -257,12 +383,38 @@ export function Step6BVerifyDeployScreen({
             </p>
           </div>
           <div className="cs-row">
+            {result?.id && isAlreadyDeployed ? (
+              <>
+                <a
+                  href={`${(process.env.NEXT_PUBLIC_CERULEA_APIS_URL || 'http://127.0.0.1:4000').replace(/\/+$/, '')}/api/v1/deployments/${encodeURIComponent(result.id)}/app`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="st-btn-outline"
+                  style={{ textDecoration: 'none' }}
+                >
+                  Open Live App
+                </a>
+                <a
+                  href={`${(process.env.NEXT_PUBLIC_CERULEA_APIS_URL || 'http://127.0.0.1:4000').replace(/\/+$/, '')}/api/v1/deployments/${encodeURIComponent(result.id)}/console`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="st-btn-outline"
+                  style={{ textDecoration: 'none' }}
+                >
+                  API Console
+                </a>
+              </>
+            ) : null}
             {onOpenManifest ? <button type="button" className="st-btn-outline" onClick={onOpenManifest}>View Manifest</button> : null}
             <button
               type="button"
               className="st-btn-primary"
               disabled={deploying || isAlreadyDeployed}
-              title={isAlreadyDeployed ? `Already deployed to ${environment}. Switch Target Environment to promote.` : undefined}
+              title={
+                isAlreadyDeployed
+                  ? `Already deployed to ${environment}. Switch Target Environment to promote.`
+                  : undefined
+              }
               onClick={() => void handleDeploy()}
             >
               {deploying ? 'Deploying...' : isAlreadyDeployed ? `Deployed (${environment})` : 'Deploy Now'}
@@ -272,6 +424,62 @@ export function Step6BVerifyDeployScreen({
       </section>
 
       <div className="st-studio-content">
+        {isPrivateDappPlan && division === 'dapps' ? (
+          <div
+            className="cs-alert"
+            style={{
+              background: 'var(--surface-low)',
+              border: '1px solid var(--outline-variant)',
+              color: 'var(--on-surface)',
+              justifyContent: 'space-between',
+              flexWrap: 'wrap',
+              gap: 10,
+            }}
+          >
+            <div className="cs-row" style={{ gap: 8 }}>
+              <span className="material-symbols-outlined" style={{ fontSize: 18, color: 'var(--primary)' }}>lan</span>
+              <span>
+                <strong>{activeTierId === 'private_dapps_pro' ? 'Private Dapps Pro' : 'Private Dapps'}</strong>{' '}
+                deploys onto a dedicated private chain ({activeTierId === 'private_dapps_pro' ? 'up to 6 validators' : 'up to 3 validators'}).
+              </span>
+            </div>
+            {privateChains.length > 0 ? (
+              <div className="cs-row" style={{ gap: 8 }}>
+                <select
+                  aria-label="Private chain target mode"
+                  className="cs-select"
+                  style={{ width: 'auto' }}
+                  value={targetMode}
+                  onChange={(e) => setTargetMode(e.target.value as 'new_private' | 'existing_private')}
+                >
+                  <option value="new_private">Provision new private chain</option>
+                  <option value="existing_private">Join existing private chain</option>
+                </select>
+                {targetMode === 'existing_private' ? (
+                  <select
+                    aria-label="Target private chain"
+                    className="cs-select"
+                    style={{ width: 'auto', minWidth: 200 }}
+                    value={selectedPrivateChain}
+                    onChange={(e) => setSelectedPrivateChain(e.target.value)}
+                  >
+                    {privateChains.map((c) => (
+                      <option key={c.id} value={c.id}>{c.label}</option>
+                    ))}
+                  </select>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+        {chainReset ? (
+          <div className="cs-alert" style={{ background: 'var(--warning-container, #fff8e1)', border: '1px solid #d4a72c', color: 'var(--on-surface)' }}>
+            <span className="material-symbols-outlined" style={{ fontSize: 18, color: '#9a6700' }}>warning</span>
+            <span>
+              This deployment is no longer on the connected chain (the chain may have been reset). Your saved Blueprint is safe — click <strong>Deploy Now</strong> to re-install it.
+            </span>
+          </div>
+        ) : null}
         {error ? <ErrorBanner message={error} /> : null}
 
         <section className="st-grid-4">

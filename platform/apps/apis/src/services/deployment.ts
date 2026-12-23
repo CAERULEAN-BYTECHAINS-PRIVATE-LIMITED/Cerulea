@@ -219,8 +219,12 @@ export async function executeAtomicDeployment(params: {
           createdStateKeys.push(`dep_nodes:${dep.id}`);
           stages[i].detail = `Joined existing network validator${params.chain?.rpcUrl ? ` at ${params.chain.rpcUrl}` : ''} and verified relayer endowment.`;
         } else {
+          const normalizedTier = (params.tierId || '').toLowerCase();
+          const isPrivateDappTier =
+            params.division === 'dapps' &&
+            (normalizedTier === 'private_dapps' || normalizedTier === 'private_dapps_pro');
           const shouldSpawnPrivate =
-            (params.division === 'enterprise' || params.division === 'govt') &&
+            (params.division === 'enterprise' || params.division === 'govt' || isPrivateDappTier) &&
             process.env.CERULEA_SPAWN_PRIVATE_CHAINS !== '0' &&
             !params.chain?.rpcUrl;
           if (shouldSpawnPrivate) {

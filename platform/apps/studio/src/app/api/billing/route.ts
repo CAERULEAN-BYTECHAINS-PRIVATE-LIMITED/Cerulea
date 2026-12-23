@@ -61,7 +61,7 @@ export async function GET(req: Request) {
   const workspaces = wsRes.data?.workspaces ?? [];
   const primaryWsId = url.searchParams.get('workspaceId') || workspaces[0]?.id;
 
-  const [subRes, invRes, addOnsRes, catRes] = await Promise.all([
+  const [subRes, invRes, addOnsRes, catRes, usageRes] = await Promise.all([
     primaryWsId
       ? proxyToCeruleaApis<{ subscription?: Record<string, unknown> | null }>(
           `/api/billing/subscription?workspaceId=${encodeURIComponent(primaryWsId)}`,
@@ -82,6 +82,12 @@ export async function GET(req: Request) {
       '/api/billing/catalogue',
       { method: 'GET', headers },
     ),
+    primaryWsId
+      ? proxyToCeruleaApis<{ usage?: Record<string, unknown>; limits?: Record<string, unknown> }>(
+          `/api/licensing/usage?workspaceId=${encodeURIComponent(primaryWsId)}`,
+          { method: 'GET', headers },
+        )
+      : Promise.resolve(null),
   ]);
 
   const rawSub = (subRes?.ok ? subRes.data?.subscription : null) as Record<string, unknown> | null;
@@ -111,6 +117,8 @@ export async function GET(req: Request) {
     ok: true,
     workspaceId: primaryWsId ?? null,
     subscription,
+    usage: usageRes?.ok ? usageRes.data?.usage ?? null : null,
+    limits: usageRes?.ok ? usageRes.data?.limits ?? null : null,
     invoices: invRes?.ok && Array.isArray(invRes.data?.invoices) ? invRes.data.invoices : [],
     addOns: addOnsRes.ok && Array.isArray(addOnsRes.data?.addOns) ? addOnsRes.data.addOns : [],
   });

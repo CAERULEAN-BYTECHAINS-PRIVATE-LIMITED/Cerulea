@@ -12,6 +12,7 @@ function isDeployedStatus(status?: string | null): boolean {
 
 export function DashboardProjectsScreen() {
   const [rows, setRows] = useState<ProjectSummary[]>([]);
+  const [deploymentByProject, setDeploymentByProject] = useState<Record<string, string>>({});
   const [query, setQuery] = useState('');
   const [divisionFilter, setDivisionFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState('all');
@@ -19,6 +20,8 @@ export function DashboardProjectsScreen() {
   const [error, setError] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<ProjectSummary | null>(null);
   const [deleting, setDeleting] = useState(false);
+
+  const apisBaseUrl = (process.env.NEXT_PUBLIC_CERULEA_APIS_URL || 'http://127.0.0.1:4000').replace(/\/+$/, '');
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -30,17 +33,34 @@ export function DashboardProjectsScreen() {
     if (!projRes.ok) {
       setError(projRes.error || 'Could not load projects.');
       setRows([]);
+      setDeploymentByProject({});
     } else {
-      const deps = extractArray<{ projectId?: string; status?: string }>(depRes.data, ['deployments', 'items', 'data']);
-      const deployedIds = new Set(
-        deps
-          .filter((d) => ['deployed', 'live', 'active'].includes((d.status || '').toLowerCase()))
-          .map((d) => String(d.projectId || ''))
-          .filter(Boolean),
-      );
-      const list = extractArray<ProjectSummary>(projRes.data, ['projects', 'items', 'data']).map((p) => {
+      const deps = extractArray<{ id?: string; projectId?: string; status?: string }>(depRes.data, ['deployments', 'items', 'data']);
+      const latestDep: Record<string, string> = {};
+      const deployedIds = new Set<string>();
+      for (const d of deps) {
+        if (!['deployed', 'live', 'active'].includes((d.status || '').toLowerCase())) continue;
+        const pid = String(d.projectId || '');
+        if (!pid) continue;
+        deployedIds.add(pid);
+        if (d.id && !latestDep[pid]) {
+          latestDep[pid] = String(d.id);
+        }
+      }
+      setDeploymentByProject(latestDep);
+      const list = extractArray<ProjectSummary & { buildStateJson?: string }>(projRes.data, ['projects', 'items', 'data']).map((p) => {
         const st = (p.status || '').toLowerCase();
         if (st === 'closed') return p;
+        try {
+          const bs = typeof p.buildStateJson === 'string'
+            ? (JSON.parse(p.buildStateJson) as { chainDeployment?: { status?: string } })
+            : undefined;
+          if (bs?.chainDeployment?.status === 'needs_redeploy') {
+            return { ...p, status: 'needs_redeploy' };
+          }
+        } catch {
+          // ignore invalid buildStateJson
+        }
         return deployedIds.has(p.id) && !isDeployedStatus(p.status) ? { ...p, status: 'deployed' } : p;
       });
       setRows(list);
@@ -134,14 +154,41 @@ export function DashboardProjectsScreen() {
                   <tr key={p.id}>
                     <td style={{ fontWeight: 600 }}>{p.name}</td>
                     <td>{p.division || '-'}</td>
-                    <td><StatusBadge label={p.status || '-'} tone={statusTone(p.status)} /></td>
+                    <td><StatusBadge label={p.status === 'needs_redeploy' ? 'Needs Redeploy' : (p.status || '-')} tone={p.status === 'needs_redeploy' ? 'warning' : statusTone(p.status)} /></td>
                     <td className="font-mono">{formatShortHash(p.blueprintHash || undefined)}</td>
                     <td className="tabular-nums">{formatDate(p.updatedAt || p.createdAt)}</td>
                     <td>
-                      <div className="cs-row" style={{ gap: 12 }}>
+                      <div className="cs-row" style={{ gap: 12, flexWrap: 'wrap' }}>
                         <Link href={`/studio?project=${encodeURIComponent(p.id)}`} style={{ color: 'var(--primary)', fontWeight: 600, fontSize: 12, textDecoration: 'none' }}>
                           Open
                         </Link>
+                        {p.status === 'needs_redeploy' ? (
+                          <Link
+                            href={`/studio?project=${encodeURIComponent(p.id)}&step=step6b`}
+                            style={{ color: 'var(--warning, #9a6700)', fontWeight: 600, fontSize: 12, textDecoration: 'none' }}
+                          >
+                            Redeploy
+                          </Link>
+                        ) : deploymentByProject[p.id] ? (
+                          <>
+                            <a
+                              href={`${apisBaseUrl}/api/v1/deployments/${encodeURIComponent(deploymentByProject[p.id])}/app`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              style={{ color: 'var(--success-dark)', fontWeight: 600, fontSize: 12, textDecoration: 'none' }}
+                            >
+                              Open App
+                            </a>
+                            <a
+                              href={`${apisBaseUrl}/api/v1/deployments/${encodeURIComponent(deploymentByProject[p.id])}/console`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              style={{ color: 'var(--on-surface-variant)', fontWeight: 600, fontSize: 12, textDecoration: 'none' }}
+                            >
+                              API Console
+                            </a>
+                          </>
+                        ) : null}
                         {canDelete ? (
                           <button
                             type="button"

@@ -10,7 +10,9 @@ export async function GET(req: Request) {
   if (!session?.accessToken && !auth) {
     return NextResponse.json({ ok: false, error: 'Unauthorized' }, { status: 401 });
   }
-  return forwardToCeruleaApis(req, '/api/deployments', {
+  const url = new URL(req.url);
+  const qs = url.search || '';
+  return forwardToCeruleaApis(req, `/api/deployments${qs}`, {
     method: 'GET',
     accessToken: session?.accessToken,
     deviceId: session?.deviceId,

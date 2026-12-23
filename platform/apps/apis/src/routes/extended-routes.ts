@@ -469,35 +469,35 @@ export async function handleExtendedRoutes(
     const events = dep ? await ctx.store.listAuditEvents(100) : [];
     const auditLines = dep
       ? events
-          .filter((e) => {
-            if (e.workspaceId !== dep.workspaceId) return false;
-            try {
-              const details = JSON.parse(e.detailsJson || '{}') as { deploymentId?: string };
-              return details.deploymentId === dep.id;
-            } catch {
-              return e.detailsJson.includes(dep.id);
-            }
-          })
-          .map((e) => ({ deploymentId: dep.id, action: e.action, outcome: e.outcome, createdAt: e.createdAt }))
+        .filter((e) => {
+          if (e.workspaceId !== dep.workspaceId) return false;
+          try {
+            const details = JSON.parse(e.detailsJson || '{}') as { deploymentId?: string };
+            return details.deploymentId === dep.id;
+          } catch {
+            return e.detailsJson.includes(dep.id);
+          }
+        })
+        .map((e) => ({ deploymentId: dep.id, action: e.action, outcome: e.outcome, createdAt: e.createdAt }))
       : [];
     const bundle = dep && ctx.telemetry
       ? ctx.telemetry.buildDiagnosticsBundle({
-          deploymentId: dep.id,
-          status: dep.status,
-          blueprintHash: dep.blueprintHash,
-          target: dep.target,
-          mode: ctx.config.mode,
-          auditLines,
-        })
+        deploymentId: dep.id,
+        status: dep.status,
+        blueprintHash: dep.blueprintHash,
+        target: dep.target,
+        mode: ctx.config.mode,
+        auditLines,
+      })
       : {
-          deploymentId: dep?.id ?? null,
-          status: dep?.status ?? null,
-          blueprintHash: dep?.blueprintHash ?? null,
-          target: dep?.target ?? null,
-          mode: ctx.config.mode,
-          logs: auditLines,
-          note: 'Customer records are excluded from all diagnostics bundles.',
-        };
+        deploymentId: dep?.id ?? null,
+        status: dep?.status ?? null,
+        blueprintHash: dep?.blueprintHash ?? null,
+        target: dep?.target ?? null,
+        mode: ctx.config.mode,
+        logs: auditLines,
+        note: 'Customer records are excluded from all diagnostics bundles.',
+      };
     h.sendJson(res, 200, { ok: true, supportRequestId: diagMatch[1], ...bundle });
     return true;
   }
@@ -560,8 +560,8 @@ export async function handleExtendedRoutes(
     if (!dep) throw new ApiError(404, 'DEPLOYMENT_NOT_FOUND', 'Deployment not found.', 'Check the deployment identifier.');
     const requiredScope =
       sub === 'graphql' || sub === 'stream' ? 'read'
-      : sub === 'webhooks/deliveries' ? 'webhooks'
-      : undefined;
+        : sub === 'webhooks/deliveries' ? 'webhooks'
+          : undefined;
     await enforceSurfaceAccessKey(req, url, ctx, dep, sub, requiredScope);
     const { project, blueprint: bp } = await loadDeploymentBlueprint(ctx.store, dep);
     const compiled = compileBlueprint(bp);
@@ -572,10 +572,13 @@ export async function handleExtendedRoutes(
     const surfaceRecords = async (limit: number, onlyCollection?: string): Promise<ChainSurfaceRecord[]> => {
       const chain = await activeChainDeployment(ctx.store, dep);
       if (!chain) return ctx.store.listDeploymentRecords(dep.id, onlyCollection, limit, 0);
-      const declared = collections.map((item) => item.name).filter((name): name is string => Boolean(name));
+      const declared = collections
+        .map((item) => item.name)
+        .filter((name): name is string => typeof name === 'string' && /^[a-z][a-z0-9_]{0,127}$/.test(name));
       if (onlyCollection && !declared.includes(onlyCollection)) return [];
       const names = onlyCollection ? [onlyCollection] : declared;
-      return names.length ? readChainRecords(chain, names, limit) : [];
+      if (!names.length) return [];
+      return readChainRecords(chain, names, limit);
     };
 
     if (sub === 'graphql' && method === 'POST') {
@@ -625,7 +628,42 @@ export async function handleExtendedRoutes(
       return true;
     }
     if (sub === 'app' && method === 'GET') {
-      const records = await surfaceRecords(50);
+      let records: ChainSurfaceRecord[];
+      try {
+        records = await surfaceRecords(50);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : 'Unable to read live records from the chain.';
+        if (/no installed blueprint/i.test(message) && project) {
+          try {
+            const currentBs = JSON.parse(project.buildStateJson || '{}') as Record<string, unknown>;
+            const prevChain =
+              currentBs.chainDeployment && typeof currentBs.chainDeployment === 'object'
+                ? (currentBs.chainDeployment as Record<string, unknown>)
+                : {};
+            await ctx.store.updateProjectBuildState(
+              project.id,
+              JSON.stringify({
+                ...currentBs,
+                chainDeployment: { ...prevChain, status: 'needs_redeploy' },
+              }),
+            );
+          } catch {
+            // Non-fatal: still return the exact chain error below
+          }
+          throw new ApiError(
+            503,
+            'CHAIN_DEPLOYMENT_STALE',
+            'This deployment is no longer on the connected chain (the chain may have been reset). Your saved Blueprint is safe.',
+            'Open the project in Step 6B and click Deploy Now to re-install it on the active chain.'
+          );
+        }
+        throw new ApiError(
+          503,
+          'CHAIN_RECORD_READ_FAILED',
+          message,
+          'Ensure cerulea-api-bridge and the target cerulea-node RPC are running, and that collection names use lowercase snake_case.'
+        );
+      }
       const permissions = (Array.isArray(bp.permissions) ? bp.permissions : []) as Array<{ role?: string; collection?: string; read?: boolean; create?: boolean; update?: boolean }>;
       const rendered = renderGeneratedApplicationHtml({
         deploymentId: dep.id,
