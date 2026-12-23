@@ -13,9 +13,12 @@ interface AddOnItem {
   description?: string;
   priceUsd?: number;
   monthlyPriceUsd?: number;
+  monthlyFeeUsd?: number;
   interval?: string;
   billing?: string;
   category?: string;
+  division?: string;
+  eligibleTiers?: string[];
 }
 
 interface InvoiceItem {
@@ -124,7 +127,16 @@ export function DashboardBillingScreen() {
 
   const sub = data?.subscription || null;
   const invoices = data?.invoices || [];
-  const addOns = data?.addOns || [];
+  const allAddOns = data?.addOns || [];
+  const activeTierId = (sub?.tierId || sub?.planId || '').toLowerCase();
+  const addOns = activeTierId
+    ? allAddOns.filter((addon) => {
+        if (Array.isArray(addon.eligibleTiers) && addon.eligibleTiers.length > 0) {
+          return addon.eligibleTiers.some((t) => t.toLowerCase() === activeTierId);
+        }
+        return false;
+      })
+    : [];
   const isCancelPending = Boolean(sub?.cancelAtPeriodEnd);
   const planTitle = sub ? sub.planName || sub.planId || sub.tierId || '-' : '-';
   const rateDisplay =
@@ -298,12 +310,26 @@ export function DashboardBillingScreen() {
             <div className="cs-between">
               <div>
                 <h2 className="st-title-lg" style={{ fontSize: 16 }}>Available Add-ons</h2>
-                <p className="cs-help">Optional capacity and service extensions from Cerulea APIs.</p>
+                <p className="cs-help">
+                  {activeTierId
+                    ? `Add-ons eligible for your ${planTitle} plan.`
+                    : 'Select a plan to view eligible add-ons.'}
+                </p>
               </div>
-              <span className="cs-help tabular-nums">{addOns.length} available</span>
+              <span className="cs-help tabular-nums">
+                {activeTierId ? `${addOns.length} eligible for ${planTitle}` : '0 eligible'}
+              </span>
             </div>
             {addOns.length === 0 ? (
-              <EmptyState icon="extension" title="No add-ons returned" description="Available add-ons from Cerulea APIs appear here." />
+              <EmptyState
+                icon="extension"
+                title={activeTierId ? 'No add-ons for this plan' : 'No active plan'}
+                description={
+                  activeTierId
+                    ? `Your ${planTitle} plan has no separate add-ons listed in Cerulea APIs. Upgrade in Pricing to unlock additional capacity.`
+                    : 'Choose a plan in Pricing to see add-ons available for your workspace.'
+                }
+              />
             ) : (
               <div className="st-grid-3" style={{ gap: 14 }}>
                 {addOns.map((addon) => {
@@ -325,6 +351,7 @@ export function DashboardBillingScreen() {
                       <div className="cs-between" style={{ marginTop: 4 }}>
                         <span className="font-mono tabular-nums" style={{ fontSize: 14, fontWeight: 700, color: 'var(--primary)' }}>
                           {typeof price === 'number' ? `$${price.toFixed(2)}${cycle ? `/${cycle}` : ''}` : '-'}
+                          {addon.monthlyFeeUsd ? ` + $${addon.monthlyFeeUsd}/mo` : ''}
                         </span>
                         <Link href="/pricing" style={{ fontSize: 12, fontWeight: 600, color: 'var(--primary)', textDecoration: 'none' }}>
                           View in Pricing

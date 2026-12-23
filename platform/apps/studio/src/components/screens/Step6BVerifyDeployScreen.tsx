@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { ErrorBanner, StatusBadge, statusTone } from './SharedStates';
 import { fetchJson } from './api';
 
@@ -59,8 +59,42 @@ export function Step6BVerifyDeployScreen({
   const [result, setResult] = useState<DeploymentResult | null>(null);
   const [chainInstall, setChainInstall] = useState<ChainInstallResult | null>(null);
   const [privateRpcUrl, setPrivateRpcUrl] = useState<string | null>(null);
+  const [deployedEnvs, setDeployedEnvs] = useState<Record<string, DeploymentResult>>({});
   const [error, setError] = useState<string | null>(null);
   const [logs, setLogs] = useState<string[]>([]);
+
+  useEffect(() => {
+    if (!projectId) return;
+    let active = true;
+    void (async () => {
+      const res = await fetchJson<{ deployments?: Array<DeploymentResult & { projectId?: string; environment?: string; target?: string }> }>(
+        `/api/deployments?projectId=${encodeURIComponent(projectId)}`,
+      );
+      if (!active || !res.ok || !Array.isArray(res.data?.deployments)) return;
+      const existing: Record<string, DeploymentResult> = {};
+      for (const dep of res.data.deployments) {
+        const st = (dep.status || '').toLowerCase();
+        if (st !== 'deployed' && st !== 'active') continue;
+        const envKey = (dep.environment || (dep.target === 'live' ? 'production' : 'development')).toLowerCase();
+        if (!existing[envKey]) {
+          existing[envKey] = dep;
+        }
+      }
+      if (Object.keys(existing).length > 0) {
+        setDeployedEnvs(existing);
+        const curEnv = environment.toLowerCase();
+        if (existing[curEnv]) {
+          setResult((prev) => prev ?? existing[curEnv]);
+        }
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [projectId]);
+
+  const currentEnvDeployed = deployedEnvs[environment.toLowerCase()];
+  const isAlreadyDeployed = Boolean(currentEnvDeployed);
 
   const isPrivateChain =
     portMode === 'full_port' || division === 'enterprise' || division === 'govt';
@@ -68,6 +102,10 @@ export function Step6BVerifyDeployScreen({
   async function handleDeploy() {
     if (!projectId) {
       setError('Save the project before deploying.');
+      return;
+    }
+    if (isAlreadyDeployed) {
+      setError(`This project is already deployed to ${environment}. Select another environment to promote.`);
       return;
     }
     setDeploying(true);
@@ -138,6 +176,7 @@ export function Step6BVerifyDeployScreen({
         return;
       }
       setChainInstall(chainRes.data);
+      setDeployedEnvs((prev) => ({ ...prev, [environment.toLowerCase()]: dep }));
       setLogs((prev) => [
         ...prev,
         `[${ts()}] [FINALIZED] On-chain Blueprint installed on private chain: ${chainRes.data?.deploymentId}${chainRes.data?.txHash ? ` (tx: ${chainRes.data.txHash})` : ''}`,
@@ -188,6 +227,9 @@ export function Step6BVerifyDeployScreen({
     }
     const dep = res.data.deployment || res.data;
     setResult(dep);
+    if ((dep.status || '').toLowerCase() === 'deployed' || (dep.status || '').toLowerCase() === 'active') {
+      setDeployedEnvs((prev) => ({ ...prev, [environment.toLowerCase()]: dep }));
+    }
     const stageLogs = Array.isArray(dep.stages)
       ? dep.stages.map(
           (st) => `[${ts()}] [${(st.status || '-').toUpperCase()}] ${st.stage || st.name || 'stage'}${st.detail ? `: ${st.detail}` : ''}`,
@@ -216,8 +258,14 @@ export function Step6BVerifyDeployScreen({
           </div>
           <div className="cs-row">
             {onOpenManifest ? <button type="button" className="st-btn-outline" onClick={onOpenManifest}>View Manifest</button> : null}
-            <button type="button" className="st-btn-primary" disabled={deploying} onClick={() => void handleDeploy()}>
-              {deploying ? 'Deploying...' : 'Deploy Now'}
+            <button
+              type="button"
+              className="st-btn-primary"
+              disabled={deploying || isAlreadyDeployed}
+              title={isAlreadyDeployed ? `Already deployed to ${environment}. Switch Target Environment to promote.` : undefined}
+              onClick={() => void handleDeploy()}
+            >
+              {deploying ? 'Deploying...' : isAlreadyDeployed ? `Deployed (${environment})` : 'Deploy Now'}
             </button>
           </div>
         </div>
@@ -257,7 +305,28 @@ export function Step6BVerifyDeployScreen({
           <div className="st-card st-col-5" style={{ gap: 10 }}>
             <h2 className="st-title-lg">Rollout Stages</h2>
             {stages.length === 0 ? (
-              <p className="cs-help">Press Deploy Now to run the rollout stages and inspect real status per stage.</p>
+              isAlreadyDeployed ? (
+                <>
+                  {chainInstall?.deploymentId ? (
+                    <div className="st-card-inner" style={{ gap: 4 }}>
+                      <div className="cs-between" style={{ fontSize: 13 }}>
+                        <span style={{ fontWeight: 600 }}>1. On-Chain Blueprint Install</span>
+                        <StatusBadge label="finalized" tone="success" />
+                      </div>
+                      <span className="cs-help font-mono cs-truncate">{chainInstall.deploymentId}</span>
+                    </div>
+                  ) : null}
+                  <div className="st-card-inner" style={{ gap: 4 }}>
+                    <div className="cs-between" style={{ fontSize: 13 }}>
+                      <span style={{ fontWeight: 600 }}>2. Control-Plane Rollout ({environment})</span>
+                      <StatusBadge label={currentEnvDeployed?.status || result?.status || 'deployed'} tone="success" />
+                    </div>
+                    <span className="cs-help font-mono">{currentEnvDeployed?.id || result?.id || '-'}</span>
+                  </div>
+                </>
+              ) : (
+                <p className="cs-help">Press Deploy Now to run the rollout stages and inspect real status per stage.</p>
+              )
             ) : (
               stages.map((st, idx) => (
                 <div key={`${st.stage || st.name || idx}`} className="st-card-inner" style={{ gap: 4 }}>

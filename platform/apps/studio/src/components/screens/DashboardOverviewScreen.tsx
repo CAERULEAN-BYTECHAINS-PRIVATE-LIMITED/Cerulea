@@ -84,7 +84,7 @@ export function DashboardOverviewScreen() {
             {nodes.length > 0 ? `Node Connected (${nodes.length})` : 'No Live Node'}
           </span>
           <button type="button" className="st-btn-outline" onClick={() => void load(false)}>Refresh</button>
-          <Link href="/studio?new=1" className="st-btn-primary">+ New Project</Link>
+          <Link href="/" className="st-btn-primary">+ New Project</Link>
         </div>
       </section>
 

@@ -104,7 +104,7 @@ export function DashboardProjectsScreen() {
             <option value="draft">Draft</option>
             <option value="closed">Closed</option>
           </select>
-          <Link href="/studio?new=1" className="st-btn-primary">+ New Project</Link>
+          <Link href="/" className="st-btn-primary">+ New Project</Link>
         </div>
       </div>
 

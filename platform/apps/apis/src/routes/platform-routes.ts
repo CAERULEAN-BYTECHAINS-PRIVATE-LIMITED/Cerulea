@@ -1264,7 +1264,57 @@ export async function handlePlatformRoutes(
   }
 
   // ── 10. Explorer, Support, Operator & AI ────────────────────────────────────
-  const rpcClient = ctx.config.chainRpcUrl ? new CeruleaNodeRpcClient(ctx.config.chainRpcUrl) : null;
+  const defaultRpcClient = ctx.config.chainRpcUrl ? new CeruleaNodeRpcClient(ctx.config.chainRpcUrl) : null;
+
+  if (method === 'GET' && pathname === '/api/explorer/chains') {
+    const chains: Array<{ id: string; label: string; kind: 'public' | 'private'; deploymentId?: string }> = [];
+    if (ctx.config.chainRpcUrl) {
+      chains.push({ id: 'public', label: 'Public Chain', kind: 'public' });
+    }
+    try {
+      const claims = await requireSession(req, ctx, networkGroup);
+      const deps = await ctx.store.listDeployments();
+      const seenRpcs = new Set<string>(ctx.config.chainRpcUrl ? [ctx.config.chainRpcUrl.replace(/\/+$/, '')] : []);
+      for (const d of deps) {
+        if (!claims.isOperator && d.actorId !== claims.sub) continue;
+        const proj = await ctx.store.findProjectById(d.projectId);
+        if (!proj || (proj.status || '').toLowerCase() === 'closed') continue;
+        const spawned = (await ctx.store.getStateJson<Array<{ rpcUrl?: string }>>(`dep_nodes:${d.id}`)) ?? [];
+        const liveNode = spawned.find((n) => n.rpcUrl && !seenRpcs.has(n.rpcUrl.replace(/\/+$/, '')));
+        if (liveNode?.rpcUrl) {
+          seenRpcs.add(liveNode.rpcUrl.replace(/\/+$/, ''));
+          chains.push({
+            id: d.id,
+            label: `${proj.name || d.id} (Private)`,
+            kind: 'private',
+            deploymentId: d.id,
+          });
+        }
+      }
+    } catch {
+      // Unauthenticated callers see only the public chain.
+    }
+    return sendJson(res, 200, { ok: true, chains }), true;
+  }
+
+  let rpcClient = defaultRpcClient;
+  const requestedDeploymentId = (url.searchParams.get('deploymentId') || '').trim();
+  if (pathname.startsWith('/api/explorer/') && requestedDeploymentId && requestedDeploymentId !== 'public') {
+    const claims = await requireSession(req, ctx, networkGroup);
+    const dep = await ctx.store.findDeploymentById(requestedDeploymentId);
+    if (!dep) {
+      throw new ApiError(404, 'DEPLOYMENT_NOT_FOUND', 'Private chain deployment not found.', 'Select an active chain in the Explorer network switcher.');
+    }
+    if (!claims.isOperator && dep.actorId !== claims.sub) {
+      throw new ApiError(403, 'PRIVATE_CHAIN_FORBIDDEN', 'You do not have access to this private chain.', 'Sign in with an account belonging to this deployment workspace.');
+    }
+    const spawned = (await ctx.store.getStateJson<Array<{ rpcUrl?: string }>>(`dep_nodes:${dep.id}`)) ?? [];
+    const privateRpcUrl = spawned.find((n) => typeof n.rpcUrl === 'string' && n.rpcUrl.trim())?.rpcUrl;
+    if (!privateRpcUrl) {
+      throw new ApiError(404, 'PRIVATE_CHAIN_OFFLINE', 'No running RPC endpoint is registered for this private chain.', 'Start the private chain node or select another network.');
+    }
+    rpcClient = new CeruleaNodeRpcClient(privateRpcUrl);
+  }
   if (method === 'GET' && pathname === '/api/explorer/blocks') {
     const qFilter = (url.searchParams.get('q') || '').trim().toLowerCase();
     const matchesBlockQuery = (b: { height: number; hash: string }) =>

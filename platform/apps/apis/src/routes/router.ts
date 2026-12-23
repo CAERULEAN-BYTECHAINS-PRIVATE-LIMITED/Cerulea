@@ -920,6 +920,14 @@ export function createRequestHandler(ctx: ApisContext) {
         if (!workspace) {
           workspace = await ctx.store.findWorkspaceForDivision(claims.sub, body.division);
           if (!workspace) {
+            if (body.division !== 'dapps' && !claims.isOperator) {
+              throw new ApiError(
+                403,
+                'PLAN_UPGRADE_REQUIRED',
+                `Your current plan does not include a ${body.division} workspace.`,
+                `Upgrade to an ${body.division === 'govt' ? 'Government' : 'Enterprise'} plan in Billing to create ${body.division} projects and private chains.`
+              );
+            }
             workspace = await ctx.store.createWorkspace({
               id: `ws_${nanoid(12)}`,
               ownerId: claims.sub,
@@ -1304,6 +1312,34 @@ export function createRequestHandler(ctx: ApisContext) {
             ? { target: buildState.substrate }
             : buildState.substrate;
         const wsForDep = await ctx.store.findWorkspaceById(project.workspaceId);
+        const DAPP_ONLY_TIERS = new Set(['public_dapps', 'private_dapps', 'custom_dapps', 'dapp', 'dapps']);
+        if ((project.division !== 'dapps' || project.projectType === 'blockchain') && wsForDep && !claims.isOperator) {
+          const wsSub = await ctx.payments.getSubscription(wsForDep.id);
+          const effectiveTier = (wsSub?.tierId || wsForDep.tier || '').toLowerCase();
+          const hasEntitledSub = wsSub && ['active', 'trialing'].includes((wsSub.status || '').toLowerCase());
+          if (DAPP_ONLY_TIERS.has(effectiveTier) || (wsForDep.division !== 'dapps' && !hasEntitledSub)) {
+            const userWorkspaces = await ctx.store.listWorkspacesForUser(claims.sub);
+            const hasDappSubOnly = await (async () => {
+              let sawDappSub = false;
+              for (const w of userWorkspaces) {
+                const sub = await ctx.payments.getSubscription(w.id);
+                if (sub && ['active', 'trialing'].includes((sub.status || '').toLowerCase())) {
+                  if (DAPP_ONLY_TIERS.has((sub.tierId || '').toLowerCase())) sawDappSub = true;
+                  else return false;
+                }
+              }
+              return sawDappSub;
+            })();
+            if (DAPP_ONLY_TIERS.has(effectiveTier) || hasDappSubOnly) {
+              throw new ApiError(
+                403,
+                'PLAN_UPGRADE_REQUIRED',
+                `Your current dApp plan does not permit deploying private chains in the ${project.division} division.`,
+                `Upgrade to an ${project.division === 'govt' ? 'Government' : 'Enterprise'} plan in Billing to deploy a dedicated private blockchain.`
+              );
+            }
+          }
+        }
         const dep = await executeAtomicDeployment({
           store: ctx.store,
           queue: ctx.queue,

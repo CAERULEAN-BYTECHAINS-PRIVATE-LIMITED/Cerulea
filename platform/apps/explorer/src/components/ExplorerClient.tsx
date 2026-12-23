@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import type { CeruleaThemeMode } from '../../../../packages/ui-tokens/src/index';
 import { tExplorer, type ExplorerLocale } from '../lib/i18n';
 import { classifySearchQuery, type ExplorerSection } from '../lib/verify';
-import ExplorerShell from './screens/ExplorerShell';
+import ExplorerShell, { type ExplorerChainOption } from './screens/ExplorerShell';
 import OverviewScreen, { type OverviewStats } from './screens/OverviewScreen';
 import BlocksScreen from './screens/BlocksScreen';
 import TransactionsScreen from './screens/TransactionsScreen';
@@ -31,6 +31,7 @@ interface ExplorerClientProps {
   apisUrl: string;
   initialSection: ExplorerSection;
   initialQuery: string;
+  initialDeploymentId?: string;
   initialHealth: { ok: boolean; mode?: string } | null;
   initialHostTheme?: ExplorerHostTheme | null;
   initialStats?: ExplorerStats | null;
@@ -40,6 +41,7 @@ export default function ExplorerClient({
   apisUrl,
   initialSection,
   initialQuery,
+  initialDeploymentId = 'public',
   initialHealth,
   initialHostTheme,
   initialStats,
@@ -65,6 +67,30 @@ export default function ExplorerClient({
   const [selectedCollection, setSelectedCollection] = useState('');
   const [verifyRoot, setVerifyRoot] = useState('');
   const [verifyRecord, setVerifyRecord] = useState('');
+  const [chains, setChains] = useState<ExplorerChainOption[]>([]);
+  const [selectedChain, setSelectedChain] = useState(initialDeploymentId || 'public');
+
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      try {
+        const res = await fetch(`${apisUrl}/api/explorer/chains`, {
+          cache: 'no-store',
+          credentials: 'include',
+        });
+        if (!res.ok || !active) return;
+        const parsed = (await res.json()) as { chains?: ExplorerChainOption[] };
+        if (Array.isArray(parsed.chains)) {
+          setChains(parsed.chains);
+        }
+      } catch {
+        // Keep default public chain when chain list is unavailable
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [apisUrl]);
 
   useEffect(() => {
     try {
@@ -112,15 +138,18 @@ export default function ExplorerClient({
     try {
       const params = new URLSearchParams();
       if (query.trim()) params.set('q', query.trim());
+      if (selectedChain && selectedChain !== 'public') params.set('deploymentId', selectedChain);
       if (section === 'transactions' && txFromBlock > 0) params.set('fromBlock', String(txFromBlock));
       if (section === 'records' && selectedCollection) params.set('collection', selectedCollection);
 
       if (section === 'overview') {
+        const chainQs = selectedChain && selectedChain !== 'public' ? `?deploymentId=${encodeURIComponent(selectedChain)}` : '';
+        const fetchOpts: RequestInit = { cache: 'no-store', credentials: 'include' };
         const [ovRes, blkRes, txRes, stRes] = await Promise.allSettled([
-          fetch(`${apisUrl}/api/explorer/overview`, { cache: 'no-store' }),
-          fetch(`${apisUrl}/api/explorer/blocks`, { cache: 'no-store' }),
-          fetch(`${apisUrl}/api/explorer/transactions`, { cache: 'no-store' }),
-          fetch(`${apisUrl}/api/explorer/stats`, { cache: 'no-store' }),
+          fetch(`${apisUrl}/api/explorer/overview${chainQs}`, fetchOpts),
+          fetch(`${apisUrl}/api/explorer/blocks${chainQs}`, fetchOpts),
+          fetch(`${apisUrl}/api/explorer/transactions${chainQs}`, fetchOpts),
+          fetch(`${apisUrl}/api/explorer/stats${chainQs}`, fetchOpts),
         ]);
         const ov = ovRes.status === 'fulfilled' && ovRes.value.ok ? (await ovRes.value.json()) as Record<string, unknown> : {};
         const blk = blkRes.status === 'fulfilled' && blkRes.value.ok ? (await blkRes.value.json()) as Record<string, unknown> : {};
@@ -167,7 +196,7 @@ export default function ExplorerClient({
       }
 
       const qs = params.toString();
-      const res = await fetch(`${apisUrl}${path}${qs ? `?${qs}` : ''}`, { cache: 'no-store' });
+      const res = await fetch(`${apisUrl}${path}${qs ? `?${qs}` : ''}`, { cache: 'no-store', credentials: 'include' });
       if (!res.ok) {
         throw new Error(`HTTP ${res.status}`);
       }
@@ -184,7 +213,7 @@ export default function ExplorerClient({
     } finally {
       if (!silent) setLoading(false);
     }
-  }, [apisUrl, section, query, txFromBlock, selectedCollection, locale]);
+  }, [apisUrl, section, query, txFromBlock, selectedCollection, selectedChain, locale]);
 
   useEffect(() => {
     void loadSectionData();
@@ -388,9 +417,12 @@ export default function ExplorerClient({
       onToggleTheme={() => setThemeMode((m) => (m === 'light' ? 'dark' : 'light'))}
       locale={locale}
       brandTitle={initialHostTheme?.brandName}
-      networkLabel={initialHealth?.mode}
+      networkLabel={chains.find((c) => c.id === selectedChain)?.label || initialHealth?.mode}
       connected={Boolean(initialHealth?.ok)}
       domain={initialHostTheme?.domain}
+      chains={chains}
+      selectedChain={selectedChain}
+      onSelectChain={setSelectedChain}
     >
       {renderContent()}
     </ExplorerShell>

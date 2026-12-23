@@ -36,7 +36,7 @@ export async function GET() {
       method: 'GET',
       headers,
     }),
-    proxyToCeruleaApis<{ projects?: Array<{ id: string; status?: string }> }>('/api/projects', {
+    proxyToCeruleaApis<{ projects?: Array<{ id: string; name?: string; status?: string; division?: string; projectType?: string }> }>('/api/projects', {
       method: 'GET',
       headers,
     }),
@@ -66,21 +66,37 @@ export async function GET() {
     });
   }
 
-  const openProjectIds = new Set(
-    (Array.isArray(projRes.data?.projects) ? projRes.data.projects : [])
-      .filter((p) => (p.status || '').toLowerCase() !== 'closed')
-      .map((p) => String(p.id))
-  );
+  const openProjects = new Map<string, { name?: string; division?: string; projectType?: string }>();
+  for (const p of Array.isArray(projRes.data?.projects) ? projRes.data.projects : []) {
+    if ((p.status || '').toLowerCase() !== 'closed') {
+      openProjects.set(String(p.id), { name: p.name, division: p.division, projectType: p.projectType });
+    }
+  }
 
   const deployments = Array.isArray(depRes.data?.deployments) ? depRes.data.deployments : [];
   for (const d of deployments) {
-    if (d.projectId && !openProjectIds.has(String(d.projectId))) {
+    const projId = d.projectId ? String(d.projectId) : '';
+    const project = projId ? openProjects.get(projId) : undefined;
+    if (projId && !project) {
+      continue;
+    }
+    const division = String(d.division || project?.division || '').toLowerCase();
+    const isDedicatedNetwork =
+      project?.projectType === 'blockchain' ||
+      division === 'enterprise' ||
+      division === 'govt' ||
+      typeof d.blockHeight === 'number' ||
+      typeof d.finalizedHeight === 'number' ||
+      typeof d.validatorCount === 'number' ||
+      Boolean(d.rpcUrl) ||
+      Boolean(d.chainId);
+    if (!isDedicatedNetwork) {
       continue;
     }
     networks.push({
       id: String(d.id),
-      name: String(d.name || d.projectId || d.id),
-      division: d.division ? String(d.division) : d.target === 'local' ? 'devnet' : undefined,
+      name: String(d.name || project?.name || projId || d.id),
+      division: division || (d.target === 'local' ? 'private' : undefined),
       chainId: d.chainId ? String(d.chainId) : undefined,
       blockHeight: typeof d.blockHeight === 'number' ? d.blockHeight : undefined,
       finalizedHeight: typeof d.finalizedHeight === 'number' ? d.finalizedHeight : undefined,

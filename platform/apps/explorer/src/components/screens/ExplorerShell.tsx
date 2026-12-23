@@ -5,6 +5,12 @@ import { tExplorer, type ExplorerLocale } from '../../lib/i18n';
 import { classifySearchQuery, EXPLORER_NAV, type ExplorerSection } from '../../lib/verify';
 import type { CeruleaThemeMode } from '../../../../../packages/ui-tokens/src/index';
 
+export interface ExplorerChainOption {
+  id: string;
+  label: string;
+  kind: 'public' | 'private';
+}
+
 interface ExplorerShellProps {
   section: ExplorerSection;
   onSelectSection: (section: ExplorerSection) => void;
@@ -18,6 +24,9 @@ interface ExplorerShellProps {
   networkLabel?: string;
   connected?: boolean;
   domain?: string;
+  chains?: ExplorerChainOption[];
+  selectedChain?: string;
+  onSelectChain?: (chainId: string) => void;
   children: React.ReactNode;
 }
 
@@ -34,6 +43,9 @@ export default function ExplorerShell({
   networkLabel,
   connected = false,
   domain,
+  chains = [],
+  selectedChain = 'public',
+  onSelectChain,
   children,
 }: ExplorerShellProps) {
   const title = brandTitle || tExplorer('explorer.title', locale);
@@ -95,6 +107,21 @@ export default function ExplorerShell({
                   </ul>
                 )}
               </div>
+
+              {chains.length > 1 && onSelectChain ? (
+                <select
+                  aria-label="Select blockchain network"
+                  className="exp-theme-btn"
+                  value={selectedChain}
+                  onChange={(e) => onSelectChain(e.target.value)}
+                >
+                  {chains.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.label}
+                    </option>
+                  ))}
+                </select>
+              ) : null}
 
               <button type="button" className="exp-theme-btn" onClick={onToggleTheme}>
                 {tExplorer('explorer.theme.toggle', locale)} ({themeMode})

@@ -7,9 +7,9 @@ export const dynamic = 'force-dynamic';
 export default async function ExplorerHomePage({
   searchParams,
 }: {
-  searchParams: Promise<{ section?: string; q?: string }>;
+  searchParams: Promise<{ section?: string; q?: string; deploymentId?: string }>;
 }) {
-  const { section = 'overview', q = '' } = await searchParams;
+  const { section = 'overview', q = '', deploymentId = 'public' } = await searchParams;
   const apisUrl = (process.env.NEXT_PUBLIC_CERULEA_APIS_URL || process.env.CERULEA_APIS_URL || 'http://127.0.0.1:4000').replace(/\/+$/, '');
   const hdrs = await headers();
   const host = hdrs.get('host') || 'explorer.cerulea.io';
@@ -43,6 +43,7 @@ export default async function ExplorerHomePage({
       apisUrl={apisUrl}
       initialSection={validSection}
       initialQuery={q}
+      initialDeploymentId={deploymentId}
       initialHealth={health}
       initialHostTheme={hostTheme}
       initialStats={stats}

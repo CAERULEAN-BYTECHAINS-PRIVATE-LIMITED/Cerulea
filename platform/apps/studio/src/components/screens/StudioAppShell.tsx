@@ -278,14 +278,14 @@ export function PrimaryTopNav() {
   const isOperator = session?.accessToken && session?.user?.role === 'operator';
   return (
     <nav className="cs-public-nav" aria-label="Primary navigation">
+      <Link href="/dashboard" className={`cs-public-link${pathname.startsWith('/dashboard') ? ' active' : ''}`}>
+        Dashboard
+      </Link>
       <Link href="/" className={`cs-public-link${pathname === '/' ? ' active' : ''}`}>
         Divisions
       </Link>
       <Link href="/studio" className={`cs-public-link${pathname.startsWith('/studio') ? ' active' : ''}`}>
         Studio
-      </Link>
-      <Link href="/dashboard" className={`cs-public-link${pathname.startsWith('/dashboard') ? ' active' : ''}`}>
-        Dashboard
       </Link>
       <Link href="/pricing" className={`cs-public-link${pathname.startsWith('/pricing') ? ' active' : ''}`}>
         Pricing

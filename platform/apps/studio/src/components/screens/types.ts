@@ -114,6 +114,28 @@ export interface AuditLogEntry {
   metadata?: Record<string, unknown>;
 }
 
+export interface PricingTierLimits {
+  validators?: number;
+  seats?: number;
+  projects?: number;
+  storageGb?: number;
+  transactionsPerMonth?: number;
+  auditRetentionDays?: number;
+  accessKeys?: number;
+  aiAnswersPerMonth?: number;
+}
+
+export interface PricingAddOn {
+  id: string;
+  name: string;
+  division: string;
+  priceUsd?: number;
+  interval?: string;
+  monthlyFeeUsd?: number;
+  eligibleTiers?: string[];
+  maxQuantity?: number;
+}
+
 export interface PricingTier {
   id: string;
   division: string;
@@ -121,6 +143,9 @@ export interface PricingTier {
   priceUsd?: number;
   interval?: string;
   summary?: string;
+  limits?: PricingTierLimits;
+  rtoMinutes?: number;
+  rpoMinutes?: number;
   features?: string[];
   highlighted?: boolean;
 }

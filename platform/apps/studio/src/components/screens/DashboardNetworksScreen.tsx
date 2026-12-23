@@ -33,7 +33,16 @@ export function DashboardNetworksScreen() {
     void load(true);
   });
 
-  const liveCount = rows.filter((r) => ['running', 'live', 'active', 'healthy'].includes((r.status || '').toLowerCase())).length;
+  const healthyStatuses = ['running', 'live', 'active', 'healthy'];
+  const liveCount = rows.filter((r) => healthyStatuses.includes((r.status || '').toLowerCase())).length;
+  const reportingChains = rows.filter(
+    (r) => typeof r.blockHeight === 'number' || typeof r.finalizedHeight === 'number' || typeof r.validatorCount === 'number'
+  );
+  const healthyChains = reportingChains.filter((r) =>
+    healthyStatuses.includes((r.status || '').toLowerCase())
+  ).length;
+  const consensusHealthPct =
+    reportingChains.length > 0 ? Math.round((healthyChains / reportingChains.length) * 100) : null;
   const highestBlock = rows.reduce<number | undefined>((max, r) => {
     const h = r.finalizedHeight ?? r.blockHeight;
     if (typeof h !== 'number') return max;
@@ -50,7 +59,7 @@ export function DashboardNetworksScreen() {
         <div className="cs-row">
           <StatusBadge label={connected ? 'Live' : 'Disconnected'} tone={connected ? 'success' : 'neutral'} />
           <button type="button" className="st-btn-outline" onClick={() => void load(false)}>Refresh</button>
-          <Link href="/studio?step=1" className="st-btn-primary">Deploy New Network</Link>
+          <Link href="/" className="st-btn-primary">Deploy New Network</Link>
         </div>
       </div>
 
@@ -71,9 +80,24 @@ export function DashboardNetworksScreen() {
         </div>
         <div className="st-card" style={{ padding: 18, gap: 4 }}>
           <span className="cs-help" style={{ fontWeight: 600 }}>Consensus Health</span>
-          <span className="st-h2 tabular-nums" style={{ color: liveCount > 0 ? 'var(--success-dark)' : 'var(--on-surface)' }}>
-            {rows.length > 0 ? `${Math.round((liveCount / rows.length) * 100)}%` : '-'}
+          <span
+            className="st-h2 tabular-nums"
+            style={{
+              color:
+                consensusHealthPct === null
+                  ? 'var(--on-surface)'
+                  : consensusHealthPct >= 80
+                    ? 'var(--success-dark)'
+                    : 'var(--error, #b3261e)',
+            }}
+          >
+            {consensusHealthPct !== null ? `${consensusHealthPct}%` : '-'}
           </span>
+          {reportingChains.length > 0 ? (
+            <span className="cs-help" style={{ fontSize: 11 }}>
+              {healthyChains} of {reportingChains.length} active chain{reportingChains.length === 1 ? '' : 's'}
+            </span>
+          ) : null}
         </div>
       </section>
 
@@ -106,7 +130,7 @@ export function DashboardNetworksScreen() {
                   <td><StatusBadge label={n.status || 'unknown'} tone={statusTone(n.status)} /></td>
                   <td>
                     <Link
-                      href="/explorer"
+                      href={n.id.startsWith('dep_') ? `/explorer?deploymentId=${encodeURIComponent(n.id)}` : '/explorer'}
                       target="_blank"
                       rel="noopener noreferrer"
                       style={{ color: 'var(--primary)', fontWeight: 600, fontSize: 12, textDecoration: 'none' }}
