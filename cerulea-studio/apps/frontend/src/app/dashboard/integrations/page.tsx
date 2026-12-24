@@ -31,8 +31,8 @@ type Integration = {
 };
 
 const STUB_INTEGRATIONS: Integration[] = [
-  { id: 'stripe', name: 'Stripe', description: 'Accept payments and manage subscriptions within your dApp.', category: 'Payments', enabled: true, endpoint: 'https://api.cerulea.app/hooks/stripe/****...****a3f2', logoChar: 'S', logoColor: '#6772e5' },
-  { id: 'sumsub', name: 'Sumsub', description: 'KYC/AML identity verification for compliant dApps.', category: 'KYC / Identity', enabled: true, endpoint: 'https://api.cerulea.app/hooks/sumsub/****...****b9d1', logoChar: 'K', logoColor: '#00b16a' },
+  { id: 'stripe', name: 'Stripe', description: 'Accept payments and manage subscriptions within your dApp.', category: 'Payments', enabled: false, endpoint: undefined, logoChar: 'S', logoColor: '#6772e5' },
+  { id: 'sumsub', name: 'Sumsub', description: 'KYC/AML identity verification for compliant dApps.', category: 'KYC / Identity', enabled: false, endpoint: undefined, logoChar: 'K', logoColor: '#00b16a' },
   { id: 'alchemy', name: 'Alchemy', description: 'Enhanced node infrastructure and RPC access via Alchemy.', category: 'Infrastructure', enabled: false, endpoint: undefined, logoChar: 'A', logoColor: '#363ff9' },
   { id: 'ipfs', name: 'IPFS / Filecoin', description: 'Decentralised file storage for on-chain metadata and assets.', category: 'Storage', enabled: false, endpoint: undefined, logoChar: 'F', logoColor: '#0090ff' },
 ];
@@ -47,18 +47,22 @@ const CAT_ICON: Record<string, React.ReactNode> = {
 const WEBHOOK_EVENTS = ['project.deployed', 'snapshot.created', 'node.status_changed', 'proposal.finalized'];
 
 function makeEndpoints(projectId: string) {
+  const apiBase = (process.env.NEXT_PUBLIC_API_URL || '').replace(/\/+$/, '');
+  const rpcHttp = (process.env.NEXT_PUBLIC_RPC_HTTP_PUBLIC || '').replace(/\/+$/, '');
+  const rpcWs = (process.env.NEXT_PUBLIC_RPC_WS_PUBLIC || '').replace(/\/+$/, '');
   return [
-    { label: 'JSON-RPC', value: `https://rpc.cerulea.app/v1/${projectId}/mainnet`, desc: 'Ethereum-compatible JSON-RPC' },
-    { label: 'REST', value: `https://api.cerulea.app/v1/${projectId}/mainnet`, desc: 'REST API for off-chain queries' },
-    { label: 'WebSocket', value: `wss://ws.cerulea.app/v1/${projectId}/mainnet`, desc: 'Real-time subscriptions' },
-    { label: 'GraphQL', value: `https://gql.cerulea.app/v1/${projectId}/mainnet`, desc: 'Flexible GraphQL queries' },
+    { label: 'JSON-RPC', value: rpcHttp || 'Not set (NEXT_PUBLIC_RPC_HTTP_PUBLIC)', desc: 'Ethereum-compatible JSON-RPC' },
+    { label: 'REST', value: apiBase ? `${apiBase}/v1/projects/${projectId}/modules` : 'Not set (NEXT_PUBLIC_API_URL)', desc: 'REST API for off-chain queries' },
+    { label: 'WebSocket', value: rpcWs || 'Not set (NEXT_PUBLIC_RPC_WS_PUBLIC)', desc: 'Real-time subscriptions' },
+    { label: 'GraphQL', value: apiBase ? `${apiBase}/graphql` : 'Not set (NEXT_PUBLIC_API_URL)', desc: 'Flexible GraphQL queries' },
   ];
 }
 
 function makeWebhook(projectId: string) {
+  const apiBase = (process.env.NEXT_PUBLIC_API_URL || '').replace(/\/+$/, '');
   return {
-    url: `https://hooks.cerulea.app/events/${projectId}`,
-    secret: `whsec_${projectId}`,
+    url: apiBase ? `${apiBase}/hooks/events/${projectId}` : 'Not set (NEXT_PUBLIC_API_URL)',
+    secret: '',
     events: WEBHOOK_EVENTS,
   };
 }

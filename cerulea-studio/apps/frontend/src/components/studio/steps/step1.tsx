@@ -488,13 +488,12 @@ function Step1Inner({ goPrev, goNext }: { goPrev?: () => void; goNext?: () => vo
   }
   
   React.useEffect(() => {
-    if(nodes.length > 0) {
-       localStorage.setItem('cerulea.step1.graph', JSON.stringify({ nodes, edges }));
-       // Keep StudioContext.selectedModules in sync so downstream steps (step6 deploy) can read them
-       const moduleIds = nodes.map(n => n.data?.moduleId).filter(Boolean) as string[];
-       setStudioState({ selectedModules: moduleIds });
-    }
-    const timer = setTimeout(persistBlueprintNow, 2000);
+    if (nodes.length === 0) return;
+    localStorage.setItem('cerulea.step1.graph', JSON.stringify({ nodes, edges }));
+    // Keep StudioContext.selectedModules in sync so downstream steps (step6 deploy) can read them
+    const moduleIds = nodes.map(n => n.data?.moduleId).filter(Boolean) as string[];
+    setStudioState({ selectedModules: moduleIds });
+    const timer = setTimeout(persistBlueprintNow, 800);
     return () => clearTimeout(timer);
   }, [nodes, edges]);
 

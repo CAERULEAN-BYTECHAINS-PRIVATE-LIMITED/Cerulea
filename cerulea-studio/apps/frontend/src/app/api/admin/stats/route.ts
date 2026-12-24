@@ -7,7 +7,12 @@ import { eq, desc, sum } from 'drizzle-orm';
 export const dynamic = 'force-dynamic';
 
 function isAdmin(session: any): boolean {
-  return session?.user?.email === 'test@cerulea.app' || session?.user?.isTestAccount === true;
+  const adminEmails = (process.env.ADMIN_EMAIL ?? '')
+    .split(',')
+    .map((e) => e.trim().toLowerCase())
+    .filter(Boolean);
+  const email = (session?.user?.email ?? '').toLowerCase();
+  return session?.user?.isTestAccount === true || (Boolean(email) && adminEmails.includes(email));
 }
 
 export async function GET() {

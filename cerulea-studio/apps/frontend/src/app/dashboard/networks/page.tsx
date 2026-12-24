@@ -29,15 +29,6 @@ type Network = {
   consensusHealth: number | null;
 };
 
-const TEST_NETWORKS: Network[] = [
-  { id: 'net-001', name: 'CeruleaChain Mainnet', type: 'L1', status: 'live', blockHeight: 4_182_034, tps: 142, lastBlock: '2 sec ago', region: 'us-east-1', consensusHealth: 99.8 },
-  { id: 'net-002', name: 'VoteApp Devnet', type: 'dApp', status: 'live', blockHeight: 98_201, tps: 8, lastBlock: '11 sec ago', region: 'eu-west-1', consensusHealth: 100 },
-  { id: 'net-003', name: 'SupplyChain Staging', type: 'dApp', status: 'deploying', blockHeight: 0, tps: 0, lastBlock: 'N/A', region: 'ap-southeast-1', consensusHealth: 0 },
-  { id: 'net-004', name: 'TradeFi Private L1', type: 'L1', status: 'live', blockHeight: 1_045_892, tps: 67, lastBlock: '5 sec ago', region: 'eu-central-1', consensusHealth: 98.4 },
-  { id: 'net-005', name: 'NFT Marketplace Chain', type: 'dApp', status: 'live', blockHeight: 312_801, tps: 23, lastBlock: '8 sec ago', region: 'us-west-2', consensusHealth: 99.1 },
-  { id: 'net-006', name: 'CBDC Pilot Network', type: 'L1', status: 'paused', blockHeight: 78_100, tps: 0, lastBlock: '3 days ago', region: 'ap-northeast-1', consensusHealth: 0 },
-];
-
 const STATUS_META: Record<string, { color: string; label: string }> = {
   live:      { color: '#10b981', label: 'Live' },
   deploying: { color: '#f59e0b', label: 'Deploying' },
@@ -53,11 +44,8 @@ export default function NetworksPage() {
   const [networks, setNetworks] = useState<Network[]>([]);
   const [loading, setLoading] = useState(true);
 
-  const isTestAccount = session?.user?.email === 'test@cerulea.app';
-
   useEffect(() => {
     if (!session) return;
-    if (isTestAccount) { setNetworks(TEST_NETWORKS); setLoading(false); return; }
     fetch('/api/dashboard/networks')
       .then(r => r.json())
       .then(j => {
@@ -75,7 +63,7 @@ export default function NetworksPage() {
       })
       .catch(() => {})
       .finally(() => setLoading(false));
-  }, [session, isTestAccount]);
+  }, [session]);
 
   const liveNets = networks.filter((n) => n.status === 'live');
   const totalTPS = liveNets.reduce((s, n) => s + (n.tps ?? 0), 0);

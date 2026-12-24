@@ -231,7 +231,7 @@ export default function Step0({
 
   // Deep config
   const [dappDetails, setDappDetails] = React.useState({
-    network: 'cerulea-testnet', tokenFocus: [] as string[], royalties: 5, monetization: [] as string[], emailSender: '',
+    network: 'cerulea-public', tokenFocus: [] as string[], royalties: 5, monetization: [] as string[], emailSender: '',
   });
   const [chainDetails, setChainDetails] = React.useState({
     consensus: 'PoA', region: 'apac-south', initialValidators: 2,
@@ -379,11 +379,21 @@ export default function Step0({
 
   const onInitialize = async () => {
     if (!dType || !name || name.trim().length < 3 || !slug) return;
+    const visibility: DappVisibility = dappVisibility ?? 'public';
+    const resolvedNetwork =
+      dType === 'dapp'
+        ? visibility === 'private'
+          ? 'cerulea-private'
+          : 'cerulea-public'
+        : 'cerulea-private';
     const payload: any = {
       name, slug, description, projectType: dType,
-      dappVisibility: dType === 'dapp' ? (dappVisibility ?? 'public') : null,
+      dappVisibility: dType === 'dapp' ? visibility : null,
       templateId: selectedTemplate ?? null, workspaceId: wsId || null,
-      details: dType === 'dapp' ? { dapp: { ...dappDetails, visibility: dappVisibility ?? 'public' } } : { blockchain: chainDetails },
+      details:
+        dType === 'dapp'
+          ? { dapp: { ...dappDetails, network: resolvedNetwork, visibility } }
+          : { blockchain: { ...chainDetails, network: resolvedNetwork } },
     };
     try {
       const res = await fetch('/api/projects', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) });
@@ -397,9 +407,19 @@ export default function Step0({
           const tpl = templates.find(t => t.id === selectedTemplate);
           if (tpl) modulesToLoad = tpl.preinstalledModules || [];
         }
+        localStorage.setItem('cerulea.projectId', proj.id);
         localStorage.setItem('cerulea.templateModules', JSON.stringify(modulesToLoad));
         localStorage.setItem('cerulea.projectType', dType);
-        if (dType === 'dapp') localStorage.setItem('cerulea.dappVisibility', dappVisibility ?? 'public');
+        localStorage.setItem('cerulea.selectedNetwork', resolvedNetwork);
+        if (dType === 'dapp') localStorage.setItem('cerulea.dappVisibility', visibility);
+
+        if (modulesToLoad.length > 0) {
+          fetch(`/api/projects/${proj.id}/blueprint`, {
+            method: 'PATCH',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ moduleIds: modulesToLoad }),
+          }).catch(() => {});
+        }
       }
       goNext();
     } catch (e) { console.error(e); }

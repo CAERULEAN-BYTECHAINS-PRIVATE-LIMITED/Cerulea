@@ -41,7 +41,7 @@ export async function POST(req: Request) {
   }
 
   try {
-    const origin = req.headers.get('origin') || process.env.NEXTAUTH_URL || 'http://localhost:3000';
+    const origin = req.headers.get('origin') || process.env.NEXTAUTH_URL || new URL(req.url).origin;
     const stripe = getStripe();
 
     const portalSession = await stripe.billingPortal.sessions.create({

@@ -28,19 +28,6 @@ type Node = {
   memPct: number;
 };
 
-const TEST_NODES: Node[] = [
-  { id: 'node-val-01', role: 'Validator', status: 'Active',  region: 'us-east-1',      uptime: 99.94, network: 'CeruleaChain Mainnet',  cpuPct: 34, memPct: 51 },
-  { id: 'node-val-02', role: 'Validator', status: 'Active',  region: 'eu-west-1',      uptime: 99.81, network: 'CeruleaChain Mainnet',  cpuPct: 29, memPct: 48 },
-  { id: 'node-val-03', role: 'Validator', status: 'Down',    region: 'ap-southeast-1', uptime: 71.2,  network: 'CeruleaChain Mainnet',  cpuPct: 0,  memPct: 0 },
-  { id: 'node-val-04', role: 'Validator', status: 'Active',  region: 'eu-central-1',   uptime: 100,   network: 'TradeFi Private L1',    cpuPct: 22, memPct: 44 },
-  { id: 'node-val-05', role: 'Validator', status: 'Active',  region: 'us-west-2',      uptime: 99.97, network: 'TradeFi Private L1',    cpuPct: 27, memPct: 46 },
-  { id: 'node-rpc-01', role: 'RPC',       status: 'Active',  region: 'us-east-1',      uptime: 100,   network: 'VoteApp Devnet',         cpuPct: 18, memPct: 38 },
-  { id: 'node-rpc-02', role: 'RPC',       status: 'Active',  region: 'eu-west-1',      uptime: 99.99, network: 'VoteApp Devnet',         cpuPct: 21, memPct: 40 },
-  { id: 'node-rpc-03', role: 'RPC',       status: 'Syncing', region: 'ap-northeast-1', uptime: 98.1,  network: 'NFT Marketplace Chain', cpuPct: 55, memPct: 67 },
-  { id: 'node-arc-01', role: 'Archival',  status: 'Active',  region: 'us-west-2',      uptime: 99.55, network: 'CeruleaChain Mainnet',  cpuPct: 12, memPct: 72 },
-  { id: 'node-arc-02', role: 'Archival',  status: 'Active',  region: 'eu-west-2',      uptime: 99.8,  network: 'TradeFi Private L1',    cpuPct: 9,  memPct: 68 },
-];
-
 const ROLE_COLOR: Record<string, string> = { Validator: '#8b5cf6', RPC: '#4F46E5', Archival: '#06b6d4' };
 const STATUS_COLOR: Record<string, string> = { Active: '#10b981', Down: '#ef4444', Syncing: '#f59e0b' };
 
@@ -50,31 +37,16 @@ export default function NodesPage() {
   const [nodes, setNodes] = useState<Node[]>([]);
   const [loading, setLoading] = useState(true);
 
-  const isTestAccount = session?.user?.email === 'test@cerulea.app';
-
   useEffect(() => {
     if (!session) return;
-    if (isTestAccount) { setNodes(TEST_NODES); setLoading(false); return; }
-    // Nodes map 1:1 with projects — no real node metrics until infrastructure is provisioned.
-    fetch('/api/projects')
+    fetch('/api/dashboard/nodes')
       .then(r => r.json())
       .then(j => {
-        const userProjects = (j.projects || []);
-        const derived: Node[] = userProjects.map((p: any) => ({
-          id: p.id,
-          role: 'Validator' as const,
-          status: p.status === 'active' ? 'Active' as const : 'Syncing' as const,
-          region: '—',
-          uptime: 0,
-          network: p.name,
-          cpuPct: 0,
-          memPct: 0,
-        }));
-        setNodes(derived);
+        setNodes(Array.isArray(j.nodes) ? j.nodes : []);
       })
       .catch(() => {})
       .finally(() => setLoading(false));
-  }, [session, isTestAccount]);
+  }, [session]);
 
   const activeNodes = nodes.filter((n) => n.status === 'Active');
   const downNodes = nodes.filter((n) => n.status === 'Down');

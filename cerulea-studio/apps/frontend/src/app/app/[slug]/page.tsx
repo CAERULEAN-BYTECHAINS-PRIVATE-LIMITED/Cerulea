@@ -33,7 +33,11 @@ export default function DeployedAppPage() {
   useEffect(() => {
     async function loadConfig() {
       try {
-        const base = `http://localhost:4000/deployed-apps/${slug}`;
+        const apiBase = process.env.NEXT_PUBLIC_API_URL?.replace(/\/+$/, '');
+        if (!apiBase) {
+          throw new Error('NEXT_PUBLIC_API_URL is not set.');
+        }
+        const base = `${apiBase}/deployed-apps/${slug}`;
         const [appMetadata, tokenomics, accessControls, logicFlow, aiConfig, uiConfig] = await Promise.all([
           fetch(`${base}/appMetadata.json`).then(res => res.json()),
           fetch(`${base}/tokenomics.json`).then(res => res.json()),

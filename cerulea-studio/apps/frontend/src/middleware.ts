@@ -88,13 +88,12 @@ export async function middleware(req: NextRequest) {
     return redirectTo(loginUrl);
   }
 
-  // Admin subdomain: allow test@cerulea.app, isTestAccount, or ADMIN_EMAIL env var
+  // Admin subdomain: allow isTestAccount or ADMIN_EMAIL env var
   if (isAdminHost) {
     const adminEmails = (process.env.ADMIN_EMAIL ?? '')
       .split(',').map((e) => e.trim().toLowerCase()).filter(Boolean);
     const userEmail = ((token.email as string) ?? '').toLowerCase();
     const isAdminUser =
-      userEmail === 'test@cerulea.app' ||
       (token.isTestAccount as boolean) === true ||
       adminEmails.includes(userEmail);
 
@@ -122,7 +121,6 @@ export async function middleware(req: NextRequest) {
       .split(',').map((e) => e.trim().toLowerCase()).filter(Boolean);
     const userEmail = ((token.email as string) ?? '').toLowerCase();
     const isAdminUser =
-      userEmail === 'test@cerulea.app' ||
       (token.isTestAccount as boolean) === true ||
       adminEmails.includes(userEmail);
     if (!isAdminUser) {

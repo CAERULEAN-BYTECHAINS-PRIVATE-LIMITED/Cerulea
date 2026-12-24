@@ -121,7 +121,7 @@ export default function SettingsPage() {
   const [sessions, setSessions] = useState<any[]>([]);
   const [projectCount, setProjectCount] = useState<number | null>(null);
 
-  const isTestAccount = session?.user?.email === 'test@cerulea.app';
+  const isTestAccount = (session?.user as { isTestAccount?: boolean } | undefined)?.isTestAccount === true;
   const user = session?.user as any;
   const currentPlan: string = user?.plan ?? 'free';
   const planColor = PLAN_COLOR[currentPlan] ?? '#6b7280';

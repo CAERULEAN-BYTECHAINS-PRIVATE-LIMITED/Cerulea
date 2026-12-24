@@ -39,7 +39,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: false, error: 'Chain data export is not available on your tier' }, { status: 400 });
   }
 
-  const origin = req.headers.get('origin') || process.env.NEXTAUTH_URL || 'http://localhost:3000';
+  const origin = req.headers.get('origin') || process.env.NEXTAUTH_URL || new URL(req.url).origin;
 
   const result = await createOneTimeCheckout({
     userId: session.user.id,

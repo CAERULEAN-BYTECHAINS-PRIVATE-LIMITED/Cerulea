@@ -91,7 +91,7 @@ export async function POST(req: Request) {
       }
     }
 
-    const origin = req.headers.get('origin') || process.env.NEXTAUTH_URL || 'http://localhost:3000';
+    const origin = req.headers.get('origin') || process.env.NEXTAUTH_URL || new URL(req.url).origin;
 
     // ── Dev-mode fallback: no Stripe keys configured ────────────────────────
     if (!isStripeConfigured()) {

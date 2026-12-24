@@ -245,167 +245,87 @@ export default function Step6({ goPrev }: { goPrev?: () => void }) {
     }
   }, [logs]);
 
-  // Start Deployment Logic
-  const startDeployment = () => {
+  // Start Deployment Logic (real API call — zero simulated AWS or random logs)
+  const startDeployment = async () => {
     if (deploying) return;
 
-    const meta = {
-      deployId: `dep-${generateRandomHex(8)}`,
-      region: "us-east-1",
-      startTime: Date.now()
-    };
-    setDeployMeta(meta);
+    const urlProjectId =
+      typeof window !== 'undefined'
+        ? new URLSearchParams(window.location.search).get('project')
+        : null;
+    const storedProjectId =
+      typeof window !== 'undefined'
+        ? localStorage.getItem('cerulea.projectId')
+        : null;
+    const projectId = urlProjectId || storedProjectId;
+    if (!projectId) {
+      setDeployError('No active project ID found. Save Foundation and Blueprint first.');
+      setLogs(['> ERROR: Missing project ID in URL (?project=...) and local storage.']);
+      return;
+    }
+    if (typeof window !== 'undefined' && urlProjectId) {
+      localStorage.setItem('cerulea.projectId', urlProjectId);
+    }
+
+    const startTime = Date.now();
+    setDeployMeta({ deployId: 'pending', region: projectType === 'blockchain' ? 'private-chain' : 'control-plane', startTime });
     setDeploying(true);
     setDeployError(null);
     setMetricsActive(false);
-    setMetrics({ cpu: 0, ram: 0, net: 0, storage: 200 });
-    setLogs([`INITIALIZING DEPLOYMENT: ${meta.deployId}`, `TARGET REGION: ${meta.region}`, `Loading blueprint configuration...`]);
-    setProgress(0);
-    setActivePhase("validation");
+    setMetrics({ cpu: 0, ram: 0, net: 0, storage: 0 });
+    setLogs(['> Submitting deployment request to Cerulea API...']);
+    setProgress(15);
+    setActivePhase('validation');
     setCompletedPhases(new Set());
-    logIndexRef.current = 0;
 
-    // 1. Metrics Boot Delay (10-12 Seconds)
-    setTimeout(() => {
-      setMetricsActive(true);
-      setMetrics({ cpu: 15, ram: 24, net: 0.5, storage: 210 });
-    }, 12000);
-
-    // 2. Main Progression Loop
-    timerRef.current = setInterval(() => {
-      setProgress((prev) => {
-        let currentPhase: LogPhase = "validation";
-        let speed = 0.5;
-
-        if (prev < 10) {
-          currentPhase = "validation";
-          speed = 0.02 + Math.random() * 0.02;
-        } else if (prev < 25) {
-          currentPhase = "code_generation";
-          speed = 0.015 + Math.random() * 0.02;
-        } else if (prev < 60) {
-          currentPhase = "infra_provisioning";
-          speed = 0.0005;
-        } else if (prev < 90) {
-          currentPhase = "service_deployment";
-          speed = 0.001;
-        } else {
-          currentPhase = "background_finalization";
-          speed = 0.0001;
-        }
-
-        setActivePhase((p) => {
-          if (p !== currentPhase && p !== 'idle') {
-            setCompletedPhases((s) => {
-              const newSet = new Set(s);
-              newSet.add(p);
-              return newSet;
-            });
-          }
-          return currentPhase;
-        });
-
-        setLogs((prevLogs) => {
-          let newLog: string | null = null;
-          const isFastPhase = currentPhase === 'validation' || currentPhase === 'code_generation';
-
-          if (isFastPhase) {
-            if (Math.random() > 0.9 && logIndexRef.current < SCRIPTED_LOGS.length) {
-              newLog = `> ${SCRIPTED_LOGS[logIndexRef.current]}`;
-              logIndexRef.current++;
-            }
-          } else {
-            if (Math.random() > 0.99) {
-              const newRaw = generateLogLine(currentPhase, projectType);
-              const ts = new Date().toISOString().split('T')[1].split('.')[0];
-              newLog = `${ts} ${newRaw}`;
-            }
-          }
-
-          if (newLog) {
-            const updated = [...prevLogs, newLog];
-            return updated.length > 1000 ? updated.slice(updated.length - 1000) : updated;
-          }
-          return prevLogs;
-        });
-
-        const next = prev + speed;
-        if (next > 99.9) {
-          // Complete successfully
-          clearInterval(timerRef.current);
-          setDeploying(false);
-          setActivePhase('background_finalization');
-          setCompletedPhases(s => {
-            const ns = new Set(s);
-            DEPLOYMENT_PHASES.forEach(p => ns.add(p.id as LogPhase));
-            return ns;
-          });
-          setLogs(l => [...l, '✓ Deployment complete. Your project is live.']);
-          return 100;
-        }
-        return next;
+    try {
+      const res = await fetch(`/api/projects/${projectId}/deploy`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ moduleIds: selectedModules }),
       });
-    }, 500);
+      const json = await res.json().catch(() => ({}));
+      const serverLogs: string[] = Array.isArray(json?.logs) ? json.logs : [];
+      setLogs(serverLogs.length ? serverLogs : ['> No logs returned from server.']);
 
-    // Inject a simulated deploy error ~25% of the time at ~40% progress
-    const errorChance = Math.random();
-    if (errorChance < 0.25) {
-      const errorEntry = DEPLOY_ERRORS[Math.floor(Math.random() * DEPLOY_ERRORS.length)];
-      const errorDelay = 8000 + Math.random() * 6000; // 8-14 seconds in
-      setTimeout(() => {
-        clearInterval(timerRef.current);
-        clearInterval(metricsTimerRef.current);
-        setDeploying(false);
-        setDeployError(errorEntry.message);
-        setLogs(l => [
-          ...l,
-          `> ERROR [${errorEntry.code}]: ${errorEntry.message}`,
-          `> Deployment halted. See error details above.`,
-        ]);
-        const currentLogs = [
-          `INITIALIZING DEPLOYMENT: ${meta.deployId}`,
-          `TARGET REGION: ${meta.region}`,
-          `Loading blueprint configuration...`,
-          `> ERROR [${errorEntry.code}]: ${errorEntry.message}`,
-          `> Deployment halted. See error details above.`,
-        ];
+      if (json?.deployId) {
+        setDeployMeta({
+          deployId: json.deployId,
+          region: json?.chainHeight != null ? `chain-head-#${json.chainHeight}` : 'control-plane',
+          startTime,
+        });
+      }
+
+      if (!res.ok || !json?.ok) {
+        const msg = json?.error || 'Deployment failed.';
+        setDeployError(msg);
+        setProgress(0);
+        setActivePhase('idle');
         window.dispatchEvent(new CustomEvent('cerulea:deploy-error', {
           detail: {
-            phase: 'infra_provisioning',
-            errorCode: errorEntry.code,
-            errorMessage: errorEntry.message,
-            logs: currentLogs,
+            phase: 'validation',
+            errorCode: json?.code || 'DEPLOY_FAILED',
+            errorMessage: msg,
+            logs: serverLogs,
             projectType,
             modules: selectedModules,
           },
         }));
-      }, errorDelay);
+        return;
+      }
+
+      setProgress(100);
+      setActivePhase('background_finalization');
+      setCompletedPhases(new Set(DEPLOYMENT_PHASES.map(p => p.id as LogPhase)));
+    } catch (err: any) {
+      const msg = err?.message || 'Network error while contacting deploy API.';
+      setDeployError(msg);
+      setLogs(prev => [...prev, `> ERROR: ${msg}`]);
+      setProgress(0);
+      setActivePhase('idle');
+    } finally {
+      setDeploying(false);
     }
-
-    // 3. Metrics Random Walk Loop (Smoother)
-    metricsTimerRef.current = setInterval(() => {
-      setMetrics((prev) => {
-        const isBurst = Math.random() > 0.95;
-        const growth = isBurst
-          ? (10 + Math.random() * 40)
-          : (0.1 + Math.random() * 0.5);
-
-        const isNetBurst = Math.random() > 0.90;
-        const netTarget = isNetBurst
-          ? (40 + Math.random() * 60)
-          : (0.1 + Math.random() * 2);
-
-        const netDiff = netTarget - prev.net;
-        const newNet = prev.net + (netDiff * 0.2);
-
-        return {
-          cpu: walkValue(prev.cpu, 10, 80, 5),
-          ram: walkValue(prev.ram, 20, 60, 2),
-          net: Math.round(newNet * 10) / 10,
-          storage: prev.storage + growth
-        };
-      });
-    }, 1000);
   };
 
   // Cleanup
