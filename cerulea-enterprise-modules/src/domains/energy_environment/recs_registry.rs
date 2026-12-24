@@ -1,0 +1,141 @@
+use std::collections::BTreeMap;
+
+use crate::types::{BlueprintFragment, ChainModuleSpec, EnterpriseError};
+
+pub const SPEC: ChainModuleSpec = ChainModuleSpec {
+    id: "recs-registry",
+    title: "Renewable Energy Certificates Registry",
+    raw_category: "Energy & Environment",
+    domain: "energy_environment",
+    division: None,
+    blurb: "Issue, transfer, and retire RECs with auditable lineage.",
+    depends_on: &["stf"],
+    entity_preset_count: 0,
+    has_param_schema: true,
+};
+
+pub const COLLECTIONS: &[&str] = &[];
+
+pub fn to_blueprint_fragment(params: BTreeMap<String, String>) -> BlueprintFragment {
+    BlueprintFragment {
+        module_id: SPEC.id,
+        domain: SPEC.domain,
+        collection_names: COLLECTIONS.iter().map(|s| (*s).to_string()).collect(),
+        params,
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CreditBatch {
+    pub batch_id: String,
+    pub vintage_year: u16,
+    pub owner: String,
+    pub issued_units: u128,
+    pub retired_units: u128,
+    pub evidence_hash: String,
+}
+
+impl CreditBatch {
+    pub fn available(&self) -> u128 {
+        self.issued_units.saturating_sub(self.retired_units)
+    }
+}
+
+/// Registry managing issuance, transfer, and permanent retirement of verified credit batches.
+pub struct RecsRegistry {
+    registrar: String,
+    batches: BTreeMap<String, CreditBatch>,
+    retirements: Vec<(String, String, u128, u64)>,
+}
+
+impl RecsRegistry {
+    pub fn new(registrar: &str) -> Result<Self, EnterpriseError> {
+        if registrar.trim().is_empty() {
+            return Err(EnterpriseError::InvalidInput("registrar is required".into()));
+        }
+        Ok(Self {
+            registrar: registrar.to_string(),
+            batches: BTreeMap::new(),
+            retirements: Vec::new(),
+        })
+    }
+
+    pub fn issue(
+        &mut self,
+        caller: &str,
+        batch_id: &str,
+        owner: &str,
+        vintage_year: u16,
+        units: u128,
+        evidence_hash: &str,
+    ) -> Result<(), EnterpriseError> {
+        if caller != self.registrar {
+            return Err(EnterpriseError::Unauthorized("only registrar can issue batches".into()));
+        }
+        if batch_id.trim().is_empty() || owner.trim().is_empty() || evidence_hash.trim().is_empty() || units == 0 {
+            return Err(EnterpriseError::InvalidInput("invalid batch fields".into()));
+        }
+        if self.batches.contains_key(batch_id) {
+            return Err(EnterpriseError::AlreadyExists(batch_id.into()));
+        }
+        self.batches.insert(batch_id.to_string(), CreditBatch {
+            batch_id: batch_id.to_string(),
+            vintage_year,
+            owner: owner.to_string(),
+            issued_units: units,
+            retired_units: 0,
+            evidence_hash: evidence_hash.to_string(),
+        });
+        Ok(())
+    }
+
+    pub fn transfer(&mut self, caller: &str, batch_id: &str, to: &str) -> Result<(), EnterpriseError> {
+        let batch = self.batches.get_mut(batch_id).ok_or_else(|| EnterpriseError::NotFound(batch_id.into()))?;
+        if batch.owner != caller {
+            return Err(EnterpriseError::Unauthorized("only batch owner can transfer".into()));
+        }
+        if to.trim().is_empty() {
+            return Err(EnterpriseError::InvalidInput("recipient is required".into()));
+        }
+        batch.owner = to.to_string();
+        Ok(())
+    }
+
+    pub fn retire(&mut self, caller: &str, batch_id: &str, units: u128, now: u64) -> Result<u128, EnterpriseError> {
+        let batch = self.batches.get_mut(batch_id).ok_or_else(|| EnterpriseError::NotFound(batch_id.into()))?;
+        if batch.owner != caller {
+            return Err(EnterpriseError::Unauthorized("only batch owner can retire".into()));
+        }
+        if units == 0 || units > batch.available() {
+            return Err(EnterpriseError::InsufficientFunds { available: batch.available() as i128, required: units as i128 });
+        }
+        batch.retired_units += units;
+        self.retirements.push((batch_id.to_string(), caller.to_string(), units, now));
+        Ok(batch.available())
+    }
+
+    pub fn batch(&self, batch_id: &str) -> Option<&CreditBatch> {
+        self.batches.get(batch_id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn builds_valid_fragment() {
+        let frag = to_blueprint_fragment(BTreeMap::new());
+        assert_eq!(frag.module_id, SPEC.id);
+        assert_eq!(frag.collection_names.len(), SPEC.entity_preset_count);
+    }
+
+    #[test]
+    fn issues_transfers_and_retires_credit_batches() {
+        let mut reg = RecsRegistry::new("registrar").unwrap();
+        reg.issue("registrar", "b1", "org_a", 2026, 1_000, "0xev1").unwrap();
+        reg.transfer("org_a", "b1", "org_b").unwrap();
+        assert_eq!(reg.retire("org_b", "b1", 400, 100).unwrap(), 600);
+        assert!(matches!(reg.retire("org_b", "b1", 700, 101), Err(EnterpriseError::InsufficientFunds { .. })));
+    }
+}

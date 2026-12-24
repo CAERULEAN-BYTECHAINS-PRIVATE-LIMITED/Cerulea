@@ -1511,6 +1511,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "cerulea-dapp-modules"
+version = "0.1.0"
+
+[[package]]
+name = "cerulea-enterprise-modules"
+version = "0.1.0"
+
+[[package]]
+name = "cerulea-government-modules"
+version = "0.1.0"
+
+[[package]]
 name = "cerulea-node"
 version = "0.1.0"
 dependencies = [

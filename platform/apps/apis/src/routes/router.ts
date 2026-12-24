@@ -45,6 +45,7 @@ import { IntelligenceService } from '../services/intelligence.js';
 import { KnowledgeIndexService } from '../services/knowledge-index.js';
 import { PrivacyGovernanceService } from '../services/privacy-governance.js';
 import { EXTENDED_ROUTE_MANIFEST, handleExtendedRoutes } from './extended-routes.js';
+import { MODULE_ROUTE_MANIFEST, handleModuleRoutes } from './module-routes.js';
 import { PLATFORM_ROUTE_MANIFEST, handlePlatformRoutes } from './platform-routes.js';
 
 async function listAllDeploymentRecords(store: ApisStore, deploymentId: string) {
@@ -2719,6 +2720,15 @@ export function createRequestHandler(ctx: ApisContext) {
         networkGroup,
       });
       if (handledExtended) return;
+
+      const handledModule = await handleModuleRoutes(method, pathname, url, req, res, ctx, {
+        sendJson,
+        readJsonBody,
+        parseBody,
+        requireSession,
+        networkGroup,
+      });
+      if (handledModule) return;
 
       const handledPlatform = await handlePlatformRoutes(method, pathname, url, req, res, ctx, {
         sendJson,

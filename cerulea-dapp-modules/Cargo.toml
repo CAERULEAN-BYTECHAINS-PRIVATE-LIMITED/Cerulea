@@ -1,0 +1,12 @@
+[package]
+name = "cerulea-dapp-modules"
+version = "0.1.0"
+description = "Modular Rust definitions, parameter validation, dependency resolution, and pure state transition handlers for the 176 Cerulea dApp Studio modules."
+license.workspace = true
+authors.workspace = true
+homepage.workspace = true
+repository.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]

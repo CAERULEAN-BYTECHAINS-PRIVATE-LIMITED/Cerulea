@@ -1,0 +1,12 @@
+[package]
+name = "cerulea-enterprise-modules"
+version = "0.1.0"
+description = "Individual Rust module definitions, Blueprint fragment builders, and tests for Cerulea Enterprise and private-chain infrastructure modules."
+license.workspace = true
+authors.workspace = true
+homepage.workspace = true
+repository.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
