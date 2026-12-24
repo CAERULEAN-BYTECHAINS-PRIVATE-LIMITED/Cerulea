@@ -19,8 +19,6 @@ pub mod secrets_local_vault;
 pub mod push_adapters;
 pub mod webhooks_outbound;
 pub mod webhooks_inbound;
-pub mod feature_flags_ext;
-pub mod i18n_ext;
 pub mod scheduler;
 pub mod job_queue;
 pub mod developer_portal;
@@ -53,8 +51,6 @@ pub const MODULES: &[DappModuleSpec] = &[
     push_adapters::SPEC,
     webhooks_outbound::SPEC,
     webhooks_inbound::SPEC,
-    feature_flags_ext::SPEC,
-    i18n_ext::SPEC,
     scheduler::SPEC,
     job_queue::SPEC,
     developer_portal::SPEC,

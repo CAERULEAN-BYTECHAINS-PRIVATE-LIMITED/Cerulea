@@ -6,18 +6,18 @@ use cerulea_dapp_modules::{
 };
 
 #[test]
-fn registers_all_191_distinct_dapp_modules() {
+fn registers_all_155_distinct_dapp_modules() {
     let all = all_modules();
-    assert_eq!(all.len(), 191);
+    assert_eq!(all.len(), 155);
 
     let unique: BTreeSet<&str> = all.iter().map(|m| m.id).collect();
-    assert_eq!(unique.len(), 191);
+    assert_eq!(unique.len(), 155);
 
     let sum_by_domain: usize = DappDomain::ALL
         .iter()
         .map(|d| modules_by_domain(*d).len())
         .sum();
-    assert_eq!(sum_by_domain, 191);
+    assert_eq!(sum_by_domain, 155);
 }
 
 #[test]

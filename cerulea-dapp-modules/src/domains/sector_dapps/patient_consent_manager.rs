@@ -4,7 +4,7 @@ use crate::types::{BlueprintFragment, DappDomain, DappModuleSpec, ModuleError};
 use crate::validator::require_non_empty;
 
 pub const SPEC: DappModuleSpec = DappModuleSpec {
-    id: "patient-consent-manager",
+    id: "patient-consent",
     title: "Patient Consent Manager",
     raw_category: "Healthcare",
     domain: DappDomain::SectorDapps,

@@ -2,12 +2,6 @@ pub mod handlers;
 #[cfg(test)]
 mod tests;
 
-pub mod aid_disbursement;
-pub mod bim_events;
-pub mod carbon_mrv;
-pub mod p2p_energy_market;
-pub mod quality_recalls;
-pub mod rec_registry;
 pub mod patient_consent_manager;
 pub mod health_record_anchor;
 pub mod drug_serialization_ledger;
@@ -47,12 +41,6 @@ pub mod biodiversity_credit_registry;
 use crate::types::DappModuleSpec;
 
 pub const MODULES: &[DappModuleSpec] = &[
-    aid_disbursement::SPEC,
-    bim_events::SPEC,
-    carbon_mrv::SPEC,
-    p2p_energy_market::SPEC,
-    quality_recalls::SPEC,
-    rec_registry::SPEC,
     patient_consent_manager::SPEC,
     health_record_anchor::SPEC,
     drug_serialization_ledger::SPEC,

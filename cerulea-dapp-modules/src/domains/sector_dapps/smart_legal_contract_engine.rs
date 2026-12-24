@@ -4,7 +4,7 @@ use crate::types::{BlueprintFragment, DappDomain, DappModuleSpec, ModuleError};
 use crate::validator::require_non_empty;
 
 pub const SPEC: DappModuleSpec = DappModuleSpec {
-    id: "smart-legal-contract-engine",
+    id: "smart-legal-contract",
     title: "Smart Legal Contract Engine",
     raw_category: "Legal",
     domain: DappDomain::SectorDapps,

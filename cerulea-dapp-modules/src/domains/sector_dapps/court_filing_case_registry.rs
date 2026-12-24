@@ -4,7 +4,7 @@ use crate::types::{BlueprintFragment, DappDomain, DappModuleSpec, ModuleError};
 use crate::validator::require_non_empty;
 
 pub const SPEC: DappModuleSpec = DappModuleSpec {
-    id: "court-filing-case-registry",
+    id: "court-filing-registry",
     title: "Court Filing & Case Registry",
     raw_category: "Government",
     domain: DappDomain::SectorDapps,

@@ -13,7 +13,6 @@ pub mod kyc;
 pub mod zk_credentials_kit;
 pub mod private_payments_shielded;
 pub mod zk_proof_verifier;
-pub mod paymaster;
 
 use crate::types::DappModuleSpec;
 
@@ -29,5 +28,4 @@ pub const MODULES: &[DappModuleSpec] = &[
     zk_credentials_kit::SPEC,
     private_payments_shielded::SPEC,
     zk_proof_verifier::SPEC,
-    paymaster::SPEC,
 ];

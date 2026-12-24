@@ -4,7 +4,7 @@ use crate::types::{BlueprintFragment, DappDomain, DappModuleSpec, ModuleError};
 use crate::validator::require_non_empty;
 
 pub const SPEC: DappModuleSpec = DappModuleSpec {
-    id: "cap-table-manager",
+    id: "cap-table-mgr",
     title: "Cap Table Manager",
     raw_category: "Enterprise",
     domain: DappDomain::SectorDapps,

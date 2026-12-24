@@ -4,7 +4,7 @@ use crate::types::{BlueprintFragment, DappDomain, DappModuleSpec, ModuleError};
 use crate::validator::require_non_empty;
 
 pub const SPEC: DappModuleSpec = DappModuleSpec {
-    id: "industrial-iot-sensor-oracle",
+    id: "industrial-iot-oracle",
     title: "Industrial IoT Sensor Oracle",
     raw_category: "Supply Chain",
     domain: DappDomain::SectorDapps,

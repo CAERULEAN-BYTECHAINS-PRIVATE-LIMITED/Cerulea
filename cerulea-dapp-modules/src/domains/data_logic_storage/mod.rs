@@ -11,8 +11,6 @@ pub mod search_fulltext;
 pub mod cache;
 pub mod search_index;
 pub mod asset_storage;
-pub mod ipfs;
-pub mod vrf_randomness;
 
 use crate::types::DappModuleSpec;
 
@@ -26,6 +24,4 @@ pub const MODULES: &[DappModuleSpec] = &[
     cache::SPEC,
     search_index::SPEC,
     asset_storage::SPEC,
-    ipfs::SPEC,
-    vrf_randomness::SPEC,
 ];

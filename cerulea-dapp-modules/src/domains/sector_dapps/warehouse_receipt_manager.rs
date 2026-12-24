@@ -4,7 +4,7 @@ use crate::types::{BlueprintFragment, DappDomain, DappModuleSpec, ModuleError};
 use crate::validator::require_non_empty;
 
 pub const SPEC: DappModuleSpec = DappModuleSpec {
-    id: "warehouse-receipt-manager",
+    id: "warehouse-receipt-mgr",
     title: "Warehouse Receipt Manager",
     raw_category: "Supply Chain",
     domain: DappDomain::SectorDapps,

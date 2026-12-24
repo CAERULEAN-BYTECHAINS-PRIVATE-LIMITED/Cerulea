@@ -4,7 +4,7 @@ use crate::types::{BlueprintFragment, DappDomain, DappModuleSpec, ModuleError};
 use crate::validator::require_non_empty;
 
 pub const SPEC: DappModuleSpec = DappModuleSpec {
-    id: "cbdc-distribution-engine",
+    id: "cbdc-distribution",
     title: "CBDC Distribution Engine",
     raw_category: "Government",
     domain: DappDomain::SectorDapps,

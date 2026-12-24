@@ -1,0 +1,52 @@
+/* Cerulea Studio — global base styles */
+
+/* Glass panel — blue-tinted, no near-black */
+.glass-panel {
+  background-color: rgba(8, 18, 64, 0.55) !important;
+  backdrop-filter: blur(8px) !important;
+  -webkit-backdrop-filter: blur(8px) !important;
+  border: 1px solid rgba(99, 102, 241, 0.18) !important;
+  box-shadow: 0 8px 32px 0 rgba(0, 0, 30, 0.25) !important;
+}
+
+.light .glass-panel {
+  background-color: rgba(255, 255, 255, 0.5) !important;
+  border: 1px solid rgba(79, 70, 229, 0.12) !important;
+  box-shadow: 0 8px 32px 0 rgba(15, 22, 41, 0.08) !important;
+}
+
+/* Root background — navy dark, blue-tinted light */
+html {
+  height: 100%;
+  background-color: #080E24;
+  background-image:
+    radial-gradient(at 27% 37%, hsla(234, 90%, 60%, 0.14) 0px, transparent 50%),
+    radial-gradient(at 97% 21%, hsla(252, 90%, 72%, 0.10) 0px, transparent 50%),
+    radial-gradient(at 52% 99%, hsla(220, 90%, 65%, 0.12) 0px, transparent 50%);
+}
+
+html.light {
+  background-color: #F5F7FF;
+  background-image:
+    radial-gradient(at 27% 37%, hsla(234, 90%, 70%, 0.07) 0px, transparent 50%),
+    radial-gradient(at 97% 21%, hsla(252, 90%, 75%, 0.05) 0px, transparent 50%),
+    radial-gradient(at 52% 99%, hsla(220, 90%, 70%, 0.06) 0px, transparent 50%);
+}
+
+body {
+  min-height: 100%;
+  background-color: transparent !important;
+}
+
+/* Scrollbar */
+::-webkit-scrollbar { width: 4px; height: 4px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb {
+  background-color: rgba(79, 70, 229, 0.2);
+  border-radius: 2px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(79, 70, 229, 0.38);
+}
+html.light ::-webkit-scrollbar-thumb { background-color: rgba(79, 70, 229, 0.15); }
+html.light ::-webkit-scrollbar-thumb:hover { background-color: rgba(79, 70, 229, 0.28); }

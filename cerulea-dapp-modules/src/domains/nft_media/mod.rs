@@ -15,7 +15,6 @@ pub mod theme_branding;
 pub mod i18n;
 pub mod media_library;
 pub mod media_transcode;
-pub mod cms_pages_ext;
 pub mod seo_manager;
 pub mod notifications_center_ui;
 pub mod staking_dashboard_ui;
@@ -38,7 +37,6 @@ pub const MODULES: &[DappModuleSpec] = &[
     i18n::SPEC,
     media_library::SPEC,
     media_transcode::SPEC,
-    cms_pages_ext::SPEC,
     seo_manager::SPEC,
     notifications_center_ui::SPEC,
     staking_dashboard_ui::SPEC,

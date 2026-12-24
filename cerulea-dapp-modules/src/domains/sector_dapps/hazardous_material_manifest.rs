@@ -4,7 +4,7 @@ use crate::types::{BlueprintFragment, DappDomain, DappModuleSpec, ModuleError};
 use crate::validator::require_non_empty;
 
 pub const SPEC: DappModuleSpec = DappModuleSpec {
-    id: "hazardous-material-manifest",
+    id: "hazmat-manifest",
     title: "Hazardous Material Manifest",
     raw_category: "Supply Chain",
     domain: DappDomain::SectorDapps,

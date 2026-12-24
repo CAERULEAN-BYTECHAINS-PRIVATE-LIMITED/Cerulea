@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use crate::types::{BlueprintFragment, ChainModuleSpec, EnterpriseError};
 
 pub const SPEC: ChainModuleSpec = ChainModuleSpec {
-    id: "governance-conditions",
+    id: "slashing-conditions",
     title: "governance Conditions",
     raw_category: "economics-staking",
     domain: "economics_staking",

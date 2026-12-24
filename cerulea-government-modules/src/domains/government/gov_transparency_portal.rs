@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use crate::types::{BlueprintFragment, ChainModuleSpec};
 
 pub const SPEC: ChainModuleSpec = ChainModuleSpec {
-    id: "gov-transparency-portal",
+    id: "govt-transparency-portal",
     title: "Public Transparency Portal Feed",
     raw_category: "Government",
     domain: "government",

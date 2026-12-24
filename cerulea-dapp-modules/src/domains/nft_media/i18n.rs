@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use crate::types::{BlueprintFragment, DappDomain, DappModuleSpec};
+use crate::types::{BlueprintFragment, DappDomain, DappModuleSpec, ModuleError};
 
 pub const SPEC: DappModuleSpec = DappModuleSpec {
     id: "i18n",
@@ -28,7 +28,28 @@ pub fn to_blueprint_fragment(params: BTreeMap<String, String>) -> BlueprintFragm
     }
 }
 
-pub use crate::domains::adapters_devex::i18n_ext::TranslationCatalog;
+#[derive(Debug, Default)]
+pub struct TranslationCatalog {
+    entries: BTreeMap<(String, String), String>,
+}
+
+impl TranslationCatalog {
+    pub fn set_entry(&mut self, locale: &str, key: &str, text: &str) -> Result<(), ModuleError> {
+        if locale.trim().is_empty() || key.trim().is_empty() {
+            return Err(ModuleError::InvalidInput("locale and key are required.".into()));
+        }
+        self.entries
+            .insert((locale.to_ascii_lowercase(), key.to_string()), text.to_string());
+        Ok(())
+    }
+
+    pub fn translate(&self, locale: &str, key: &str) -> Result<&str, ModuleError> {
+        self.entries
+            .get(&(locale.to_ascii_lowercase(), key.to_string()))
+            .map(|s| s.as_str())
+            .ok_or_else(|| ModuleError::NotFound(format!("missing translation for {locale}:{key}.")))
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -47,5 +68,6 @@ mod tests {
         let mut cat = TranslationCatalog::default();
         cat.set_entry("hi", "nav.home", "Home").unwrap();
         assert_eq!(cat.translate("hi", "nav.home").unwrap(), "Home");
+        assert!(cat.translate("fr", "nav.home").is_err());
     }
 }

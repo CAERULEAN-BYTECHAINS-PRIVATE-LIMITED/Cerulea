@@ -4,7 +4,7 @@ use crate::types::{BlueprintFragment, DappDomain, DappModuleSpec, ModuleError};
 use crate::validator::require_non_empty;
 
 pub const SPEC: DappModuleSpec = DappModuleSpec {
-    id: "e-procurement-workflow",
+    id: "eprocurement-workflow",
     title: "e-Procurement Workflow",
     raw_category: "Government",
     domain: DappDomain::SectorDapps,

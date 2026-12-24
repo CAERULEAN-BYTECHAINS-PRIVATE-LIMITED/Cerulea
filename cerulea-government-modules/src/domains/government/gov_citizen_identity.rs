@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use crate::types::{BlueprintFragment, ChainModuleSpec};
 
 pub const SPEC: ChainModuleSpec = ChainModuleSpec {
-    id: "gov-citizen-identity",
+    id: "govt-identity",
     title: "Citizen Identity Verification",
     raw_category: "Government",
     domain: "government",
