@@ -64,7 +64,7 @@ type TypeExpr120 =
   | 'Hash'
   | { Decimal: { scale: number } }
   | { Optional: TypeExpr120 }
-  | { Named: string };
+  | { Enumeration: string };
 
 function mapFieldTypeTo120(f: PresetField, declaredEnumIds: Map<string, string>): TypeExpr120 {
   const t = f.type.toLowerCase().trim();
@@ -72,7 +72,7 @@ function mapFieldTypeTo120(f: PresetField, declaredEnumIds: Map<string, string>)
   if (f.enum && f.enum.length > 0) {
     const enumKey = f.enum.join('|');
     const enumId = declaredEnumIds.get(enumKey);
-    base = enumId ? { Named: enumId } : 'Text';
+    base = enumId ? { Enumeration: enumId } : 'Text';
   } else if (t === 'bool' || t === 'boolean') {
     base = 'Bool';
   } else if (t === 'int' || t === 'integer' || t === 'bigint' || t === 'uint256') {
@@ -327,6 +327,10 @@ export function convertTemplateToCanonical120(
         purposes: ['service_delivery', 'audit_record'],
       },
       summary: `Collection of ${ent.name} records for ${tpl.title}.`,
+      personal_data: false,
+      lawful_basis: null,
+      consent_tracking: null,
+      erasure_rule: null,
     });
   }
 
@@ -401,6 +405,7 @@ export function convertTemplateToCanonical120(
         schema: { major: 1, minor: 2, patch: 0 },
         revision: 1,
       },
+      substrate: 'Native',
     },
     types,
     collections,
@@ -423,18 +428,19 @@ export function convertTemplateToCanonical120(
       feeds: [],
       bridges: [],
       triggers: [],
-      providers,
+      ...(providers.length > 0 ? { providers } : {}),
     },
     governance: {
       authority: {
         roles: [adminRoleId],
         threshold_percent: 67,
         minimum_voters: 1,
+        multi_org: null,
       },
       quorum: [
         {
           class: 'Structural',
-          threshold_percent: 67,
+          threshold_percent: 80,
           minimum_voters: 1,
           delay_millis: sector === 'govt' ? 172800000 : sector === 'dapp' ? 0 : 86400000,
         },
@@ -457,14 +463,11 @@ export function convertTemplateToCanonical120(
       limits: [],
     },
     blocks: [],
-    interface: null,
     composition: {
       outcomes: [],
       modules: compositionModules,
       links: compositionLinks,
-      contributions: [],
     },
-    encrypted_fields: [],
   };
 
   const canonical = JSON.stringify(blueprint);

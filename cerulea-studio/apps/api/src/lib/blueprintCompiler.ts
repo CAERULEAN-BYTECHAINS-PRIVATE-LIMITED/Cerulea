@@ -194,19 +194,25 @@ export function compileCanonicalBlueprint(
     }
   });
 
-  // Resolve Named field references
+  // Resolve Enumeration / Record / Sum field references
   types.forEach((ty, ti) => {
     const fields: any[] = ty?.Record?.fields ?? [];
     fields.forEach((f, fi) => {
-      const named = f?.ty?.Named ?? f?.ty?.Optional?.Named;
-      if (named && !typeIds.has(named)) {
+      const refId =
+        f?.ty?.Enumeration ??
+        f?.ty?.Record ??
+        f?.ty?.Sum ??
+        f?.ty?.Optional?.Enumeration ??
+        f?.ty?.Optional?.Record ??
+        f?.ty?.Optional?.Sum;
+      if (typeof refId === 'string' && !typeIds.has(refId)) {
         diagnostics.push({
           stage: 1,
           severity: 'error',
           code: 'UNRESOLVED_TYPE_REF',
           location: `types[${ti}].Record.fields[${fi}].ty`,
-          message: `Field '${f.name}' references undeclared type '${named}'.`,
-          fix: `Declare type '${named}' in the types section or change the field type.`,
+          message: `Field '${f.name}' references undeclared type '${refId}'.`,
+          fix: `Declare type '${refId}' in the types section or change the field type.`,
         });
       }
     });
@@ -342,9 +348,13 @@ export function compileCanonicalBlueprint(
   const transactionClasses: ResolvedClassEntry[] = accessManifests.map((m) => {
     const matched = quorumByClass.get(m.transactionClass);
     const floor =
-      m.transactionClass === 'Financial' || m.transactionClass === 'Structural' || m.transactionClass === 'Constitutional'
-        ? 67
-        : 51;
+      m.transactionClass === 'Constitutional'
+        ? 85
+        : m.transactionClass === 'Structural'
+          ? 80
+          : m.transactionClass === 'Financial'
+            ? 67
+            : 51;
     return {
       actionId: m.actionId,
       collection: m.collection,

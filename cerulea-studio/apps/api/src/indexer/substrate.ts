@@ -35,7 +35,7 @@ export async function getClient(chain: ChainKey): Promise<CeruleaNodeClient> {
   })();
 
   connecting.set(chain, promise);
-  promise.finally(() => connecting.delete(chain));
+  promise.finally(() => connecting.delete(chain)).catch(() => {});
   return promise;
 }
 
