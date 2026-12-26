@@ -154,6 +154,35 @@ export function initDb(): void {
       created_at   INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS module_events_proj_mod_idx ON module_events(project_id, module_id);
+
+    CREATE TABLE IF NOT EXISTS deployments (
+      id             INTEGER PRIMARY KEY AUTOINCREMENT,
+      deployment_id  TEXT    NOT NULL UNIQUE,
+      project_id     TEXT    NOT NULL,
+      blueprint_hash TEXT    NOT NULL,
+      manifest_hash  TEXT    NOT NULL,
+      blueprint_json TEXT    NOT NULL,
+      manifest_json  TEXT    NOT NULL,
+      substrate      TEXT    NOT NULL DEFAULT 'native',
+      status         TEXT    NOT NULL DEFAULT 'active',
+      created_at     INTEGER NOT NULL,
+      updated_at     INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS deployments_project_id_idx ON deployments(project_id);
+
+    CREATE TABLE IF NOT EXISTS surface_records (
+      id            INTEGER PRIMARY KEY AUTOINCREMENT,
+      deployment_id TEXT    NOT NULL,
+      collection    TEXT    NOT NULL,
+      record_key    TEXT    NOT NULL,
+      record_hash   TEXT    NOT NULL,
+      data_json     TEXT    NOT NULL,
+      actor         TEXT    NOT NULL DEFAULT 'system',
+      created_at    INTEGER NOT NULL,
+      updated_at    INTEGER NOT NULL,
+      UNIQUE(deployment_id, collection, record_key)
+    );
+    CREATE INDEX IF NOT EXISTS surface_records_deploy_col_idx ON surface_records(deployment_id, collection);
   `);
 
   _db = drizzle(sqlite, { schema });

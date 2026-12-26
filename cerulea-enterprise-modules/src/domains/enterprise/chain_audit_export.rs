@@ -91,17 +91,13 @@ impl ChainAuditExportEngine {
             .iter()
             .filter(|(h, _)| *h >= from_height && *h <= to_height)
             .collect();
-        let mut digest: u64 = 0xcbf29ce484222325;
+        let mut buf = Vec::new();
         for (h, tx) in &matching {
-            for b in h.to_le_bytes() {
-                digest ^= b as u64;
-                digest = digest.wrapping_mul(0x100000001b3);
-            }
-            for b in tx.bytes() {
-                digest ^= b as u64;
-                digest = digest.wrapping_mul(0x100000001b3);
-            }
+            buf.extend_from_slice(&h.to_be_bytes());
+            buf.extend_from_slice(tx.as_bytes());
+            buf.push(0);
         }
+        let digest = crate::crypto::sha256_u64(&buf);
         let export_id = format!("exp_{:06}", self.next_seq);
         self.next_seq += 1;
         let bundle = ExportBundle {

@@ -43,12 +43,11 @@ pub struct Experiment {
 }
 
 fn bucket_hash(experiment_id: &str, subject: &str) -> u16 {
-    let mut h: u64 = 0xcbf29ce484222325;
-    for b in experiment_id.bytes().chain(std::iter::once(b':')).chain(subject.bytes()) {
-        h ^= u64::from(b);
-        h = h.wrapping_mul(0x100000001b3);
-    }
-    (h % 10_000) as u16
+    let mut buf = Vec::with_capacity(experiment_id.len() + 1 + subject.len());
+    buf.extend_from_slice(experiment_id.as_bytes());
+    buf.push(b':');
+    buf.extend_from_slice(subject.as_bytes());
+    (crate::crypto::sha256_u64(&buf) % 10_000) as u16
 }
 
 /// Production-grade A/B Testing engine with basis-point traffic weights,

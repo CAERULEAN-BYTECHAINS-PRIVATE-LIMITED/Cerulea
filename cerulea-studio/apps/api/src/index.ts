@@ -11,6 +11,8 @@ import validatorsRoute   from './routes/validators';
 import contractsRoute    from './routes/contracts';
 import networkRoute      from './routes/network';
 import modulesRoute      from './routes/modules';
+import blueprintsRoute   from './routes/blueprints';
+import surfaceRoute      from './routes/surface';
 
 const PORT   = parseInt(process.env.PORT  ?? '4000', 10);
 const HOST   = process.env.HOST           ?? '0.0.0.0';
@@ -46,6 +48,8 @@ async function main(): Promise<void> {
   await app.register(contractsRoute);
   await app.register(networkRoute);
   await app.register(modulesRoute);
+  await app.register(blueprintsRoute);
+  await app.register(surfaceRoute);
 
   // ── Start ─────────────────────────────────────────────────────────────────
   await app.listen({ port: PORT, host: HOST });

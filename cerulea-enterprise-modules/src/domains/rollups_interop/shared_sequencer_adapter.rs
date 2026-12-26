@@ -63,13 +63,12 @@ impl SharedSequencerAdapter {
         if self.pending.is_empty() {
             return Err(EnterpriseError::Restricted("cannot seal empty batch".into()));
         }
-        let mut h: u64 = 0xcbf29ce484222325;
+        let mut buf = Vec::new();
         for item in &self.pending {
-            for b in item.bytes() {
-                h ^= b as u64;
-                h = h.wrapping_mul(0x100000001b3);
-            }
+            buf.extend_from_slice(item.as_bytes());
+            buf.push(0);
         }
+        let h = crate::crypto::sha256_u64(&buf);
         let id = self.next_batch_id;
         self.next_batch_id += 1;
         let batch = SealedBatch { batch_id: id, item_hashes: std::mem::take(&mut self.pending), commitment: h };

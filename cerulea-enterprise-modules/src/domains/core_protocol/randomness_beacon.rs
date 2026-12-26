@@ -26,12 +26,7 @@ pub fn to_blueprint_fragment(params: BTreeMap<String, String>) -> BlueprintFragm
 }
 
 fn commitment_of(secret: &[u8]) -> u64 {
-    let mut hash: u64 = 0xcbf29ce484222325;
-    for &b in secret {
-        hash ^= b as u64;
-        hash = hash.wrapping_mul(0x100000001b3);
-    }
-    hash
+    crate::crypto::sha256_u64(secret)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -120,11 +115,12 @@ impl RandomnessBeaconEngine {
         if r.reveals.len() < r.min_contributors {
             return Err(EnterpriseError::Restricted("insufficient reveals to finalize beacon".into()));
         }
-        let mut mixed = round.wrapping_mul(0x9e3779b97f4a7c15);
+        let mut buf = Vec::with_capacity(8 + r.reveals.len() * 8);
+        buf.extend_from_slice(&round.to_be_bytes());
         for val in r.reveals.values() {
-            mixed ^= val.rotate_left(13);
-            mixed = mixed.wrapping_mul(0x100000001b3);
+            buf.extend_from_slice(&val.to_be_bytes());
         }
+        let mixed = crate::crypto::sha256_u64(&buf);
         r.output = Some(mixed);
         Ok(mixed)
     }

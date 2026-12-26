@@ -3261,44 +3261,6 @@
       }
     },
     {
-      "moduleId": "upi-payments",
-      "title": "UPI & India Payments",
-      "projectType": "dapp",
-      "category": "Payments",
-      "tags": [
-        "upi",
-        "india",
-        "razorpay",
-        "paytm"
-      ],
-      "blurb": "UPI collect/pay plus India PSP adapters.",
-      "longDescription": [
-        "Integrates UPI intent/QR flows and popular India PSP gateways for checkout and payouts.",
-        "Emits webhooks for success/failure and reconciles against on-chain or off-chain ledgers."
-      ],
-      "dependsOn": [],
-      "recommends": [
-        "payments-router",
-        "payouts"
-      ],
-      "reasonByDepId": {},
-      "configSchema": {
-        "type": "object",
-        "properties": {
-          "provider": {
-            "type": "string",
-            "enum": [
-              "razorpay",
-              "cashfree",
-              "paytm",
-              "stripe-upi"
-            ],
-            "default": "razorpay"
-          }
-        }
-      }
-    },
-    {
       "moduleId": "payments-router",
       "title": "Payment Method Router",
       "projectType": "dapp",
@@ -3526,67 +3488,6 @@
         "properties": {
           "hmacSecret": {
             "type": "string"
-          }
-        }
-      }
-    },
-    {
-      "moduleId": "feature-flags",
-      "title": "Feature Flags",
-      "projectType": "dapp",
-      "category": "DevEx",
-      "tags": [
-        "flags",
-        "experiments",
-        "rollouts"
-      ],
-      "blurb": "Gate features by user, cohort, or % rollout.",
-      "longDescription": [
-        "Enable targeted rollouts and A/B tests with audit trails and guardrails.",
-        "Supports client and server evaluation with caching."
-      ],
-      "dependsOn": [],
-      "recommends": [
-        "analytics"
-      ],
-      "reasonByDepId": {},
-      "configSchema": {
-        "type": "object",
-        "properties": {
-          "defaultRule": {
-            "type": "string",
-            "default": "off"
-          }
-        }
-      }
-    },
-    {
-      "moduleId": "i18n",
-      "title": "Internationalization (i18n)",
-      "projectType": "dapp",
-      "category": "DevEx",
-      "tags": [
-        "i18n",
-        "localization",
-        "l10n"
-      ],
-      "blurb": "Translate UI copy and notification templates.",
-      "longDescription": [
-        "Manages locale catalogs, fallbacks, and ICU formatting for UI and messages.",
-        "Pipes keys to email/push templates and supports per-workspace defaults."
-      ],
-      "dependsOn": [],
-      "recommends": [
-        "emails",
-        "push-adapters"
-      ],
-      "reasonByDepId": {},
-      "configSchema": {
-        "type": "object",
-        "properties": {
-          "defaultLocale": {
-            "type": "string",
-            "default": "en"
           }
         }
       }
@@ -3859,35 +3760,6 @@
           "rotateDays": {
             "type": "integer",
             "default": 90
-          }
-        }
-      }
-    },
-    {
-      "moduleId": "cms-pages",
-      "title": "CMS: Pages & Content",
-      "projectType": "dapp",
-      "category": "Content & Media",
-      "tags": [
-        "cms",
-        "content"
-      ],
-      "blurb": "Manage marketing/docs pages and content blocks.",
-      "longDescription": [
-        "Stores localized content blocks and pages with versioning and preview.",
-        "Feeds your UI Composer pages and static routes."
-      ],
-      "dependsOn": [],
-      "recommends": [
-        "i18n",
-        "seo-manager"
-      ],
-      "reasonByDepId": {},
-      "configSchema": {
-        "type": "object",
-        "properties": {
-          "previewSecret": {
-            "type": "string"
           }
         }
       }
@@ -4191,41 +4063,6 @@
           "minDelaySeconds": {
             "type": "integer",
             "default": 86400
-          }
-        }
-      }
-    },
-    {
-      "moduleId": "token-vesting",
-      "title": "Token Vesting & Locks",
-      "projectType": "dapp",
-      "category": "DAOs & Governance",
-      "tags": [
-        "vesting",
-        "vesting-schedules",
-        "cliffs"
-      ],
-      "blurb": "Linear/cliff vesting, locks, and revocation.",
-      "longDescription": [
-        "Creates vesting schedules for team, investors, and community with cliffs, revocation, and transfer restrictions.",
-        "Emits on-chain events for transparency and reporting."
-      ],
-      "dependsOn": [
-        "erc20"
-      ],
-      "recommends": [
-        "treasury",
-        "royalties"
-      ],
-      "reasonByDepId": {
-        "erc20": "Vested asset is a fungible token subject to schedule constraints."
-      },
-      "configSchema": {
-        "type": "object",
-        "properties": {
-          "defaultCliffDays": {
-            "type": "integer",
-            "default": 180
           }
         }
       }
@@ -6518,46 +6355,6 @@
       }
     },
     {
-      "moduleId": "faucet",
-      "title": "Testnet Faucet",
-      "projectType": "blockchain",
-      "category": "Networking & APIs",
-      "tags": [
-        "testnet",
-        "faucet",
-        "developer"
-      ],
-      "blurb": "Request small test funds with anti-abuse controls.",
-      "longDescription": [
-        "Simple faucet service that sends test tokens/coins with cooldowns, captcha, and per-identity limits.",
-        "Ideal for public testnets and developer environments."
-      ],
-      "dependsOn": [
-        "rpc",
-        "fees"
-      ],
-      "recommends": [
-        "api-gateway"
-      ],
-      "reasonByDepId": {
-        "rpc": "Submits payouts on-chain.",
-        "fees": "Ensures faucet operations price-in transaction fees."
-      },
-      "configSchema": {
-        "type": "object",
-        "properties": {
-          "dailyLimit": {
-            "type": "number",
-            "default": 1
-          },
-          "cooldownMinutes": {
-            "type": "integer",
-            "default": 60
-          }
-        }
-      }
-    },
-    {
       "moduleId": "mempool-policy",
       "title": "Mempool Policy",
       "projectType": "blockchain",
@@ -8229,37 +8026,6 @@
             "default": 600
           }
         }
-      }
-    },
-    {
-      "moduleId": "oracles",
-      "title": "Oracle Feeds",
-      "projectType": "blockchain",
-      "category": "Oracles",
-      "tags": [
-        "oracles",
-        "feeds",
-        "adapters"
-      ],
-      "blurb": "Pluggable price/weather/IoT feed adapters.",
-      "longDescription": [
-        "Standardizes adapters for external data: prices, weather, IoT, and custom feeds.",
-        "Supports signed updates, heartbeats, and fallback sources."
-      ],
-      "dependsOn": [
-        "rpc"
-      ],
-      "recommends": [
-        "indexer-sink",
-        "compliance-attestations",
-        "device-attestation"
-      ],
-      "reasonByDepId": {
-        "rpc": "Publishes updates and serves verification queries."
-      },
-      "configSchema": {
-        "type": "object",
-        "properties": {}
       }
     },
     {

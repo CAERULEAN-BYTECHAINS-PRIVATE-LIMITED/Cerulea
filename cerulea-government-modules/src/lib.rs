@@ -1,3 +1,4 @@
+pub mod crypto;
 pub mod domains;
 pub mod registry;
 pub mod types;

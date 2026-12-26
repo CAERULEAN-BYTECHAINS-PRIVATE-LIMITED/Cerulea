@@ -120,22 +120,14 @@ impl StfEngine {
     }
 
     pub fn state_digest(&self) -> u64 {
-        let mut h: u64 = 0xcbf29ce484222325;
+        let mut buf = Vec::new();
         for (addr, st) in &self.accounts {
-            for b in addr.bytes() {
-                h ^= b as u64;
-                h = h.wrapping_mul(0x100000001b3);
-            }
-            for b in st.balance.to_le_bytes() {
-                h ^= b as u64;
-                h = h.wrapping_mul(0x100000001b3);
-            }
-            for b in st.nonce.to_le_bytes() {
-                h ^= b as u64;
-                h = h.wrapping_mul(0x100000001b3);
-            }
+            buf.extend_from_slice(addr.as_bytes());
+            buf.push(0);
+            buf.extend_from_slice(&st.balance.to_be_bytes());
+            buf.extend_from_slice(&st.nonce.to_be_bytes());
         }
-        h
+        crate::crypto::sha256_u64(&buf)
     }
 
     pub fn account(&self, addr: &str) -> Option<&AccountState> {

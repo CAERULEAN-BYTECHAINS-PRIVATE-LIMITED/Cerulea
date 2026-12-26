@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "cerulea:blueprint:fragment:1",
-  "title": "Cerulea Blueprint fragment",
-  "description": "One module fragment of the Cerulea module catalogue. A fragment is the serde form of the Blueprint type set, with the catalogue entry and the declared module dependencies beside it.",
+  "$id": "cerulea:blueprint:1",
+  "title": "Cerulea Blueprint",
+  "description": "One complete Cerulea Blueprint in the canonical serde form.",
   "x-cerulea": {
     "schemaVersion": "1.2.0",
     "sections": [
@@ -25,15 +25,6 @@
   },
   "type": "object",
   "properties": {
-    "module": {
-      "$ref": "#/$defs/ModuleEntry"
-    },
-    "dependencies": {
-      "type": "array",
-      "items": {
-        "$ref": "#/$defs/Dependency"
-      }
-    },
     "meta": {
       "$ref": "#/$defs/BlueprintMeta"
     },
@@ -125,8 +116,6 @@
     }
   },
   "required": [
-    "module",
-    "dependencies",
     "meta",
     "types",
     "collections",

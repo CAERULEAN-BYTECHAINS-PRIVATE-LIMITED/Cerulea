@@ -26,18 +26,14 @@ pub fn to_blueprint_fragment(params: BTreeMap<String, String>) -> BlueprintFragm
 }
 
 fn entry_digest(prev: u64, actor: &str, department: &str, action: &str, evidence_ref: &str, ts: u64) -> u64 {
-    let mut h = prev ^ 0xcbf29ce484222325;
+    let mut buf = Vec::with_capacity(20 + actor.len() + department.len() + action.len() + evidence_ref.len());
+    buf.extend_from_slice(&prev.to_be_bytes());
     for s in [actor, department, action, evidence_ref] {
-        for b in s.bytes() {
-            h ^= b as u64;
-            h = h.wrapping_mul(0x100000001b3);
-        }
+        buf.extend_from_slice(s.as_bytes());
+        buf.push(0);
     }
-    for b in ts.to_le_bytes() {
-        h ^= b as u64;
-        h = h.wrapping_mul(0x100000001b3);
-    }
-    h
+    buf.extend_from_slice(&ts.to_be_bytes());
+    crate::crypto::sha256_u64(&buf)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

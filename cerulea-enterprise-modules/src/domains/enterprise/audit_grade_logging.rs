@@ -26,18 +26,14 @@ pub fn to_blueprint_fragment(params: BTreeMap<String, String>) -> BlueprintFragm
 }
 
 fn chain_digest(prev: u64, actor: &str, action: &str, target: &str, ts: u64) -> u64 {
-    let mut h = prev ^ 0xcbf29ce484222325;
+    let mut buf = Vec::with_capacity(20 + actor.len() + action.len() + target.len());
+    buf.extend_from_slice(&prev.to_be_bytes());
     for s in [actor, action, target] {
-        for b in s.bytes() {
-            h ^= b as u64;
-            h = h.wrapping_mul(0x100000001b3);
-        }
+        buf.extend_from_slice(s.as_bytes());
+        buf.push(0);
     }
-    for b in ts.to_le_bytes() {
-        h ^= b as u64;
-        h = h.wrapping_mul(0x100000001b3);
-    }
-    h
+    buf.extend_from_slice(&ts.to_be_bytes());
+    crate::crypto::sha256_u64(&buf)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

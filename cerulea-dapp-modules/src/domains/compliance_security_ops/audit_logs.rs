@@ -45,12 +45,16 @@ pub struct ChainedAuditEntry {
 }
 
 fn chain_hash(seq: u64, prev: u64, actor: &str, action: &str, resource: &str, ts: u64) -> u64 {
-    let mut h: u64 = 0xcbf29ce484222325 ^ seq ^ prev ^ ts;
-    for b in actor.bytes().chain(action.bytes()).chain(resource.bytes()) {
-        h ^= u64::from(b);
-        h = h.wrapping_mul(0x100000001b3);
-    }
-    h
+    let mut buf = Vec::with_capacity(24 + actor.len() + action.len() + resource.len() + 3);
+    buf.extend_from_slice(&seq.to_be_bytes());
+    buf.extend_from_slice(&prev.to_be_bytes());
+    buf.extend_from_slice(&ts.to_be_bytes());
+    buf.extend_from_slice(actor.as_bytes());
+    buf.push(0);
+    buf.extend_from_slice(action.as_bytes());
+    buf.push(0);
+    buf.extend_from_slice(resource.as_bytes());
+    crate::crypto::sha256_u64(&buf)
 }
 
 /// Tamper-evident append-only audit log with chained hash verification.

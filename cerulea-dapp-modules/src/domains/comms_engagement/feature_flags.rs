@@ -28,12 +28,11 @@ pub struct FeatureFlag {
 }
 
 fn rollout_bucket(flag: &str, subject: &str) -> u8 {
-    let mut h: u64 = 0xcbf29ce484222325;
-    for b in flag.bytes().chain(std::iter::once(b':')).chain(subject.bytes()) {
-        h ^= u64::from(b);
-        h = h.wrapping_mul(0x100000001b3);
-    }
-    (h % 100) as u8
+    let mut buf = Vec::with_capacity(flag.len() + 1 + subject.len());
+    buf.extend_from_slice(flag.as_bytes());
+    buf.push(b':');
+    buf.extend_from_slice(subject.as_bytes());
+    (crate::crypto::sha256_u64(&buf) % 100) as u8
 }
 
 /// Production-grade Feature Flags engine with kill switch, denylist,

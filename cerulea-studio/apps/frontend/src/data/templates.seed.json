@@ -1095,7 +1095,18 @@
         "profiles",
         "notifications"
       ],
-      "edges": [],
+      "edges": [
+        {
+          "from": "wallet-auth",
+          "to": "profiles",
+          "rel": "writes"
+        },
+        {
+          "from": "profiles",
+          "to": "notifications",
+          "rel": "triggers"
+        }
+      ],
       "ui": {
         "pages": [
           "Home"
@@ -4177,7 +4188,18 @@
         "rpc",
         "explorer"
       ],
-      "edges": [],
+      "edges": [
+        {
+          "from": "consensus",
+          "to": "evm-config",
+          "rel": "governs"
+        },
+        {
+          "from": "rpc",
+          "to": "explorer",
+          "rel": "feeds"
+        }
+      ],
       "ui": {
         "pages": [
           "Explorer"
@@ -4216,7 +4238,38 @@
         "provenance-notary",
         "kyc-utility-registry",
         "api-gateway"
-      ]
+      ],
+      "edges": [
+        {
+          "from": "kyc-utility-registry",
+          "to": "compliance-attestations",
+          "rel": "validates"
+        },
+        {
+          "from": "compliance-attestations",
+          "to": "provenance-notary",
+          "rel": "attests"
+        },
+        {
+          "from": "provenance-notary",
+          "to": "evidence-chain",
+          "rel": "stores"
+        },
+        {
+          "from": "rpc",
+          "to": "explorer",
+          "rel": "feeds"
+        }
+      ],
+      "ui": {
+        "pages": [
+          "Tax Filings",
+          "GST Reconciliation",
+          "Attestations",
+          "Audit Evidence",
+          "Explorer"
+        ]
+      }
     },
     {
       "title": "Diagnostics & Lab Result Integrity Chain",
@@ -4252,7 +4305,38 @@
         "did-vc-ledger",
         "compliance-attestations",
         "api-gateway"
-      ]
+      ],
+      "edges": [
+        {
+          "from": "did-vc-ledger",
+          "to": "compliance-attestations",
+          "rel": "validates"
+        },
+        {
+          "from": "evidence-chain",
+          "to": "provenance-notary",
+          "rel": "attests"
+        },
+        {
+          "from": "stf",
+          "to": "evidence-chain",
+          "rel": "writes"
+        },
+        {
+          "from": "rpc",
+          "to": "explorer",
+          "rel": "feeds"
+        }
+      ],
+      "ui": {
+        "pages": [
+          "Lab Orders",
+          "Diagnostic Results",
+          "Lab Credentials",
+          "Chain of Custody",
+          "Explorer"
+        ]
+      }
     },
     {
       "title": "Industrial Emissions Permit & Compliance Monitor",
@@ -4288,7 +4372,38 @@
         "device-attestation",
         "oracles",
         "api-gateway"
-      ]
+      ],
+      "edges": [
+        {
+          "from": "device-attestation",
+          "to": "oracles",
+          "rel": "feeds"
+        },
+        {
+          "from": "oracles",
+          "to": "compliance-attestations",
+          "rel": "validates"
+        },
+        {
+          "from": "compliance-attestations",
+          "to": "provenance-notary",
+          "rel": "attests"
+        },
+        {
+          "from": "rpc",
+          "to": "explorer",
+          "rel": "feeds"
+        }
+      ],
+      "ui": {
+        "pages": [
+          "Emission Permits",
+          "Sensor Telemetry",
+          "Compliance Reports",
+          "Violations",
+          "Explorer"
+        ]
+      }
     },
     {
       "title": "Food Safety Recall Coordination Network",
@@ -4324,7 +4439,38 @@
         "compliance-attestations",
         "indexer-sink",
         "api-gateway"
-      ]
+      ],
+      "edges": [
+        {
+          "from": "traceability-ledger",
+          "to": "quality-recalls",
+          "rel": "triggers"
+        },
+        {
+          "from": "quality-recalls",
+          "to": "compliance-attestations",
+          "rel": "attests"
+        },
+        {
+          "from": "traceability-ledger",
+          "to": "indexer-sink",
+          "rel": "indexes"
+        },
+        {
+          "from": "rpc",
+          "to": "explorer",
+          "rel": "feeds"
+        }
+      ],
+      "ui": {
+        "pages": [
+          "Batch Traceability",
+          "Recall Notices",
+          "Safety Audits",
+          "Suppliers",
+          "Explorer"
+        ]
+      }
     },
     {
       "title": "IP Registry, Licensing & ADR Evidence Vault",
@@ -4360,7 +4506,38 @@
         "royalty-clearing",
         "compliance-attestations",
         "api-gateway"
-      ]
+      ],
+      "edges": [
+        {
+          "from": "did-vc-ledger",
+          "to": "evidence-chain",
+          "rel": "validates"
+        },
+        {
+          "from": "evidence-chain",
+          "to": "provenance-notary",
+          "rel": "attests"
+        },
+        {
+          "from": "royalty-clearing",
+          "to": "compliance-attestations",
+          "rel": "settles"
+        },
+        {
+          "from": "rpc",
+          "to": "explorer",
+          "rel": "feeds"
+        }
+      ],
+      "ui": {
+        "pages": [
+          "IP Registry",
+          "Licenses",
+          "Royalty Splits",
+          "Dispute Vault",
+          "Explorer"
+        ]
+      }
     },
     {
       "title": "Digital Travel Document & Border Verification",
@@ -4394,7 +4571,38 @@
         "privacy-compliance",
         "provenance-notary",
         "api-gateway"
-      ]
+      ],
+      "edges": [
+        {
+          "from": "civil-registry",
+          "to": "did-vc-ledger",
+          "rel": "attests"
+        },
+        {
+          "from": "did-vc-ledger",
+          "to": "privacy-compliance",
+          "rel": "gates"
+        },
+        {
+          "from": "did-vc-ledger",
+          "to": "provenance-notary",
+          "rel": "stores"
+        },
+        {
+          "from": "rpc",
+          "to": "explorer",
+          "rel": "feeds"
+        }
+      ],
+      "ui": {
+        "pages": [
+          "Travel Documents",
+          "Border Checks",
+          "Revocations",
+          "Privacy Audit",
+          "Explorer"
+        ]
+      }
     },
     {
       "title": "Responsible Gambling Self-Exclusion Registry",
@@ -4428,7 +4636,38 @@
         "privacy-compliance",
         "compliance-attestations",
         "api-gateway"
-      ]
+      ],
+      "edges": [
+        {
+          "from": "kyc-utility-registry",
+          "to": "did-vc-ledger",
+          "rel": "validates"
+        },
+        {
+          "from": "did-vc-ledger",
+          "to": "privacy-compliance",
+          "rel": "gates"
+        },
+        {
+          "from": "compliance-attestations",
+          "to": "api-gateway",
+          "rel": "enforces"
+        },
+        {
+          "from": "rpc",
+          "to": "explorer",
+          "rel": "feeds"
+        }
+      ],
+      "ui": {
+        "pages": [
+          "Self-Exclusions",
+          "Operator Checks",
+          "Compliance Reports",
+          "Privacy Audit",
+          "Explorer"
+        ]
+      }
     },
     {
       "title": "Satellite Operations & Spectrum Coordination Registry",
@@ -4464,7 +4703,38 @@
         "compliance-attestations",
         "node-permissioning",
         "api-gateway"
-      ]
+      ],
+      "edges": [
+        {
+          "from": "node-permissioning",
+          "to": "consensus",
+          "rel": "gates"
+        },
+        {
+          "from": "spectrum-registry",
+          "to": "compliance-attestations",
+          "rel": "validates"
+        },
+        {
+          "from": "evidence-chain",
+          "to": "provenance-notary",
+          "rel": "attests"
+        },
+        {
+          "from": "rpc",
+          "to": "explorer",
+          "rel": "feeds"
+        }
+      ],
+      "ui": {
+        "pages": [
+          "Orbital Slots",
+          "Spectrum Allocations",
+          "Telemetry Evidence",
+          "Operators",
+          "Explorer"
+        ]
+      }
     },
     {
       "title": "Customs Clearance & Trade Document Chain",
@@ -4498,7 +4768,38 @@
         "compliance-attestations",
         "kyc-utility-registry",
         "api-gateway"
-      ]
+      ],
+      "edges": [
+        {
+          "from": "kyc-utility-registry",
+          "to": "trade-finance-docs",
+          "rel": "validates"
+        },
+        {
+          "from": "trade-finance-docs",
+          "to": "provenance-notary",
+          "rel": "attests"
+        },
+        {
+          "from": "provenance-notary",
+          "to": "compliance-attestations",
+          "rel": "writes"
+        },
+        {
+          "from": "rpc",
+          "to": "explorer",
+          "rel": "feeds"
+        }
+      ],
+      "ui": {
+        "pages": [
+          "Customs Declarations",
+          "Trade Documents",
+          "Clearance Status",
+          "Compliance Checks",
+          "Explorer"
+        ]
+      }
     },
     {
       "title": "Aircraft Parts MRO Provenance & Airworthiness",
@@ -4538,7 +4839,43 @@
         "quality-recalls",
         "node-permissioning",
         "api-gateway"
-      ]
+      ],
+      "edges": [
+        {
+          "from": "node-permissioning",
+          "to": "consensus",
+          "rel": "gates"
+        },
+        {
+          "from": "device-attestation",
+          "to": "traceability-ledger",
+          "rel": "attests"
+        },
+        {
+          "from": "traceability-ledger",
+          "to": "quality-recalls",
+          "rel": "triggers"
+        },
+        {
+          "from": "did-vc-ledger",
+          "to": "evidence-chain",
+          "rel": "validates"
+        },
+        {
+          "from": "rpc",
+          "to": "explorer",
+          "rel": "feeds"
+        }
+      ],
+      "ui": {
+        "pages": [
+          "Aircraft Parts",
+          "MRO Logs",
+          "Airworthiness Certs",
+          "Recall Alerts",
+          "Explorer"
+        ]
+      }
     },
     {
       "title": "International Trade Compliance & Dispute Evidence",
@@ -4574,7 +4911,38 @@
         "compliance-attestations",
         "node-permissioning",
         "api-gateway"
-      ]
+      ],
+      "edges": [
+        {
+          "from": "node-permissioning",
+          "to": "consensus",
+          "rel": "gates"
+        },
+        {
+          "from": "did-vc-ledger",
+          "to": "compliance-attestations",
+          "rel": "validates"
+        },
+        {
+          "from": "evidence-chain",
+          "to": "provenance-notary",
+          "rel": "attests"
+        },
+        {
+          "from": "rpc",
+          "to": "explorer",
+          "rel": "feeds"
+        }
+      ],
+      "ui": {
+        "pages": [
+          "Trade Filings",
+          "Compliance Checks",
+          "Dispute Evidence",
+          "Parties",
+          "Explorer"
+        ]
+      }
     },
     {
       "id": "govt-land-records",

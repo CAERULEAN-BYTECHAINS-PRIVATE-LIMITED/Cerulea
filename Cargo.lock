@@ -1699,6 +1699,9 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "cerulea-blueprint",
+ "cerulea-dapp-modules",
+ "cerulea-enterprise-modules",
+ "cerulea-government-modules",
  "cerulea-platform-api",
  "cerulea-runtime",
  "clap",

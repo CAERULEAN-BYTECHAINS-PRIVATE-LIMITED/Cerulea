@@ -16,6 +16,9 @@ rand = "0.8.5"
 csv = "1.1.6"
 env_logger = "0.10"
 cerulea-blueprint = { path = "../cerulea-blueprint" }
+cerulea-dapp-modules = { path = "../cerulea-dapp-modules" }
+cerulea-enterprise-modules = { path = "../cerulea-enterprise-modules" }
+cerulea-government-modules = { path = "../cerulea-government-modules" }
 cerulea-platform-api = { workspace = true, features = ["std"] }
 cerulea-runtime = { workspace = true, default-features = true }
 pallet-cerulea-logic = { workspace = true, default-features = true }
@@ -36,6 +39,10 @@ codec = { package = "parity-scale-codec", version = "3.7.5" }
 [[bin]]
 name = "cerulea-api-bridge"
 path = "cerulea_api_bridge.rs"
+
+[[bin]]
+name = "cerulea-module-bridge"
+path = "cerulea_module_bridge.rs"
 
 [[bin]]
 name = "score-checker"

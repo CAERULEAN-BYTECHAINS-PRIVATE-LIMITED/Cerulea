@@ -18,21 +18,9 @@ pub const SPEC: DappModuleSpec = DappModuleSpec {
 
 pub const COLLECTIONS: &[&str] = &[];
 
-/// Deterministic pure-Rust 128-bit pair hash for Merkle leaf/branch verification.
-/// (Zero external crate deps; suitable for pure-Rust state machine testing.)
+/// Cryptographic 128-bit digest derived from FIPS 180-4 SHA-256 for Merkle leaf/branch verification.
 pub fn hash_bytes(data: &[u8]) -> [u8; 16] {
-    let mut h1: u64 = 0xcbf29ce484222325;
-    let mut h2: u64 = 0x84222325cbf29ce4;
-    for &b in data {
-        h1 ^= u64::from(b);
-        h1 = h1.wrapping_mul(0x100000001b3);
-        h2 ^= u64::from(b.wrapping_add(0x5a));
-        h2 = h2.wrapping_mul(0x100000001b3);
-    }
-    let mut out = [0u8; 16];
-    out[..8].copy_from_slice(&h1.to_le_bytes());
-    out[8..].copy_from_slice(&h2.to_le_bytes());
-    out
+    crate::crypto::sha256_128(data)
 }
 
 pub fn leaf_hash(account: &str, amount: u128) -> [u8; 16] {

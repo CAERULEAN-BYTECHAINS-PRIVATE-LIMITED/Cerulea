@@ -180,6 +180,48 @@ export const moduleEvents = sqliteTable(
   })
 );
 
+// ── Compiled Blueprint Deployments (SRS API-033 / API-037) ───────────────────
+export const deployments = sqliteTable(
+  'deployments',
+  {
+    id:            integer('id').primaryKey({ autoIncrement: true }),
+    deploymentId:  text('deployment_id').notNull(),
+    projectId:     text('project_id').notNull(),
+    blueprintHash: text('blueprint_hash').notNull(),
+    manifestHash:  text('manifest_hash').notNull(),
+    blueprintJson: text('blueprint_json').notNull(),
+    manifestJson:  text('manifest_json').notNull(),
+    substrate:     text('substrate').notNull().default('native'),
+    status:        text('status').notNull().default('active'),
+    createdAt:     integer('created_at').notNull(),
+    updatedAt:     integer('updated_at').notNull(),
+  },
+  (t) => ({
+    uniqDeploymentId: uniqueIndex('deployments_deployment_id_uniq').on(t.deploymentId),
+    idxProjectId:     index('deployments_project_id_idx').on(t.projectId),
+  })
+);
+
+// ── Generated Surface Collection Records (SRS API-075 / API-080) ─────────────
+export const surfaceRecords = sqliteTable(
+  'surface_records',
+  {
+    id:           integer('id').primaryKey({ autoIncrement: true }),
+    deploymentId: text('deployment_id').notNull(),
+    collection:   text('collection').notNull(),
+    recordKey:    text('record_key').notNull(),
+    recordHash:   text('record_hash').notNull(),
+    dataJson:     text('data_json').notNull(),
+    actor:        text('actor').notNull().default('system'),
+    createdAt:    integer('created_at').notNull(),
+    updatedAt:    integer('updated_at').notNull(),
+  },
+  (t) => ({
+    uniqDeployColKey: uniqueIndex('surface_records_uniq').on(t.deploymentId, t.collection, t.recordKey),
+    idxDeployCol:     index('surface_records_deploy_col_idx').on(t.deploymentId, t.collection),
+  })
+);
+
 export type Block             = typeof blocks.$inferSelect;
 export type Extrinsic         = typeof extrinsics.$inferSelect;
 export type Account           = typeof accounts.$inferSelect;
@@ -188,3 +230,5 @@ export type Contract          = typeof contracts.$inferSelect;
 export type ProjectModule     = typeof projectModules.$inferSelect;
 export type ModuleStateRecord = typeof moduleStateRecords.$inferSelect;
 export type ModuleEvent       = typeof moduleEvents.$inferSelect;
+export type Deployment        = typeof deployments.$inferSelect;
+export type SurfaceRecord     = typeof surfaceRecords.$inferSelect;

@@ -9,6 +9,7 @@ import {
   getModuleSummary,
   resolveDependencyClosure,
 } from '../lib/moduleCatalogue';
+import { runModuleBridge } from '../lib/rustModuleBridge';
 
 const resolveSchema = z.object({
   moduleIds: z.array(z.string().min(1)).min(1),
@@ -31,6 +32,25 @@ export default async function modulesRoute(app: FastifyInstance): Promise<void> 
   // ── GET /v1/modules/summary ────────────────────────────────────────────────
   app.get('/v1/modules/summary', async () => {
     return { ok: true, ...getModuleSummary() };
+  });
+
+  // ── GET /v1/modules/bridge/status ──────────────────────────────────────────
+  app.get('/v1/modules/bridge/status', async () => {
+    const res = await runModuleBridge<Record<string, unknown>>(['summary']);
+    if (!res.ok) {
+      return { ok: false, bridgeConnected: false, error: res.error };
+    }
+    return { ok: true, bridgeConnected: true, binary: res.binary, rust: res.data };
+  });
+
+  // ── GET /v1/modules/:moduleId/rust ─────────────────────────────────────────
+  app.get('/v1/modules/:moduleId/rust', async (req, reply) => {
+    const { moduleId } = req.params as { moduleId: string };
+    const res = await runModuleBridge<Record<string, unknown>>(['inspect', '--module', moduleId]);
+    if (!res.ok) {
+      return reply.code(503).send({ ok: false, error: res.error });
+    }
+    return res.data;
   });
 
   // ── GET /v1/modules ────────────────────────────────────────────────────────

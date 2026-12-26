@@ -8,6 +8,11 @@ import { db } from '@/db/client';
 import { projects } from '@/db/schema';
 import { getSession } from '@/lib/auth';
 import { logAudit } from '@/lib/audit';
+import {
+  buildCanonicalBlueprintJson,
+  fetchCanonicalBlueprintFromApi,
+  installBlueprintOnChain,
+} from '@/lib/chainBridge';
 
 function extractModuleIds(blueprint: any): string[] {
   const ids = new Set<string>();
@@ -149,18 +154,134 @@ export async function POST(req: Request, { params }: { params: { id: string } })
     installedModules = Array.isArray(syncJson?.installed) ? syncJson.installed : effectiveModuleIds;
     logs.push(`> Modules persisted in Cerulea API (${installedModules.length}): ${installedModules.join(', ')}`);
 
-    // Probe live chain RPC if configured
+    // Probe live chain RPC and submit signed Blueprint installation when reachable
     const rpcUrl = process.env.RPC_HTTP_PUBLIC || process.env.NEXT_PUBLIC_RPC_HTTP_PUBLIC || '';
     let chainHeight: number | null = null;
-    if (rpcUrl) {
+    let onChainInstall: {
+      deploymentId: string;
+      txHash: string;
+      blockHash: string;
+      blockNumber: number;
+      submissionStatus: string;
+    } | null = null;
+
+        if (rpcUrl) {
       chainHeight = await probeChainHeight(rpcUrl);
       if (chainHeight !== null) {
         logs.push(`> Connected chain RPC reachable (head block #${chainHeight}).`);
       } else {
-        logs.push('> WARN: Configured chain RPC did not respond; deployment recorded in control plane only.');
+        logs.push('> WARN: Connected chain RPC did not respond; deployment will register in control plane only.');
       }
     } else {
-      logs.push('> INFO: No chain RPC configured; deployment recorded in control plane only.');
+      logs.push('> INFO: No chain RPC set; deployment will register in control plane only.');
+    }
+
+    // Build canonical v1.2.0 Blueprint and gate deployment on the 7-stage compiler (API-028..038)
+    logs.push('> Compiling canonical Blueprint (cerulea-blueprint v1.2.0)...');
+    const templateId =
+      typeof blueprint?.templateId === 'string' && blueprint.templateId.trim()
+        ? blueprint.templateId.trim()
+        : typeof body?.templateId === 'string' && body.templateId.trim()
+          ? body.templateId.trim()
+          : null;
+
+    let canonicalBlueprint: Record<string, unknown>;
+    if (templateId) {
+      const fetched = await fetchCanonicalBlueprintFromApi({
+        apiBase,
+        templateId,
+        name: row.name,
+        summary: row.description || `${row.name} deployed via Cerulea Studio`,
+        owner: session.user.email || session.user.id,
+        moduleIds: installedModules,
+      });
+      if (!fetched.ok) {
+        logs.push(`> ERROR [BLUEPRINT_FETCH_FAILED]: ${fetched.error}`);
+        return NextResponse.json(
+          { ok: false, code: 'BLUEPRINT_FETCH_FAILED', error: fetched.error, deployId, logs },
+          { status: 422 }
+        );
+      }
+      canonicalBlueprint = fetched.blueprint;
+      logs.push(
+        `> Loaded full v1.2.0 Blueprint for template '${templateId}' (${(canonicalBlueprint.collections as unknown[])?.length ?? 0} collections, hash ${fetched.contentHash.slice(0, 12)}...).`
+      );
+    } else {
+      canonicalBlueprint = buildCanonicalBlueprintJson({
+        name: row.name,
+        summary: row.description || `${row.name} deployed via Cerulea Studio`,
+        owner: session.user.email || session.user.id,
+        moduleIds: installedModules,
+      });
+    }
+
+    const compileRes = await fetch(`${apiBase}/v1/blueprints/compile`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ blueprint: canonicalBlueprint, substrate: 'native' }),
+    });
+    const compileJson = await compileRes.json().catch(() => ({}));
+    if (!compileRes.ok || compileJson?.ok !== true) {
+      const firstErr = compileJson?.diagnostics?.[0]?.message ?? compileJson?.error ?? 'Compiler rejected Blueprint.';
+      logs.push(`> ERROR [COMPILER_FAILED]: ${firstErr}`);
+      return NextResponse.json(
+        {
+          ok: false,
+          code: 'COMPILER_FAILED',
+          error: firstErr,
+          diagnostics: compileJson?.diagnostics ?? [],
+          deployId,
+          logs,
+        },
+        { status: 422 }
+      );
+    }
+    const manifestHash = String(compileJson?.manifestHash ?? '');
+    logs.push(
+      `> 7-stage compiler passed (${compileJson?.accessManifests?.length ?? 0} Access Manifests, ${compileJson?.surface?.endpointCount ?? 0} surface endpoints, manifest ${manifestHash.slice(0, 12)}...).`
+    );
+
+    // Register deployment on live generated surface (/v1/surface/:deployId)
+    let surfaceBasePath: string | null = null;
+    const surfaceRes = await fetch(`${apiBase}/v1/surface/deployments`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        deploymentId: deployId,
+        projectId: params.id,
+        blueprint: canonicalBlueprint,
+        substrate: 'native',
+      }),
+    });
+    const surfaceJson = await surfaceRes.json().catch(() => ({}));
+    if (surfaceRes.ok && surfaceJson?.ok) {
+      surfaceBasePath = String(surfaceJson.surfaceBasePath ?? `/v1/surface/${deployId}`);
+      logs.push(`> Live generated surface active at ${surfaceBasePath}`);
+    } else {
+      logs.push(`> WARN [SURFACE_REGISTER_FAILED]: ${surfaceJson?.error ?? 'Failed to register surface.'}`);
+    }
+
+    if (rpcUrl && chainHeight !== null) {
+      logs.push('> Submitting signed Blueprint extrinsic via cerulea-api-bridge...');
+      const installRes = await installBlueprintOnChain({
+        projectId: params.id,
+        rpcUrl,
+        blueprint: canonicalBlueprint,
+        substrate: 'native',
+      });
+      if (installRes.ok) {
+        onChainInstall = {
+          deploymentId: installRes.deploymentId,
+          txHash: installRes.txHash,
+          blockHash: installRes.blockHash,
+          blockNumber: installRes.blockNumber,
+          submissionStatus: installRes.submissionStatus,
+        };
+        logs.push(`> On-chain deployment finalized: ${installRes.deploymentId}`);
+        logs.push(`> Finalized tx hash: ${installRes.txHash} (block #${installRes.blockNumber})`);
+      } else {
+        logs.push(`> WARN [ONCHAIN_INSTALL_SKIPPED]: ${installRes.error.split('\n')[0]}`);
+      }
     }
 
     // Mark project active in frontend SQLite
@@ -177,7 +298,7 @@ export async function POST(req: Request, { params }: { params: { id: string } })
       resource: 'project',
       resourceId: params.id,
       status: 'success',
-      metadata: { deployId, installedModules, chainHeight },
+      metadata: { deployId, installedModules, manifestHash, surfaceBasePath, chainHeight, onChainInstall },
     });
 
     logs.push(`✓ Control-plane deployment ${deployId} complete (status: active).`);
@@ -188,7 +309,10 @@ export async function POST(req: Request, { params }: { params: { id: string } })
       status: 'active',
       installedModules,
       entityCount,
+      manifestHash,
+      surfaceBasePath,
       chainHeight,
+      onChainInstall,
       logs,
     });
   } catch (err: any) {
