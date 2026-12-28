@@ -349,7 +349,7 @@ export function compileCanonicalBlueprint(
     const matched = quorumByClass.get(m.transactionClass);
     const floor =
       m.transactionClass === 'Constitutional'
-        ? 85
+        ? 90
         : m.transactionClass === 'Structural'
           ? 80
           : m.transactionClass === 'Financial'

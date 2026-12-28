@@ -42,7 +42,7 @@ pub const DEFAULT_MAX_TX_COMPUTE_WEIGHT: u64 = 500_000_000_000;
 pub const DEFAULT_MAX_TX_MEMORY_BYTES: u32 = 512 * 1024;
 
 /// Default per-transaction storage change budget in bytes (keys + values/deletions).
-pub const DEFAULT_MAX_TX_STORAGE_BYTES: u32 = 64 * 1024;
+pub const DEFAULT_MAX_TX_STORAGE_BYTES: u32 = 512 * 1024;
 
 /// Resource limit category that caused a transaction rejection (`CHN-004`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Encode, Decode, TypeInfo)]

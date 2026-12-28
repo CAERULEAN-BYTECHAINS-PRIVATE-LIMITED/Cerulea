@@ -245,8 +245,9 @@ export function convertTemplateToCanonical120(
     }
   }
 
-  // 2. Build Record types and Collections
+  // 3. Build Record types, Collections, and real executable Actions
   const collections: Array<Record<string, unknown>> = [];
+  const actions: Array<Record<string, unknown>> = [];
   const roles = sectorRoles(sector);
   const adminRoleId = roles[0].id;
   const memberRoleId = roles[roles.length - 1].id;
@@ -313,11 +314,7 @@ export function convertTemplateToCanonical120(
       record_type: recId,
       primary_key: [pkName],
       indexes: secondary,
-      privacy: personal
-        ? { Encrypted: { key_holders: [adminRoleId] } }
-        : sector === 'dapp'
-          ? 'Open'
-          : 'HashOnly',
+      privacy: personal ? 'HashOnly' : sector === 'dapp' ? 'Open' : 'HashOnly',
       retention: {
         period: { Milliseconds: retentionMs },
         on_expiry: personal ? 'Erase' : 'Review',
@@ -331,6 +328,35 @@ export function convertTemplateToCanonical120(
       lawful_basis: null,
       consent_tracking: null,
       erasure_rule: null,
+    });
+
+    actions.push({
+      id: toIdentifier(`insert_${colId}`, 'action'),
+      params: fields.map((f) => ({
+        name: f.name,
+        ty: f.ty,
+        summary: `Input value for ${f.name}.`,
+      })),
+      preconditions: [],
+      effects: [
+        {
+          Insert: {
+            collection: colId,
+            key: { Exact: { Bound: pkName } },
+            record: {
+              MakeRecord: {
+                type_id: recId,
+                fields: fields.map((f) => [f.name, { Bound: f.name }]),
+              },
+            },
+          },
+        },
+      ],
+      compensation: [],
+      emits: [],
+      class: 'Routine',
+      roles: [adminRoleId],
+      summary: `Insert a ${ent.name} record into ${colId}.`,
     });
   }
 
@@ -377,10 +403,10 @@ export function convertTemplateToCanonical120(
     environment: 'Test',
     enabled: true,
     credential_ref: `env:CERULEA_${modId.toUpperCase().replace(/[^A-Z0-9]+/g, '_')}`,
-    oracle_feed: /oracle|chainlink/.test(modId) ? modId : null,
-    bridge_endpoint: /bridge|ibc/.test(modId) ? modId : null,
-    trigger: /webhook/.test(modId) ? modId : null,
-    attestation_required: /attestation|kyc|kyb|did-vc/.test(modId),
+    oracle_feed: null,
+    bridge_endpoint: null,
+    trigger: null,
+    attestation_required: false,
     attestation: null,
   }));
 
@@ -420,7 +446,7 @@ export function convertTemplateToCanonical120(
       invariants: [],
       preconditions: [],
     },
-    actions: [],
+    actions,
     workflows: [],
     events: [],
     views: [],

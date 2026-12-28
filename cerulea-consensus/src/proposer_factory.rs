@@ -253,8 +253,9 @@ where
         self.last_block_time = Some(Instant::now());
 
         log::info!(
-            "ProposerFactory: Successfully created block #{} with {} extrinsics",
+            "ProposerFactory: Successfully created block #{} with {} extrinsics ({} collected before filtering)",
             block_number,
+            block.extrinsics().len(),
             extrinsics_count
         );
         log::trace!(
@@ -474,11 +475,20 @@ where
                 .iter()
                 .flat_map(|r| r.tx_outcomes.iter())
                 .filter(|o| {
-                    matches!(
+                    let is_rejected = matches!(
                         o.status,
                         cerulea_primitives::domain_execution::TxExecutionStatus::RejectedByLimit(_)
                             | cerulea_primitives::domain_execution::TxExecutionStatus::Failed(_)
-                    )
+                    );
+                    if is_rejected {
+                        warn!(
+                            "ProposerFactory: Dropping tx {:?} from block #{}: {:?}",
+                            sp_core::H256::from(o.tx_hash),
+                            block_number,
+                            o.status
+                        );
+                    }
+                    is_rejected
                 })
                 .map(|o| o.tx_hash)
                 .collect();
