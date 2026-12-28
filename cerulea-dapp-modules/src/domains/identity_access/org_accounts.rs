@@ -99,6 +99,32 @@ impl OrgAccountsState {
     }
 }
 
+pub use crate::types::{FieldSchema, FieldStorage, ON_CHAIN_DB_MARKER, route_storage, sql_ddl};
+
+pub const ORG_ACCOUNTS_SCHEMA: &[FieldSchema] = &[
+    FieldSchema { name: "id", field_type: "uuid", storage: FieldStorage::Database, required: true, unique: true, private: false },
+    FieldSchema { name: "ownerId", field_type: "uuid", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "referenceKey", field_type: "string", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "maxMembersDefault", field_type: "integer", storage: FieldStorage::Database, required: false, unique: false, private: false },
+    FieldSchema { name: "inviteOnly", field_type: "boolean", storage: FieldStorage::Database, required: false, unique: false, private: false },
+    FieldSchema { name: "billingRequired", field_type: "boolean", storage: FieldStorage::Database, required: false, unique: false, private: false },
+    FieldSchema { name: "subjectId", field_type: "string", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "attestationHash", field_type: "hash", storage: FieldStorage::OnChain, required: true, unique: false, private: false },
+    FieldSchema { name: "expiresAt", field_type: "datetime", storage: FieldStorage::Database, required: false, unique: false, private: false },
+    FieldSchema { name: "status", field_type: "string", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "createdAt", field_type: "datetime", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "updatedAt", field_type: "datetime", storage: FieldStorage::Database, required: true, unique: false, private: false },
+];
+
+pub const ORG_ACCOUNTS_EVENT_SCHEMA: &[FieldSchema] = &[
+    FieldSchema { name: "id", field_type: "uuid", storage: FieldStorage::Database, required: true, unique: true, private: false },
+    FieldSchema { name: "recordId", field_type: "uuid", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "actorId", field_type: "string", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "action", field_type: "string", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "details", field_type: "json", storage: FieldStorage::Database, required: false, unique: false, private: false },
+    FieldSchema { name: "recordedAt", field_type: "datetime", storage: FieldStorage::Database, required: true, unique: false, private: false },
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -120,5 +146,17 @@ mod tests {
         assert!(state.remove_member("org_1", "alice").is_err());
         state.remove_member("org_1", "bob").unwrap();
         assert_eq!(state.member_role("org_1", "bob"), None);
+    }
+
+    #[test]
+    fn routes_org_attestation_on_chain_with_marker_in_db() {
+        let mut row = BTreeMap::new();
+        row.insert("id".into(), "o-1".into());
+        row.insert("attestationHash".into(), "0xorg1".into());
+        let (on_chain, local_db) = route_storage(ORG_ACCOUNTS_SCHEMA, &row);
+        assert_eq!(on_chain.get("attestationHash").map(String::as_str), Some("0xorg1"));
+        assert!(!on_chain.contains_key("id"));
+        assert_eq!(local_db.get("attestationHash").map(String::as_str), Some(ON_CHAIN_DB_MARKER));
+        assert!(sql_ddl("org_accounts", ORG_ACCOUNTS_SCHEMA).contains("DEFAULT 'stored_on_chain'"));
     }
 }

@@ -189,6 +189,15 @@ enum BridgeCommand {
         rpc: String,
         #[arg(long)] deployment: String,
     },
+    /// Assign a Blueprint role to an account (auto-registering the account if needed).
+    GrantRole {
+        #[arg(long, default_value = "http://127.0.0.1:9944")]
+        rpc: String,
+        #[arg(long)] deployment: String,
+        #[arg(long)] role: String,
+        #[arg(long)] account: Option<String>,
+        #[arg(long)] expires_at: Option<u64>,
+    },
 }
 
 fn parse_32_bytes(raw: &str) -> Result<[u8; 32]> {
@@ -791,6 +800,60 @@ async fn main() -> Result<()> {
                 rpc_params![actor, signature, finalised_hash, deployment]).await?;
             println!("{}", serde_json::json!({ "ok": true, "roles": roles }));
         }
+        BridgeCommand::GrantRole { rpc, deployment, role, account, expires_at } => {
+            let dep = decode_hex_32(&deployment)?;
+            let signer_uri = std::env::var("CERULEA_BRIDGE_SIGNER_URI")
+                .context("CERULEA_BRIDGE_SIGNER_URI must identify the deployment manager")?;
+            let signer = sp_core::ed25519::Pair::from_string(&signer_uri, None)
+                .map_err(|_| anyhow!("CERULEA_BRIDGE_SIGNER_URI is not a valid Ed25519 signer URI"))?;
+            let who: cerulea_runtime::AccountId = match account {
+                Some(raw) => sp_runtime::AccountId32::from(parse_32_bytes(&raw)?),
+                None => sp_runtime::AccountId32::from(signer.public()),
+            };
+            let client = HttpClientBuilder::default().build(&rpc)?;
+            let encoded_who = who.encode();
+            let mut key = Vec::with_capacity(64 + encoded_who.len());
+            key.extend_from_slice(&sp_core::hashing::twox_128(b"Identity"));
+            key.extend_from_slice(&sp_core::hashing::twox_128(b"Accounts"));
+            key.extend_from_slice(&sp_core::hashing::blake2_128(&encoded_who));
+            key.extend_from_slice(&encoded_who);
+            let existing: Option<String> = client
+                .request("state_getStorage", rpc_params![encode_hex(&key)])
+                .await?;
+            let mut calls = Vec::new();
+            let registered_account = existing.is_none();
+            if registered_account {
+                calls.push(cerulea_runtime::RuntimeCall::Identity(
+                    pallet_cerulea_identity::Call::register_account {
+                        who: who.clone(),
+                        identity: *who.as_ref(),
+                    },
+                ));
+            }
+            calls.push(cerulea_runtime::RuntimeCall::Identity(
+                pallet_cerulea_identity::Call::assign_role {
+                    deployment: dep,
+                    who: who.clone(),
+                    role: bounded_name(&role)?,
+                    expires_at,
+                },
+            ));
+            let receipts = submit_signed_calls_with_receipts(&rpc, calls).await?;
+            let last = receipts.last();
+            println!(
+                "{}",
+                serde_json::json!({
+                    "ok": true,
+                    "deploymentId": deployment,
+                    "role": role,
+                    "account": who.to_ss58check(),
+                    "registeredAccount": registered_account,
+                    "txHash": last.map(|r| r.tx_hash.clone()).unwrap_or_default(),
+                    "blockHash": last.map(|r| r.block_hash.clone()).unwrap_or_default(),
+                    "blockNumber": last.map(|r| r.block_number).unwrap_or(0),
+                })
+            );
+        }
         BridgeCommand::EvaluateView { rpc, deployment, view } => {
             let dep = decode_hex_32(&deployment)?;
             let blueprint = installed_blueprint(&rpc, dep).await?;
@@ -1330,13 +1393,16 @@ async fn main() -> Result<()> {
                 }
             };
             let calls = vec![call];
-            let hashes = submit_signed_calls(&rpc, calls).await?;
-            let tx_hash = hashes.into_iter().last().unwrap_or_default();
+            let receipts = submit_signed_calls_with_receipts(&rpc, calls).await?;
+            let receipt = receipts.into_iter().last();
             println!(
                 "{}",
                 serde_json::json!({
                     "ok": true,
-                    "txHash": tx_hash,
+                    "txHash": receipt.as_ref().map(|r| r.tx_hash.clone()).unwrap_or_default(),
+                    "blockHash": receipt.as_ref().map(|r| r.block_hash.clone()).unwrap_or_default(),
+                    "blockNumber": receipt.as_ref().map(|r| r.block_number).unwrap_or(0),
+                    "events": receipt.map(|r| r.events).unwrap_or_default(),
                     "submissionStatus": "finalized",
                 })
             );

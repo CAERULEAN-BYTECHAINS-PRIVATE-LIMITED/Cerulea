@@ -91,6 +91,19 @@ impl ProfilesState {
     }
 }
 
+pub use crate::types::{FieldSchema, FieldStorage, ON_CHAIN_DB_MARKER, route_storage, sql_ddl};
+
+/// Canonical `Profile` schema matching Step 3 Data Schema (all fields off-chain DB).
+pub const PROFILES_SCHEMA: &[FieldSchema] = &[
+    FieldSchema { name: "id", field_type: "uuid", storage: FieldStorage::Database, required: true, unique: true, private: false },
+    FieldSchema { name: "userId", field_type: "uuid", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "displayName", field_type: "string", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "avatarUrl", field_type: "string", storage: FieldStorage::Database, required: false, unique: false, private: false },
+    FieldSchema { name: "bio", field_type: "text", storage: FieldStorage::Database, required: false, unique: false, private: false },
+    FieldSchema { name: "links", field_type: "json", storage: FieldStorage::Database, required: false, unique: false, private: false },
+    FieldSchema { name: "updatedAt", field_type: "datetime", storage: FieldStorage::Database, required: true, unique: false, private: false },
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -112,5 +125,17 @@ mod tests {
         profiles.upsert("a1", "alice_new", "Alice A", None).unwrap();
         assert_eq!(profiles.resolve_handle("alice"), None);
         assert_eq!(profiles.resolve_handle("alice_new"), Some("a1"));
+    }
+
+    #[test]
+    fn keeps_all_profile_fields_off_chain_in_sql_db() {
+        let mut row = BTreeMap::new();
+        row.insert("id".into(), "p-1".into());
+        row.insert("userId".into(), "u-1".into());
+        row.insert("displayName".into(), "Alice".into());
+        let (on_chain, local_db) = route_storage(PROFILES_SCHEMA, &row);
+        assert!(on_chain.is_empty());
+        assert_eq!(local_db.get("displayName").map(String::as_str), Some("Alice"));
+        assert!(sql_ddl("profiles", PROFILES_SCHEMA).contains("displayName TEXT NOT NULL"));
     }
 }

@@ -64,6 +64,16 @@ impl OracleFeedEngine {
     }
 }
 
+pub use crate::types::{FieldSchema, FieldStorage, ON_CHAIN_DB_MARKER, route_storage, sql_ddl};
+
+pub const ORACLES_SCHEMA: &[FieldSchema] = &[
+    FieldSchema { name: "id", field_type: "uuid", storage: FieldStorage::Database, required: true, unique: true, private: false },
+    FieldSchema { name: "pair", field_type: "string", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "value", field_type: "decimal", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "source", field_type: "string", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "ts", field_type: "datetime", storage: FieldStorage::Database, required: true, unique: false, private: false },
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -88,5 +98,17 @@ mod tests {
         eng.submit("r3", "ETH", 120, 50).unwrap();
         assert_eq!(eng.median_fresh("ETH", 60, 80).unwrap(), 120);
         assert!(eng.median_fresh("ETH", 10, 80).is_err());
+    }
+
+    #[test]
+    fn routes_storage_and_generates_sql_ddl() {
+        let mut row = BTreeMap::new();
+        row.insert("id".into(), "rec-1".into());
+        row.insert("pair".into(), "db-val".into());
+        let (on_chain, local_db) = route_storage(ORACLES_SCHEMA, &row);
+        assert!(on_chain.is_empty());
+        assert!(sql_ddl("oracles", ORACLES_SCHEMA).contains("oracles"));
+        assert!(!on_chain.contains_key("pair"));
+        assert_eq!(local_db.get("pair").map(String::as_str), Some("db-val"));
     }
 }

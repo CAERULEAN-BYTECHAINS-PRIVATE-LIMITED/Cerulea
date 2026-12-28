@@ -86,6 +86,31 @@ impl ZkCredentialRegistry {
     }
 }
 
+pub use crate::types::{FieldSchema, FieldStorage, ON_CHAIN_DB_MARKER, route_storage, sql_ddl};
+
+pub const ZK_CREDENTIALS_KIT_SCHEMA: &[FieldSchema] = &[
+    FieldSchema { name: "id", field_type: "uuid", storage: FieldStorage::Database, required: true, unique: true, private: false },
+    FieldSchema { name: "ownerId", field_type: "uuid", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "referenceKey", field_type: "string", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "proofSystem", field_type: "string", storage: FieldStorage::Database, required: false, unique: false, private: false },
+    FieldSchema { name: "credentialTTLDays", field_type: "integer", storage: FieldStorage::Database, required: false, unique: false, private: false },
+    FieldSchema { name: "subjectId", field_type: "string", storage: FieldStorage::Database, required: true, unique: false, private: true },
+    FieldSchema { name: "attestationHash", field_type: "hash", storage: FieldStorage::OnChain, required: true, unique: false, private: false },
+    FieldSchema { name: "expiresAt", field_type: "datetime", storage: FieldStorage::Database, required: false, unique: false, private: false },
+    FieldSchema { name: "status", field_type: "string", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "createdAt", field_type: "datetime", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "updatedAt", field_type: "datetime", storage: FieldStorage::Database, required: true, unique: false, private: false },
+];
+
+pub const ZK_CREDENTIALS_EVENT_SCHEMA: &[FieldSchema] = &[
+    FieldSchema { name: "id", field_type: "uuid", storage: FieldStorage::Database, required: true, unique: true, private: false },
+    FieldSchema { name: "recordId", field_type: "uuid", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "actorId", field_type: "string", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "action", field_type: "string", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "details", field_type: "json", storage: FieldStorage::Database, required: false, unique: false, private: false },
+    FieldSchema { name: "recordedAt", field_type: "datetime", storage: FieldStorage::Database, required: true, unique: false, private: false },
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -106,5 +131,18 @@ mod tests {
         assert!(reg.issue("cred_1", "gov_issuer", "0xhash").is_err());
         reg.revoke("cred_1").unwrap();
         assert!(!reg.is_active("cred_1"));
+    }
+
+    #[test]
+    fn keeps_zk_subject_in_db_and_commitment_on_chain() {
+        let mut row = BTreeMap::new();
+        row.insert("id".into(), "zk-1".into());
+        row.insert("subjectId".into(), "raw-identity".into());
+        row.insert("attestationHash".into(), "0xcommit1".into());
+        let (on_chain, local_db) = route_storage(ZK_CREDENTIALS_KIT_SCHEMA, &row);
+        assert_eq!(on_chain.get("attestationHash").map(String::as_str), Some("0xcommit1"));
+        assert!(!on_chain.contains_key("subjectId"));
+        assert_eq!(local_db.get("attestationHash").map(String::as_str), Some(ON_CHAIN_DB_MARKER));
+        assert!(sql_ddl("zk_credentials", ZK_CREDENTIALS_KIT_SCHEMA).contains("DEFAULT 'stored_on_chain'"));
     }
 }

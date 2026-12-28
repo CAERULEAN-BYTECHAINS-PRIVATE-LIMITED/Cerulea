@@ -149,6 +149,17 @@ pub fn to_blueprint_fragment(params: BTreeMap<String, String>) -> BlueprintFragm
     }
 }
 
+pub use crate::types::{FieldSchema, FieldStorage, ON_CHAIN_DB_MARKER, route_storage, sql_ddl};
+
+pub const NOTIFICATIONS_SCHEMA: &[FieldSchema] = &[
+    FieldSchema { name: "id", field_type: "uuid", storage: FieldStorage::Database, required: true, unique: true, private: false },
+    FieldSchema { name: "userId", field_type: "uuid", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "type", field_type: "string", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "data", field_type: "json", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "readAt", field_type: "datetime", storage: FieldStorage::Database, required: false, unique: false, private: false },
+    FieldSchema { name: "createdAt", field_type: "datetime", storage: FieldStorage::Database, required: true, unique: false, private: false },
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -174,5 +185,17 @@ mod tests {
         assert_eq!(eng.mark_all_read("alice"), 2);
         assert_eq!(eng.unread_count("alice"), 0);
         assert_eq!(eng.inbox("alice", 1).len(), 1);
+    }
+
+    #[test]
+    fn routes_storage_and_generates_sql_ddl() {
+        let mut row = BTreeMap::new();
+        row.insert("id".into(), "rec-1".into());
+        row.insert("userId".into(), "db-val".into());
+        let (on_chain, local_db) = route_storage(NOTIFICATIONS_SCHEMA, &row);
+        assert!(on_chain.is_empty());
+        assert!(sql_ddl("notifications", NOTIFICATIONS_SCHEMA).contains("notifications"));
+        assert!(!on_chain.contains_key("userId"));
+        assert_eq!(local_db.get("userId").map(String::as_str), Some("db-val"));
     }
 }

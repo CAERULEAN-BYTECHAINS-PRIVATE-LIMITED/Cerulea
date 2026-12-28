@@ -20,7 +20,9 @@
         "notifications",
         "analytics",
         "audit-logs",
-        "rate-limit"
+        "rate-limit",
+        "aa-session-keys",
+        "gasless-relayer"
       ],
       "modules": [
         "wallet-auth",
@@ -30,8 +32,8 @@
         "analytics",
         "audit-logs",
         "rate-limit",
-        "aa-policy-wallet",
-        "paymaster"
+        "aa-session-keys",
+        "gasless-relayer"
       ],
       "edges": [
         {
@@ -70,39 +72,37 @@
         "erc1155",
         "nft-mint",
         "royalties",
-        "marketplace",
+        "gaming-marketplace",
         "wallet-auth",
         "profiles",
-        "ipfs",
+        "ipfs-pinning-adapter",
         "analytics",
         "notifications",
         "emails",
-        "rate-limit",
-        "audit-logs"
+        "kyc"
       ],
       "modules": [
         "erc721",
         "erc1155",
         "nft-mint",
         "royalties",
-        "marketplace",
+        "gaming-marketplace",
         "wallet-auth",
         "profiles",
-        "ipfs",
+        "ipfs-pinning-adapter",
         "analytics",
         "notifications",
         "emails",
-        "kyc",
-        "auction-engine"
+        "kyc"
       ],
       "edges": [
         {
           "from": "nft-mint",
-          "to": "marketplace",
+          "to": "gaming-marketplace",
           "rel": "lists"
         },
         {
-          "from": "marketplace",
+          "from": "gaming-marketplace",
           "to": "royalties",
           "rel": "pays"
         }
@@ -135,7 +135,8 @@
         "treasury",
         "wallet-auth",
         "analytics",
-        "notifications"
+        "notifications",
+        "payments-router"
       ],
       "modules": [
         "amm",
@@ -145,7 +146,7 @@
         "wallet-auth",
         "analytics",
         "notifications",
-        "router-aggregator"
+        "payments-router"
       ],
       "edges": [
         {
@@ -178,24 +179,27 @@
         "borrowing"
       ],
       "preinstalledModules": [
-        "erc20",
-        "wallet-auth",
-        "analytics",
-        "notifications"
-      ],
-      "modules": [
-        "lending-pool",
+        "lending-borrowing",
         "erc20",
         "wallet-auth",
         "analytics",
         "notifications",
         "oracles",
-        "liquidation-bot-hooks"
+        "error-tracking"
+      ],
+      "modules": [
+        "lending-borrowing",
+        "erc20",
+        "wallet-auth",
+        "analytics",
+        "notifications",
+        "oracles",
+        "error-tracking"
       ],
       "edges": [
         {
           "from": "oracles",
-          "to": "lending-pool",
+          "to": "lending-borrowing",
           "rel": "feeds"
         }
       ],
@@ -218,30 +222,26 @@
         "treasury"
       ],
       "preinstalledModules": [
+        "stablecoin-treasury",
+        "oracles",
         "erc20",
+        "treasury",
         "wallet-auth",
         "kyc",
         "analytics",
         "notifications"
       ],
       "modules": [
-        "stablecoin-minter",
-        "peg-controller",
+        "stablecoin-treasury",
+        "oracles",
         "erc20",
         "treasury",
         "wallet-auth",
         "kyc",
         "analytics",
-        "notifications",
-        "oracles"
+        "notifications"
       ],
-      "edges": [
-        {
-          "from": "oracles",
-          "to": "peg-controller",
-          "rel": "feeds"
-        }
-      ],
+      "edges": [],
       "ui": {
         "pages": [
           "Mint/Redeem",
@@ -262,6 +262,8 @@
         "defi"
       ],
       "preinstalledModules": [
+        "perps-lite",
+        "price-portfolio",
         "erc20",
         "oracles",
         "wallet-auth",
@@ -269,8 +271,8 @@
         "notifications"
       ],
       "modules": [
-        "perps-engine",
-        "options-engine",
+        "perps-lite",
+        "price-portfolio",
         "erc20",
         "oracles",
         "wallet-auth",
@@ -280,7 +282,7 @@
       "edges": [
         {
           "from": "oracles",
-          "to": "perps-engine",
+          "to": "perps-lite",
           "rel": "feeds"
         }
       ],
@@ -310,20 +312,13 @@
         "notifications"
       ],
       "modules": [
-        "prediction-market",
         "oracles",
         "wallet-auth",
         "profiles",
         "analytics",
         "notifications"
       ],
-      "edges": [
-        {
-          "from": "oracles",
-          "to": "prediction-market",
-          "rel": "resolves"
-        }
-      ],
+      "edges": [],
       "ui": {
         "pages": [
           "Markets",
@@ -343,15 +338,17 @@
         "defi"
       ],
       "preinstalledModules": [
+        "insurance-policy-ledger",
         "oracles",
         "treasury",
         "proposals",
         "voting",
         "wallet-auth",
+        "analytics",
         "notifications"
       ],
       "modules": [
-        "insurance-parametric",
+        "insurance-policy-ledger",
         "oracles",
         "treasury",
         "proposals",
@@ -363,7 +360,7 @@
       "edges": [
         {
           "from": "oracles",
-          "to": "insurance-parametric",
+          "to": "insurance-policy-ledger",
           "rel": "triggers"
         }
       ],
@@ -386,6 +383,7 @@
         "vesting"
       ],
       "preinstalledModules": [
+        "token-vesting",
         "erc20",
         "proposals",
         "treasury",
@@ -395,7 +393,7 @@
         "emails"
       ],
       "modules": [
-        "token-sale-launchpad",
+        "token-vesting",
         "erc20",
         "proposals",
         "treasury",
@@ -406,7 +404,7 @@
       ],
       "edges": [
         {
-          "from": "token-sale-launchpad",
+          "from": "token-vesting",
           "to": "treasury",
           "rel": "pays"
         }
@@ -436,7 +434,8 @@
         "erc20",
         "wallet-auth",
         "emails",
-        "notifications"
+        "notifications",
+        "quadratic-funding"
       ],
       "modules": [
         "voting",
@@ -477,27 +476,27 @@
         "erc721",
         "nft-mint",
         "royalties",
-        "subscriptions",
+        "invoices-billing",
         "wallet-auth",
         "profiles",
         "emails",
         "notifications",
-        "ipfs"
+        "ipfs-pinning-adapter"
       ],
       "modules": [
         "erc721",
         "nft-mint",
         "royalties",
-        "subscriptions",
+        "invoices-billing",
         "wallet-auth",
         "profiles",
         "emails",
         "notifications",
-        "ipfs"
+        "ipfs-pinning-adapter"
       ],
       "edges": [
         {
-          "from": "subscriptions",
+          "from": "invoices-billing",
           "to": "royalties",
           "rel": "pays"
         }
@@ -527,7 +526,8 @@
         "wallet-auth",
         "notifications",
         "rate-limit",
-        "audit-logs"
+        "audit-logs",
+        "m2m-micropayment"
       ],
       "modules": [
         "profiles",
@@ -537,7 +537,7 @@
         "notifications",
         "rate-limit",
         "audit-logs",
-        "tipping-micropayments"
+        "m2m-micropayment"
       ],
       "edges": [
         {
@@ -570,16 +570,17 @@
         "nft-mint",
         "royalties",
         "wallet-auth",
-        "ipfs",
+        "ipfs-pinning-adapter",
         "notifications",
-        "analytics"
+        "analytics",
+        "kyc"
       ],
       "modules": [
         "erc721",
         "nft-mint",
         "royalties",
         "wallet-auth",
-        "ipfs",
+        "ipfs-pinning-adapter",
         "notifications",
         "analytics",
         "kyc"
@@ -621,8 +622,9 @@
         "profiles",
         "emails",
         "notifications",
-        "ipfs",
-        "analytics"
+        "ipfs-pinning-adapter",
+        "analytics",
+        "academic-credential-registry"
       ],
       "modules": [
         "erc721",
@@ -630,9 +632,9 @@
         "profiles",
         "emails",
         "notifications",
-        "ipfs",
+        "ipfs-pinning-adapter",
         "analytics",
-        "credential-issuer"
+        "academic-credential-registry"
       ],
       "edges": [
         {
@@ -661,15 +663,16 @@
         "payments"
       ],
       "preinstalledModules": [
-        "marketplace",
+        "payments-router",
         "fiat-onramp",
         "wallet-auth",
         "emails",
         "notifications",
-        "analytics"
+        "analytics",
+        "erc721"
       ],
       "modules": [
-        "marketplace",
+        "payments-router",
         "fiat-onramp",
         "wallet-auth",
         "emails",
@@ -679,12 +682,12 @@
       ],
       "edges": [
         {
-          "from": "marketplace",
+          "from": "payments-router",
           "to": "emails",
           "rel": "notifies"
         },
         {
-          "from": "marketplace",
+          "from": "payments-router",
           "to": "analytics",
           "rel": "emits"
         }
@@ -716,7 +719,8 @@
         "rbac",
         "treasury",
         "analytics",
-        "notifications"
+        "notifications",
+        "erc4626"
       ],
       "modules": [
         "erc20",
@@ -727,7 +731,7 @@
         "treasury",
         "analytics",
         "notifications",
-        "rwa-tokenization"
+        "erc4626"
       ],
       "edges": [
         {
@@ -765,7 +769,8 @@
         "wallet-auth",
         "analytics",
         "notifications",
-        "emails"
+        "emails",
+        "payouts"
       ],
       "modules": [
         "treasury",
@@ -774,7 +779,7 @@
         "analytics",
         "notifications",
         "emails",
-        "donations-splits"
+        "payouts"
       ],
       "edges": [
         {
@@ -805,23 +810,24 @@
         "erc1155",
         "wallet-auth",
         "profiles",
-        "marketplace",
+        "gaming-marketplace",
         "analytics",
-        "notifications"
+        "notifications",
+        "nft-reveal-randomization"
       ],
       "modules": [
         "erc1155",
         "wallet-auth",
         "profiles",
-        "marketplace",
+        "gaming-marketplace",
         "analytics",
         "notifications",
-        "vrf-randomness"
+        "nft-reveal-randomization"
       ],
       "edges": [
         {
           "from": "erc1155",
-          "to": "marketplace",
+          "to": "gaming-marketplace",
           "rel": "lists"
         }
       ],
@@ -848,7 +854,8 @@
         "wallet-auth",
         "emails",
         "notifications",
-        "audit-logs"
+        "audit-logs",
+        "error-tracking"
       ],
       "modules": [
         "analytics",
@@ -856,7 +863,7 @@
         "emails",
         "notifications",
         "audit-logs",
-        "onchain-alerts"
+        "error-tracking"
       ],
       "edges": [
         {
@@ -962,15 +969,16 @@
         "payments"
       ],
       "preinstalledModules": [
-        "subscriptions",
+        "invoices-billing",
         "erc20",
         "wallet-auth",
         "emails",
         "notifications",
-        "analytics"
+        "analytics",
+        "fiat-onramp"
       ],
       "modules": [
-        "subscriptions",
+        "invoices-billing",
         "erc20",
         "wallet-auth",
         "emails",
@@ -980,7 +988,7 @@
       ],
       "edges": [
         {
-          "from": "subscriptions",
+          "from": "invoices-billing",
           "to": "emails",
           "rel": "notifies"
         }
@@ -1004,7 +1012,7 @@
         "media"
       ],
       "preinstalledModules": [
-        "ipfs",
+        "ipfs-pinning-adapter",
         "erc721",
         "nft-mint",
         "royalties",
@@ -1013,7 +1021,7 @@
         "analytics"
       ],
       "modules": [
-        "ipfs",
+        "ipfs-pinning-adapter",
         "erc721",
         "nft-mint",
         "royalties",
@@ -1023,7 +1031,7 @@
       ],
       "edges": [
         {
-          "from": "ipfs",
+          "from": "ipfs-pinning-adapter",
           "to": "nft-mint",
           "rel": "stores"
         }
@@ -1049,21 +1057,20 @@
       "preinstalledModules": [
         "profiles",
         "wallet-auth",
-        "marketplace",
+        "payments-router",
         "notifications",
         "analytics"
       ],
       "modules": [
         "profiles",
         "wallet-auth",
-        "marketplace",
+        "payments-router",
         "notifications",
-        "analytics",
-        "escrow-reviews"
+        "analytics"
       ],
       "edges": [
         {
-          "from": "marketplace",
+          "from": "payments-router",
           "to": "notifications",
           "rel": "notifies"
         }
@@ -1131,7 +1138,9 @@
         "genesis",
         "rpc",
         "explorer",
-        "fees"
+        "fees",
+        "metrics-monitoring",
+        "api-gateway"
       ],
       "modules": [
         "consensus",
@@ -1183,7 +1192,9 @@
         "p2p",
         "rpc",
         "explorer",
-        "fees"
+        "fees",
+        "metrics-monitoring",
+        "chain-params-governance"
       ],
       "modules": [
         "consensus",
@@ -1236,7 +1247,9 @@
         "p2p",
         "rpc",
         "explorer",
-        "fees"
+        "fees",
+        "chain-params-governance",
+        "api-gateway"
       ],
       "modules": [
         "consensus",
@@ -1282,7 +1295,9 @@
         "p2p",
         "genesis",
         "rpc",
-        "explorer"
+        "explorer",
+        "metrics-monitoring",
+        "api-gateway"
       ],
       "modules": [
         "consensus",
@@ -1327,7 +1342,10 @@
         "stf",
         "p2p",
         "rpc",
-        "explorer"
+        "explorer",
+        "traceability-ledger",
+        "quality-recall-ledger",
+        "api-gateway"
       ],
       "modules": [
         "consensus",
@@ -1338,7 +1356,7 @@
         "rpc",
         "explorer",
         "traceability-ledger",
-        "quality-recalls",
+        "quality-recall-ledger",
         "api-gateway"
       ],
       "edges": [
@@ -1372,7 +1390,8 @@
         "genesis",
         "stf",
         "rpc",
-        "explorer"
+        "explorer",
+        "provenance-notary"
       ],
       "modules": [
         "consensus",
@@ -1414,7 +1433,9 @@
         "evm-config",
         "genesis",
         "rpc",
-        "explorer"
+        "explorer",
+        "did-vc-ledger",
+        "api-gateway"
       ],
       "modules": [
         "consensus",
@@ -1457,7 +1478,9 @@
         "fees",
         "p2p",
         "rpc",
-        "explorer"
+        "explorer",
+        "metrics-monitoring",
+        "api-gateway"
       ],
       "modules": [
         "consensus",
@@ -1502,7 +1525,8 @@
         "genesis",
         "fees",
         "rpc",
-        "explorer"
+        "explorer",
+        "metrics-monitoring"
       ],
       "modules": [
         "consensus",
@@ -1545,7 +1569,9 @@
         "evm-config",
         "stf",
         "rpc",
-        "explorer"
+        "explorer",
+        "device-attestation",
+        "api-gateway"
       ],
       "modules": [
         "consensus",
@@ -1587,7 +1613,9 @@
         "evm-config",
         "stf",
         "rpc",
-        "explorer"
+        "explorer",
+        "indexer-sink",
+        "api-gateway"
       ],
       "modules": [
         "consensus",
@@ -1629,7 +1657,9 @@
         "genesis",
         "stf",
         "rpc",
-        "explorer"
+        "explorer",
+        "civil-registry",
+        "evidence-chain"
       ],
       "modules": [
         "consensus",
@@ -1668,9 +1698,15 @@
         "validity"
       ],
       "preinstalledModules": [
+        "rollup-sequencer",
+        "rollup-prover",
+        "rollup-batcher",
+        "da-adapter-eth",
+        "bridge-contracts-l1l2",
         "evm-config",
         "rpc",
-        "explorer"
+        "explorer",
+        "metrics-monitoring"
       ],
       "modules": [
         "rollup-sequencer",
@@ -1717,9 +1753,15 @@
         "fraud-proofs"
       ],
       "preinstalledModules": [
+        "rollup-sequencer",
+        "rollup-fault-proofs",
+        "rollup-batcher",
+        "da-adapter-eth",
+        "bridge-contracts-l1l2",
         "evm-config",
         "rpc",
-        "explorer"
+        "explorer",
+        "metrics-monitoring"
       ],
       "modules": [
         "rollup-sequencer",
@@ -1765,9 +1807,14 @@
         "app-chain"
       ],
       "preinstalledModules": [
+        "rollup-sequencer",
+        "rollup-prover",
+        "rollup-batcher",
+        "bridge-contracts-l1l2",
         "evm-config",
         "rpc",
-        "explorer"
+        "explorer",
+        "api-gateway"
       ],
       "modules": [
         "rollup-sequencer",
@@ -1807,9 +1854,11 @@
         "interop"
       ],
       "preinstalledModules": [
+        "shared-sequencer-adapter",
         "p2p",
         "rpc",
-        "explorer"
+        "explorer",
+        "metrics-monitoring"
       ],
       "modules": [
         "shared-sequencer-adapter",
@@ -1846,10 +1895,14 @@
         "builders"
       ],
       "preinstalledModules": [
+        "pbs-engine",
+        "mev-relay-adapter",
         "consensus",
         "evm-config",
         "rpc",
-        "explorer"
+        "explorer",
+        "mempool-policy",
+        "metrics-monitoring"
       ],
       "modules": [
         "pbs-engine",
@@ -1889,9 +1942,12 @@
         "confidential-compute"
       ],
       "preinstalledModules": [
+        "fhe-executor",
         "evm-config",
         "rpc",
-        "explorer"
+        "explorer",
+        "privacy-compliance",
+        "metrics-monitoring"
       ],
       "modules": [
         "fhe-executor",
@@ -1929,9 +1985,12 @@
         "blobs"
       ],
       "preinstalledModules": [
+        "da-adapter-celestia",
         "p2p",
         "rpc",
-        "explorer"
+        "explorer",
+        "metrics-monitoring",
+        "api-gateway"
       ],
       "modules": [
         "da-adapter-celestia",
@@ -1967,13 +2026,15 @@
         "data"
       ],
       "preinstalledModules": [
+        "oracle-bridge-adapter",
         "consensus",
         "evm-config",
         "rpc",
-        "explorer"
+        "explorer",
+        "metrics-monitoring"
       ],
       "modules": [
-        "oracles",
+        "oracle-bridge-adapter",
         "consensus",
         "evm-config",
         "rpc",
@@ -1982,7 +2043,7 @@
       ],
       "edges": [
         {
-          "from": "oracles",
+          "from": "oracle-bridge-adapter",
           "to": "rpc",
           "rel": "exposes"
         }
@@ -2006,9 +2067,12 @@
         "xchain"
       ],
       "preinstalledModules": [
+        "bridge-contracts-l1l2",
+        "xchain-messaging",
         "evm-config",
         "rpc",
-        "explorer"
+        "explorer",
+        "metrics-monitoring"
       ],
       "modules": [
         "bridge-contracts-l1l2",
@@ -2044,9 +2108,12 @@
         "wallets"
       ],
       "preinstalledModules": [
+        "mpc-wallet-kit",
+        "aa-policy-wallet",
         "evm-config",
         "rpc",
-        "explorer"
+        "explorer",
+        "api-gateway"
       ],
       "modules": [
         "mpc-wallet-kit",
@@ -2082,13 +2149,15 @@
         "security"
       ],
       "preinstalledModules": [
+        "evidence-chain",
         "consensus",
         "evm-config",
         "rpc",
-        "explorer"
+        "explorer",
+        "api-gateway"
       ],
       "modules": [
-        "pki-ct-ledger",
+        "evidence-chain",
         "consensus",
         "evm-config",
         "rpc",
@@ -2097,7 +2166,7 @@
       ],
       "edges": [
         {
-          "from": "pki-ct-ledger",
+          "from": "evidence-chain",
           "to": "explorer",
           "rel": "indexes"
         }
@@ -2121,10 +2190,13 @@
         "attestations"
       ],
       "preinstalledModules": [
+        "evidence-chain",
+        "indexer-sink",
         "consensus",
         "evm-config",
         "rpc",
-        "explorer"
+        "explorer",
+        "api-gateway"
       ],
       "modules": [
         "evidence-chain",
@@ -2166,7 +2238,10 @@
         "genesis",
         "stf",
         "rpc",
-        "explorer"
+        "explorer",
+        "land-title-registry",
+        "escrow-settlement",
+        "api-gateway"
       ],
       "modules": [
         "consensus",
@@ -2209,7 +2284,9 @@
         "evm-config",
         "stf",
         "rpc",
-        "explorer"
+        "explorer",
+        "chain-params-governance",
+        "api-gateway"
       ],
       "modules": [
         "consensus",
@@ -2217,12 +2294,12 @@
         "stf",
         "rpc",
         "explorer",
-        "e-voting-core",
+        "chain-params-governance",
         "api-gateway"
       ],
       "edges": [
         {
-          "from": "e-voting-core",
+          "from": "chain-params-governance",
           "to": "explorer",
           "rel": "indexes"
         }
@@ -2249,7 +2326,10 @@
         "consensus",
         "evm-config",
         "rpc",
-        "explorer"
+        "explorer",
+        "procurement-ledger",
+        "indexer-sink",
+        "api-gateway"
       ],
       "modules": [
         "consensus",
@@ -2289,21 +2369,24 @@
         "consensus",
         "evm-config",
         "rpc",
-        "explorer"
+        "explorer",
+        "farm-subsidy-ledger",
+        "kyc-utility-registry",
+        "api-gateway"
       ],
       "modules": [
         "consensus",
         "evm-config",
         "rpc",
         "explorer",
-        "aid-disbursement",
+        "farm-subsidy-ledger",
         "kyc-utility-registry",
         "api-gateway"
       ],
       "edges": [
         {
           "from": "kyc-utility-registry",
-          "to": "aid-disbursement",
+          "to": "farm-subsidy-ledger",
           "rel": "gates"
         }
       ],
@@ -2330,7 +2413,9 @@
         "evm-config",
         "stf",
         "rpc",
-        "explorer"
+        "explorer",
+        "evidence-chain",
+        "api-gateway"
       ],
       "modules": [
         "consensus",
@@ -2370,20 +2455,23 @@
         "consensus",
         "evm-config",
         "rpc",
-        "explorer"
+        "explorer",
+        "carbon-credits-registry",
+        "indexer-sink",
+        "api-gateway"
       ],
       "modules": [
         "consensus",
         "evm-config",
         "rpc",
         "explorer",
-        "carbon-mrv",
+        "carbon-credits-registry",
         "indexer-sink",
         "api-gateway"
       ],
       "edges": [
         {
-          "from": "carbon-mrv",
+          "from": "carbon-credits-registry",
           "to": "indexer-sink",
           "rel": "publishes"
         }
@@ -2410,19 +2498,21 @@
         "consensus",
         "evm-config",
         "rpc",
-        "explorer"
+        "explorer",
+        "recs-registry",
+        "api-gateway"
       ],
       "modules": [
         "consensus",
         "evm-config",
         "rpc",
         "explorer",
-        "rec-registry",
+        "recs-registry",
         "api-gateway"
       ],
       "edges": [
         {
-          "from": "rec-registry",
+          "from": "recs-registry",
           "to": "explorer",
           "rel": "indexes"
         }
@@ -2450,7 +2540,9 @@
         "evm-config",
         "stf",
         "rpc",
-        "explorer"
+        "explorer",
+        "microgrid-settlement",
+        "api-gateway"
       ],
       "modules": [
         "consensus",
@@ -2458,12 +2550,12 @@
         "stf",
         "rpc",
         "explorer",
-        "p2p-energy-market",
+        "microgrid-settlement",
         "api-gateway"
       ],
       "edges": [
         {
-          "from": "p2p-energy-market",
+          "from": "microgrid-settlement",
           "to": "stf",
           "rel": "settles"
         }
@@ -2490,7 +2582,9 @@
         "consensus",
         "evm-config",
         "rpc",
-        "explorer"
+        "explorer",
+        "roaming-clearing",
+        "api-gateway"
       ],
       "modules": [
         "consensus",
@@ -2530,7 +2624,10 @@
         "evm-config",
         "stf",
         "rpc",
-        "explorer"
+        "explorer",
+        "land-title-registry",
+        "escrow-settlement",
+        "kyc-utility-registry"
       ],
       "modules": [
         "consensus",
@@ -2571,19 +2668,21 @@
         "consensus",
         "evm-config",
         "rpc",
-        "explorer"
+        "explorer",
+        "traceability-ledger",
+        "indexer-sink"
       ],
       "modules": [
         "consensus",
         "evm-config",
         "rpc",
         "explorer",
-        "bim-events",
+        "traceability-ledger",
         "indexer-sink"
       ],
       "edges": [
         {
-          "from": "bim-events",
+          "from": "traceability-ledger",
           "to": "indexer-sink",
           "rel": "emits"
         }
@@ -2610,7 +2709,9 @@
         "consensus",
         "evm-config",
         "rpc",
-        "explorer"
+        "explorer",
+        "roaming-clearing",
+        "api-gateway"
       ],
       "modules": [
         "consensus",
@@ -2649,7 +2750,10 @@
         "consensus",
         "evm-config",
         "rpc",
-        "explorer"
+        "explorer",
+        "spectrum-registry",
+        "number-registry",
+        "api-gateway"
       ],
       "modules": [
         "consensus",
@@ -2689,7 +2793,9 @@
         "consensus",
         "evm-config",
         "rpc",
-        "explorer"
+        "explorer",
+        "royalty-clearing",
+        "api-gateway"
       ],
       "modules": [
         "consensus",
@@ -2728,7 +2834,9 @@
         "consensus",
         "evm-config",
         "rpc",
-        "explorer"
+        "explorer",
+        "ad-measurement",
+        "indexer-sink"
       ],
       "modules": [
         "consensus",
@@ -2767,7 +2875,9 @@
         "consensus",
         "evm-config",
         "rpc",
-        "explorer"
+        "explorer",
+        "loyalty-ledger",
+        "api-gateway"
       ],
       "modules": [
         "consensus",
@@ -2806,7 +2916,9 @@
         "consensus",
         "evm-config",
         "rpc",
-        "explorer"
+        "explorer",
+        "warranty-returns",
+        "api-gateway"
       ],
       "modules": [
         "consensus",
@@ -2846,7 +2958,10 @@
         "evm-config",
         "rpc",
         "explorer",
-        "fees"
+        "fees",
+        "otc-rfq-ledger",
+        "escrow-settlement",
+        "api-gateway"
       ],
       "modules": [
         "consensus",
@@ -2888,7 +3003,10 @@
         "evm-config",
         "p2p",
         "rpc",
-        "explorer"
+        "explorer",
+        "traceability-ledger",
+        "indexer-sink",
+        "api-gateway"
       ],
       "modules": [
         "consensus",
@@ -2930,7 +3048,10 @@
         "evm-config",
         "stf",
         "rpc",
-        "explorer"
+        "explorer",
+        "produce-grades",
+        "traceability-ledger",
+        "api-gateway"
       ],
       "modules": [
         "consensus",
@@ -2971,7 +3092,10 @@
         "consensus",
         "evm-config",
         "rpc",
-        "explorer"
+        "explorer",
+        "parametric-insurance",
+        "oracle-bridge-adapter",
+        "api-gateway"
       ],
       "modules": [
         "consensus",
@@ -2979,12 +3103,12 @@
         "rpc",
         "explorer",
         "parametric-insurance",
-        "oracles",
+        "oracle-bridge-adapter",
         "api-gateway"
       ],
       "edges": [
         {
-          "from": "oracles",
+          "from": "oracle-bridge-adapter",
           "to": "parametric-insurance",
           "rel": "triggers"
         }
@@ -3011,7 +3135,10 @@
         "consensus",
         "evm-config",
         "rpc",
-        "explorer"
+        "explorer",
+        "farm-subsidy-ledger",
+        "kyc-utility-registry",
+        "api-gateway"
       ],
       "modules": [
         "consensus",
@@ -3052,7 +3179,9 @@
         "evm-config",
         "stf",
         "rpc",
-        "explorer"
+        "explorer",
+        "produce-grades",
+        "indexer-sink"
       ],
       "modules": [
         "consensus",
@@ -3093,7 +3222,9 @@
         "evm-config",
         "rpc",
         "explorer",
-        "fees"
+        "fees",
+        "roaming-clearing",
+        "api-gateway"
       ],
       "modules": [
         "consensus",
@@ -3134,7 +3265,9 @@
         "evm-config",
         "rpc",
         "explorer",
-        "fees"
+        "fees",
+        "state-channels",
+        "api-gateway"
       ],
       "modules": [
         "consensus",
@@ -3175,7 +3308,9 @@
         "evm-config",
         "stf",
         "rpc",
-        "explorer"
+        "explorer",
+        "evidence-chain",
+        "device-attestation"
       ],
       "modules": [
         "consensus",
@@ -3216,7 +3351,10 @@
         "evm-config",
         "rpc",
         "explorer",
-        "fees"
+        "fees",
+        "core-banking-accounts",
+        "api-gateway",
+        "indexer-sink"
       ],
       "modules": [
         "consensus",
@@ -3258,7 +3396,9 @@
         "evm-config",
         "rpc",
         "explorer",
-        "fees"
+        "fees",
+        "rtgs-settlement",
+        "api-gateway"
       ],
       "modules": [
         "consensus",
@@ -3299,7 +3439,9 @@
         "evm-config",
         "rpc",
         "explorer",
-        "fees"
+        "fees",
+        "core-banking-accounts",
+        "api-gateway"
       ],
       "modules": [
         "consensus",
@@ -3340,7 +3482,10 @@
         "evm-config",
         "rpc",
         "explorer",
-        "fees"
+        "fees",
+        "securities-lifecycle",
+        "fund-admin",
+        "kyc-utility-registry"
       ],
       "modules": [
         "consensus",
@@ -3381,7 +3526,9 @@
         "consensus",
         "evm-config",
         "rpc",
-        "explorer"
+        "explorer",
+        "fund-admin",
+        "indexer-sink"
       ],
       "modules": [
         "consensus",
@@ -3420,7 +3567,10 @@
         "consensus",
         "evm-config",
         "rpc",
-        "explorer"
+        "explorer",
+        "trade-finance-docs",
+        "escrow-settlement",
+        "api-gateway"
       ],
       "modules": [
         "consensus",
@@ -3461,7 +3611,9 @@
         "evm-config",
         "rpc",
         "explorer",
-        "fees"
+        "fees",
+        "escrow-settlement",
+        "api-gateway"
       ],
       "modules": [
         "consensus",
@@ -3469,12 +3621,12 @@
         "rpc",
         "explorer",
         "fees",
-        "collateral-repo",
+        "escrow-settlement",
         "api-gateway"
       ],
       "edges": [
         {
-          "from": "collateral-repo",
+          "from": "escrow-settlement",
           "to": "fees",
           "rel": "charges"
         }
@@ -3501,7 +3653,10 @@
         "consensus",
         "evm-config",
         "rpc",
-        "explorer"
+        "explorer",
+        "parametric-insurance",
+        "oracle-bridge-adapter",
+        "api-gateway"
       ],
       "modules": [
         "consensus",
@@ -3509,12 +3664,12 @@
         "rpc",
         "explorer",
         "parametric-insurance",
-        "oracles",
+        "oracle-bridge-adapter",
         "api-gateway"
       ],
       "edges": [
         {
-          "from": "oracles",
+          "from": "oracle-bridge-adapter",
           "to": "parametric-insurance",
           "rel": "triggers"
         }
@@ -3542,7 +3697,9 @@
         "evm-config",
         "rpc",
         "explorer",
-        "fees"
+        "fees",
+        "otc-rfq-ledger",
+        "indexer-sink"
       ],
       "modules": [
         "consensus",
@@ -3582,7 +3739,9 @@
         "consensus",
         "evm-config",
         "rpc",
-        "explorer"
+        "explorer",
+        "kyc-utility-registry",
+        "api-gateway"
       ],
       "modules": [
         "consensus",
@@ -3622,7 +3781,9 @@
         "evm-config",
         "rpc",
         "explorer",
-        "fees"
+        "fees",
+        "payments-rails",
+        "api-gateway"
       ],
       "modules": [
         "consensus",
@@ -3662,7 +3823,10 @@
         "consensus",
         "evm-config",
         "rpc",
-        "explorer"
+        "explorer",
+        "payroll-ledger",
+        "expense-manager",
+        "api-gateway"
       ],
       "modules": [
         "consensus",
@@ -3702,7 +3866,9 @@
         "consensus",
         "evm-config",
         "rpc",
-        "explorer"
+        "explorer",
+        "procurement-ledger",
+        "indexer-sink"
       ],
       "modules": [
         "consensus",
@@ -3742,7 +3908,9 @@
         "evm-config",
         "stf",
         "rpc",
-        "explorer"
+        "explorer",
+        "itam-asset-inventory",
+        "evidence-chain"
       ],
       "modules": [
         "consensus",
@@ -3782,7 +3950,9 @@
         "consensus",
         "evm-config",
         "rpc",
-        "explorer"
+        "explorer",
+        "compliance-attestations",
+        "indexer-sink"
       ],
       "modules": [
         "consensus",
@@ -3822,7 +3992,9 @@
         "evm-config",
         "rpc",
         "explorer",
-        "fees"
+        "fees",
+        "loyalty-ledger",
+        "chain-params-governance"
       ],
       "modules": [
         "consensus",
@@ -3862,7 +4034,9 @@
         "consensus",
         "evm-config",
         "rpc",
-        "explorer"
+        "explorer",
+        "royalty-clearing",
+        "escrow-settlement"
       ],
       "modules": [
         "consensus",
@@ -3902,7 +4076,9 @@
         "evm-config",
         "rpc",
         "explorer",
-        "fees"
+        "fees",
+        "escrow-settlement",
+        "indexer-sink"
       ],
       "modules": [
         "consensus",
@@ -3942,7 +4118,10 @@
         "consensus",
         "evm-config",
         "rpc",
-        "explorer"
+        "explorer",
+        "evidence-chain",
+        "royalty-clearing",
+        "api-gateway"
       ],
       "modules": [
         "consensus",
@@ -3982,7 +4161,9 @@
         "consensus",
         "evm-config",
         "rpc",
-        "explorer"
+        "explorer",
+        "privacy-compliance",
+        "api-gateway"
       ],
       "modules": [
         "consensus",
@@ -4021,7 +4202,9 @@
         "consensus",
         "evm-config",
         "rpc",
-        "explorer"
+        "explorer",
+        "indexer-sink",
+        "evidence-chain"
       ],
       "modules": [
         "consensus",
@@ -4060,7 +4243,8 @@
         "consensus",
         "evm-config",
         "rpc",
-        "explorer"
+        "explorer",
+        "metrics-monitoring"
       ],
       "modules": [
         "consensus",
@@ -4100,7 +4284,9 @@
         "validators",
         "rpc",
         "explorer",
-        "fees"
+        "fees",
+        "faucet",
+        "metrics-monitoring"
       ],
       "modules": [
         "consensus",
@@ -4142,7 +4328,8 @@
         "evm-config",
         "stf",
         "rpc",
-        "explorer"
+        "explorer",
+        "metrics-monitoring"
       ],
       "modules": [
         "consensus",
@@ -4356,7 +4543,7 @@
         "compliance-attestations",
         "provenance-notary",
         "device-attestation",
-        "oracles",
+        "oracle-bridge-adapter",
         "api-gateway"
       ],
       "id": "chain-emissions-compliance",
@@ -4370,17 +4557,17 @@
         "compliance-attestations",
         "provenance-notary",
         "device-attestation",
-        "oracles",
+        "oracle-bridge-adapter",
         "api-gateway"
       ],
       "edges": [
         {
           "from": "device-attestation",
-          "to": "oracles",
+          "to": "oracle-bridge-adapter",
           "rel": "feeds"
         },
         {
-          "from": "oracles",
+          "from": "oracle-bridge-adapter",
           "to": "compliance-attestations",
           "rel": "validates"
         },
@@ -4421,7 +4608,7 @@
         "rpc",
         "explorer",
         "traceability-ledger",
-        "quality-recalls",
+        "quality-recall-ledger",
         "compliance-attestations",
         "indexer-sink",
         "api-gateway"
@@ -4435,7 +4622,7 @@
         "rpc",
         "explorer",
         "traceability-ledger",
-        "quality-recalls",
+        "quality-recall-ledger",
         "compliance-attestations",
         "indexer-sink",
         "api-gateway"
@@ -4443,11 +4630,11 @@
       "edges": [
         {
           "from": "traceability-ledger",
-          "to": "quality-recalls",
+          "to": "quality-recall-ledger",
           "rel": "triggers"
         },
         {
-          "from": "quality-recalls",
+          "from": "quality-recall-ledger",
           "to": "compliance-attestations",
           "rel": "attests"
         },
@@ -4820,7 +5007,7 @@
         "device-attestation",
         "evidence-chain",
         "did-vc-ledger",
-        "quality-recalls",
+        "quality-recall-ledger",
         "node-permissioning",
         "api-gateway"
       ],
@@ -4836,7 +5023,7 @@
         "device-attestation",
         "evidence-chain",
         "did-vc-ledger",
-        "quality-recalls",
+        "quality-recall-ledger",
         "node-permissioning",
         "api-gateway"
       ],
@@ -4853,7 +5040,7 @@
         },
         {
           "from": "traceability-ledger",
-          "to": "quality-recalls",
+          "to": "quality-recall-ledger",
           "rel": "triggers"
         },
         {

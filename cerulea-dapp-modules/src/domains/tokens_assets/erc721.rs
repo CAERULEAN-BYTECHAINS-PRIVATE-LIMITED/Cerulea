@@ -426,6 +426,22 @@ pub fn to_blueprint_fragment(params: BTreeMap<String, String>) -> BlueprintFragm
     }
 }
 
+pub use crate::types::{FieldSchema, FieldStorage, ON_CHAIN_DB_MARKER, route_storage, sql_ddl};
+
+pub const ERC721_SCHEMA: &[FieldSchema] = &[
+    FieldSchema { name: "address", field_type: "string", storage: FieldStorage::OnChain, required: true, unique: false, private: false },
+    FieldSchema { name: "name", field_type: "string", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "symbol", field_type: "string", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "royaltiesBp", field_type: "integer", storage: FieldStorage::Database, required: false, unique: false, private: false },
+];
+pub const NFT_SCHEMA: &[FieldSchema] = &[
+    FieldSchema { name: "collection", field_type: "string", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "tokenId", field_type: "string", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "owner", field_type: "string", storage: FieldStorage::OnChain, required: true, unique: false, private: false },
+    FieldSchema { name: "uri", field_type: "string", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "metadata", field_type: "json", storage: FieldStorage::Database, required: false, unique: false, private: false },
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -490,5 +506,19 @@ mod tests {
         assert_eq!(nft.total_supply(), 1);
         assert_eq!(nft.owner_of("1"), None);
         nft.verify_invariants().unwrap();
+    }
+
+    #[test]
+    fn routes_storage_and_generates_sql_ddl() {
+        let mut row = BTreeMap::new();
+        row.insert("id".into(), "rec-1".into());
+        row.insert("address".into(), "onchain-val".into());
+        row.insert("name".into(), "db-val".into());
+        let (on_chain, local_db) = route_storage(ERC721_SCHEMA, &row);
+        assert_eq!(on_chain.get("address").map(String::as_str), Some("onchain-val"));
+        assert_eq!(local_db.get("address").map(String::as_str), Some(ON_CHAIN_DB_MARKER));
+        assert!(sql_ddl("erc721", ERC721_SCHEMA).contains("DEFAULT 'stored_on_chain'"));
+        assert!(!on_chain.contains_key("name"));
+        assert_eq!(local_db.get("name").map(String::as_str), Some("db-val"));
     }
 }

@@ -68,6 +68,22 @@ impl AnalyticsEngine {
     }
 }
 
+pub use crate::types::{FieldSchema, FieldStorage, ON_CHAIN_DB_MARKER, route_storage, sql_ddl};
+
+pub const ANALYTICS_SCHEMA: &[FieldSchema] = &[
+    FieldSchema { name: "id", field_type: "uuid", storage: FieldStorage::Database, required: true, unique: true, private: false },
+    FieldSchema { name: "name", field_type: "string", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "userId", field_type: "uuid", storage: FieldStorage::Database, required: false, unique: false, private: false },
+    FieldSchema { name: "sessionId", field_type: "string", storage: FieldStorage::Database, required: false, unique: false, private: false },
+    FieldSchema { name: "data", field_type: "json", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "ts", field_type: "datetime", storage: FieldStorage::Database, required: true, unique: false, private: false },
+];
+pub const METRIC_SCHEMA: &[FieldSchema] = &[
+    FieldSchema { name: "name", field_type: "string", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "value", field_type: "number", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "ts", field_type: "datetime", storage: FieldStorage::Database, required: true, unique: false, private: false },
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -87,5 +103,17 @@ mod tests {
         eng.record("latency_ms", 50).unwrap();
         let s = eng.stats("latency_ms").unwrap();
         assert_eq!((s.count, s.total, s.min, s.max), (2, 70, 20, 50));
+    }
+
+    #[test]
+    fn routes_storage_and_generates_sql_ddl() {
+        let mut row = BTreeMap::new();
+        row.insert("id".into(), "rec-1".into());
+        row.insert("name".into(), "db-val".into());
+        let (on_chain, local_db) = route_storage(ANALYTICS_SCHEMA, &row);
+        assert!(on_chain.is_empty());
+        assert!(sql_ddl("analytics", ANALYTICS_SCHEMA).contains("analytics"));
+        assert!(!on_chain.contains_key("name"));
+        assert_eq!(local_db.get("name").map(String::as_str), Some("db-val"));
     }
 }

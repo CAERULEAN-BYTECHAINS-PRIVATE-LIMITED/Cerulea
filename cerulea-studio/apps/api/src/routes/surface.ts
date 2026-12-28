@@ -4,6 +4,33 @@ import { and, desc, eq } from 'drizzle-orm';
 import { getDb } from '../db/client';
 import { deployments, moduleEvents, surfaceRecords } from '../db/schema';
 import { compileCanonicalBlueprint } from '../lib/blueprintCompiler';
+import {
+  buildChainActionArgs,
+  buildCollectionStorageMap,
+  executeOnChainAction,
+  ON_CHAIN_DB_MARKER,
+  splitRecordByStorage,
+  type CollectionStorageMap,
+} from '../lib/storageRouter';
+
+function getStoredMeta(dep: { manifestJson: string }): {
+  manifest: Record<string, any>;
+  storageMap: CollectionStorageMap;
+  chainDeploymentId: string | null;
+  rpcUrl: string | null;
+} {
+  const manifest = JSON.parse(dep.manifestJson) as Record<string, any>;
+  const storageMap = (manifest.storageMap ?? {}) as CollectionStorageMap;
+  const chainDeploymentId =
+    typeof manifest.chainDeploymentId === 'string' && manifest.chainDeploymentId.trim()
+      ? manifest.chainDeploymentId.trim()
+      : null;
+  const rpcUrl =
+    typeof manifest.rpcUrl === 'string' && manifest.rpcUrl.trim()
+      ? manifest.rpcUrl.trim()
+      : process.env.CERULEA_NODE_RPC_URL || null;
+  return { manifest, storageMap, chainDeploymentId, rpcUrl };
+}
 
 function computeRecordHash(deploymentId: string, collection: string, recordKey: string, data: unknown): string {
   const canonical = JSON.stringify({ deploymentId, collection, recordKey, data });
@@ -35,6 +62,14 @@ const surfaceRoute: FastifyPluginAsync = async (app) => {
       projectId?: string;
       blueprint?: Record<string, any>;
       substrate?: 'native' | 'wasm' | 'evm';
+      chainDeploymentId?: string;
+      rpcUrl?: string;
+      schemaEntities?: Array<{
+        name?: string;
+        id?: string;
+        fields?: Array<{ name?: string; storage?: string; onChain?: boolean }>;
+      }>;
+      fieldStorage?: Record<string, Record<string, string>>;
     };
     const deploymentId = (body.deploymentId ?? '').trim();
     const projectId = (body.projectId ?? '').trim();
@@ -52,6 +87,18 @@ const surfaceRoute: FastifyPluginAsync = async (app) => {
       });
     }
 
+    const storageMap = buildCollectionStorageMap({
+      blueprint: body.blueprint,
+      schemaEntities: body.schemaEntities ?? null,
+      fieldStorage: body.fieldStorage ?? null,
+    });
+    const persistedManifest = {
+      ...compiled.deploymentManifest,
+      storageMap,
+      chainDeploymentId: body.chainDeploymentId?.trim() || deploymentId,
+      rpcUrl: body.rpcUrl?.trim() || process.env.CERULEA_NODE_RPC_URL || null,
+    };
+
     const db = getDb();
     const now = Date.now();
     await db
@@ -62,7 +109,7 @@ const surfaceRoute: FastifyPluginAsync = async (app) => {
         blueprintHash: compiled.blueprintHash,
         manifestHash: compiled.manifestHash,
         blueprintJson: JSON.stringify(body.blueprint),
-        manifestJson: JSON.stringify(compiled.deploymentManifest),
+        manifestJson: JSON.stringify(persistedManifest),
         substrate,
         status: 'active',
         createdAt: now,
@@ -74,7 +121,7 @@ const surfaceRoute: FastifyPluginAsync = async (app) => {
           blueprintHash: compiled.blueprintHash,
           manifestHash: compiled.manifestHash,
           blueprintJson: JSON.stringify(body.blueprint),
-          manifestJson: JSON.stringify(compiled.deploymentManifest),
+          manifestJson: JSON.stringify(persistedManifest),
           substrate,
           status: 'active',
           updatedAt: now,
@@ -90,6 +137,8 @@ const surfaceRoute: FastifyPluginAsync = async (app) => {
       collections: compiled.deploymentManifest.collections,
       endpointCount: compiled.deploymentManifest.endpointCount,
       surfaceBasePath: `/v1/surface/${deploymentId}`,
+      storageMap,
+      onChainMarker: ON_CHAIN_DB_MARKER,
     });
   });
 
@@ -114,6 +163,28 @@ const surfaceRoute: FastifyPluginAsync = async (app) => {
       substrate: dep.substrate,
       status: dep.status,
       manifest,
+    };
+  });
+
+  // ── Inspect per-collection field storage routing map ──────────────────────
+  app.get<{ Params: { deploymentId: string } }>('/v1/surface/:deploymentId/storage', async (req, reply) => {
+    const db = getDb();
+    const [dep] = await db
+      .select()
+      .from(deployments)
+      .where(eq(deployments.deploymentId, req.params.deploymentId))
+      .limit(1);
+    if (!dep) {
+      return reply.status(404).send({ error: `Deployment not found: ${req.params.deploymentId}` });
+    }
+    const { storageMap, chainDeploymentId, rpcUrl } = getStoredMeta(dep);
+    return {
+      ok: true,
+      deploymentId: dep.deploymentId,
+      chainDeploymentId,
+      rpcUrl,
+      onChainMarker: ON_CHAIN_DB_MARKER,
+      storageMap,
     };
   });
 
@@ -236,12 +307,62 @@ const surfaceRoute: FastifyPluginAsync = async (app) => {
       const body = (req.body ?? {}) as { key?: string; data?: Record<string, unknown>; actor?: string };
       const data = body.data ?? (req.body as Record<string, unknown>) ?? {};
       const pkField = Array.isArray(colDef.primary_key) ? colDef.primary_key[0] : 'id';
-      const recordKey = String(body.key ?? data[pkField] ?? crypto.randomUUID()).trim();
+      const pkNorm = pkField.toLowerCase().replace(/[^a-z0-9]/g, '');
+      const matchedPkEntry = Object.entries(data).find(
+        ([k]) => k.toLowerCase().replace(/[^a-z0-9]/g, '') === pkNorm,
+      );
+      const recordKey = String(body.key ?? data[pkField] ?? matchedPkEntry?.[1] ?? crypto.randomUUID()).trim();
       if (!recordKey) return reply.status(400).send({ error: 'Record key could not be derived.' });
+
+      const { storageMap, chainDeploymentId, rpcUrl } = getStoredMeta(dep);
+      const split = splitRecordByStorage(data, storageMap[collection.toLowerCase()]);
+
+      // Atomic on-chain routing: if any field is marked OnChain, submit to chain first.
+      // If the chain write fails, nothing is saved to local SQLite.
+      let onChainReceipt: {
+        txHash: string;
+        blockHash: string;
+        blockNumber: number;
+        fields: string[];
+      } | null = null;
+      if (split.onChainFields.length > 0) {
+        if (!chainDeploymentId || !rpcUrl) {
+          return reply.status(422).send({
+            error: `Collection '${collection}' has on-chain fields (${split.onChainFields.join(', ')}) but deployment lacks chainDeploymentId or rpcUrl.`,
+          });
+        }
+        const actionName = `insert_${collection}`.toLowerCase();
+        const chainArgs = buildChainActionArgs({
+          blueprint: bp,
+          actionName,
+          pkField,
+          recordKey,
+          onChainPayload: split.onChainPayload,
+        });
+        const tx = await executeOnChainAction({
+          rpcUrl,
+          deploymentId: chainDeploymentId,
+          action: actionName,
+          args: chainArgs,
+        });
+        if (!tx.ok) {
+          return reply.status(502).send({
+            error: 'On-chain transaction failed; nothing was saved locally.',
+            detail: tx.error,
+            onChainFields: split.onChainFields,
+          });
+        }
+        onChainReceipt = {
+          txHash: tx.txHash,
+          blockHash: tx.blockHash,
+          blockNumber: tx.blockNumber,
+          fields: split.onChainFields,
+        };
+      }
 
       const actor = String(body.actor ?? req.headers['x-cerulea-actor'] ?? role);
       const now = Date.now();
-      const recordHash = computeRecordHash(deploymentId, collection, recordKey, data);
+      const recordHash = computeRecordHash(deploymentId, collection, recordKey, split.localDbPayload);
 
       await db
         .insert(surfaceRecords)
@@ -250,14 +371,14 @@ const surfaceRoute: FastifyPluginAsync = async (app) => {
           collection,
           recordKey,
           recordHash,
-          dataJson: JSON.stringify(data),
+          dataJson: JSON.stringify(split.localDbPayload),
           actor,
           createdAt: now,
           updatedAt: now,
         })
         .onConflictDoUpdate({
           target: [surfaceRecords.deploymentId, surfaceRecords.collection, surfaceRecords.recordKey],
-          set: { recordHash, dataJson: JSON.stringify(data), actor, updatedAt: now },
+          set: { recordHash, dataJson: JSON.stringify(split.localDbPayload), actor, updatedAt: now },
         });
 
       await db.insert(moduleEvents).values({
@@ -265,11 +386,24 @@ const surfaceRoute: FastifyPluginAsync = async (app) => {
         moduleId: `surface:${collection}`,
         action: 'insert',
         actor,
-        payloadJson: JSON.stringify({ deploymentId, collection, recordKey, recordHash }),
+        payloadJson: JSON.stringify({
+          deploymentId,
+          collection,
+          recordKey,
+          recordHash,
+          onChain: onChainReceipt,
+        }),
         createdAt: now,
       });
 
-      return reply.status(201).send({ ok: true, collection, key: recordKey, recordHash, data });
+      return reply.status(201).send({
+        ok: true,
+        collection,
+        key: recordKey,
+        recordHash,
+        data: split.localDbPayload,
+        onChain: onChainReceipt,
+      });
     },
   );
 
@@ -293,13 +427,59 @@ const surfaceRoute: FastifyPluginAsync = async (app) => {
 
       const body = (req.body ?? {}) as { data?: Record<string, unknown>; actor?: string };
       const data = body.data ?? (req.body as Record<string, unknown>) ?? {};
+      const { storageMap, chainDeploymentId, rpcUrl } = getStoredMeta(dep);
+      const split = splitRecordByStorage(data, storageMap[collection.toLowerCase()]);
+
+      let onChainReceipt: {
+        txHash: string;
+        blockHash: string;
+        blockNumber: number;
+        fields: string[];
+      } | null = null;
+      if (split.onChainFields.length > 0) {
+        if (!chainDeploymentId || !rpcUrl) {
+          return reply.status(422).send({
+            error: `Collection '${collection}' has on-chain fields (${split.onChainFields.join(', ')}) but deployment lacks chainDeploymentId or rpcUrl.`,
+          });
+        }
+        const colDef = getCollectionDef(bp, collection);
+        const pkField = Array.isArray(colDef?.primary_key) ? colDef.primary_key[0] : 'id';
+        const actionName = `insert_${collection}`.toLowerCase();
+        const chainArgs = buildChainActionArgs({
+          blueprint: bp,
+          actionName,
+          pkField,
+          recordKey: key,
+          onChainPayload: split.onChainPayload,
+        });
+        const tx = await executeOnChainAction({
+          rpcUrl,
+          deploymentId: chainDeploymentId,
+          action: actionName,
+          args: chainArgs,
+        });
+        if (!tx.ok) {
+          return reply.status(502).send({
+            error: 'On-chain transaction failed; local record was not updated.',
+            detail: tx.error,
+            onChainFields: split.onChainFields,
+          });
+        }
+        onChainReceipt = {
+          txHash: tx.txHash,
+          blockHash: tx.blockHash,
+          blockNumber: tx.blockNumber,
+          fields: split.onChainFields,
+        };
+      }
+
       const actor = String(body.actor ?? req.headers['x-cerulea-actor'] ?? role);
       const now = Date.now();
-      const recordHash = computeRecordHash(deploymentId, collection, key, data);
+      const recordHash = computeRecordHash(deploymentId, collection, key, split.localDbPayload);
 
       const updated = await db
         .update(surfaceRecords)
-        .set({ recordHash, dataJson: JSON.stringify(data), actor, updatedAt: now })
+        .set({ recordHash, dataJson: JSON.stringify(split.localDbPayload), actor, updatedAt: now })
         .where(
           and(
             eq(surfaceRecords.deploymentId, deploymentId),
@@ -318,11 +498,17 @@ const surfaceRoute: FastifyPluginAsync = async (app) => {
         moduleId: `surface:${collection}`,
         action: 'update',
         actor,
-        payloadJson: JSON.stringify({ deploymentId, collection, recordKey: key, recordHash }),
+        payloadJson: JSON.stringify({
+          deploymentId,
+          collection,
+          recordKey: key,
+          recordHash,
+          onChain: onChainReceipt,
+        }),
         createdAt: now,
       });
 
-      return { ok: true, collection, key, recordHash, data };
+      return { ok: true, collection, key, recordHash, data: split.localDbPayload, onChain: onChainReceipt };
     },
   );
 

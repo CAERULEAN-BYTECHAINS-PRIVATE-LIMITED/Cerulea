@@ -76,6 +76,32 @@ impl AmmPool {
     }
 }
 
+pub use crate::types::{FieldSchema, FieldStorage, ON_CHAIN_DB_MARKER, route_storage, sql_ddl};
+
+pub const AMM_SCHEMA: &[FieldSchema] = &[
+    FieldSchema { name: "id", field_type: "uuid", storage: FieldStorage::Database, required: true, unique: true, private: false },
+    FieldSchema { name: "tokenA", field_type: "string", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "tokenB", field_type: "string", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "fee", field_type: "decimal", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "tvl", field_type: "decimal", storage: FieldStorage::Database, required: false, unique: false, private: false },
+];
+pub const SWAP_SCHEMA: &[FieldSchema] = &[
+    FieldSchema { name: "id", field_type: "uuid", storage: FieldStorage::Database, required: true, unique: true, private: false },
+    FieldSchema { name: "poolId", field_type: "uuid", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "inAmount", field_type: "decimal", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "inToken", field_type: "string", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "outAmount", field_type: "decimal", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "outToken", field_type: "string", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "ts", field_type: "datetime", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "txHash", field_type: "string", storage: FieldStorage::OnChain, required: true, unique: false, private: false },
+];
+pub const LPPOSITION_SCHEMA: &[FieldSchema] = &[
+    FieldSchema { name: "id", field_type: "uuid", storage: FieldStorage::Database, required: true, unique: true, private: false },
+    FieldSchema { name: "poolId", field_type: "uuid", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "owner", field_type: "string", storage: FieldStorage::OnChain, required: true, unique: false, private: false },
+    FieldSchema { name: "shares", field_type: "decimal", storage: FieldStorage::Database, required: true, unique: false, private: false },
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -97,5 +123,17 @@ mod tests {
         let out = pool.swap_a_for_b(1_000, 980).unwrap();
         assert!(out > 980 && out < 1_000);
         assert_eq!(pool.reserve_a, 101_000);
+    }
+
+    #[test]
+    fn routes_storage_and_generates_sql_ddl() {
+        let mut row = BTreeMap::new();
+        row.insert("id".into(), "rec-1".into());
+        row.insert("tokenA".into(), "db-val".into());
+        let (on_chain, local_db) = route_storage(AMM_SCHEMA, &row);
+        assert!(on_chain.is_empty());
+        assert!(sql_ddl("amm", AMM_SCHEMA).contains("amm"));
+        assert!(!on_chain.contains_key("tokenA"));
+        assert_eq!(local_db.get("tokenA").map(String::as_str), Some("db-val"));
     }
 }

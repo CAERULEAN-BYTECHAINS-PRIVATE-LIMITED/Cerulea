@@ -17,13 +17,15 @@ pub const SPEC: DappModuleSpec = DappModuleSpec {
 
 pub const COLLECTIONS: &[&str] = &[];
 
+pub const ACTIONS: &[&str] = &["set_quota", "relay"];
+
 /// Builds the Blueprint fragment contributed by gasless-relayer.
 pub fn to_blueprint_fragment(params: BTreeMap<String, String>) -> BlueprintFragment {
     BlueprintFragment {
         module_id: SPEC.id,
         domain: SPEC.domain,
         collection_names: COLLECTIONS.iter().map(|s| (*s).to_string()).collect(),
-        action_names: vec![],
+        action_names: ACTIONS.iter().map(|s| (*s).to_string()).collect(),
         params,
     }
 }

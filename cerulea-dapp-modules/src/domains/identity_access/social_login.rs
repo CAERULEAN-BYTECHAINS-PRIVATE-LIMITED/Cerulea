@@ -68,6 +68,31 @@ impl SocialLoginState {
     }
 }
 
+pub use crate::types::{FieldSchema, FieldStorage, ON_CHAIN_DB_MARKER, route_storage, sql_ddl};
+
+pub const SOCIAL_LOGIN_SCHEMA: &[FieldSchema] = &[
+    FieldSchema { name: "id", field_type: "uuid", storage: FieldStorage::Database, required: true, unique: true, private: false },
+    FieldSchema { name: "ownerId", field_type: "uuid", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "referenceKey", field_type: "string", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "providers", field_type: "json", storage: FieldStorage::Database, required: false, unique: false, private: false },
+    FieldSchema { name: "custodial", field_type: "boolean", storage: FieldStorage::Database, required: false, unique: false, private: false },
+    FieldSchema { name: "subjectId", field_type: "string", storage: FieldStorage::Database, required: true, unique: false, private: true },
+    FieldSchema { name: "attestationHash", field_type: "hash", storage: FieldStorage::OnChain, required: true, unique: false, private: false },
+    FieldSchema { name: "expiresAt", field_type: "datetime", storage: FieldStorage::Database, required: false, unique: false, private: false },
+    FieldSchema { name: "status", field_type: "string", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "createdAt", field_type: "datetime", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "updatedAt", field_type: "datetime", storage: FieldStorage::Database, required: true, unique: false, private: false },
+];
+
+pub const SOCIAL_LOGIN_EVENT_SCHEMA: &[FieldSchema] = &[
+    FieldSchema { name: "id", field_type: "uuid", storage: FieldStorage::Database, required: true, unique: true, private: false },
+    FieldSchema { name: "recordId", field_type: "uuid", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "actorId", field_type: "string", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "action", field_type: "string", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "details", field_type: "json", storage: FieldStorage::Database, required: false, unique: false, private: false },
+    FieldSchema { name: "recordedAt", field_type: "datetime", storage: FieldStorage::Database, required: true, unique: false, private: false },
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -88,5 +113,19 @@ mod tests {
         assert!(state.link_provider("google", "sub_123", "acct_2").is_err());
         state.unlink("google", "sub_123").unwrap();
         assert_eq!(state.resolve("google", "sub_123"), None);
+    }
+
+    #[test]
+    fn keeps_subject_private_in_db_and_hash_on_chain() {
+        let mut row = BTreeMap::new();
+        row.insert("id".into(), "sl-1".into());
+        row.insert("subjectId".into(), "oauth-sub-secret".into());
+        row.insert("attestationHash".into(), "0xatt1".into());
+        let (on_chain, local_db) = route_storage(SOCIAL_LOGIN_SCHEMA, &row);
+        assert_eq!(on_chain.get("attestationHash").map(String::as_str), Some("0xatt1"));
+        assert!(!on_chain.contains_key("subjectId"));
+        assert_eq!(local_db.get("attestationHash").map(String::as_str), Some(ON_CHAIN_DB_MARKER));
+        assert_eq!(local_db.get("subjectId").map(String::as_str), Some("oauth-sub-secret"));
+        assert!(sql_ddl("social_login", SOCIAL_LOGIN_SCHEMA).contains("DEFAULT 'stored_on_chain'"));
     }
 }

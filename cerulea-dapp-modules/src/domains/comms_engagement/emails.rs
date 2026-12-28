@@ -160,6 +160,19 @@ pub fn to_blueprint_fragment(params: BTreeMap<String, String>) -> BlueprintFragm
     }
 }
 
+pub use crate::types::{FieldSchema, FieldStorage, ON_CHAIN_DB_MARKER, route_storage, sql_ddl};
+
+pub const EMAILS_SCHEMA: &[FieldSchema] = &[
+    FieldSchema { name: "id", field_type: "uuid", storage: FieldStorage::Database, required: true, unique: true, private: false },
+    FieldSchema { name: "to", field_type: "string", storage: FieldStorage::OnChain, required: true, unique: false, private: false },
+    FieldSchema { name: "subject", field_type: "string", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "html", field_type: "text", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "status", field_type: "string", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "provider", field_type: "string", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "providerMsgId", field_type: "string", storage: FieldStorage::Database, required: false, unique: false, private: false },
+    FieldSchema { name: "createdAt", field_type: "datetime", storage: FieldStorage::Database, required: true, unique: false, private: false },
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -189,5 +202,19 @@ mod tests {
 
         let id3 = engine.enqueue("k3", "bounce@example.com", "receipt", BTreeMap::new()).unwrap();
         assert_eq!(engine.get(id3).unwrap().status, EmailStatus::Suppressed);
+    }
+
+    #[test]
+    fn routes_storage_and_generates_sql_ddl() {
+        let mut row = BTreeMap::new();
+        row.insert("id".into(), "rec-1".into());
+        row.insert("to".into(), "onchain-val".into());
+        row.insert("subject".into(), "db-val".into());
+        let (on_chain, local_db) = route_storage(EMAILS_SCHEMA, &row);
+        assert_eq!(on_chain.get("to").map(String::as_str), Some("onchain-val"));
+        assert_eq!(local_db.get("to").map(String::as_str), Some(ON_CHAIN_DB_MARKER));
+        assert!(sql_ddl("emails", EMAILS_SCHEMA).contains("DEFAULT 'stored_on_chain'"));
+        assert!(!on_chain.contains_key("subject"));
+        assert_eq!(local_db.get("subject").map(String::as_str), Some("db-val"));
     }
 }

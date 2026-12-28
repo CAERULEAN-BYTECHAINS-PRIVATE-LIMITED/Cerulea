@@ -114,6 +114,13 @@ pub fn to_blueprint_fragment(params: BTreeMap<String, String>) -> BlueprintFragm
     }
 }
 
+pub use crate::types::{FieldSchema, FieldStorage, ON_CHAIN_DB_MARKER, route_storage, sql_ddl};
+
+pub const SOCIAL_FEED_SCHEMA: &[FieldSchema] = &[
+    FieldSchema { name: "id", field_type: "uuid", storage: FieldStorage::Database, required: true, unique: true, private: false },
+    FieldSchema { name: "data", field_type: "json", storage: FieldStorage::Database, required: true, unique: false, private: false },
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -139,5 +146,17 @@ mod tests {
         assert!(feed.delete_post("bob", p1).is_err());
         feed.delete_post("alice", p1).unwrap();
         assert_eq!(feed.timeline_for("bob", 10).len(), 0);
+    }
+
+    #[test]
+    fn routes_storage_and_generates_sql_ddl() {
+        let mut row = BTreeMap::new();
+        row.insert("id".into(), "rec-1".into());
+        row.insert("data".into(), "db-val".into());
+        let (on_chain, local_db) = route_storage(SOCIAL_FEED_SCHEMA, &row);
+        assert!(on_chain.is_empty());
+        assert!(sql_ddl("social_feed_social_feed", SOCIAL_FEED_SCHEMA).contains("social_feed_social_feed"));
+        assert!(!on_chain.contains_key("data"));
+        assert_eq!(local_db.get("data").map(String::as_str), Some("db-val"));
     }
 }

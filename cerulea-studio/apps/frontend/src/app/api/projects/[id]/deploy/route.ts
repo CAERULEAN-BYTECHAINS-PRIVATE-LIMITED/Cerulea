@@ -11,6 +11,7 @@ import { logAudit } from '@/lib/audit';
 import {
   buildCanonicalBlueprintJson,
   fetchCanonicalBlueprintFromApi,
+  grantRoleOnChain,
   installBlueprintOnChain,
 } from '@/lib/chainBridge';
 
@@ -109,10 +110,14 @@ export async function POST(req: Request, { params }: { params: { id: string } })
 
     // Check schema entities persisted in frontend DB
     let entityCount = 0;
+    let schemaEntities: Array<{ name?: string; id?: string; fields?: Array<{ name?: string; storage?: string; onChain?: boolean }> }> = [];
     if (row.schemaJson) {
       try {
         const sc = typeof row.schemaJson === 'string' ? JSON.parse(row.schemaJson) : row.schemaJson;
-        entityCount = Array.isArray(sc?.entities) ? sc.entities.length : 0;
+        if (Array.isArray(sc?.entities)) {
+          schemaEntities = sc.entities;
+          entityCount = sc.entities.length;
+        }
       } catch { /* ignore */ }
     }
     logs.push(`> Data schema persisted: ${entityCount} entity collection(s).`);
@@ -178,14 +183,21 @@ export async function POST(req: Request, { params }: { params: { id: string } })
 
     // Build canonical v1.2.0 Blueprint and gate deployment on the 7-stage compiler (API-028..038)
     logs.push('> Compiling canonical Blueprint (cerulea-blueprint v1.2.0)...');
-    const templateId =
+    const rawSlug = typeof (row as any).slug === 'string' ? (row as any).slug.trim() : '';
+    const slugCandidates = rawSlug
+      ? [
+          rawSlug,
+          row.projectType === 'dapp' ? `dapp-${rawSlug}` : `chain-${rawSlug}`,
+        ]
+      : [];
+    let templateId =
       typeof blueprint?.templateId === 'string' && blueprint.templateId.trim()
         ? blueprint.templateId.trim()
         : typeof body?.templateId === 'string' && body.templateId.trim()
           ? body.templateId.trim()
           : null;
 
-    let canonicalBlueprint: Record<string, unknown>;
+    let canonicalBlueprint: Record<string, unknown> | null = null;
     if (templateId) {
       const fetched = await fetchCanonicalBlueprintFromApi({
         apiBase,
@@ -207,12 +219,32 @@ export async function POST(req: Request, { params }: { params: { id: string } })
         `> Loaded full v1.2.0 Blueprint for template '${templateId}' (${(canonicalBlueprint.collections as unknown[])?.length ?? 0} collections, hash ${fetched.contentHash.slice(0, 12)}...).`
       );
     } else {
-      canonicalBlueprint = buildCanonicalBlueprintJson({
-        name: row.name,
-        summary: row.description || `${row.name} deployed via Cerulea Studio`,
-        owner: session.user.email || session.user.id,
-        moduleIds: installedModules,
-      });
+      for (const candidate of slugCandidates) {
+        const fetched = await fetchCanonicalBlueprintFromApi({
+          apiBase,
+          templateId: candidate,
+          name: row.name,
+          summary: row.description || `${row.name} deployed via Cerulea Studio`,
+          owner: session.user.email || session.user.id,
+          moduleIds: installedModules,
+        });
+        if (fetched.ok) {
+          templateId = candidate;
+          canonicalBlueprint = fetched.blueprint;
+          logs.push(
+            `> Loaded full v1.2.0 Blueprint for template '${templateId}' (${(canonicalBlueprint.collections as unknown[])?.length ?? 0} collections, hash ${fetched.contentHash.slice(0, 12)}...).`
+          );
+          break;
+        }
+      }
+      if (!canonicalBlueprint) {
+        canonicalBlueprint = buildCanonicalBlueprintJson({
+          name: row.name,
+          summary: row.description || `${row.name} deployed via Cerulea Studio`,
+          owner: session.user.email || session.user.id,
+          moduleIds: installedModules,
+        });
+      }
     }
 
     const compileRes = await fetch(`${apiBase}/v1/blueprints/compile`, {
@@ -241,26 +273,6 @@ export async function POST(req: Request, { params }: { params: { id: string } })
       `> 7-stage compiler passed (${compileJson?.accessManifests?.length ?? 0} Access Manifests, ${compileJson?.surface?.endpointCount ?? 0} surface endpoints, manifest ${manifestHash.slice(0, 12)}...).`
     );
 
-    // Register deployment on live generated surface (/v1/surface/:deployId)
-    let surfaceBasePath: string | null = null;
-    const surfaceRes = await fetch(`${apiBase}/v1/surface/deployments`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        deploymentId: deployId,
-        projectId: params.id,
-        blueprint: canonicalBlueprint,
-        substrate: 'native',
-      }),
-    });
-    const surfaceJson = await surfaceRes.json().catch(() => ({}));
-    if (surfaceRes.ok && surfaceJson?.ok) {
-      surfaceBasePath = String(surfaceJson.surfaceBasePath ?? `/v1/surface/${deployId}`);
-      logs.push(`> Live generated surface active at ${surfaceBasePath}`);
-    } else {
-      logs.push(`> WARN [SURFACE_REGISTER_FAILED]: ${surfaceJson?.error ?? 'Failed to register surface.'}`);
-    }
-
     if (rpcUrl && chainHeight !== null) {
       logs.push('> Submitting signed Blueprint extrinsic via cerulea-api-bridge...');
       const installRes = await installBlueprintOnChain({
@@ -279,9 +291,61 @@ export async function POST(req: Request, { params }: { params: { id: string } })
         };
         logs.push(`> On-chain deployment finalized: ${installRes.deploymentId}`);
         logs.push(`> Finalized tx hash: ${installRes.txHash} (block #${installRes.blockNumber})`);
+
+        // Seed the signer's initial role on-chain (SRS API-040)
+        const declaredRoles = (canonicalBlueprint as any)?.identities?.roles;
+        const initialRole =
+          Array.isArray(declaredRoles) && declaredRoles.length > 0 && typeof declaredRoles[0]?.id === 'string'
+            ? declaredRoles[0].id
+            : 'owner';
+        const roleRes = await grantRoleOnChain({
+          rpcUrl,
+          deploymentId: installRes.deploymentId,
+          role: initialRole,
+        });
+        if (roleRes.ok) {
+          logs.push(
+            `> Seeded on-chain role '${roleRes.role}' for ${roleRes.account} (block #${roleRes.blockNumber}, tx ${roleRes.txHash.slice(0, 14)}...).`
+          );
+        } else {
+          logs.push(`> WARN [ROLE_SEED_FAILED]: ${roleRes.error}`);
+        }
       } else {
-        logs.push(`> WARN [ONCHAIN_INSTALL_SKIPPED]: ${installRes.error.split('\n')[0]}`);
+        const errLines = installRes.error
+          .split(/\r?\n/)
+          .map((l) => l.trim())
+          .filter(Boolean);
+        const detail =
+          errLines.find((l) => /^Error:/i.test(l) || /^Caused by:/i.test(l)) ??
+          errLines.at(-1) ??
+          installRes.error;
+        logs.push(`> WARN [ONCHAIN_INSTALL_SKIPPED]: ${detail}`);
       }
+    }
+
+    // Register deployment on live generated surface (/v1/surface/:deployId)
+    // with Step 3 field storage flags + real on-chain deployment ID and RPC URL.
+    let surfaceBasePath: string | null = null;
+    const surfaceRes = await fetch(`${apiBase}/v1/surface/deployments`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        deploymentId: deployId,
+        projectId: params.id,
+        blueprint: canonicalBlueprint,
+        substrate: 'native',
+        chainDeploymentId: onChainInstall?.deploymentId ?? null,
+        rpcUrl: rpcUrl ?? null,
+        schemaEntities,
+      }),
+    });
+    const surfaceJson = await surfaceRes.json().catch(() => ({}));
+    if (surfaceRes.ok && surfaceJson?.ok) {
+      surfaceBasePath = String(surfaceJson.surfaceBasePath ?? `/v1/surface/${deployId}`);
+      const routedCollections = Object.keys(surfaceJson.storageMap ?? {}).length;
+      logs.push(`> Live generated surface active at ${surfaceBasePath} (${routedCollections} storage-mapped collection(s)).`);
+    } else {
+      logs.push(`> WARN [SURFACE_REGISTER_FAILED]: ${surfaceJson?.error ?? 'Failed to register surface.'}`);
     }
 
     // Mark project active in frontend SQLite

@@ -101,6 +101,18 @@ impl KycState {
     }
 }
 
+pub use crate::types::{FieldSchema, FieldStorage, ON_CHAIN_DB_MARKER, route_storage, sql_ddl};
+
+/// Canonical `KYCRecord` schema: `status` anchored on-chain; raw PII `data` private DB only.
+pub const KYC_RECORD_SCHEMA: &[FieldSchema] = &[
+    FieldSchema { name: "id", field_type: "uuid", storage: FieldStorage::Database, required: true, unique: true, private: false },
+    FieldSchema { name: "userId", field_type: "uuid", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "status", field_type: "string", storage: FieldStorage::OnChain, required: true, unique: false, private: false },
+    FieldSchema { name: "provider", field_type: "string", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "data", field_type: "json", storage: FieldStorage::Database, required: true, unique: false, private: true },
+    FieldSchema { name: "verifiedAt", field_type: "datetime", storage: FieldStorage::Database, required: false, unique: false, private: false },
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -124,5 +136,19 @@ mod tests {
         assert!(!kyc.is_verified("alice", 1, 600));
         kyc.reject("alice").unwrap();
         assert!(!kyc.is_verified("alice", 1, 100));
+    }
+
+    #[test]
+    fn keeps_kyc_pii_in_db_and_status_on_chain() {
+        let mut row = BTreeMap::new();
+        row.insert("id".into(), "k-1".into());
+        row.insert("status".into(), "approved".into());
+        row.insert("data".into(), "{\"id_doc\":\"secret\"}".into());
+        let (on_chain, local_db) = route_storage(KYC_RECORD_SCHEMA, &row);
+        assert_eq!(on_chain.get("status").map(String::as_str), Some("approved"));
+        assert!(!on_chain.contains_key("data"));
+        assert_eq!(local_db.get("status").map(String::as_str), Some(ON_CHAIN_DB_MARKER));
+        assert_eq!(local_db.get("data").map(String::as_str), Some("{\"id_doc\":\"secret\"}"));
+        assert!(sql_ddl("kyc_record", KYC_RECORD_SCHEMA).contains("DEFAULT 'stored_on_chain'"));
     }
 }

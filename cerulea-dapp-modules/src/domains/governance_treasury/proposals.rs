@@ -77,6 +77,13 @@ impl ProposalsEngine {
     pub fn status(&self, id: &str) -> Option<ProposalStatus> { self.proposals.get(id).map(|p| p.status) }
 }
 
+pub use crate::types::{FieldSchema, FieldStorage, ON_CHAIN_DB_MARKER, route_storage, sql_ddl};
+
+pub const PROPOSALS_SCHEMA: &[FieldSchema] = &[
+    FieldSchema { name: "id", field_type: "uuid", storage: FieldStorage::Database, required: true, unique: true, private: false },
+    FieldSchema { name: "data", field_type: "json", storage: FieldStorage::Database, required: true, unique: false, private: false },
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -98,5 +105,17 @@ mod tests {
         pe.transition("p1", ProposalStatus::Queued).unwrap();
         pe.transition("p1", ProposalStatus::Executed).unwrap();
         assert_eq!(pe.status("p1"), Some(ProposalStatus::Executed));
+    }
+
+    #[test]
+    fn routes_storage_and_generates_sql_ddl() {
+        let mut row = BTreeMap::new();
+        row.insert("id".into(), "rec-1".into());
+        row.insert("data".into(), "db-val".into());
+        let (on_chain, local_db) = route_storage(PROPOSALS_SCHEMA, &row);
+        assert!(on_chain.is_empty());
+        assert!(sql_ddl("proposals_proposals", PROPOSALS_SCHEMA).contains("proposals_proposals"));
+        assert!(!on_chain.contains_key("data"));
+        assert_eq!(local_db.get("data").map(String::as_str), Some("db-val"));
     }
 }

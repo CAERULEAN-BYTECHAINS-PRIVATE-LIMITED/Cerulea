@@ -72,6 +72,17 @@ impl NftMintEngine {
     }
 }
 
+pub use crate::types::{FieldSchema, FieldStorage, ON_CHAIN_DB_MARKER, route_storage, sql_ddl};
+
+pub const NFT_MINT_SCHEMA: &[FieldSchema] = &[
+    FieldSchema { name: "id", field_type: "uuid", storage: FieldStorage::Database, required: true, unique: true, private: false },
+    FieldSchema { name: "collection", field_type: "string", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "creatorId", field_type: "uuid", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "status", field_type: "string", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "txHash", field_type: "string", storage: FieldStorage::OnChain, required: false, unique: false, private: false },
+    FieldSchema { name: "createdAt", field_type: "datetime", storage: FieldStorage::Database, required: true, unique: false, private: false },
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -94,5 +105,19 @@ mod tests {
         assert!(m.mint("alice", 1, 50).is_err());
         assert_eq!(m.mint("alice", 2, 200).unwrap(), 2);
         assert!(m.mint("alice", 1, 100).is_err());
+    }
+
+    #[test]
+    fn routes_storage_and_generates_sql_ddl() {
+        let mut row = BTreeMap::new();
+        row.insert("id".into(), "rec-1".into());
+        row.insert("txHash".into(), "onchain-val".into());
+        row.insert("collection".into(), "db-val".into());
+        let (on_chain, local_db) = route_storage(NFT_MINT_SCHEMA, &row);
+        assert_eq!(on_chain.get("txHash").map(String::as_str), Some("onchain-val"));
+        assert_eq!(local_db.get("txHash").map(String::as_str), Some(ON_CHAIN_DB_MARKER));
+        assert!(sql_ddl("nft_mint", NFT_MINT_SCHEMA).contains("DEFAULT 'stored_on_chain'"));
+        assert!(!on_chain.contains_key("collection"));
+        assert_eq!(local_db.get("collection").map(String::as_str), Some("db-val"));
     }
 }

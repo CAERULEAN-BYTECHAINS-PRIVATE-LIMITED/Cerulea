@@ -91,6 +91,32 @@ impl DeviceTrustState {
     }
 }
 
+pub use crate::types::{FieldSchema, FieldStorage, ON_CHAIN_DB_MARKER, route_storage, sql_ddl};
+
+pub const DEVICE_TRUST_SCHEMA: &[FieldSchema] = &[
+    FieldSchema { name: "id", field_type: "uuid", storage: FieldStorage::Database, required: true, unique: true, private: false },
+    FieldSchema { name: "ownerId", field_type: "uuid", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "referenceKey", field_type: "string", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "maxDevicesPerUser", field_type: "integer", storage: FieldStorage::Database, required: false, unique: false, private: false },
+    FieldSchema { name: "deviceBinding", field_type: "boolean", storage: FieldStorage::Database, required: false, unique: false, private: false },
+    FieldSchema { name: "sessionIdleTimeoutMins", field_type: "integer", storage: FieldStorage::Database, required: false, unique: false, private: false },
+    FieldSchema { name: "subjectId", field_type: "string", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "attestationHash", field_type: "hash", storage: FieldStorage::OnChain, required: true, unique: false, private: false },
+    FieldSchema { name: "expiresAt", field_type: "datetime", storage: FieldStorage::Database, required: false, unique: false, private: false },
+    FieldSchema { name: "status", field_type: "string", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "createdAt", field_type: "datetime", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "updatedAt", field_type: "datetime", storage: FieldStorage::Database, required: true, unique: false, private: false },
+];
+
+pub const DEVICE_TRUST_EVENT_SCHEMA: &[FieldSchema] = &[
+    FieldSchema { name: "id", field_type: "uuid", storage: FieldStorage::Database, required: true, unique: true, private: false },
+    FieldSchema { name: "recordId", field_type: "uuid", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "actorId", field_type: "string", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "action", field_type: "string", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "details", field_type: "json", storage: FieldStorage::Database, required: false, unique: false, private: false },
+    FieldSchema { name: "recordedAt", field_type: "datetime", storage: FieldStorage::Database, required: true, unique: false, private: false },
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -111,5 +137,17 @@ mod tests {
         assert!(state.verify_session("alice", "dev_unknown", 20).is_err());
         state.revoke_device("alice", "dev_1").unwrap();
         assert!(state.verify_session("alice", "dev_1", 30).is_err());
+    }
+
+    #[test]
+    fn routes_device_attestation_on_chain_with_marker_in_db() {
+        let mut row = BTreeMap::new();
+        row.insert("id".into(), "d-1".into());
+        row.insert("attestationHash".into(), "0xdev1".into());
+        let (on_chain, local_db) = route_storage(DEVICE_TRUST_SCHEMA, &row);
+        assert_eq!(on_chain.get("attestationHash").map(String::as_str), Some("0xdev1"));
+        assert!(!on_chain.contains_key("id"));
+        assert_eq!(local_db.get("attestationHash").map(String::as_str), Some(ON_CHAIN_DB_MARKER));
+        assert!(sql_ddl("device_trust", DEVICE_TRUST_SCHEMA).contains("DEFAULT 'stored_on_chain'"));
     }
 }

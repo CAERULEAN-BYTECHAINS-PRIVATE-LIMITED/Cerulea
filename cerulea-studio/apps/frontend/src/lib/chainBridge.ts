@@ -62,12 +62,68 @@ export function buildCanonicalBlueprintJson(input: {
     collections: [],
     identities: {
       units: [],
-      roles: [],
+      roles: [
+        {
+          id: 'owner',
+          unit: null,
+          requires: [],
+          title: 'Project Owner',
+          summary: 'Administers project records, approvals, and policy updates.',
+        },
+        {
+          id: 'member',
+          unit: null,
+          requires: [],
+          title: 'Member',
+          summary: 'Reads permitted project records.',
+        },
+      ],
       credentials: [],
       delegations: [],
     },
     permissions: {
-      entries: [],
+      entries: [
+        {
+          role: 'owner',
+          collection: 'records',
+          capability: 'Read',
+          fields: 'EveryField',
+          rows: 'EveryRow',
+          purposes: ['service_delivery', 'audit_record'],
+        },
+        {
+          role: 'owner',
+          collection: 'records',
+          capability: 'Insert',
+          fields: 'EveryField',
+          rows: 'EveryRow',
+          purposes: ['service_delivery', 'audit_record'],
+        },
+        {
+          role: 'owner',
+          collection: 'records',
+          capability: 'Update',
+          fields: 'EveryField',
+          rows: 'EveryRow',
+          purposes: ['service_delivery', 'audit_record'],
+        },
+        {
+          role: 'owner',
+          collection: 'records',
+          capability: 'Delete',
+          fields: 'EveryField',
+          rows: 'EveryRow',
+          purposes: ['service_delivery', 'audit_record'],
+        },
+        {
+          role: 'member',
+          collection: 'records',
+          capability: 'Read',
+          fields: 'EveryField',
+          rows: 'EveryRow',
+          purposes: ['service_delivery'],
+        },
+      ],
     },
     rules: {
       invariants: [],
@@ -78,18 +134,24 @@ export function buildCanonicalBlueprintJson(input: {
     events: [],
     views: [],
     integrations: {
+      providers: [],
       feeds: [],
       bridges: [],
       triggers: [],
     },
     governance: {
       authority: {
-        roles: [],
-        threshold_percent: 0,
-        minimum_voters: 0,
+        roles: ['owner'],
+        threshold_percent: 51,
+        minimum_voters: 1,
         multi_org: null,
       },
-      quorum: [],
+      quorum: [
+        { class: 'Routine', threshold_percent: 51, delay: { Milliseconds: 0 } },
+        { class: 'Financial', threshold_percent: 67, delay: { Milliseconds: 0 } },
+        { class: 'Structural', threshold_percent: 80, delay: { Milliseconds: 172_800_000 } },
+        { class: 'Constitutional', threshold_percent: 90, delay: { Milliseconds: 604_800_000 } },
+      ],
       process: {
         stages: [],
       },
@@ -153,7 +215,9 @@ export async function fetchCanonicalBlueprintFromApi(input: {
       outcomes: Array.isArray(bp.composition?.outcomes) ? bp.composition.outcomes : [],
       modules: existingMods,
       links: Array.isArray(bp.composition?.links) ? bp.composition.links : [],
-      contributions: Array.isArray(bp.composition?.contributions) ? bp.composition.contributions : [],
+      ...(Array.isArray(bp.composition?.contributions) && bp.composition.contributions.length > 0
+        ? { contributions: bp.composition.contributions }
+        : {}),
     };
 
     return {
@@ -249,6 +313,95 @@ export async function installBlueprintOnChain(params: {
       submissionStatus: String(parsed.submissionStatus ?? 'finalized'),
       substrate: String(parsed.substrate ?? 'Native'),
       collections: Array.isArray(parsed.collections) ? parsed.collections.map(String) : [],
+    };
+  } catch (err: any) {
+    const stderr = err?.stderr ? `\n${String(err.stderr).trim()}` : '';
+    return { ok: false, error: `${err?.message ?? String(err)}${stderr}` };
+  }
+}
+
+export interface GrantRoleResult {
+  ok: true;
+  deploymentId: string;
+  role: string;
+  account: string;
+  registeredAccount: boolean;
+  txHash: string;
+  blockHash: string;
+  blockNumber: number;
+}
+
+/**
+ * Seeds the deployment signer's Blueprint role on-chain (`API-040`).
+ * Auto-registers the account in `Identity::Accounts` if absent.
+ */
+export async function grantRoleOnChain(params: {
+  rpcUrl: string;
+  deploymentId: string;
+  role: string;
+  account?: string;
+}): Promise<GrantRoleResult | OnChainInstallError> {
+  const repoRoot = repoRootFromFrontend();
+  const env = { ...process.env };
+  const bridgeArgs = [
+    'grant-role',
+    '--rpc',
+    params.rpcUrl,
+    '--deployment',
+    params.deploymentId,
+    '--role',
+    params.role,
+  ];
+  if (params.account?.trim()) {
+    bridgeArgs.push('--account', params.account.trim());
+  }
+
+  let binary: string;
+  let commandArgs: string[];
+
+  if (process.platform === 'win32') {
+    const posixRoot = toPosixWslPath(repoRoot);
+    const release = `${posixRoot}/target/release/cerulea-api-bridge`;
+    const debug = `${posixRoot}/target/debug/cerulea-api-bridge`;
+    const quote = (v: string) => `'${v.replace(/'/g, "'\\''")}'`;
+    const script = `cd ${quote(posixRoot)} && if [ -x ${quote(release)} ]; then ${quote(release)} ${bridgeArgs.map(quote).join(' ')}; else ${quote(debug)} ${bridgeArgs.map(quote).join(' ')}; fi`;
+    binary = 'wsl';
+    commandArgs = ['-e', 'bash', '-lc', script];
+    if (env.CERULEA_BRIDGE_SIGNER_URI) {
+      const entries = (env.WSLENV || '').split(':').filter(Boolean);
+      if (!entries.some((e) => e.split('/')[0] === 'CERULEA_BRIDGE_SIGNER_URI')) {
+        entries.push('CERULEA_BRIDGE_SIGNER_URI/u');
+      }
+      env.WSLENV = entries.join(':');
+    }
+  } else {
+    const release = path.join(repoRoot, 'target', 'release', 'cerulea-api-bridge');
+    const debug = path.join(repoRoot, 'target', 'debug', 'cerulea-api-bridge');
+    binary = fs.existsSync(release) ? release : debug;
+    commandArgs = bridgeArgs;
+  }
+
+  try {
+    const { stdout } = await execFileAsync(binary, commandArgs, {
+      cwd: repoRoot,
+      env,
+      timeout: 60_000,
+      maxBuffer: 2 * 1024 * 1024,
+    });
+    const lastLine = stdout.trim().split(/\r?\n/).at(-1) || '{}';
+    const parsed = JSON.parse(lastLine) as Record<string, unknown>;
+    if (parsed.ok !== true) {
+      return { ok: false, error: String(parsed.error ?? 'Bridge rejected role assignment.') };
+    }
+    return {
+      ok: true,
+      deploymentId: String(parsed.deploymentId ?? params.deploymentId),
+      role: String(parsed.role ?? params.role),
+      account: String(parsed.account ?? ''),
+      registeredAccount: Boolean(parsed.registeredAccount),
+      txHash: String(parsed.txHash ?? ''),
+      blockHash: String(parsed.blockHash ?? ''),
+      blockNumber: Number(parsed.blockNumber ?? 0),
     };
   } catch (err: any) {
     const stderr = err?.stderr ? `\n${String(err.stderr).trim()}` : '';

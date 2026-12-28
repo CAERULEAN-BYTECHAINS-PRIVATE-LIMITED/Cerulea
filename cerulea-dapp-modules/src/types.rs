@@ -153,3 +153,69 @@ pub struct CrateSummary {
     pub total_with_param_schema: usize,
     pub domains: Vec<DomainSummary>,
 }
+
+/// Marker stored in the local SQL database for fields whose authoritative value lives on-chain.
+pub const ON_CHAIN_DB_MARKER: &str = "stored_on_chain";
+
+/// Storage destination declared for a module entity field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FieldStorage {
+    Database,
+    OnChain,
+}
+
+/// Canonical field metadata shared across all dApp module schemas.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FieldSchema {
+    pub name: &'static str,
+    pub field_type: &'static str,
+    pub storage: FieldStorage,
+    pub required: bool,
+    pub unique: bool,
+    pub private: bool,
+}
+
+/// Generates a deterministic SQL DDL statement for a module table schema.
+pub fn sql_ddl(table: &str, schema: &[FieldSchema]) -> String {
+    let cols: Vec<String> = schema
+        .iter()
+        .map(|f| {
+            let ty = match f.field_type {
+                "integer" => "INTEGER",
+                "boolean" => "BOOLEAN",
+                _ => "TEXT",
+            };
+            let mut line = format!("  {} {}", f.name, ty);
+            if f.name == "id" {
+                line.push_str(" PRIMARY KEY");
+            } else if f.required {
+                line.push_str(" NOT NULL");
+            }
+            if f.storage == FieldStorage::OnChain {
+                line.push_str(&format!(" DEFAULT '{}'", ON_CHAIN_DB_MARKER));
+            }
+            line
+        })
+        .collect();
+    format!("CREATE TABLE IF NOT EXISTS {} (\n{}\n);", table, cols.join(",\n"))
+}
+
+/// Splits a record into on-chain values and local SQL DB values (`stored_on_chain` marker only for on-chain fields).
+pub fn route_storage(
+    schema: &[FieldSchema],
+    values: &BTreeMap<String, String>,
+) -> (BTreeMap<String, String>, BTreeMap<String, String>) {
+    let mut on_chain = BTreeMap::new();
+    let mut local_db = BTreeMap::new();
+    for f in schema {
+        if let Some(v) = values.get(f.name) {
+            if f.storage == FieldStorage::OnChain {
+                on_chain.insert(f.name.to_string(), v.clone());
+                local_db.insert(f.name.to_string(), ON_CHAIN_DB_MARKER.to_string());
+            } else {
+                local_db.insert(f.name.to_string(), v.clone());
+            }
+        }
+    }
+    (on_chain, local_db)
+}

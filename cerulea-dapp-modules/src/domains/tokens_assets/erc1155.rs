@@ -296,6 +296,16 @@ pub fn to_blueprint_fragment(params: BTreeMap<String, String>) -> BlueprintFragm
     }
 }
 
+pub use crate::types::{FieldSchema, FieldStorage, ON_CHAIN_DB_MARKER, route_storage, sql_ddl};
+
+pub const ERC1155_SCHEMA: &[FieldSchema] = &[
+    FieldSchema { name: "collection", field_type: "string", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "tokenId", field_type: "string", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "owner", field_type: "string", storage: FieldStorage::OnChain, required: true, unique: false, private: false },
+    FieldSchema { name: "quantity", field_type: "integer", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "uri", field_type: "string", storage: FieldStorage::Database, required: false, unique: false, private: false },
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -325,5 +335,19 @@ mod tests {
         t.burn("bob", "bob", "gold", 10).unwrap();
         assert_eq!(t.total_supply("gold"), 50);
         t.verify_supply_invariants().unwrap();
+    }
+
+    #[test]
+    fn routes_storage_and_generates_sql_ddl() {
+        let mut row = BTreeMap::new();
+        row.insert("id".into(), "rec-1".into());
+        row.insert("owner".into(), "onchain-val".into());
+        row.insert("collection".into(), "db-val".into());
+        let (on_chain, local_db) = route_storage(ERC1155_SCHEMA, &row);
+        assert_eq!(on_chain.get("owner").map(String::as_str), Some("onchain-val"));
+        assert_eq!(local_db.get("owner").map(String::as_str), Some(ON_CHAIN_DB_MARKER));
+        assert!(sql_ddl("erc1155", ERC1155_SCHEMA).contains("DEFAULT 'stored_on_chain'"));
+        assert!(!on_chain.contains_key("collection"));
+        assert_eq!(local_db.get("collection").map(String::as_str), Some("db-val"));
     }
 }

@@ -97,6 +97,19 @@ impl HashChainedAuditLog {
     }
 }
 
+pub use crate::types::{FieldSchema, FieldStorage, ON_CHAIN_DB_MARKER, route_storage, sql_ddl};
+
+pub const AUDIT_LOGS_SCHEMA: &[FieldSchema] = &[
+    FieldSchema { name: "id", field_type: "uuid", storage: FieldStorage::Database, required: true, unique: true, private: false },
+    FieldSchema { name: "actorId", field_type: "uuid", storage: FieldStorage::Database, required: false, unique: false, private: false },
+    FieldSchema { name: "action", field_type: "string", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "targetType", field_type: "string", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "targetId", field_type: "string", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "meta", field_type: "json", storage: FieldStorage::Database, required: false, unique: false, private: false },
+    FieldSchema { name: "ip", field_type: "string", storage: FieldStorage::Database, required: false, unique: false, private: false },
+    FieldSchema { name: "ts", field_type: "datetime", storage: FieldStorage::Database, required: true, unique: false, private: false },
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -117,5 +130,17 @@ mod tests {
         assert!(log.verify_chain());
         log.entries[0].action = "tampered".into();
         assert!(!log.verify_chain());
+    }
+
+    #[test]
+    fn routes_storage_and_generates_sql_ddl() {
+        let mut row = BTreeMap::new();
+        row.insert("id".into(), "rec-1".into());
+        row.insert("actorId".into(), "db-val".into());
+        let (on_chain, local_db) = route_storage(AUDIT_LOGS_SCHEMA, &row);
+        assert!(on_chain.is_empty());
+        assert!(sql_ddl("audit_logs", AUDIT_LOGS_SCHEMA).contains("audit_logs"));
+        assert!(!on_chain.contains_key("actorId"));
+        assert_eq!(local_db.get("actorId").map(String::as_str), Some("db-val"));
     }
 }

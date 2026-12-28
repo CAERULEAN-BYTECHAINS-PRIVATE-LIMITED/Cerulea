@@ -799,6 +799,35 @@ pub fn to_blueprint_fragment(params: BTreeMap<String, String>) -> BlueprintFragm
     }
 }
 
+pub use crate::types::{FieldSchema, FieldStorage, ON_CHAIN_DB_MARKER, route_storage, sql_ddl};
+
+pub const ERC20_SCHEMA: &[FieldSchema] = &[
+    FieldSchema { name: "address", field_type: "string", storage: FieldStorage::OnChain, required: true, unique: false, private: false },
+    FieldSchema { name: "symbol", field_type: "string", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "name", field_type: "string", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "decimals", field_type: "integer", storage: FieldStorage::Database, required: true, unique: false, private: false },
+];
+pub const BALANCE_SCHEMA: &[FieldSchema] = &[
+    FieldSchema { name: "owner", field_type: "string", storage: FieldStorage::OnChain, required: true, unique: false, private: false },
+    FieldSchema { name: "token", field_type: "string", storage: FieldStorage::OnChain, required: true, unique: false, private: false },
+    FieldSchema { name: "amount", field_type: "decimal", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "updatedAt", field_type: "datetime", storage: FieldStorage::Database, required: true, unique: false, private: false },
+];
+pub const TRANSFER_SCHEMA: &[FieldSchema] = &[
+    FieldSchema { name: "txHash", field_type: "string", storage: FieldStorage::OnChain, required: true, unique: false, private: false },
+    FieldSchema { name: "from", field_type: "string", storage: FieldStorage::OnChain, required: true, unique: false, private: false },
+    FieldSchema { name: "to", field_type: "string", storage: FieldStorage::OnChain, required: true, unique: false, private: false },
+    FieldSchema { name: "token", field_type: "string", storage: FieldStorage::OnChain, required: true, unique: false, private: false },
+    FieldSchema { name: "value", field_type: "decimal", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "timestamp", field_type: "datetime", storage: FieldStorage::Database, required: true, unique: false, private: false },
+];
+pub const ALLOWANCE_SCHEMA: &[FieldSchema] = &[
+    FieldSchema { name: "owner", field_type: "string", storage: FieldStorage::OnChain, required: true, unique: false, private: false },
+    FieldSchema { name: "spender", field_type: "string", storage: FieldStorage::OnChain, required: true, unique: false, private: false },
+    FieldSchema { name: "token", field_type: "string", storage: FieldStorage::OnChain, required: true, unique: false, private: false },
+    FieldSchema { name: "amount", field_type: "decimal", storage: FieldStorage::Database, required: true, unique: false, private: false },
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1041,5 +1070,19 @@ mod tests {
         // Account event filtering returns real logged events
         assert!(token.events_for_account("alice").len() >= 4);
         token.verify_supply_invariant().unwrap();
+    }
+
+    #[test]
+    fn routes_storage_and_generates_sql_ddl() {
+        let mut row = BTreeMap::new();
+        row.insert("id".into(), "rec-1".into());
+        row.insert("address".into(), "onchain-val".into());
+        row.insert("symbol".into(), "db-val".into());
+        let (on_chain, local_db) = route_storage(ERC20_SCHEMA, &row);
+        assert_eq!(on_chain.get("address").map(String::as_str), Some("onchain-val"));
+        assert_eq!(local_db.get("address").map(String::as_str), Some(ON_CHAIN_DB_MARKER));
+        assert!(sql_ddl("erc20", ERC20_SCHEMA).contains("DEFAULT 'stored_on_chain'"));
+        assert!(!on_chain.contains_key("symbol"));
+        assert_eq!(local_db.get("symbol").map(String::as_str), Some("db-val"));
     }
 }

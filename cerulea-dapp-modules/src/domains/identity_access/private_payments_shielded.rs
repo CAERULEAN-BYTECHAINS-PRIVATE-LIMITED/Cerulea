@@ -61,6 +61,30 @@ impl ShieldedPoolState {
     }
 }
 
+pub use crate::types::{FieldSchema, FieldStorage, ON_CHAIN_DB_MARKER, route_storage, sql_ddl};
+
+pub const PRIVATE_PAYMENTS_SHIELDED_SCHEMA: &[FieldSchema] = &[
+    FieldSchema { name: "id", field_type: "uuid", storage: FieldStorage::Database, required: true, unique: true, private: false },
+    FieldSchema { name: "ownerId", field_type: "uuid", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "referenceKey", field_type: "string", storage: FieldStorage::OnChain, required: true, unique: false, private: false },
+    FieldSchema { name: "requireViewKeyForWithdraw", field_type: "boolean", storage: FieldStorage::Database, required: false, unique: false, private: false },
+    FieldSchema { name: "minWithdrawalDelaySec", field_type: "integer", storage: FieldStorage::Database, required: false, unique: false, private: false },
+    FieldSchema { name: "amount", field_type: "decimal", storage: FieldStorage::Database, required: true, unique: false, private: true },
+    FieldSchema { name: "currency", field_type: "string", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "status", field_type: "string", storage: FieldStorage::OnChain, required: true, unique: false, private: false },
+    FieldSchema { name: "createdAt", field_type: "datetime", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "updatedAt", field_type: "datetime", storage: FieldStorage::Database, required: true, unique: false, private: false },
+];
+
+pub const PRIVATE_PAYMENTS_EVENT_SCHEMA: &[FieldSchema] = &[
+    FieldSchema { name: "id", field_type: "uuid", storage: FieldStorage::Database, required: true, unique: true, private: false },
+    FieldSchema { name: "recordId", field_type: "uuid", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "actorId", field_type: "string", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "action", field_type: "string", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "details", field_type: "json", storage: FieldStorage::Database, required: false, unique: false, private: false },
+    FieldSchema { name: "recordedAt", field_type: "datetime", storage: FieldStorage::Database, required: true, unique: false, private: false },
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -81,5 +105,20 @@ mod tests {
         assert!(pool.deposit_commitment("0xcomm1").is_err());
         pool.spend("0xnull1").unwrap();
         assert!(pool.spend("0xnull1").is_err());
+    }
+
+    #[test]
+    fn keeps_shielded_amount_private_in_db_and_commitment_ref_on_chain() {
+        let mut row = BTreeMap::new();
+        row.insert("id".into(), "pp-1".into());
+        row.insert("referenceKey".into(), "0xcomm_ref".into());
+        row.insert("amount".into(), "250.00".into());
+        row.insert("status".into(), "settled".into());
+        let (on_chain, local_db) = route_storage(PRIVATE_PAYMENTS_SHIELDED_SCHEMA, &row);
+        assert_eq!(on_chain.get("referenceKey").map(String::as_str), Some("0xcomm_ref"));
+        assert!(!on_chain.contains_key("amount"));
+        assert_eq!(local_db.get("referenceKey").map(String::as_str), Some(ON_CHAIN_DB_MARKER));
+        assert_eq!(local_db.get("amount").map(String::as_str), Some("250.00"));
+        assert!(sql_ddl("private_payments", PRIVATE_PAYMENTS_SHIELDED_SCHEMA).contains("DEFAULT 'stored_on_chain'"));
     }
 }

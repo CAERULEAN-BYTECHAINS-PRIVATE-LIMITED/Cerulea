@@ -69,6 +69,28 @@ impl ProofVerifierState {
     }
 }
 
+pub use crate::types::{FieldSchema, FieldStorage, ON_CHAIN_DB_MARKER, route_storage, sql_ddl};
+
+pub const ZK_PROOF_VERIFIER_SCHEMA: &[FieldSchema] = &[
+    FieldSchema { name: "id", field_type: "uuid", storage: FieldStorage::Database, required: true, unique: true, private: false },
+    FieldSchema { name: "ownerId", field_type: "uuid", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "referenceKey", field_type: "string", storage: FieldStorage::OnChain, required: true, unique: false, private: false },
+    FieldSchema { name: "curve", field_type: "string", storage: FieldStorage::Database, required: false, unique: false, private: false },
+    FieldSchema { name: "config", field_type: "json", storage: FieldStorage::Database, required: false, unique: false, private: false },
+    FieldSchema { name: "status", field_type: "string", storage: FieldStorage::OnChain, required: true, unique: false, private: false },
+    FieldSchema { name: "createdAt", field_type: "datetime", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "updatedAt", field_type: "datetime", storage: FieldStorage::Database, required: true, unique: false, private: false },
+];
+
+pub const ZK_PROOF_VERIFIER_EVENT_SCHEMA: &[FieldSchema] = &[
+    FieldSchema { name: "id", field_type: "uuid", storage: FieldStorage::Database, required: true, unique: true, private: false },
+    FieldSchema { name: "recordId", field_type: "uuid", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "actorId", field_type: "string", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "action", field_type: "string", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "details", field_type: "json", storage: FieldStorage::Database, required: false, unique: false, private: false },
+    FieldSchema { name: "recordedAt", field_type: "datetime", storage: FieldStorage::Database, required: true, unique: false, private: false },
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -88,5 +110,19 @@ mod tests {
         assert!(verifier.record_verified_proof("age_over_18", "0xbad", "0xn1").is_err());
         verifier.record_verified_proof("age_over_18", "0xvk1", "0xn1").unwrap();
         assert!(verifier.record_verified_proof("age_over_18", "0xvk1", "0xn1").is_err());
+    }
+
+    #[test]
+    fn routes_verifier_key_and_status_on_chain_with_marker_in_db() {
+        let mut row = BTreeMap::new();
+        row.insert("id".into(), "vp-1".into());
+        row.insert("referenceKey".into(), "0xvk_ref".into());
+        row.insert("curve".into(), "bn254".into());
+        row.insert("status".into(), "verified".into());
+        let (on_chain, local_db) = route_storage(ZK_PROOF_VERIFIER_SCHEMA, &row);
+        assert_eq!(on_chain.get("referenceKey").map(String::as_str), Some("0xvk_ref"));
+        assert!(!on_chain.contains_key("curve"));
+        assert_eq!(local_db.get("referenceKey").map(String::as_str), Some(ON_CHAIN_DB_MARKER));
+        assert!(sql_ddl("zk_proof_verifier", ZK_PROOF_VERIFIER_SCHEMA).contains("DEFAULT 'stored_on_chain'"));
     }
 }

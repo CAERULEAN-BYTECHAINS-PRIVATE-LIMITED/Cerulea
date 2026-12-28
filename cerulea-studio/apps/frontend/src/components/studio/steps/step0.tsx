@@ -1406,15 +1406,130 @@ export default function Step0({
 /* Sub-forms (DappDetails, ChainDetails)        */
 /* ──────────────────────────────────────────── */
 
+interface NetworkOption {
+  id: string;
+  name: string;
+  status: 'live' | 'inactive';
+  blockHeight?: number | null;
+}
+
+function NetworkSignalDot({ live }: { live: boolean }) {
+  return (
+    <Box
+      component="span"
+      sx={{
+        width: 8,
+        height: 8,
+        borderRadius: '50%',
+        flexShrink: 0,
+        display: 'inline-block',
+        bgcolor: live ? '#22c55e' : '#ef4444',
+        boxShadow: live ? '0 0 0 3px rgba(34,197,94,0.18)' : '0 0 0 3px rgba(239,68,68,0.15)',
+      }}
+    />
+  );
+}
+
 function DappDetails({ value, onChange }: { value: any; onChange: (v: any) => void }) {
+  const [networks, setNetworks] = React.useState<NetworkOption[]>([
+    { id: 'cerulea-public', name: 'Cerulea Public Chain', status: 'inactive', blockHeight: null },
+    { id: 'cerulea-private', name: 'Cerulea Private Chain', status: 'inactive', blockHeight: null },
+  ]);
+
+  React.useEffect(() => {
+    let active = true;
+    fetch('/api/dashboard/networks', { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json) => {
+        if (!active || !json || !Array.isArray(json.networks)) return;
+        const apiMap = new Map<string, any>();
+        for (const n of json.networks) {
+          if (n && typeof n.id === 'string') apiMap.set(n.id, n);
+        }
+        const merged: NetworkOption[] = [
+          {
+            id: 'cerulea-public',
+            name: 'Cerulea Public Chain',
+            status: apiMap.get('cerulea-public')?.status === 'live' ? 'live' : 'inactive',
+            blockHeight: apiMap.get('cerulea-public')?.blockHeight ?? null,
+          },
+          {
+            id: 'cerulea-private',
+            name: 'Cerulea Private Chain',
+            status: apiMap.get('cerulea-private')?.status === 'live' ? 'live' : 'inactive',
+            blockHeight: apiMap.get('cerulea-private')?.blockHeight ?? null,
+          },
+        ];
+        for (const [id, n] of Array.from(apiMap.entries())) {
+          if (id === 'cerulea-public' || id === 'cerulea-private') continue;
+          if (n.projectType !== 'blockchain') continue;
+          merged.push({
+            id,
+            name: String(n.name || id),
+            status: n.status === 'live' ? 'live' : 'inactive',
+            blockHeight: n.blockHeight ?? null,
+          });
+        }
+        setNetworks(merged);
+      })
+      .catch(() => {
+        // Leave default inactive red indicators when probe endpoint fails.
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const selectedValue = networks.some((n) => n.id === value.network) ? value.network : networks[0]?.id ?? '';
+
   return (
     <Stack spacing={2.5}>
       <FormControl fullWidth size="small">
         <InputLabel>Target network</InputLabel>
-        <Select value={value.network} label="Target network" onChange={e => onChange({ ...value, network: e.target.value })} MenuProps={OPAQUE_MENU_PROPS as any}>
-          <MenuItem value="cerulea-testnet">Cerulea Testnet</MenuItem>
-          <MenuItem value="cerulea-mainnet">Cerulea Mainnet</MenuItem>
-          <MenuItem value="ethereum">Ethereum Mainnet</MenuItem>
+        <Select
+          value={selectedValue}
+          label="Target network"
+          onChange={(e) => onChange({ ...value, network: e.target.value })}
+          MenuProps={OPAQUE_MENU_PROPS as any}
+          renderValue={(selected) => {
+            const net = networks.find((n) => n.id === selected);
+            if (!net) return String(selected || '');
+            return (
+              <Stack direction="row" spacing={1} alignItems="center" justifyContent="space-between" sx={{ width: '100%', pr: 1 }}>
+                <Stack direction="row" spacing={1} alignItems="center">
+                  <NetworkSignalDot live={net.status === 'live'} />
+                  <Typography variant="body2" noWrap>{net.name}</Typography>
+                </Stack>
+                <Typography
+                  variant="caption"
+                  sx={{ color: net.status === 'live' ? '#16a34a' : '#dc2626', fontWeight: 600 }}
+                >
+                  {net.status === 'live'
+                    ? (net.blockHeight !== null && net.blockHeight !== undefined ? `Live · #${net.blockHeight}` : 'Live')
+                    : 'Inactive'}
+                </Typography>
+              </Stack>
+            );
+          }}
+        >
+          {networks.map((net) => (
+            <MenuItem key={net.id} value={net.id}>
+              <Stack direction="row" spacing={1.25} alignItems="center" justifyContent="space-between" sx={{ width: '100%' }}>
+                <Stack direction="row" spacing={1.25} alignItems="center">
+                  <NetworkSignalDot live={net.status === 'live'} />
+                  <Typography variant="body2">{net.name}</Typography>
+                </Stack>
+                <Typography
+                  variant="caption"
+                  sx={{ color: net.status === 'live' ? '#16a34a' : '#dc2626', fontWeight: 600, ml: 2 }}
+                >
+                  {net.status === 'live'
+                    ? (net.blockHeight !== null && net.blockHeight !== undefined ? `Live · #${net.blockHeight}` : 'Live')
+                    : 'Inactive'}
+                </Typography>
+              </Stack>
+            </MenuItem>
+          ))}
         </Select>
       </FormControl>
       <FormControl fullWidth size="small">
