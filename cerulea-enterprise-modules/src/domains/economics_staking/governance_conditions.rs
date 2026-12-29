@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
 use crate::types::{BlueprintFragment, ChainModuleSpec, EnterpriseError};
+pub use crate::types::{route_storage, sql_ddl, FieldSchema, FieldStorage, ON_CHAIN_DB_MARKER};
 
 pub const SPEC: ChainModuleSpec = ChainModuleSpec {
     id: "slashing-conditions",
@@ -15,6 +16,15 @@ pub const SPEC: ChainModuleSpec = ChainModuleSpec {
 };
 
 pub const COLLECTIONS: &[&str] = &[];
+pub const ACTIONS: &[&str] = &["set_rule", "enforce", "try_unjail", "state", "event_count"];
+
+pub const CONDITION_RULE_SCHEMA: &[FieldSchema] = &[
+    FieldSchema { name: "id", field_type: "uuid", storage: FieldStorage::OnChain, required: true, unique: true, private: false },
+    FieldSchema { name: "kind", field_type: "string", storage: FieldStorage::OnChain, required: true, unique: false, private: false },
+    FieldSchema { name: "slash_bps", field_type: "integer", storage: FieldStorage::OnChain, required: true, unique: false, private: false },
+    FieldSchema { name: "jail_duration_secs", field_type: "integer", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "permanent_tombstone", field_type: "boolean", storage: FieldStorage::Database, required: true, unique: false, private: false },
+];
 
 pub fn to_blueprint_fragment(params: BTreeMap<String, String>) -> BlueprintFragment {
     BlueprintFragment {

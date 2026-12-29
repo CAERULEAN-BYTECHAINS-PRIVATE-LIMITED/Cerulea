@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
 use crate::types::{BlueprintFragment, ChainModuleSpec, EnterpriseError};
+pub use crate::types::{route_storage, sql_ddl, FieldSchema, FieldStorage, ON_CHAIN_DB_MARKER};
 
 pub const SPEC: ChainModuleSpec = ChainModuleSpec {
     id: "contract-verification",
@@ -15,6 +16,21 @@ pub const SPEC: ChainModuleSpec = ChainModuleSpec {
 };
 
 pub const COLLECTIONS: &[&str] = &[];
+pub const ACTIONS: &[&str] = &["submit", "finalize", "record", "is_verified"];
+
+pub const VERIFICATION_SCHEMA: &[FieldSchema] = &[
+    FieldSchema { name: "id", field_type: "uuid", storage: FieldStorage::OnChain, required: true, unique: true, private: false },
+    FieldSchema { name: "address", field_type: "string", storage: FieldStorage::OnChain, required: true, unique: false, private: false },
+    FieldSchema { name: "contract_name", field_type: "string", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "compiler_version", field_type: "string", storage: FieldStorage::OnChain, required: true, unique: false, private: false },
+    FieldSchema { name: "source_hash", field_type: "hash", storage: FieldStorage::OnChain, required: true, unique: true, private: false },
+    FieldSchema { name: "deployed_bytecode_hash", field_type: "hash", storage: FieldStorage::OnChain, required: true, unique: true, private: false },
+    FieldSchema { name: "compiled_bytecode_hash", field_type: "hash", storage: FieldStorage::OnChain, required: false, unique: true, private: false },
+    FieldSchema { name: "status", field_type: "string", storage: FieldStorage::OnChain, required: true, unique: false, private: false },
+    FieldSchema { name: "submitted_by", field_type: "string", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "submitted_at", field_type: "integer", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "verified_at", field_type: "string", storage: FieldStorage::OnChain, required: false, unique: false, private: false },
+];
 
 pub fn to_blueprint_fragment(params: BTreeMap<String, String>) -> BlueprintFragment {
     BlueprintFragment {

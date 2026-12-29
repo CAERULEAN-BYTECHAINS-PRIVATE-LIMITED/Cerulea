@@ -121,7 +121,12 @@ export async function POST(req: Request) {
       (body?.id && String(body.id)) ||
       (globalThis.crypto?.randomUUID?.() || `${Date.now()}_${Math.random().toString(36).slice(2, 10)}`);
 
-    const createdBlueprint = { modules: [], graph: { nodes: [], edges: [] } };
+    const createdBlueprint = {
+      modules: [],
+      graph: { nodes: [], edges: [] },
+      ...(body?.details?.blockchain ? { chainDetails: body.details.blockchain } : {}),
+      ...(body?.details?.dapp ? { dappDetails: body.details.dapp } : {}),
+    };
 
     await db.insert(projects).values({
       id,

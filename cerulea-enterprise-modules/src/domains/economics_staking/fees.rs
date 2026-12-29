@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
 use crate::types::{BlueprintFragment, ChainModuleSpec, EnterpriseError};
+pub use crate::types::{route_storage, sql_ddl, FieldSchema, FieldStorage, ON_CHAIN_DB_MARKER};
 
 pub const SPEC: ChainModuleSpec = ChainModuleSpec {
     id: "fees",
@@ -15,6 +16,17 @@ pub const SPEC: ChainModuleSpec = ChainModuleSpec {
 };
 
 pub const COLLECTIONS: &[&str] = &["Fees"];
+pub const ACTIONS: &[&str] = &["base_fee_per_gas", "charge_tx", "on_block_close", "total_burned", "total_treasury"];
+
+pub const FEE_BREAKDOWN_SCHEMA: &[FieldSchema] = &[
+    FieldSchema { name: "id", field_type: "uuid", storage: FieldStorage::OnChain, required: true, unique: true, private: false },
+    FieldSchema { name: "gas_used", field_type: "integer", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "base_fee_total", field_type: "integer", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "burned", field_type: "integer", storage: FieldStorage::OnChain, required: true, unique: false, private: false },
+    FieldSchema { name: "treasury_share", field_type: "integer", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "proposer_tip", field_type: "integer", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "total_charged", field_type: "integer", storage: FieldStorage::Database, required: true, unique: false, private: false },
+];
 
 pub fn to_blueprint_fragment(params: BTreeMap<String, String>) -> BlueprintFragment {
     BlueprintFragment {

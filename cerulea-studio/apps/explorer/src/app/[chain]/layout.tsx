@@ -1,6 +1,6 @@
 import { notFound } from 'next/navigation';
 import type { ChainSlug } from '@cerulea/types';
-import { CHAINS } from '@/lib/chains';
+import { getChainConfig, isValidChain } from '@/lib/chains';
 import ChainProviders from './ChainProviders';
 import ExplorerNav from '@/components/ExplorerNav';
 
@@ -14,8 +14,9 @@ export async function generateStaticParams() {
 }
 
 export default function ChainLayout({ children, params }: ChainLayoutProps) {
-  const chainConfig = CHAINS[params.chain as ChainSlug];
-  if (!chainConfig) notFound();
+  if (!isValidChain(params.chain)) notFound();
+  // Ensure dynamic chain config resolves cleanly
+  getChainConfig(params.chain);
 
   return (
     <ChainProviders chain={params.chain as ChainSlug}>

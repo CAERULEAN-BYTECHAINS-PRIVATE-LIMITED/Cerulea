@@ -893,6 +893,10 @@ where
 
     // Set up Dynamic Consensus Framework block production
     if config.role.is_authority() {
+        let is_local_dev = matches!(
+            config.chain_spec.chain_type(),
+            sc_service::ChainType::Development | sc_service::ChainType::Local
+        ) || config.chain_spec.id().starts_with("cerulea_dep_");
         let mut initial_peer_set = if is_private_chain {
             cerulea_consensus::engines::peers::PeerSet::with_reserved_peers(
                 config
@@ -901,6 +905,12 @@ where
                     .reserved_nodes
                     .iter()
                     .map(|addr| addr.peer_id.to_string()),
+            )
+        } else if is_local_dev {
+            // Local/dev multi-validator clusters run on loopback with 1-5 validators
+            // (fewer than DEFAULT_MIN_PEERS=4 and sharing 127.0.0.0/24).
+            cerulea_consensus::engines::peers::PeerSet::new(
+                cerulea_consensus::engines::peers::DiversityPolicy::new(0, 0, false),
             )
         } else {
             cerulea_consensus::engines::peers::PeerSet::new(Default::default())

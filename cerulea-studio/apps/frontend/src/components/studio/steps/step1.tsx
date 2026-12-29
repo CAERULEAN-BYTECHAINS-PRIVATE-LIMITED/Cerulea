@@ -236,7 +236,7 @@ function ModuleNode({ data, selected }: { data: ModuleNodeData; selected: boolea
         <Paper
           elevation={selected ? 12 : 2}
           sx={{
-            minWidth: 260,
+            width: 280,
             borderRadius: 3,
             overflow: 'hidden',
             border: '1px solid',
@@ -397,8 +397,8 @@ function SchemaForm({ schema, value, onChange }: { schema: any; value: Record<st
    Step 1 Logic
 ======================= */
 const GRID_COLS = 4;
-const GRID_GAP_X = 280;
-const GRID_GAP_Y = 160;
+const GRID_GAP_X = 330;
+const GRID_GAP_Y = 170;
 const GRID_START = { x: 50, y: 50 };
 
 function gridPos(index: number) {

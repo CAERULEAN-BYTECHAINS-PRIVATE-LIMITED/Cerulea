@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
 use crate::types::{BlueprintFragment, ChainModuleSpec, EnterpriseError};
+pub use crate::types::{route_storage, sql_ddl, FieldSchema, FieldStorage, ON_CHAIN_DB_MARKER};
 
 pub const SPEC: ChainModuleSpec = ChainModuleSpec {
     id: "stf",
@@ -15,6 +16,16 @@ pub const SPEC: ChainModuleSpec = ChainModuleSpec {
 };
 
 pub const COLLECTIONS: &[&str] = &["Stf"];
+pub const ACTIONS: &[&str] = &["set_genesis_balance", "apply_tx", "seal_block", "state_digest", "account", "block_height"];
+
+pub const TRANSFER_TX_SCHEMA: &[FieldSchema] = &[
+    FieldSchema { name: "id", field_type: "uuid", storage: FieldStorage::OnChain, required: true, unique: true, private: false },
+    FieldSchema { name: "from", field_type: "string", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "to", field_type: "string", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "nonce", field_type: "integer", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "amount", field_type: "integer", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "fee", field_type: "integer", storage: FieldStorage::Database, required: true, unique: false, private: false },
+];
 
 pub fn to_blueprint_fragment(params: BTreeMap<String, String>) -> BlueprintFragment {
     BlueprintFragment {

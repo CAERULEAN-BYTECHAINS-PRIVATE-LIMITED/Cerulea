@@ -200,7 +200,9 @@ where
         }
         weighted_votes.sort_by(|a, b| b.1.cmp(&a.1));
         let total_weight: u128 = weight_map.values().sum();
-        let threshold = total_weight.saturating_mul(required_percent.clamp(51, 100) as u128).div_ceil(100);
+        let threshold = total_weight
+            .saturating_mul(required_percent.clamp(51, 100) as u128)
+            .div_ceil(100);
         self.pick_votes_up_to(weighted_votes, total_weight, threshold)
     }
 

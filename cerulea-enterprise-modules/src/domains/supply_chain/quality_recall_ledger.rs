@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
 use crate::types::{BlueprintFragment, ChainModuleSpec, EnterpriseError};
+pub use crate::types::{route_storage, sql_ddl, FieldSchema, FieldStorage, ON_CHAIN_DB_MARKER};
 
 pub const SPEC: ChainModuleSpec = ChainModuleSpec {
     id: "quality-recall-ledger",
@@ -15,6 +16,14 @@ pub const SPEC: ChainModuleSpec = ChainModuleSpec {
 };
 
 pub const COLLECTIONS: &[&str] = &[];
+pub const ACTIONS: &[&str] = &["open", "resolve"];
+
+pub const DISPUTE_SCHEMA: &[FieldSchema] = &[
+    FieldSchema { name: "id", field_type: "string", storage: FieldStorage::OnChain, required: true, unique: true, private: false },
+    FieldSchema { name: "target_id", field_type: "string", storage: FieldStorage::OnChain, required: true, unique: true, private: false },
+    FieldSchema { name: "evidence_hash", field_type: "hash", storage: FieldStorage::OnChain, required: true, unique: true, private: false },
+    FieldSchema { name: "status", field_type: "string", storage: FieldStorage::OnChain, required: true, unique: false, private: false },
+];
 
 pub fn to_blueprint_fragment(params: BTreeMap<String, String>) -> BlueprintFragment {
     BlueprintFragment {

@@ -14,6 +14,19 @@ import {
   grantRoleOnChain,
   installBlueprintOnChain,
 } from '@/lib/chainBridge';
+import templatesSeed from '@/data/templates.seed.json';
+
+function findSeedTemplateIdByTitle(name: string): string | null {
+  const norm = name.trim().toLowerCase();
+  if (!norm) return null;
+  const list = Array.isArray(templatesSeed)
+    ? (templatesSeed as Array<{ id?: string; title?: string }>)
+    : (Object.values(templatesSeed as Record<string, any>).flat() as Array<{ id?: string; title?: string }>);
+  const found = list.find(
+    (t) => typeof t?.id === 'string' && typeof t?.title === 'string' && t.title.trim().toLowerCase() === norm,
+  );
+  return found?.id ?? null;
+}
 
 function extractModuleIds(blueprint: any): string[] {
   const ids = new Set<string>();
@@ -184,12 +197,18 @@ export async function POST(req: Request, { params }: { params: { id: string } })
     // Build canonical v1.2.0 Blueprint and gate deployment on the 7-stage compiler (API-028..038)
     logs.push('> Compiling canonical Blueprint (cerulea-blueprint v1.2.0)...');
     const rawSlug = typeof (row as any).slug === 'string' ? (row as any).slug.trim() : '';
-    const slugCandidates = rawSlug
-      ? [
-          rawSlug,
-          row.projectType === 'dapp' ? `dapp-${rawSlug}` : `chain-${rawSlug}`,
-        ]
-      : [];
+    const titleMatchedId = findSeedTemplateIdByTitle(row.name || '');
+    const slugCandidates = Array.from(
+      new Set(
+        [
+          titleMatchedId,
+          rawSlug || null,
+          rawSlug ? (row.projectType === 'dapp' ? `dapp-${rawSlug}` : `chain-${rawSlug}`) : null,
+          rawSlug ? `ent-${rawSlug}` : null,
+          rawSlug ? `govt-${rawSlug}` : null,
+        ].filter((v): v is string => Boolean(v)),
+      ),
+    );
     let templateId =
       typeof blueprint?.templateId === 'string' && blueprint.templateId.trim()
         ? blueprint.templateId.trim()
@@ -273,80 +292,81 @@ export async function POST(req: Request, { params }: { params: { id: string } })
       `> 7-stage compiler passed (${compileJson?.accessManifests?.length ?? 0} Access Manifests, ${compileJson?.surface?.endpointCount ?? 0} surface endpoints, manifest ${manifestHash.slice(0, 12)}...).`
     );
 
-    if (rpcUrl && chainHeight !== null) {
-      logs.push('> Submitting signed Blueprint extrinsic via cerulea-api-bridge...');
-      const installRes = await installBlueprintOnChain({
-        projectId: params.id,
-        rpcUrl,
-        blueprint: canonicalBlueprint,
-        substrate: 'native',
-      });
-      if (installRes.ok) {
-        onChainInstall = {
-          deploymentId: installRes.deploymentId,
-          txHash: installRes.txHash,
-          blockHash: installRes.blockHash,
-          blockNumber: installRes.blockNumber,
-          submissionStatus: installRes.submissionStatus,
-        };
-        logs.push(`> On-chain deployment finalized: ${installRes.deploymentId}`);
-        logs.push(`> Finalized tx hash: ${installRes.txHash} (block #${installRes.blockNumber})`);
+    // Determine SRS deployment target mode (API-039 / API-042):
+    // - Private blockchain projects launch an isolated local chain on a dedicated port by default.
+    // - dApps join the existing network RPC (no validator started).
+    const requestedTarget =
+      typeof body?.targetMode === 'string'
+        ? body.targetMode
+        : typeof (blueprint as any)?.chainDetails?.targetMode === 'string'
+          ? (blueprint as any).chainDetails.targetMode
+          : null;
+    const targetMode: 'local_private' | 'existing_network' | 'live_host' =
+      requestedTarget === 'existing_network' || requestedTarget === 'local_private' || requestedTarget === 'live_host'
+        ? requestedTarget
+        : row.projectType === 'blockchain'
+          ? 'local_private'
+          : 'existing_network';
+    const validatorCount =
+      typeof body?.validatorCount === 'number' && body.validatorCount > 0
+        ? body.validatorCount
+        : typeof (blueprint as any)?.chainDetails?.initialValidators === 'number'
+          ? (blueprint as any).chainDetails.initialValidators
+          : 1;
+    const dcfProfile =
+      typeof (blueprint as any)?.chainDetails?.consensus === 'string'
+        ? (blueprint as any).chainDetails.consensus
+        : 'DCF';
 
-        // Seed the signer's initial role on-chain (SRS API-040)
-        const declaredRoles = (canonicalBlueprint as any)?.identities?.roles;
-        const initialRole =
-          Array.isArray(declaredRoles) && declaredRoles.length > 0 && typeof declaredRoles[0]?.id === 'string'
-            ? declaredRoles[0].id
-            : 'owner';
-        const roleRes = await grantRoleOnChain({
-          rpcUrl,
-          deploymentId: installRes.deploymentId,
-          role: initialRole,
-        });
-        if (roleRes.ok) {
-          logs.push(
-            `> Seeded on-chain role '${roleRes.role}' for ${roleRes.account} (block #${roleRes.blockNumber}, tx ${roleRes.txHash.slice(0, 14)}...).`
-          );
-        } else {
-          logs.push(`> WARN [ROLE_SEED_FAILED]: ${roleRes.error}`);
-        }
-      } else {
-        const errLines = installRes.error
-          .split(/\r?\n/)
-          .map((l) => l.trim())
-          .filter(Boolean);
-        const detail =
-          errLines.find((l) => /^Error:/i.test(l) || /^Caused by:/i.test(l)) ??
-          errLines.at(-1) ??
-          installRes.error;
-        logs.push(`> WARN [ONCHAIN_INSTALL_SKIPPED]: ${detail}`);
-      }
-    }
-
-    // Register deployment on live generated surface (/v1/surface/:deployId)
-    // with Step 3 field storage flags + real on-chain deployment ID and RPC URL.
-    let surfaceBasePath: string | null = null;
-    const surfaceRes = await fetch(`${apiBase}/v1/surface/deployments`, {
+    // Run full SRS 7-stage deployment pipeline via Cerulea API (API-037..API-043)
+    const pipelineRes = await fetch(`${apiBase}/v1/deployments/execute`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
         deploymentId: deployId,
         projectId: params.id,
+        projectName: row.name,
+        targetMode,
         blueprint: canonicalBlueprint,
-        substrate: 'native',
-        chainDeploymentId: onChainInstall?.deploymentId ?? null,
-        rpcUrl: rpcUrl ?? null,
         schemaEntities,
+        substrate: 'native',
+        dcfProfile,
+        region: (blueprint as any)?.chainDetails?.region ?? 'local',
+        validatorCount,
+        existingRpcUrl: rpcUrl || null,
+        actor: session.user.email || session.user.id,
       }),
     });
-    const surfaceJson = await surfaceRes.json().catch(() => ({}));
-    if (surfaceRes.ok && surfaceJson?.ok) {
-      surfaceBasePath = String(surfaceJson.surfaceBasePath ?? `/v1/surface/${deployId}`);
-      const routedCollections = Object.keys(surfaceJson.storageMap ?? {}).length;
-      logs.push(`> Live generated surface active at ${surfaceBasePath} (${routedCollections} storage-mapped collection(s)).`);
-    } else {
-      logs.push(`> WARN [SURFACE_REGISTER_FAILED]: ${surfaceJson?.error ?? 'Failed to register surface.'}`);
+    const pipelineJson = await pipelineRes.json().catch(() => ({}));
+    if (Array.isArray(pipelineJson?.logs)) {
+      logs.push(...pipelineJson.logs);
     }
+    if (!pipelineRes.ok || pipelineJson?.ok !== true) {
+      const errMsg = pipelineJson?.error ?? '7-stage deployment pipeline failed and rolled back.';
+      return NextResponse.json(
+        {
+          ok: false,
+          code: 'PIPELINE_FAILED',
+          error: errMsg,
+          deployId,
+          targetMode,
+          status: pipelineJson?.status ?? 'rolled_back',
+          logs,
+        },
+        { status: 422 }
+      );
+    }
+
+    const surfaceBasePath = pipelineJson.surfaceBasePath ?? `/v1/surface/${deployId}`;
+    onChainInstall = pipelineJson.chainDeploymentId
+      ? {
+          deploymentId: pipelineJson.chainDeploymentId,
+          txHash: '',
+          blockHash: '',
+          blockNumber: 0,
+          submissionStatus: 'finalized',
+        }
+      : null;
 
     // Mark project active in frontend SQLite
     const nowIso = new Date().toISOString().split('.')[0] + 'Z';
@@ -362,19 +382,35 @@ export async function POST(req: Request, { params }: { params: { id: string } })
       resource: 'project',
       resourceId: params.id,
       status: 'success',
-      metadata: { deployId, installedModules, manifestHash, surfaceBasePath, chainHeight, onChainInstall },
+      metadata: {
+        deployId,
+        targetMode,
+        installedModules,
+        manifestHash,
+        surfaceBasePath,
+        rpcUrl: pipelineJson.rpcUrl,
+        rpcPort: pipelineJson.rpcPort,
+        p2pPort: pipelineJson.p2pPort,
+        genesisHash: pipelineJson.genesisHash,
+        chainDeploymentId: pipelineJson.chainDeploymentId,
+      },
     });
 
-    logs.push(`✓ Control-plane deployment ${deployId} complete (status: active).`);
+    logs.push(`✓ Control-plane deployment ${deployId} complete (status: active, mode: ${targetMode}).`);
 
     return NextResponse.json({
       ok: true,
       deployId,
       status: 'active',
+      targetMode,
       installedModules,
       entityCount,
       manifestHash,
       surfaceBasePath,
+      rpcUrl: pipelineJson.rpcUrl,
+      rpcPort: pipelineJson.rpcPort,
+      p2pPort: pipelineJson.p2pPort,
+      genesisHash: pipelineJson.genesisHash,
       chainHeight,
       onChainInstall,
       logs,

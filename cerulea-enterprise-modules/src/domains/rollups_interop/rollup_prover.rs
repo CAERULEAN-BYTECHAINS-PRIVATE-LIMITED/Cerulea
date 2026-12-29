@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
 use crate::types::{BlueprintFragment, ChainModuleSpec, EnterpriseError};
+pub use crate::types::{route_storage, sql_ddl, FieldSchema, FieldStorage, ON_CHAIN_DB_MARKER};
 
 pub const SPEC: ChainModuleSpec = ChainModuleSpec {
     id: "rollup-prover",
@@ -15,6 +16,15 @@ pub const SPEC: ChainModuleSpec = ChainModuleSpec {
 };
 
 pub const COLLECTIONS: &[&str] = &["Rollup Prover"];
+pub const ACTIONS: &[&str] = &["submit", "complete", "job"];
+
+pub const EXECUTION_JOB_SCHEMA: &[FieldSchema] = &[
+    FieldSchema { name: "id", field_type: "uuid", storage: FieldStorage::OnChain, required: true, unique: true, private: false },
+    FieldSchema { name: "job_id", field_type: "string", storage: FieldStorage::OnChain, required: true, unique: true, private: false },
+    FieldSchema { name: "payload_hash", field_type: "hash", storage: FieldStorage::Database, required: true, unique: true, private: true },
+    FieldSchema { name: "result_hash", field_type: "hash", storage: FieldStorage::OnChain, required: false, unique: true, private: false },
+    FieldSchema { name: "status", field_type: "string", storage: FieldStorage::OnChain, required: true, unique: false, private: false },
+];
 
 pub fn to_blueprint_fragment(params: BTreeMap<String, String>) -> BlueprintFragment {
     BlueprintFragment {

@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
 use crate::types::{BlueprintFragment, ChainModuleSpec, EnterpriseError};
+pub use crate::types::{route_storage, sql_ddl, FieldSchema, FieldStorage, ON_CHAIN_DB_MARKER};
 
 pub const SPEC: ChainModuleSpec = ChainModuleSpec {
     id: "tracing-debug-rpc",
@@ -15,6 +16,15 @@ pub const SPEC: ChainModuleSpec = ChainModuleSpec {
 };
 
 pub const COLLECTIONS: &[&str] = &[];
+pub const ACTIONS: &[&str] = &["set_paused", "check_and_consume"];
+
+pub const TRACING_DEBUG_RPC_SCHEMA: &[FieldSchema] = &[
+    FieldSchema { name: "id", field_type: "uuid", storage: FieldStorage::Database, required: true, unique: true, private: false },
+    FieldSchema { name: "method_name", field_type: "string", storage: FieldStorage::OnChain, required: true, unique: true, private: false },
+    FieldSchema { name: "paused", field_type: "boolean", storage: FieldStorage::OnChain, required: true, unique: false, private: false },
+    FieldSchema { name: "quota_per_window", field_type: "integer", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "endpoint_url", field_type: "string", storage: FieldStorage::Database, required: false, unique: false, private: true },
+];
 
 pub fn to_blueprint_fragment(params: BTreeMap<String, String>) -> BlueprintFragment {
     BlueprintFragment {

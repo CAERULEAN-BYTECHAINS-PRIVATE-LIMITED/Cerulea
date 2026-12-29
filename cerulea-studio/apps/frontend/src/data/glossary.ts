@@ -28,8 +28,8 @@ export const GLOSSARY: Record<string, GlossaryEntry> = {
   },
   consensus: {
     term: 'Consensus Mechanism',
-    definition: 'The algorithm your blockchain uses to agree on new transactions and blocks.',
-    example: 'PoA (Proof of Authority) is fast and controlled, good for private chains. PoS (Proof of Stake) is decentralised, good for public networks.',
+    definition: 'Cerulea uses the Dynamic Consensus Framework (DCF): eight engines joined by the Trust Score, with Blueprint-derived Access Manifests for parallel execution and class-based finality.',
+    example: 'DCF adjusts finality thresholds by transaction class (Routine, Financial, Structural, Constitutional) across Enterprise Consortium and Sovereign Government deployments.',
   },
   region: {
     term: 'Deployment Region',

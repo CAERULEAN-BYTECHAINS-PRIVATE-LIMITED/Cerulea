@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::types::{BlueprintFragment, ChainModuleSpec, EnterpriseError};
+pub use crate::types::{route_storage, sql_ddl, FieldSchema, FieldStorage, ON_CHAIN_DB_MARKER};
 
 pub const SPEC: ChainModuleSpec = ChainModuleSpec {
     id: "produce-grades",
@@ -15,6 +16,22 @@ pub const SPEC: ChainModuleSpec = ChainModuleSpec {
 };
 
 pub const COLLECTIONS: &[&str] = &["Produce Grades"];
+pub const ACTIONS: &[&str] = &["accredit_inspector", "register_lot", "issue_certificate", "revoke_certificate", "verify_lot"];
+
+pub const GRADE_CERTIFICATE_SCHEMA: &[FieldSchema] = &[
+    FieldSchema { name: "id", field_type: "uuid", storage: FieldStorage::OnChain, required: true, unique: true, private: false },
+    FieldSchema { name: "certificate_id", field_type: "string", storage: FieldStorage::OnChain, required: true, unique: true, private: false },
+    FieldSchema { name: "lot_id", field_type: "string", storage: FieldStorage::OnChain, required: true, unique: true, private: false },
+    FieldSchema { name: "inspector_id", field_type: "string", storage: FieldStorage::OnChain, required: true, unique: true, private: false },
+    FieldSchema { name: "grade", field_type: "string", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "moisture_bps", field_type: "integer", storage: FieldStorage::OnChain, required: true, unique: false, private: false },
+    FieldSchema { name: "defect_bps", field_type: "integer", storage: FieldStorage::OnChain, required: true, unique: false, private: false },
+    FieldSchema { name: "lab_report_hash", field_type: "hash", storage: FieldStorage::OnChain, required: true, unique: true, private: false },
+    FieldSchema { name: "issued_at", field_type: "integer", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "expires_at", field_type: "integer", storage: FieldStorage::OnChain, required: true, unique: false, private: false },
+    FieldSchema { name: "revoked", field_type: "boolean", storage: FieldStorage::OnChain, required: true, unique: false, private: false },
+    FieldSchema { name: "revoke_reason", field_type: "string", storage: FieldStorage::Database, required: false, unique: false, private: true },
+];
 
 pub fn to_blueprint_fragment(params: BTreeMap<String, String>) -> BlueprintFragment {
     BlueprintFragment {

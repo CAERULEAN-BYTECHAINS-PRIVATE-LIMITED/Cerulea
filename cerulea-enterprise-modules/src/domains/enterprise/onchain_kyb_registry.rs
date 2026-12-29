@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::types::{BlueprintFragment, ChainModuleSpec, EnterpriseError};
+pub use crate::types::{route_storage, sql_ddl, FieldSchema, FieldStorage, ON_CHAIN_DB_MARKER};
 
 pub const SPEC: ChainModuleSpec = ChainModuleSpec {
     id: "kyb-registry",
@@ -15,6 +16,20 @@ pub const SPEC: ChainModuleSpec = ChainModuleSpec {
 };
 
 pub const COLLECTIONS: &[&str] = &["Onchain Kyb Registry"];
+pub const ACTIONS: &[&str] = &["onboard_entity", "update_directors", "revoke", "verify_active"];
+
+pub const KYB_ENTITY_SCHEMA: &[FieldSchema] = &[
+    FieldSchema { name: "id", field_type: "uuid", storage: FieldStorage::Database, required: true, unique: true, private: false },
+    FieldSchema { name: "entity_id", field_type: "string", storage: FieldStorage::OnChain, required: true, unique: true, private: false },
+    FieldSchema { name: "cin", field_type: "string", storage: FieldStorage::OnChain, required: true, unique: true, private: false },
+    FieldSchema { name: "gstin", field_type: "string", storage: FieldStorage::OnChain, required: true, unique: false, private: false },
+    FieldSchema { name: "active", field_type: "boolean", storage: FieldStorage::OnChain, required: true, unique: false, private: false },
+    FieldSchema { name: "version", field_type: "integer", storage: FieldStorage::OnChain, required: true, unique: false, private: false },
+    FieldSchema { name: "legal_name", field_type: "string", storage: FieldStorage::Database, required: true, unique: false, private: false },
+    FieldSchema { name: "directors_json", field_type: "text", storage: FieldStorage::Database, required: true, unique: false, private: true },
+    FieldSchema { name: "ubo_bps_json", field_type: "text", storage: FieldStorage::Database, required: false, unique: false, private: true },
+    FieldSchema { name: "revoked_reason", field_type: "text", storage: FieldStorage::Database, required: false, unique: false, private: false },
+];
 
 pub fn to_blueprint_fragment(params: BTreeMap<String, String>) -> BlueprintFragment {
     BlueprintFragment {

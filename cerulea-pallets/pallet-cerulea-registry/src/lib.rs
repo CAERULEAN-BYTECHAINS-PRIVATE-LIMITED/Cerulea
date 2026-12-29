@@ -1668,6 +1668,28 @@ pub mod pallet {
             Ok(())
         }
 
+        /// Submit an unsigned commitment justification governed by the
+        /// block/domain's assurance class table (`CHN-014`, `CHN-027`, `CHN-030`):
+        /// `0` = Routine (51%), `1` = Financial (67%), `2` = Structural (80%),
+        /// `3` = Constitutional (90%), rounded upward via `DomainAssurance`.
+        #[pallet::call_index(20)]
+        #[pallet::weight(
+            Weight::from_parts(100_000, 0)
+                .saturating_add(Weight::from_parts(
+                    25_000u64.saturating_mul(justification.votes.len() as u64),
+                    0,
+                ))
+        )]
+        pub fn submit_justification_for_classes(
+            origin: OriginFor<T>,
+            justification: CommitJustification<T::Hash, T::AccountId, T::Signature>,
+            classes: Vec<u8>,
+        ) -> DispatchResult {
+            ensure_none(origin)?;
+            Self::verify_and_finalize_justification_with_classes(justification, Some(&classes))?;
+            Ok(())
+        }
+
         /// Request to join the validator set (opt-in, effective next epoch).
         #[pallet::call_index(2)]
         #[pallet::weight(Weight::from_parts(50_000, 0))]
@@ -2274,6 +2296,13 @@ pub mod pallet {
         pub fn verify_and_finalize_justification(
             justification: CommitJustification<T::Hash, T::AccountId, T::Signature>,
         ) -> DispatchResult {
+            Self::verify_and_finalize_justification_with_classes(justification, None)
+        }
+
+        pub fn verify_and_finalize_justification_with_classes(
+            justification: CommitJustification<T::Hash, T::AccountId, T::Signature>,
+            classes: Option<&[u8]>,
+        ) -> DispatchResult {
             log::info!(
                 "Registry Pallet: verify_and_finalize_justification called for block {:?}, round {}",
                 justification.block_hash,
@@ -2398,7 +2427,11 @@ pub mod pallet {
             }
 
             let total_weight = TotalVotingWeight::<T>::get();
-            let threshold = T::FinalityThreshold::get() * total_weight;
+            let threshold = match classes {
+                Some(cls) => T::DomainAssurance::domain_threshold(cls, total_weight)
+                    .ok_or(Error::<T>::ThresholdNotReached)?,
+                None => T::FinalityThreshold::get() * total_weight,
+            };
 
             ensure!(
                 accumulated_weight >= threshold,
@@ -2975,7 +3008,9 @@ pub mod pallet {
         type Call = Call<T>;
 
         fn validate_unsigned(_source: TransactionSource, call: &Self::Call) -> TransactionValidity {
-            if let Call::submit_justification { justification } = call {
+            if let Call::submit_justification { justification }
+            | Call::submit_justification_for_classes { justification, .. } = call
+            {
                 if justification.votes.is_empty() {
                     return InvalidTransaction::Custom(1).into();
                 }

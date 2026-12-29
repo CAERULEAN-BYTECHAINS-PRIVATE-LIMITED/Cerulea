@@ -96,6 +96,45 @@ export async function GET() {
     const publicRpc = process.env.RPC_HTTP_PUBLIC || process.env.NEXT_PUBLIC_RPC_HTTP_PUBLIC || '';
     const privateRpc = process.env.RPC_HTTP_PRIVATE || process.env.NEXT_PUBLIC_RPC_HTTP_PRIVATE || '';
 
+    // Fetch real managed private chains from Cerulea API (`GET /v1/chains`)
+    let managedChains: Array<{
+      deploymentId: string;
+      projectId: string;
+      chainId: string;
+      chainSpec: string;
+      dcfProfile: string;
+      region: string;
+      rpcUrl: string;
+      rpcPort: number;
+      p2pPort: number;
+      validatorCount: number;
+      status: string;
+      headBlock: number | null;
+      createdAt: number;
+      updatedAt: number;
+    }> = [];
+    if (apiBase) {
+      try {
+        const res = await fetch(`${apiBase}/v1/chains`, { cache: 'no-store' });
+        if (res.ok) {
+          const json = (await res.json()) as { chains?: typeof managedChains };
+          if (Array.isArray(json.chains)) {
+            managedChains = json.chains;
+          }
+        }
+      } catch {
+        // Ignore if API unavailable; handled below
+      }
+    }
+
+    const latestChainByProject = new Map<string, (typeof managedChains)[number]>();
+    for (const c of managedChains) {
+      const existing = latestChainByProject.get(c.projectId);
+      if (!existing || c.createdAt > existing.createdAt) {
+        latestChainByProject.set(c.projectId, c);
+      }
+    }
+
     const liveNetworks: Array<Record<string, unknown>> = [];
 
     if (publicRpc || apiBase) {
@@ -109,7 +148,8 @@ export async function GET() {
         liveNetworks.push({
           id: 'cerulea-public',
           name: 'Cerulea Public Chain',
-          type: 'L1',
+          type: 'Public L1',
+          visibility: 'public',
           projectType: 'blockchain',
           status: isLive ? 'live' : 'paused',
           blockHeight,
@@ -117,6 +157,9 @@ export async function GET() {
           lastUpdated: new Date().toISOString(),
           createdAt: new Date().toISOString(),
           nodeCount: stats?.activeValidators ?? probe?.nodeCount ?? null,
+          region: 'global',
+          rpcUrl: publicRpc || 'http://127.0.0.1:9944',
+          rpcPort: 9944,
           consensusHealth:
             stats?.chainStatus === 'healthy'
               ? 100
@@ -125,6 +168,7 @@ export async function GET() {
                 : isLive
                   ? 100
                   : null,
+          explorerQuery: 'public',
         });
       }
     }
@@ -140,7 +184,8 @@ export async function GET() {
         liveNetworks.push({
           id: 'cerulea-private',
           name: 'Cerulea Private Chain',
-          type: 'L1',
+          type: 'Private L1',
+          visibility: 'private',
           projectType: 'blockchain',
           status: isLive ? 'live' : 'paused',
           blockHeight,
@@ -148,6 +193,8 @@ export async function GET() {
           lastUpdated: new Date().toISOString(),
           createdAt: new Date().toISOString(),
           nodeCount: stats?.activeValidators ?? probe.nodeCount ?? null,
+          region: 'local',
+          rpcUrl: privateRpc,
           consensusHealth:
             stats?.chainStatus === 'healthy'
               ? 100
@@ -156,25 +203,70 @@ export async function GET() {
                 : isLive
                   ? 100
                   : null,
+          explorerQuery: 'private',
         });
       }
     }
 
-    const projectNetworks = userProjects.map((p) => ({
-      id: p.id,
-      name: p.name,
-      type: p.projectType === 'blockchain' ? 'L1' : 'dApp',
-      projectType: p.projectType,
-      status: p.status === 'active' ? 'live' : 'building',
-      blockHeight: null,
-      tps: null,
-      lastUpdated: p.updatedAt,
-      createdAt: p.createdAt,
-      nodeCount: null,
-      consensusHealth: null,
-    }));
+    // Only include blockchain (private network) projects here — exclude dApps.
+    const chainProjects = userProjects.filter((p) => p.projectType === 'blockchain');
+    const projectNetworks = await Promise.all(
+      chainProjects.map(async (p) => {
+        const mc = latestChainByProject.get(p.id);
+        let blockHeight: number | null = mc?.headBlock ?? null;
+        let isLive = false;
+        let nodeCount: number | null = mc?.validatorCount ?? null;
 
-    return NextResponse.json({ networks: [...liveNetworks, ...projectNetworks] });
+        if (mc?.rpcUrl && mc.status === 'running') {
+          const probe = await probeChainRpc(mc.rpcUrl);
+          if (probe.blockHeight !== null) {
+            blockHeight = probe.blockHeight;
+            isLive = true;
+            nodeCount = probe.nodeCount ?? mc.validatorCount;
+          }
+        }
+
+        const status = mc
+          ? isLive
+            ? 'live'
+            : mc.status === 'provisioning'
+              ? 'deploying'
+              : 'paused'
+          : p.status === 'active'
+            ? 'paused'
+            : 'building';
+
+        return {
+          id: mc?.deploymentId ?? p.id,
+          projectId: p.id,
+          name: p.name,
+          type: mc ? `Private (${mc.dcfProfile})` : 'Private L1',
+          visibility: 'private',
+          projectType: 'blockchain',
+          status,
+          blockHeight,
+          tps: null,
+          lastUpdated: mc ? new Date(mc.updatedAt).toISOString() : p.updatedAt,
+          createdAt: mc ? new Date(mc.createdAt).toISOString() : p.createdAt,
+          nodeCount,
+          region: mc?.region ?? 'local',
+          rpcUrl: mc?.rpcUrl ?? null,
+          rpcPort: mc?.rpcPort ?? null,
+          p2pPort: mc?.p2pPort ?? null,
+          consensusHealth: isLive ? 100 : null,
+          explorerQuery: mc ? mc.deploymentId : null,
+        };
+      }),
+    );
+
+    return NextResponse.json({
+      networks: [...liveNetworks, ...projectNetworks],
+      counts: {
+        all: liveNetworks.length + projectNetworks.length,
+        public: [...liveNetworks, ...projectNetworks].filter((n) => n.visibility === 'public').length,
+        private: [...liveNetworks, ...projectNetworks].filter((n) => n.visibility === 'private').length,
+      },
+    });
   } catch (e: any) {
     return NextResponse.json({ error: e.message }, { status: 500 });
   }

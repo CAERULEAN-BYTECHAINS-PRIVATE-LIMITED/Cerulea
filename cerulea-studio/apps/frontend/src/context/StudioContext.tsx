@@ -38,7 +38,7 @@ export interface AppGoal {
 }
 
 export interface NetworkConfig {
-  consensusMechanism?: 'PoA' | 'PoS';
+  consensusMechanism?: 'DCF' | 'DCF-Enterprise' | 'DCF-Government';
   deploymentRegion?: 'us-east' | 'eu-central' | 'apac-south';
 }
 

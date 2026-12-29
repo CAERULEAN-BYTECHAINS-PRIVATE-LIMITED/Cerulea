@@ -39,13 +39,18 @@ export default function NodesPage() {
 
   useEffect(() => {
     if (!session) return;
-    fetch('/api/dashboard/nodes')
-      .then(r => r.json())
-      .then(j => {
-        setNodes(Array.isArray(j.nodes) ? j.nodes : []);
-      })
-      .catch(() => {})
-      .finally(() => setLoading(false));
+    let cancelled = false;
+    const load = () =>
+      fetch('/api/dashboard/nodes')
+        .then(r => r.json())
+        .then(j => {
+          if (!cancelled) setNodes(Array.isArray(j.nodes) ? j.nodes : []);
+        })
+        .catch(() => {})
+        .finally(() => { if (!cancelled) setLoading(false); });
+    load();
+    const timer = setInterval(load, 5000);
+    return () => { cancelled = true; clearInterval(timer); };
   }, [session]);
 
   const activeNodes = nodes.filter((n) => n.status === 'Active');

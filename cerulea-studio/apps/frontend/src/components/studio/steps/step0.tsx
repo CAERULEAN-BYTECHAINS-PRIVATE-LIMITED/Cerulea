@@ -234,7 +234,7 @@ export default function Step0({
     network: 'cerulea-public', tokenFocus: [] as string[], royalties: 5, monetization: [] as string[], emailSender: '',
   });
   const [chainDetails, setChainDetails] = React.useState({
-    consensus: 'PoA', region: 'apac-south', initialValidators: 2,
+    consensus: 'DCF', targetMode: 'local_private', region: 'apac-south', initialValidators: 3,
     nativeToken: { symbol: 'CER', decimals: 18 },
     feeModel: { baseGas: 1, burnPct: 0.2, validatorSharePct: 0.8 },
   });
@@ -1549,8 +1549,16 @@ function ChainDetails({ value, onChange }: { value: any; onChange: (v: any) => v
       <FormControl fullWidth size="small">
         <InputLabel>Consensus mechanism</InputLabel>
         <Select value={value.consensus} label="Consensus mechanism" onChange={e => onChange({ ...value, consensus: e.target.value })} MenuProps={OPAQUE_MENU_PROPS as any}>
-          <MenuItem value="PoA">Proof of Authority (Dev / Test)</MenuItem>
-          <MenuItem value="PoS">Proof of Stake (Production)</MenuItem>
+          <MenuItem value="DCF">Dynamic Consensus Framework (DCF)</MenuItem>
+          <MenuItem value="DCF-Enterprise">DCF Permissioned (Enterprise Consortium)</MenuItem>
+          <MenuItem value="DCF-Government">DCF Sovereign (Government Quorum)</MenuItem>
+        </Select>
+      </FormControl>
+      <FormControl fullWidth size="small">
+        <InputLabel>Deployment target</InputLabel>
+        <Select value={value.targetMode || 'local_private'} label="Deployment target" onChange={e => onChange({ ...value, targetMode: e.target.value })} MenuProps={OPAQUE_MENU_PROPS as any}>
+          <MenuItem value="local_private">New Local Private Chain (dedicated port)</MenuItem>
+          <MenuItem value="existing_network">Existing Network (127.0.0.1:9944)</MenuItem>
         </Select>
       </FormControl>
       <Stack direction="row" spacing={1.5}>
@@ -1558,7 +1566,16 @@ function ChainDetails({ value, onChange }: { value: any; onChange: (v: any) => v
         <TextField type="number" label="Decimals" fullWidth size="small" value={value.nativeToken.decimals} onChange={e => onChange({ ...value, nativeToken: { ...value.nativeToken, decimals: Number(e.target.value) } })} />
       </Stack>
       <Stack direction="row" spacing={1.5}>
-        <TextField type="number" label="Validators" fullWidth size="small" value={value.initialValidators} onChange={e => onChange({ ...value, initialValidators: Number(e.target.value) })} />
+        <TextField
+          type="number"
+          label="Validators (min 3)"
+          fullWidth
+          size="small"
+          value={Math.max(3, value.initialValidators || 3)}
+          inputProps={{ min: 3, max: 5 }}
+          helperText="Minimum 3 validators required for DCF finality quorum (fewer cannot reliably finalize blocks)."
+          onChange={e => onChange({ ...value, initialValidators: Math.max(3, Math.min(5, Number(e.target.value) || 3)) })}
+        />
         <TextField type="number" label="Base gas" fullWidth size="small" value={value.feeModel.baseGas} onChange={e => onChange({ ...value, feeModel: { ...value.feeModel, baseGas: Number(e.target.value) } })} />
       </Stack>
     </Stack>

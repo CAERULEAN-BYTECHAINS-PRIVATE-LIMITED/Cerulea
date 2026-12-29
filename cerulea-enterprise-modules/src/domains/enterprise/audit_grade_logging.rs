@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
 use crate::types::{BlueprintFragment, ChainModuleSpec, EnterpriseError};
+pub use crate::types::{route_storage, sql_ddl, FieldSchema, FieldStorage, ON_CHAIN_DB_MARKER};
 
 pub const SPEC: ChainModuleSpec = ChainModuleSpec {
     id: "ent-audit",
@@ -15,6 +16,20 @@ pub const SPEC: ChainModuleSpec = ChainModuleSpec {
 };
 
 pub const COLLECTIONS: &[&str] = &["Audit Grade Logging"];
+pub const ACTIONS: &[&str] = &["append", "verify_chain", "retention_secs", "len"];
+
+pub const AUDIT_ENTRY_SCHEMA: &[FieldSchema] = &[
+    FieldSchema { name: "id", field_type: "uuid", storage: FieldStorage::Database, required: true, unique: true, private: false },
+    FieldSchema { name: "seq", field_type: "integer", storage: FieldStorage::OnChain, required: true, unique: true, private: false },
+    FieldSchema { name: "actor", field_type: "string", storage: FieldStorage::OnChain, required: true, unique: false, private: false },
+    FieldSchema { name: "action", field_type: "string", storage: FieldStorage::OnChain, required: true, unique: false, private: false },
+    FieldSchema { name: "target", field_type: "string", storage: FieldStorage::OnChain, required: true, unique: false, private: false },
+    FieldSchema { name: "timestamp", field_type: "integer", storage: FieldStorage::OnChain, required: true, unique: false, private: false },
+    FieldSchema { name: "prev_hash", field_type: "hash", storage: FieldStorage::OnChain, required: true, unique: false, private: false },
+    FieldSchema { name: "entry_hash", field_type: "hash", storage: FieldStorage::OnChain, required: true, unique: true, private: false },
+    FieldSchema { name: "ip_address", field_type: "string", storage: FieldStorage::Database, required: false, unique: false, private: true },
+    FieldSchema { name: "request_payload", field_type: "text", storage: FieldStorage::Database, required: false, unique: false, private: true },
+];
 
 pub fn to_blueprint_fragment(params: BTreeMap<String, String>) -> BlueprintFragment {
     BlueprintFragment {

@@ -4,15 +4,30 @@
  */
 import { CeruleaNodeClient } from './rpc-client';
 
-type ChainKey = 'public' | 'private';
+type ChainKey = string;
 
-const WS_ENV: Record<ChainKey, string> = {
+const WS_ENV: Record<string, string> = {
   public:  'RPC_WS_PUBLIC',
   private: 'RPC_WS_PRIVATE',
 };
 
-const clientCache = new Map<ChainKey, CeruleaNodeClient>();
-const connecting  = new Map<ChainKey, Promise<CeruleaNodeClient>>();
+const dynamicWsUrls = new Map<string, string>();
+const clientCache   = new Map<ChainKey, CeruleaNodeClient>();
+const connecting    = new Map<ChainKey, Promise<CeruleaNodeClient>>();
+
+export function registerDynamicChain(chain: string, rpcUrl: string): void {
+  const wsUrl = rpcUrl.replace(/^http:\/\//i, 'ws://').replace(/^https:\/\//i, 'wss://');
+  dynamicWsUrls.set(chain, wsUrl);
+}
+
+export function unregisterDynamicChain(chain: string): void {
+  dynamicWsUrls.delete(chain);
+  const cached = clientCache.get(chain);
+  if (cached) {
+    cached.disconnect();
+    clientCache.delete(chain);
+  }
+}
 
 export async function getClient(chain: ChainKey): Promise<CeruleaNodeClient> {
   const cached = clientCache.get(chain);
@@ -21,8 +36,8 @@ export async function getClient(chain: ChainKey): Promise<CeruleaNodeClient> {
   const inflight = connecting.get(chain);
   if (inflight) return inflight;
 
-  const wsUrl = process.env[WS_ENV[chain]];
-  if (!wsUrl) throw new Error(`[node] ${WS_ENV[chain]} is not set`);
+  const wsUrl = dynamicWsUrls.get(chain) ?? (WS_ENV[chain] ? process.env[WS_ENV[chain]] : undefined);
+  if (!wsUrl) throw new Error(`[node] No WebSocket RPC configured for chain '${chain}'`);
 
   console.log(`[node] Connecting to ${chain} chain at ${wsUrl}`);
 
@@ -48,5 +63,5 @@ export async function disconnectAll(): Promise<void> {
 }
 
 export function isChainConfigured(chain: ChainKey): boolean {
-  return !!process.env[WS_ENV[chain]];
+  return dynamicWsUrls.has(chain) || (WS_ENV[chain] ? !!process.env[WS_ENV[chain]] : false);
 }

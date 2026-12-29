@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
-use crate::types::{BlueprintFragment, ChainModuleSpec};
+use crate::types::{BlueprintFragment, ChainModuleSpec, GovError};
+pub use crate::types::{route_storage, sql_ddl, FieldSchema, FieldStorage, ON_CHAIN_DB_MARKER};
 
 pub const SPEC: ChainModuleSpec = ChainModuleSpec {
     id: "govt-identity",
@@ -15,6 +16,17 @@ pub const SPEC: ChainModuleSpec = ChainModuleSpec {
 };
 
 pub const COLLECTIONS: &[&str] = &[];
+pub const ACTIONS: &[&str] = &["enroll_citizen", "verify_commitment", "suspend_citizen", "reinstate_citizen"];
+
+pub const CITIZEN_IDENTITY_SCHEMA: &[FieldSchema] = &[
+    FieldSchema { name: "id", field_type: "uuid", storage: FieldStorage::Database, required: true, unique: true, private: false },
+    FieldSchema { name: "citizen_id", field_type: "string", storage: FieldStorage::OnChain, required: true, unique: true, private: false },
+    FieldSchema { name: "commitment", field_type: "hash", storage: FieldStorage::OnChain, required: true, unique: true, private: false },
+    FieldSchema { name: "active", field_type: "boolean", storage: FieldStorage::OnChain, required: true, unique: false, private: false },
+    FieldSchema { name: "full_name", field_type: "string", storage: FieldStorage::Database, required: true, unique: false, private: true },
+    FieldSchema { name: "national_id_number", field_type: "string", storage: FieldStorage::Database, required: true, unique: true, private: true },
+    FieldSchema { name: "phone", field_type: "string", storage: FieldStorage::Database, required: false, unique: false, private: true },
+];
 
 pub fn to_blueprint_fragment(params: BTreeMap<String, String>) -> BlueprintFragment {
     BlueprintFragment {
@@ -25,10 +37,12 @@ pub fn to_blueprint_fragment(params: BTreeMap<String, String>) -> BlueprintFragm
     }
 }
 
-use crate::types::GovError;
-
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CitizenIdentity { pub citizen_id: String, pub commitment: String, pub active: bool }
+pub struct CitizenIdentity {
+    pub citizen_id: String,
+    pub commitment: String,
+    pub active: bool,
+}
 
 /// Sovereign citizen identity registry storing hash commitments without exposing raw PII.
 #[derive(Debug, Default)]
@@ -44,13 +58,26 @@ impl CitizenIdentityRegistry {
         if self.records.contains_key(citizen_id) {
             return Err(GovError::AlreadyExists("Citizen already enrolled.".into()));
         }
-        self.records.insert(citizen_id.to_string(), CitizenIdentity { citizen_id: citizen_id.to_string(), commitment: commitment.to_string(), active: true });
+        self.records.insert(
+            citizen_id.to_string(),
+            CitizenIdentity {
+                citizen_id: citizen_id.to_string(),
+                commitment: commitment.to_string(),
+                active: true,
+            },
+        );
         Ok(())
     }
 
     pub fn suspend(&mut self, citizen_id: &str) -> Result<(), GovError> {
         let rec = self.records.get_mut(citizen_id).ok_or_else(|| GovError::NotFound("Citizen not found.".into()))?;
         rec.active = false;
+        Ok(())
+    }
+
+    pub fn reinstate(&mut self, citizen_id: &str) -> Result<(), GovError> {
+        let rec = self.records.get_mut(citizen_id).ok_or_else(|| GovError::NotFound("Citizen not found.".into()))?;
+        rec.active = true;
         Ok(())
     }
 
@@ -71,12 +98,26 @@ mod tests {
     }
 
     #[test]
-    fn enrolls_verifies_and_suspends_citizen_commitment() {
+    fn enrolls_verifies_suspends_and_reinstates_citizen_commitment() {
         let mut reg = CitizenIdentityRegistry::default();
         reg.enroll("c1", "0xcomm1").unwrap();
         assert!(reg.verify_commitment("c1", "0xcomm1"));
         assert!(!reg.verify_commitment("c1", "0xbad"));
         reg.suspend("c1").unwrap();
         assert!(!reg.verify_commitment("c1", "0xcomm1"));
+        reg.reinstate("c1").unwrap();
+        assert!(reg.verify_commitment("c1", "0xcomm1"));
+    }
+
+    #[test]
+    fn keeps_citizen_pii_in_db_and_commitment_on_chain() {
+        let mut values = BTreeMap::new();
+        values.insert("commitment".into(), "0xcomm1".into());
+        values.insert("national_id_number".into(), "XXXX-1234".into());
+        let (on_chain, db) = route_storage(CITIZEN_IDENTITY_SCHEMA, &values);
+        assert_eq!(on_chain.get("commitment").map(String::as_str), Some("0xcomm1"));
+        assert!(!on_chain.contains_key("national_id_number"));
+        assert_eq!(db.get("commitment").map(String::as_str), Some(ON_CHAIN_DB_MARKER));
+        assert_eq!(db.get("national_id_number").map(String::as_str), Some("XXXX-1234"));
     }
 }

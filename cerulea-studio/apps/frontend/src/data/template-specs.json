@@ -40092,7 +40092,7 @@
     },
     "ent-supply-chain": {
       "templateId": "ent-supply-chain",
-      "title": "Supply Chain Provenance",
+      "title": "Enterprise Supply Chain Provenance",
       "description": "Track-and-trace across your supply chain with RBAC and audit-grade logging.",
       "projectType": "blockchain",
       "sector": "enterprise",

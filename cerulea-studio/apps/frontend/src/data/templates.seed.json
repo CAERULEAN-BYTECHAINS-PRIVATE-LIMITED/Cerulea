@@ -5343,7 +5343,7 @@
       "id": "ent-supply-chain",
       "projectType": "blockchain",
       "division": "enterprise",
-      "title": "Supply Chain Provenance",
+      "title": "Enterprise Supply Chain Provenance",
       "description": "Track-and-trace across your supply chain with RBAC and audit-grade logging.",
       "tags": [
         "supply-chain",

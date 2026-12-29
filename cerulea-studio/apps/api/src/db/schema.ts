@@ -222,6 +222,75 @@ export const surfaceRecords = sqliteTable(
   })
 );
 
+// ── Managed Private Chains (SRS API-039 / API-042 / API-043) ──────────────────
+export const managedChains = sqliteTable(
+  'managed_chains',
+  {
+    deploymentId:   text('deployment_id').primaryKey(),
+    projectId:      text('project_id').notNull(),
+    targetMode:     text('target_mode').notNull().default('local_private'),
+    chainSpec:      text('chain_spec').notNull().default('dev'),
+    chainId:        text('chain_id').notNull(),
+    dcfProfile:     text('dcf_profile').notNull().default('DCF'),
+    region:         text('region').notNull().default('local'),
+    rpcUrl:         text('rpc_url').notNull(),
+    rpcPort:        integer('rpc_port').notNull(),
+    p2pPort:        integer('p2p_port').notNull(),
+    basePath:       text('base_path').notNull(),
+    genesisPath:    text('genesis_path').notNull().default(''),
+    genesisHash:    text('genesis_hash').notNull().default(''),
+    pidsJson:       text('pids_json').notNull().default('[]'),
+    validatorCount: integer('validator_count').notNull().default(1),
+    status:         text('status').notNull().default('provisioning'),
+    createdAt:      integer('created_at').notNull(),
+    updatedAt:      integer('updated_at').notNull(),
+  },
+  (t) => ({
+    idxProj: index('managed_chains_project_idx').on(t.projectId),
+  })
+);
+
+// ── 7-Stage Deployment Runs (SRS API-037 / API-041) ───────────────────────────
+export const deploymentRuns = sqliteTable(
+  'deployment_runs',
+  {
+    deploymentId:      text('deployment_id').primaryKey(),
+    projectId:         text('project_id').notNull(),
+    status:            text('status').notNull().default('running'),
+    targetMode:        text('target_mode').notNull().default('existing_network'),
+    actor:             text('actor').notNull().default('system'),
+    blueprintHash:     text('blueprint_hash').notNull().default(''),
+    manifestHash:      text('manifest_hash').notNull().default(''),
+    chainDeploymentId: text('chain_deployment_id').notNull().default(''),
+    rpcUrl:            text('rpc_url').notNull().default(''),
+    healthJson:        text('health_json').notNull().default('{}'),
+    logsJson:          text('logs_json').notNull().default('[]'),
+    startedAt:         integer('started_at').notNull(),
+    endedAt:           integer('ended_at'),
+  },
+  (t) => ({
+    idxProj: index('deployment_runs_project_idx').on(t.projectId),
+  })
+);
+
+export const deploymentStages = sqliteTable(
+  'deployment_stages',
+  {
+    id:           integer('id').primaryKey({ autoIncrement: true }),
+    deploymentId: text('deployment_id').notNull(),
+    stageNumber:  integer('stage_number').notNull(),
+    name:         text('name').notNull(),
+    status:       text('status').notNull().default('pending'),
+    startedAt:    integer('started_at'),
+    endedAt:      integer('ended_at'),
+    detail:       text('detail').notNull().default(''),
+    error:        text('error'),
+  },
+  (t) => ({
+    uniqDepStage: uniqueIndex('deployment_stages_dep_stage_uniq').on(t.deploymentId, t.stageNumber),
+  })
+);
+
 export type Block             = typeof blocks.$inferSelect;
 export type Extrinsic         = typeof extrinsics.$inferSelect;
 export type Account           = typeof accounts.$inferSelect;
@@ -232,3 +301,6 @@ export type ModuleStateRecord = typeof moduleStateRecords.$inferSelect;
 export type ModuleEvent       = typeof moduleEvents.$inferSelect;
 export type Deployment        = typeof deployments.$inferSelect;
 export type SurfaceRecord     = typeof surfaceRecords.$inferSelect;
+export type ManagedChain      = typeof managedChains.$inferSelect;
+export type DeploymentRun     = typeof deploymentRuns.$inferSelect;
+export type DeploymentStage   = typeof deploymentStages.$inferSelect;

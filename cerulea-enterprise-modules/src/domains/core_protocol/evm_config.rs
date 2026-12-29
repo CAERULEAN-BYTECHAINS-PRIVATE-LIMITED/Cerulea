@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::types::{BlueprintFragment, ChainModuleSpec, EnterpriseError};
+pub use crate::types::{route_storage, sql_ddl, FieldSchema, FieldStorage, ON_CHAIN_DB_MARKER};
 
 pub const SPEC: ChainModuleSpec = ChainModuleSpec {
     id: "evm-config",
@@ -15,6 +16,17 @@ pub const SPEC: ChainModuleSpec = ChainModuleSpec {
 };
 
 pub const COLLECTIONS: &[&str] = &["EVMParam"];
+pub const ACTIONS: &[&str] = &["set_block_gas_limit", "set_precompile", "schedule_feature", "is_feature_active", "is_precompile_enabled", "chain_id", "block_gas_limit"];
+
+pub const EVM_CONFIG_SCHEMA: &[FieldSchema] = &[
+    FieldSchema { name: "id", field_type: "uuid", storage: FieldStorage::Database, required: true, unique: true, private: false },
+    FieldSchema { name: "chain_id", field_type: "integer", storage: FieldStorage::OnChain, required: true, unique: true, private: false },
+    FieldSchema { name: "block_gas_limit", field_type: "integer", storage: FieldStorage::OnChain, required: true, unique: false, private: false },
+    FieldSchema { name: "precompile_name", field_type: "string", storage: FieldStorage::OnChain, required: false, unique: false, private: false },
+    FieldSchema { name: "feature_name", field_type: "string", storage: FieldStorage::OnChain, required: false, unique: false, private: false },
+    FieldSchema { name: "activation_block", field_type: "integer", storage: FieldStorage::OnChain, required: false, unique: false, private: false },
+    FieldSchema { name: "config_notes", field_type: "text", storage: FieldStorage::Database, required: false, unique: false, private: false },
+];
 
 pub fn to_blueprint_fragment(params: BTreeMap<String, String>) -> BlueprintFragment {
     BlueprintFragment {

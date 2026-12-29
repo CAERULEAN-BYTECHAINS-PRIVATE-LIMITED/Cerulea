@@ -183,6 +183,58 @@ export function initDb(): void {
       UNIQUE(deployment_id, collection, record_key)
     );
     CREATE INDEX IF NOT EXISTS surface_records_deploy_col_idx ON surface_records(deployment_id, collection);
+
+    CREATE TABLE IF NOT EXISTS managed_chains (
+      deployment_id   TEXT    PRIMARY KEY,
+      project_id      TEXT    NOT NULL,
+      target_mode     TEXT    NOT NULL DEFAULT 'local_private',
+      chain_spec      TEXT    NOT NULL DEFAULT 'dev',
+      chain_id        TEXT    NOT NULL,
+      dcf_profile     TEXT    NOT NULL DEFAULT 'DCF',
+      region          TEXT    NOT NULL DEFAULT 'local',
+      rpc_url         TEXT    NOT NULL,
+      rpc_port        INTEGER NOT NULL,
+      p2p_port        INTEGER NOT NULL,
+      base_path       TEXT    NOT NULL,
+      genesis_path    TEXT    NOT NULL DEFAULT '',
+      genesis_hash    TEXT    NOT NULL DEFAULT '',
+      pids_json       TEXT    NOT NULL DEFAULT '[]',
+      validator_count INTEGER NOT NULL DEFAULT 1,
+      status          TEXT    NOT NULL DEFAULT 'provisioning',
+      created_at      INTEGER NOT NULL,
+      updated_at      INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS managed_chains_project_idx ON managed_chains(project_id);
+
+    CREATE TABLE IF NOT EXISTS deployment_runs (
+      deployment_id       TEXT    PRIMARY KEY,
+      project_id          TEXT    NOT NULL,
+      status              TEXT    NOT NULL DEFAULT 'running',
+      target_mode         TEXT    NOT NULL DEFAULT 'existing_network',
+      actor               TEXT    NOT NULL DEFAULT 'system',
+      blueprint_hash      TEXT    NOT NULL DEFAULT '',
+      manifest_hash       TEXT    NOT NULL DEFAULT '',
+      chain_deployment_id TEXT    NOT NULL DEFAULT '',
+      rpc_url             TEXT    NOT NULL DEFAULT '',
+      health_json         TEXT    NOT NULL DEFAULT '{}',
+      logs_json           TEXT    NOT NULL DEFAULT '[]',
+      started_at          INTEGER NOT NULL,
+      ended_at            INTEGER
+    );
+    CREATE INDEX IF NOT EXISTS deployment_runs_project_idx ON deployment_runs(project_id);
+
+    CREATE TABLE IF NOT EXISTS deployment_stages (
+      id            INTEGER PRIMARY KEY AUTOINCREMENT,
+      deployment_id TEXT    NOT NULL,
+      stage_number  INTEGER NOT NULL,
+      name          TEXT    NOT NULL,
+      status        TEXT    NOT NULL DEFAULT 'pending',
+      started_at    INTEGER,
+      ended_at      INTEGER,
+      detail        TEXT    NOT NULL DEFAULT '',
+      error         TEXT,
+      UNIQUE(deployment_id, stage_number)
+    );
   `);
 
   _db = drizzle(sqlite, { schema });

@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::types::{BlueprintFragment, ChainModuleSpec, EnterpriseError};
+pub use crate::types::{route_storage, sql_ddl, FieldSchema, FieldStorage, ON_CHAIN_DB_MARKER};
 
 pub const SPEC: ChainModuleSpec = ChainModuleSpec {
     id: "tx-access-policy",
@@ -15,6 +16,16 @@ pub const SPEC: ChainModuleSpec = ChainModuleSpec {
 };
 
 pub const COLLECTIONS: &[&str] = &["Tx Access Policy"];
+pub const ACTIONS: &[&str] = &["assign_role", "allow_role_tx", "allow_addr_tx", "set_denied", "check_submit"];
+
+pub const TX_POLICY_SCHEMA: &[FieldSchema] = &[
+    FieldSchema { name: "id", field_type: "uuid", storage: FieldStorage::Database, required: true, unique: true, private: false },
+    FieldSchema { name: "subject_addr", field_type: "address", storage: FieldStorage::OnChain, required: true, unique: false, private: false },
+    FieldSchema { name: "role_name", field_type: "string", storage: FieldStorage::OnChain, required: false, unique: false, private: false },
+    FieldSchema { name: "tx_type", field_type: "string", storage: FieldStorage::OnChain, required: true, unique: false, private: false },
+    FieldSchema { name: "denied", field_type: "boolean", storage: FieldStorage::OnChain, required: true, unique: false, private: false },
+    FieldSchema { name: "policy_note", field_type: "text", storage: FieldStorage::Database, required: false, unique: false, private: false },
+];
 
 pub fn to_blueprint_fragment(params: BTreeMap<String, String>) -> BlueprintFragment {
     BlueprintFragment {

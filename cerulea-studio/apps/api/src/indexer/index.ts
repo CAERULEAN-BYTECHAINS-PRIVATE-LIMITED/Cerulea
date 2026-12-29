@@ -8,21 +8,53 @@
  *  3. Poll for new blocks every POLL_INTERVAL ms
  *  4. Connection errors are caught and retried with exponential back-off
  */
-import { getClient, isChainConfigured } from './substrate';
+import { getClient, isChainConfigured, registerDynamicChain, unregisterDynamicChain } from './substrate';
 import { parseBlock, parseExtrinsic }   from './parser';
 import { getDb }                        from '../db/client';
-import { blocks, extrinsics, accounts, validators, contracts } from '../db/schema';
+import { blocks, extrinsics, accounts, validators, contracts, managedChains } from '../db/schema';
 import { systemAccountKey, sessionValidatorsKey, decodeAccountInfo, decodeVecAccountId32, ss58Encode } from './scale';
-import { eq, and, sql }                 from 'drizzle-orm';
+import { eq, and, lte, sql }            from 'drizzle-orm';
 import type { CeruleaNodeClient }       from './rpc-client';
 
-type ChainKey = 'public' | 'private';
+type ChainKey = string;
 const CHAINS: ChainKey[] = ['public', 'private'];
+const activeIndexers = new Set<string>();
 const BACKFILL  = Math.max(0, parseInt(process.env.BACKFILL_BLOCKS ?? '200', 10));
 const POLL_MS   = parseInt(process.env.POLL_INTERVAL_MS ?? '3000', 10);
 const VAL_EVERY = 50; // refresh validators every N blocks
 
 function sleep(ms: number) { return new Promise<void>(r => setTimeout(r, ms)); }
+
+export function startDynamicChainIndexer(chain: string, rpcUrl: string): void {
+  if (activeIndexers.has(chain)) return;
+  activeIndexers.add(chain);
+  registerDynamicChain(chain, rpcUrl);
+  indexChain(chain).catch((err) => {
+    activeIndexers.delete(chain);
+    console.error(`[indexer] ${chain} fatal error:`, err);
+  });
+}
+
+export function stopDynamicChainIndexer(chain: string): void {
+  activeIndexers.delete(chain);
+  unregisterDynamicChain(chain);
+  console.log(`[indexer] ${chain} stopped`);
+}
+
+function isManagedChainStillRunning(chain: string): boolean {
+  if (CHAINS.includes(chain)) return true;
+  try {
+    const db = getDb();
+    const row = db
+      .select({ status: managedChains.status })
+      .from(managedChains)
+      .where(eq(managedChains.deploymentId, chain))
+      .get();
+    return row?.status === 'running';
+  } catch {
+    return false;
+  }
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Entry point
@@ -33,9 +65,26 @@ export async function startIndexer(): Promise<void> {
       console.log(`[indexer] ${chain} chain not configured — skipping`);
       continue;
     }
+    if (activeIndexers.has(chain)) continue;
+    activeIndexers.add(chain);
     indexChain(chain).catch((err) => {
+      activeIndexers.delete(chain);
       console.error(`[indexer] ${chain} fatal error:`, err);
     });
+  }
+
+  // Re-attach indexers for any running managed private chains
+  try {
+    const db = getDb();
+    const running = db.select().from(managedChains).where(eq(managedChains.status, 'running')).all();
+    for (const c of running) {
+      if (c.rpcUrl) {
+        console.log(`[indexer] attaching managed private chain ${c.deploymentId} (${c.rpcUrl})`);
+        startDynamicChainIndexer(c.deploymentId, c.rpcUrl);
+      }
+    }
+  } catch (err) {
+    console.warn('[indexer] could not load managed private chains:', err);
   }
 }
 
@@ -45,7 +94,7 @@ export async function startIndexer(): Promise<void> {
 async function indexChain(chain: ChainKey): Promise<void> {
   let backfillDone = false;
 
-  while (true) {
+  while (activeIndexers.has(chain) && isManagedChainStillRunning(chain)) {
     try {
       const client = await getClient(chain);
 
@@ -57,8 +106,9 @@ async function indexChain(chain: ChainKey): Promise<void> {
       let lastBlock = -1;
       console.log(`[indexer] ${chain} — polling for new blocks every ${POLL_MS} ms`);
 
-      while (true) {
+      while (activeIndexers.has(chain) && isManagedChainStillRunning(chain)) {
         await sleep(POLL_MS);
+        if (!activeIndexers.has(chain) || !isManagedChainStillRunning(chain)) break;
         if (!client.isConnected) break; // reconnecting; exit inner loop
 
         try {
@@ -78,16 +128,24 @@ async function indexChain(chain: ChainKey): Promise<void> {
               refreshValidators(client, chain).catch(console.error);
             }
           }
+          await markFinalizedExtrinsics(client, chain);
         } catch (err) {
           console.warn(`[indexer] ${chain} poll error:`, err);
           break;
         }
       }
     } catch (err) {
+      if (!activeIndexers.has(chain) || !isManagedChainStillRunning(chain)) break;
       console.warn(`[indexer] ${chain} connection error:`, err);
     }
 
+    if (!activeIndexers.has(chain) || !isManagedChainStillRunning(chain)) break;
     await sleep(10_000);
+  }
+
+  activeIndexers.delete(chain);
+  if (!CHAINS.includes(chain)) {
+    unregisterDynamicChain(chain);
   }
 }
 
@@ -101,13 +159,32 @@ async function backfillChain(
 ): Promise<void> {
   const db = getDb();
 
-  const existingRow = db.select({ max: sql<number>`MAX(number)` })
-    .from(blocks).where(eq(blocks.chain, chain)).get();
-  const latestIndexed = existingRow?.max ?? -1;
-
   const headHash   = await client.getBlockHash();
   const headHeader = await client.getHeader(headHash);
   const headNum    = parseInt(headHeader.number, 16);
+
+  // Detect chain wipe / reset (different genesis hash or head lower than indexed max)
+  const storedGenesis = db.select({ hash: blocks.hash })
+    .from(blocks)
+    .where(and(eq(blocks.chain, chain), eq(blocks.number, 0)))
+    .get();
+  const liveGenesisHash = await client.getBlockHash(0);
+  const existingRowBefore = db.select({ max: sql<number>`MAX(number)` })
+    .from(blocks).where(eq(blocks.chain, chain)).get();
+  const prevMax = existingRowBefore?.max ?? -1;
+
+  if ((storedGenesis && storedGenesis.hash !== liveGenesisHash) || (prevMax >= 0 && headNum < prevMax)) {
+    console.log(`[indexer] ${chain} — detected chain reset (prev max #${prevMax}, live head #${headNum}); clearing stale rows`);
+    db.delete(extrinsics).where(eq(extrinsics.chain, chain)).run();
+    db.delete(blocks).where(eq(blocks.chain, chain)).run();
+    db.delete(accounts).where(eq(accounts.chain, chain)).run();
+    db.delete(validators).where(eq(validators.chain, chain)).run();
+    db.delete(contracts).where(eq(contracts.chain, chain)).run();
+  }
+
+  const existingRow = db.select({ max: sql<number>`MAX(number)` })
+    .from(blocks).where(eq(blocks.chain, chain)).get();
+  const latestIndexed = existingRow?.max ?? -1;
 
   const startBlock = Math.max(0, headNum - count + 1);
   const needed: number[] = [];
@@ -137,6 +214,34 @@ async function backfillChain(
   }
 
   console.log(`[indexer] ${chain} — backfill complete`);
+  await markFinalizedExtrinsics(client, chain);
+}
+
+async function markFinalizedExtrinsics(
+  client: CeruleaNodeClient,
+  chain:  ChainKey,
+): Promise<void> {
+  try {
+    const finHash = await client.getFinalizedHead();
+    if (!finHash) return;
+    const finHeader = await client.getHeader(finHash);
+    const finNum = finHeader?.number ? parseInt(finHeader.number, 16) : -1;
+    if (finNum < 0) return;
+
+    const db = getDb();
+    db.update(extrinsics)
+      .set({ status: 'success' })
+      .where(
+        and(
+          eq(extrinsics.chain, chain),
+          eq(extrinsics.status, 'pending'),
+          lte(extrinsics.blockNumber, finNum),
+        ),
+      )
+      .run();
+  } catch (err) {
+    console.warn(`[indexer] ${chain} finalized status update error:`, err);
+  }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

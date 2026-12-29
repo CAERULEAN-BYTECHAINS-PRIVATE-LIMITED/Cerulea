@@ -656,14 +656,32 @@ where
                 > = Decode::decode(&mut &enc_justification[..])
                     .expect("Failed to decode generic justification to concrete type");
 
-                // Construct the unsigned extrinsic call
-                // The runtime carries one call variant per pallet. The conversion
-                // reaches that variant without naming it here.
-                let encoded_call = cerulea_runtime::RuntimeCall::from(pallet_cerulea_registry::Call::<
-                    cerulea_runtime::Runtime,
-                >::submit_justification {
-                    justification: concrete_justification,
-                });
+                // Construct the unsigned extrinsic call.
+                // When a block class resolver is attached, submit with its
+                // assurance class code so the runtime enforces the SRS per-class
+                // threshold (`CHN-014`, `CHN-027`, `CHN-030`: 51/67/80/90%,
+                // rounded upward via `DomainAssurance`).
+                let encoded_call = if self.block_class_resolver.is_some() {
+                    let class_code: u8 = match class_label {
+                        "Routine" => 0,
+                        "Financial" => 1,
+                        "Structural" => 2,
+                        "Constitutional" => 3,
+                        _ => 1,
+                    };
+                    cerulea_runtime::RuntimeCall::from(pallet_cerulea_registry::Call::<
+                        cerulea_runtime::Runtime,
+                    >::submit_justification_for_classes {
+                        justification: concrete_justification,
+                        classes: vec![class_code],
+                    })
+                } else {
+                    cerulea_runtime::RuntimeCall::from(pallet_cerulea_registry::Call::<
+                        cerulea_runtime::Runtime,
+                    >::submit_justification {
+                        justification: concrete_justification,
+                    })
+                };
 
                 let tx = cerulea_runtime::UncheckedExtrinsic::new_bare(encoded_call);
                 let encoded_tx = tx.encode();

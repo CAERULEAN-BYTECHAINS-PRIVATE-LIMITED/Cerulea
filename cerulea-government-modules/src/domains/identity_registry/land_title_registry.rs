@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
 use crate::types::{BlueprintFragment, ChainModuleSpec, GovError};
+pub use crate::types::{route_storage, sql_ddl, FieldSchema, FieldStorage, ON_CHAIN_DB_MARKER};
 
 pub const SPEC: ChainModuleSpec = ChainModuleSpec {
     id: "land-title-registry",
@@ -15,6 +16,19 @@ pub const SPEC: ChainModuleSpec = ChainModuleSpec {
 };
 
 pub const COLLECTIONS: &[&str] = &["Land Title Registry"];
+pub const ACTIONS: &[&str] = &["register_parcel", "transfer_title", "lock_parcel", "unlock_parcel", "owner_of"];
+
+pub const LAND_PARCEL_SCHEMA: &[FieldSchema] = &[
+    FieldSchema { name: "id", field_type: "uuid", storage: FieldStorage::Database, required: true, unique: true, private: false },
+    FieldSchema { name: "parcel_id", field_type: "string", storage: FieldStorage::OnChain, required: true, unique: true, private: false },
+    FieldSchema { name: "owner", field_type: "address", storage: FieldStorage::OnChain, required: true, unique: false, private: false },
+    FieldSchema { name: "area_sqm", field_type: "integer", storage: FieldStorage::OnChain, required: true, unique: false, private: false },
+    FieldSchema { name: "deed_hash", field_type: "hash", storage: FieldStorage::OnChain, required: true, unique: true, private: false },
+    FieldSchema { name: "locked", field_type: "boolean", storage: FieldStorage::OnChain, required: true, unique: false, private: false },
+    FieldSchema { name: "owner_name", field_type: "string", storage: FieldStorage::Database, required: false, unique: false, private: true },
+    FieldSchema { name: "street_address", field_type: "text", storage: FieldStorage::Database, required: false, unique: false, private: true },
+    FieldSchema { name: "encumbrance_notes", field_type: "text", storage: FieldStorage::Database, required: false, unique: false, private: false },
+];
 
 pub fn to_blueprint_fragment(params: BTreeMap<String, String>) -> BlueprintFragment {
     BlueprintFragment {

@@ -21,12 +21,16 @@ type Network = {
   id: string;
   name: string;
   type: string;
+  visibility: 'public' | 'private';
   status: string;
   blockHeight: number | null;
   tps: number | null;
   lastBlock: string;
   region: string;
+  rpcUrl: string | null;
+  rpcPort: number | null;
   consensusHealth: number | null;
+  explorerQuery: string | null;
 };
 
 const STATUS_META: Record<string, { color: string; label: string }> = {
@@ -42,30 +46,56 @@ export default function NetworksPage() {
   const theme = useTheme();
   const { data: session } = useSession();
   const [networks, setNetworks] = useState<Network[]>([]);
+  const [filter, setFilter] = useState<'all' | 'public' | 'private'>('all');
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     if (!session) return;
-    fetch('/api/dashboard/networks')
-      .then(r => r.json())
-      .then(j => {
-        const raw: any[] = j.networks || [];
-        const derived: Network[] = raw.map(n => ({
-          id: n.id, name: n.name, type: n.type ?? (n.projectType === 'blockchain' ? 'L1' : 'dApp'),
-          status: n.status ?? 'building',
-          blockHeight: n.blockHeight ?? null,
-          tps: n.tps ?? null,
-          lastBlock: n.blockHeight ? 'live' : 'not deployed',
-          region: '—',
-          consensusHealth: n.consensusHealth ?? null,
-        }));
-        setNetworks(derived);
-      })
-      .catch(() => {})
-      .finally(() => setLoading(false));
+    let cancelled = false;
+    const load = () =>
+      fetch('/api/dashboard/networks')
+        .then(r => r.json())
+        .then(j => {
+          if (cancelled) return;
+          const raw: any[] = j.networks || [];
+          const derived: Network[] = raw.map(n => ({
+            id: n.id,
+            name: n.name,
+            type: n.type ?? (n.visibility === 'public' ? 'Public L1' : 'Private L1'),
+            visibility: n.visibility === 'public' ? 'public' : 'private',
+            status: n.status ?? 'building',
+            blockHeight: n.blockHeight ?? null,
+            tps: n.tps ?? null,
+            lastBlock: n.blockHeight !== null && n.blockHeight !== undefined ? (n.rpcPort ? `:${n.rpcPort}` : 'live') : 'not deployed',
+            region: n.region ?? 'local',
+            rpcUrl: n.rpcUrl ?? null,
+            rpcPort: n.rpcPort ?? null,
+            consensusHealth: n.consensusHealth ?? null,
+            explorerQuery: n.explorerQuery ?? null,
+          }));
+          setNetworks(derived);
+        })
+        .catch(() => {})
+        .finally(() => { if (!cancelled) setLoading(false); });
+    load();
+    const timer = setInterval(load, 5000);
+    return () => { cancelled = true; clearInterval(timer); };
   }, [session]);
 
+  const visibleNetworks = filter === 'all' ? networks : networks.filter((n) => n.visibility === filter);
+  const publicCount = networks.filter((n) => n.visibility === 'public').length;
+  const privateCount = networks.filter((n) => n.visibility === 'private').length;
   const liveNets = networks.filter((n) => n.status === 'live');
+
+  const openExplorer = (net: Network) => {
+    const isLocal = window.location.hostname.includes('localhost');
+    const base = isLocal ? 'http://localhost:3002' : 'https://explorer.cerulea.io';
+    const params = new URLSearchParams();
+    if (net.explorerQuery) params.set('chain', net.explorerQuery);
+    if (net.rpcUrl) params.set('rpc', net.rpcUrl);
+    const qs = params.toString();
+    window.open(qs ? `${base}?${qs}` : base, '_blank', 'noopener,noreferrer');
+  };
   const totalTPS = liveNets.reduce((s, n) => s + (n.tps ?? 0), 0);
   const avgConsensus = liveNets.length > 0
     ? (liveNets.reduce((s, n) => s + (n.consensusHealth ?? 0), 0) / liveNets.length).toFixed(1)
@@ -144,25 +174,44 @@ export default function NetworksPage() {
           {/* Networks table */}
           <Paper variant="outlined" sx={{ borderRadius: 3, overflow: 'hidden' }}>
             <Box sx={{ px: 3, py: 2, borderBottom: '1px solid', borderColor: 'divider', bgcolor: alpha('#4F46E5', 0.02) }}>
-              <Stack direction="row" alignItems="center" spacing={1.5}>
-                <HubIcon sx={{ fontSize: 16, color: 'primary.main' }} />
-                <Typography variant="overline" sx={{ fontSize: '0.62rem', fontWeight: 800, letterSpacing: 1, color: 'primary.main' }}>DEPLOYED NETWORKS</Typography>
-                <Chip label={networks.length} size="small" sx={{ height: 18, fontSize: '0.62rem', fontWeight: 700, bgcolor: alpha('#4F46E5', 0.1), color: '#4F46E5', border: 'none' }} />
+              <Stack direction="row" alignItems="center" justifyContent="space-between" spacing={1.5}>
+                <Stack direction="row" alignItems="center" spacing={1.5}>
+                  <HubIcon sx={{ fontSize: 16, color: 'primary.main' }} />
+                  <Typography variant="overline" sx={{ fontSize: '0.62rem', fontWeight: 800, letterSpacing: 1, color: 'primary.main' }}>DEPLOYED NETWORKS</Typography>
+                  <Chip label={visibleNetworks.length} size="small" sx={{ height: 18, fontSize: '0.62rem', fontWeight: 700, bgcolor: alpha('#4F46E5', 0.1), color: '#4F46E5', border: 'none' }} />
+                </Stack>
+                <Stack direction="row" spacing={0.75}>
+                  {([
+                    { key: 'all', label: `All (${networks.length})` },
+                    { key: 'public', label: `Public (${publicCount})` },
+                    { key: 'private', label: `Private (${privateCount})` },
+                  ] as const).map((tab) => (
+                    <Button
+                      key={tab.key}
+                      size="small"
+                      variant={filter === tab.key ? 'contained' : 'outlined'}
+                      onClick={() => setFilter(tab.key)}
+                      sx={{ borderRadius: 1.5, fontSize: '0.68rem', fontWeight: 700, py: 0.25, px: 1.25 }}
+                    >
+                      {tab.label}
+                    </Button>
+                  ))}
+                </Stack>
               </Stack>
             </Box>
             <TableContainer>
               <Table>
                 <TableHead>
                   <TableRow sx={{ bgcolor: alpha('#4F46E5', 0.02) }}>
-                    {['Network', 'Type', 'Status', 'Block Height', 'TPS', 'Consensus', 'Last Block', 'Region', ''].map((h) => (
+                    {['Network', 'Type', 'Status', 'Block Height', 'TPS', 'Consensus', 'RPC / Port', 'Region', ''].map((h) => (
                       <TableCell key={h} sx={{ fontWeight: 800, color: 'text.disabled', fontSize: '0.62rem', letterSpacing: 0.8, py: 1.5 }}>{h.toUpperCase()}</TableCell>
                     ))}
                   </TableRow>
                 </TableHead>
                 <TableBody>
-                  {networks.map((net) => {
+                  {visibleNetworks.map((net) => {
                     const sm = STATUS_META[net.status] ?? STATUS_META['building'];
-                    const typeColor = net.type === 'L1' ? '#8b5cf6' : '#4F46E5';
+                    const typeColor = net.visibility === 'public' ? '#10b981' : '#8b5cf6';
                     return (
                       <TableRow key={net.id} sx={{
                         borderLeft: `3px solid ${alpha(sm.color, 0.4)}`,
@@ -196,14 +245,16 @@ export default function NetworksPage() {
                           </Typography>
                         </TableCell>
                         <TableCell>
-                          <Typography variant="body2" color="text.secondary">{net.lastBlock}</Typography>
+                          <Typography variant="body2" color="text.secondary" sx={{ fontFamily: 'monospace', fontSize: '0.72rem' }}>
+                            {net.rpcPort ? `127.0.0.1:${net.rpcPort}` : net.lastBlock}
+                          </Typography>
                         </TableCell>
                         <TableCell>
                           <Typography variant="body2" color="text.secondary">{net.region}</Typography>
                         </TableCell>
                         <TableCell align="right">
-                          <Button size="small" variant="outlined" disabled={net.status !== 'live'} sx={{ borderRadius: 1, fontSize: '0.68rem' }}>
-                            View
+                          <Button size="small" variant="outlined" disabled={net.status !== 'live'} onClick={() => openExplorer(net)} sx={{ borderRadius: 1, fontSize: '0.68rem' }}>
+                            Explorer
                           </Button>
                         </TableCell>
                       </TableRow>

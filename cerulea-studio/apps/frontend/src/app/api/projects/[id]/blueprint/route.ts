@@ -95,9 +95,22 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
     if (!row) return NextResponse.json({ ok: false, error: 'Not found' }, { status: 404 });
 
     const body = await req.json();
+    let existingBp: Record<string, any> = {};
+    if (typeof (row as any).blueprint === 'string') {
+      try { existingBp = JSON.parse((row as any).blueprint) ?? {}; } catch { existingBp = {}; }
+    } else if ((row as any).blueprint && typeof (row as any).blueprint === 'object') {
+      existingBp = (row as any).blueprint;
+    }
+    // Preserve Step 1 metadata (chainDetails, dappDetails, templateId) when Step 2 saves graph/modules.
+    const mergedBlueprint = {
+      ...(existingBp.chainDetails ? { chainDetails: existingBp.chainDetails } : {}),
+      ...(existingBp.dappDetails ? { dappDetails: existingBp.dappDetails } : {}),
+      ...(existingBp.templateId ? { templateId: existingBp.templateId } : {}),
+      ...body,
+    };
     await db
       .update(projects)
-      .set({ blueprint: JSON.stringify(body) as any })
+      .set({ blueprint: JSON.stringify(mergedBlueprint) as any })
       .where(eq(projects.id as any, params.id));
 
     let syncedModules: { ok: boolean; installed?: string[]; error?: string } | null = null;

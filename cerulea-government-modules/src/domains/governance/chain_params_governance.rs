@@ -1,6 +1,7 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use crate::types::{BlueprintFragment, ChainModuleSpec};
+use crate::types::{BlueprintFragment, ChainModuleSpec, GovError};
+pub use crate::types::{route_storage, sql_ddl, FieldSchema, FieldStorage, ON_CHAIN_DB_MARKER};
 
 pub const SPEC: ChainModuleSpec = ChainModuleSpec {
     id: "chain-params-governance",
@@ -15,6 +16,16 @@ pub const SPEC: ChainModuleSpec = ChainModuleSpec {
 };
 
 pub const COLLECTIONS: &[&str] = &["Chain Params Governance"];
+pub const ACTIONS: &[&str] = &["propose_param", "approve_proposal", "execute_proposal", "get_param"];
+
+pub const PARAM_PROPOSAL_SCHEMA: &[FieldSchema] = &[
+    FieldSchema { name: "id", field_type: "uuid", storage: FieldStorage::OnChain, required: true, unique: true, private: false },
+    FieldSchema { name: "param_key", field_type: "string", storage: FieldStorage::OnChain, required: true, unique: false, private: false },
+    FieldSchema { name: "param_value", field_type: "string", storage: FieldStorage::OnChain, required: true, unique: false, private: false },
+    FieldSchema { name: "executed", field_type: "boolean", storage: FieldStorage::OnChain, required: true, unique: false, private: false },
+    FieldSchema { name: "rationale", field_type: "text", storage: FieldStorage::Database, required: false, unique: false, private: false },
+    FieldSchema { name: "discussion_url", field_type: "string", storage: FieldStorage::Database, required: false, unique: false, private: false },
+];
 
 pub fn to_blueprint_fragment(params: BTreeMap<String, String>) -> BlueprintFragment {
     BlueprintFragment {
@@ -25,11 +36,14 @@ pub fn to_blueprint_fragment(params: BTreeMap<String, String>) -> BlueprintFragm
     }
 }
 
-use std::collections::BTreeSet;
-use crate::types::GovError;
-
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ParamProposal { pub id: String, pub key: String, pub value: String, pub approvals: BTreeSet<String>, pub executed: bool }
+pub struct ParamProposal {
+    pub id: String,
+    pub key: String,
+    pub value: String,
+    pub approvals: BTreeSet<String>,
+    pub executed: bool,
+}
 
 /// Governed chain parameter controller requiring multi-organisation quorum approval.
 #[derive(Debug, Clone, PartialEq, Eq)]

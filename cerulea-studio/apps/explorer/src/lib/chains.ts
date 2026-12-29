@@ -23,27 +23,45 @@ export const CHAINS: Record<ChainSlug, ChainConfig> = {
 
 export const CHAIN_SLUGS: ChainSlug[] = ['public', 'private'];
 
-export function isValidChain(slug: string): slug is ChainSlug {
-  return slug === 'public' || slug === 'private';
+export function isDynamicChainSlug(slug: string): boolean {
+  return /^dep-[a-zA-Z0-9_-]+$/.test(slug) || /^cerulea_[a-zA-Z0-9_-]+$/.test(slug);
 }
 
-export function getChainConfig(slug: ChainSlug): ChainConfig {
-  return CHAINS[slug];
+export function isValidChain(slug: string): slug is ChainSlug {
+  return slug === 'public' || slug === 'private' || isDynamicChainSlug(slug);
+}
+
+export function getChainConfig(slug: string): ChainConfig {
+  if (slug === 'public' || slug === 'private') {
+    return CHAINS[slug];
+  }
+  return {
+    slug: slug as ChainSlug,
+    name: `Private Chain (${slug})`,
+    chainId: slug,
+    rpcWsEnvVar: 'NEXT_PUBLIC_RPC_WS_PRIVATE',
+    rpcHttpEnvVar: 'NEXT_PUBLIC_RPC_HTTP_PRIVATE',
+    color: '#8b5cf6',
+    permissioned: true,
+  };
 }
 
 /** Resolve the WebSocket URL for a chain at runtime (NEXT_PUBLIC_* vars). */
-export function getRpcWsUrl(slug: ChainSlug): string {
-  const envKey = CHAINS[slug].rpcWsEnvVar as keyof NodeJS.ProcessEnv;
+export function getRpcWsUrl(slug: string): string {
+  // Never fall back to the public chain for dynamic private chain deployments.
+  if (isDynamicChainSlug(slug)) {
+    return '';
+  }
+  const cfg = getChainConfig(slug);
+  const envKey = cfg.rpcWsEnvVar as keyof NodeJS.ProcessEnv;
   const url = process.env[envKey];
   if (!url) {
-    console.warn(
-      `[chains] ${envKey} is not set. RPC connections to ${slug} chain will fail.`
-    );
+    console.warn(`[chains] ${envKey} is not set. RPC connections to ${slug} chain will fail.`);
     return '';
   }
   return url;
 }
 
 export function getApiBaseUrl(): string {
-  return process.env.NEXT_PUBLIC_API_BASE_URL ?? '';
+  return process.env.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:4000';
 }
