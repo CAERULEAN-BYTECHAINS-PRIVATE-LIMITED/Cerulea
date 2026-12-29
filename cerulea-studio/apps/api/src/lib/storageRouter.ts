@@ -222,7 +222,22 @@ export function buildChainActionArgs(input: {
     if (!pname) continue;
     const pNorm = toNormalizedKey(pname);
     if (onChainByNorm.has(pNorm)) {
-      args[pname] = onChainByNorm.get(pNorm);
+      const rawVal = onChainByNorm.get(pNorm);
+      if (
+        typeof rawVal === 'string' &&
+        param?.ty &&
+        typeof param.ty === 'object' &&
+        'Enumeration' in param.ty
+      ) {
+        args[pname] = {
+          Enumeration: {
+            type_id: String(param.ty.Enumeration),
+            variant: rawVal,
+          },
+        };
+      } else {
+        args[pname] = rawVal;
+      }
     } else if (pNorm === pkNorm) {
       args[pname] = input.recordKey;
     } else {
@@ -306,7 +321,7 @@ export async function executeOnChainAction(params: {
     const { stdout } = await execFileAsync(binary, commandArgs, {
       cwd: repoRoot,
       env,
-      timeout: 60_000,
+      timeout: 120_000,
       maxBuffer: 2 * 1024 * 1024,
     });
     const lastLine = stdout.trim().split(/\r?\n/).at(-1) || '{}';

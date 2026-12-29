@@ -14,6 +14,7 @@ import {
   grantRoleOnChain,
   installBlueprintOnChain,
 } from '@/lib/chainBridge';
+import { mergeOnChainSchemaEntitiesIntoBlueprint } from '@/lib/blueprintMerge';
 import templatesSeed from '@/data/templates.seed.json';
 
 function findSeedTemplateIdByTitle(name: string): string | null {
@@ -264,6 +265,17 @@ export async function POST(req: Request, { params }: { params: { id: string } })
           moduleIds: installedModules,
         });
       }
+    }
+
+    // Merge Step 3 Data Schema entities that contain On-Chain fields into the
+    // canonical Blueprint (`STU-060`, `STU-061`, `BLP-002`, `API-028`) so every
+    // toggled field executes real on-chain transactions on the target chain.
+    const merged = mergeOnChainSchemaEntitiesIntoBlueprint(canonicalBlueprint, schemaEntities as any);
+    canonicalBlueprint = merged.blueprint;
+    if (merged.mergedCollections.length > 0) {
+      logs.push(
+        `> Merged ${merged.mergedCollections.length} Step 3 On-Chain entity collection(s) into Blueprint: ${merged.mergedCollections.join(', ')}`
+      );
     }
 
     const compileRes = await fetch(`${apiBase}/v1/blueprints/compile`, {
