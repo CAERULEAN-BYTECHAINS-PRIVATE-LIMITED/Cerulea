@@ -595,6 +595,22 @@ impl pallet_cerulea_custody::Config for Runtime {
     type MaxOpenChallenges = ConstU32<64>;
 }
 
+/// Safe wrapper around `pallet_timestamp::Pallet<Runtime>` that returns
+/// `Duration::ZERO` silently at genesis (`Now == 0`) instead of emitting
+/// Substrate's `ERROR runtime::timestamp: ... invalid value returned: 0` log
+/// during genesis build and node startup telemetry.
+pub struct CeruleaTime;
+impl frame_support::traits::UnixTime for CeruleaTime {
+    fn now() -> core::time::Duration {
+        let now_ms = crate::Timestamp::get();
+        if now_ms == 0 {
+            core::time::Duration::ZERO
+        } else {
+            core::time::Duration::from_millis(now_ms)
+        }
+    }
+}
+
 // === The Cerulea state module ===
 // The state module is the universal typed store. Every write resolves
 // permission, validates against the registered schema, writes the record
@@ -605,7 +621,7 @@ impl pallet_cerulea_state::Config for Runtime {
     type WeightInfo = pallet_cerulea_state::weights::CeruleaWeight<Runtime>;
     type Schema = crate::Schema;
     type Permissions = crate::Permission;
-    type Time = crate::Timestamp;
+    type Time = CeruleaTime;
     type Privacy = RuntimeRecordPrivacy;
     type MaxRecordSize = ConstU32<65536>;
     type MaxRangeRead = ConstU32<1024>;
@@ -646,7 +662,7 @@ impl pallet_cerulea_collections::Config for Runtime {
 impl pallet_cerulea_audit::Config for Runtime {
     type RuntimeEvent = RuntimeEvent;
     type WeightInfo = pallet_cerulea_audit::weights::CeruleaWeight<Runtime>;
-    type Time = crate::Timestamp;
+    type Time = CeruleaTime;
     type MaxPayloadBytes = ConstU32<16384>;
     type MaxEventDefinitions = ConstU32<1024>;
     type MaxSubscribedEvents = ConstU32<64>;
@@ -786,7 +802,7 @@ impl pallet_cerulea_identity::Config for Runtime {
     type RuntimeEvent = RuntimeEvent;
     type Manager = RuntimeDeploymentManager;
     type WeightInfo = pallet_cerulea_identity::weights::CeruleaWeight<Runtime>;
-    type Time = crate::Timestamp;
+    type Time = CeruleaTime;
     type MaxUnitsPerDeployment = ConstU32<4096>;
     type MaxRolesPerDeployment = ConstU32<1024>;
     type MaxRolesPerAccount = ConstU32<64>;
@@ -818,7 +834,7 @@ impl pallet_cerulea_workflow::Config for Runtime {
     type Guards = pallet_cerulea_workflow::MeteredGuards;
     type Actions = pallet_cerulea_workflow::QueuedActions<Runtime>;
     type Audit = crate::Audit;
-    type Time = crate::Timestamp;
+    type Time = CeruleaTime;
     type MaxMachineBytes = ConstU32<262144>;
     type MaxMachinesPerDeployment = ConstU32<256>;
     type MaxStepsPerInstance = ConstU32<256>;
@@ -840,7 +856,7 @@ impl pallet_cerulea_rules::Config for Runtime {
     type WeightInfo = pallet_cerulea_rules::weights::CeruleaWeight<Runtime>;
     type Records = crate::State;
     type Audit = crate::Audit;
-    type Time = crate::Timestamp;
+    type Time = CeruleaTime;
     type MaxRuleBytes = ConstU32<65536>;
     type MaxRulesPerDeployment = ConstU32<1024>;
     type MaxRulesPerCollection = ConstU32<64>;
@@ -873,7 +889,7 @@ impl pallet_cerulea_governance::Config for Runtime {
     type WeightInfo = pallet_cerulea_governance::weights::CeruleaWeight<Runtime>;
     type Roll = pallet_cerulea_governance::RegisteredElectorate<Runtime>;
     type Audit = crate::Audit;
-    type Time = crate::Timestamp;
+    type Time = CeruleaTime;
     type MaxPayloadBytes = ConstU32<262144>;
     type MaxAuthorityRoles = ConstU32<64>;
     type MaxVoteSpan = ConstU64<2592000000>;
@@ -986,7 +1002,7 @@ impl pallet_cerulea_evolution::Config for Runtime {
     type Schema = pallet_cerulea_evolution::SchemaBridge<Runtime>;
     type Approvals = crate::Governance;
     type Audit = crate::Audit;
-    type Time = crate::Timestamp;
+    type Time = CeruleaTime;
     type MaxPlanBytes = ConstU32<262144>;
     type MaxVersionsPerDeployment = ConstU32<1024>;
     type MaxRollbackWindow = ConstU64<2592000000>;
@@ -1002,7 +1018,7 @@ impl pallet_cerulea_oracle::Config for Runtime {
     type RuntimeEvent = RuntimeEvent;
     type WeightInfo = pallet_cerulea_oracle::weights::CeruleaWeight<Runtime>;
     type Audit = crate::Audit;
-    type Time = crate::Timestamp;
+    type Time = CeruleaTime;
     type MaxAttestorsPerFeed = ConstU32<64>;
     type MaxValueBytes = ConstU32<65536>;
     type MaxFeedsPerDeployment = ConstU32<256>;
@@ -1026,7 +1042,7 @@ impl pallet_cerulea_bridge::Config for Runtime {
     type Audit = crate::Audit;
     type Approvals = crate::Governance;
     type Actions = pallet_cerulea_bridge::LogicActions<Runtime>;
-    type Time = crate::Timestamp;
+    type Time = CeruleaTime;
     type MaxEndpointsPerDeployment = ConstU32<64>;
     type MaxHeadersPerEndpoint = ConstU32<4096>;
     type MaxPendingPerBucket = ConstU32<512>;
@@ -1081,7 +1097,7 @@ impl pallet_cerulea_tier::Config for Runtime {
     type WeightInfo = pallet_cerulea_tier::weights::CeruleaWeight<Runtime>;
     type Audit = crate::Audit;
     type Stewards = RuntimeStewards;
-    type Time = crate::Timestamp;
+    type Time = CeruleaTime;
     type MaxFeatures = ConstU32<256>;
     type MaxAddons = ConstU32<64>;
     type MaxWatchedDeployments = ConstU32<64>;
@@ -1101,7 +1117,7 @@ impl pallet_cerulea_relayer::Config for Runtime {
     type Entitlements = crate::Tier;
     type Stewards = RuntimeStewards;
     type Audit = crate::Audit;
-    type Time = crate::Timestamp;
+    type Time = CeruleaTime;
     type UnitsPerSubmission = ConstU64<1>;
     type MaxAuthorisationSpan = ConstU64<3600000>;
 }
@@ -1148,7 +1164,7 @@ impl pallet_cerulea_operator::Config for Runtime {
     type Versions = crate::Evolution;
     type Licences = crate::Tier;
     type Audit = crate::Audit;
-    type Time = crate::Timestamp;
+    type Time = CeruleaTime;
 }
 
 /// Deterministic block-hash randomness source for `pallet_contracts`.

@@ -1,10 +1,34 @@
 import type { FastifyPluginAsync } from 'fastify';
-import { eq, and }             from 'drizzle-orm';
+import { eq, and, desc, sql } from 'drizzle-orm';
 import { getDb }               from '../db/client';
 import { contracts, accounts } from '../db/schema';
+import { paginate, parsePagination } from '../lib/paginate';
 import type { ContractInfo, ChainSlug } from '@cerulea/types';
 
 const contractsRoute: FastifyPluginAsync = async (app) => {
+
+  // GET /contracts?chain=public&page=1&limit=25
+  app.get('/contracts', async (req) => {
+    const query = req.query as Record<string, string>;
+    const chain = (query.chain ?? 'public') as ChainSlug;
+    const { page, limit, offset } = parsePagination(query);
+    const db = getDb();
+
+    const [rows, totalRow] = await Promise.all([
+      db.select().from(contracts)
+        .where(eq(contracts.chain, chain))
+        .orderBy(desc(contracts.updatedAt))
+        .limit(limit)
+        .offset(offset)
+        .all(),
+      db.select({ count: sql<number>`COUNT(*)` }).from(contracts)
+        .where(eq(contracts.chain, chain))
+        .get(),
+    ]);
+
+    const items: ContractInfo[] = rows.map(rowToInfo);
+    return paginate(items, totalRow?.count ?? 0, page, limit);
+  });
 
   // GET /contracts/:address?chain=public
   app.get<{ Params: { address: string } }>('/contracts/:address', async (req, reply) => {

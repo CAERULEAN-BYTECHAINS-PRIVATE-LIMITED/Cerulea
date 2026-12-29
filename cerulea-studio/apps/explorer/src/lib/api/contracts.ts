@@ -1,6 +1,22 @@
 import { apiGet, type PaginatedResponse } from './client';
 import type { ContractInfo, ChainSlug } from '@cerulea/types';
 
+export interface ContractListParams {
+  page?: number;
+  limit?: number;
+}
+
+export async function fetchContractList(
+  chain: ChainSlug,
+  params: ContractListParams = {}
+): Promise<PaginatedResponse<ContractInfo>> {
+  return apiGet<PaginatedResponse<ContractInfo>>(`/contracts`, {
+    chain,
+    page: params.page ?? 1,
+    limit: params.limit ?? 25,
+  });
+}
+
 export async function fetchContract(
   chain: ChainSlug,
   address: string

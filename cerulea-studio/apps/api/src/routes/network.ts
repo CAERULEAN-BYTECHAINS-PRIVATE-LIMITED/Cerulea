@@ -1,7 +1,7 @@
 import type { FastifyPluginAsync } from 'fastify';
 import { eq, and, desc, sql, gte } from 'drizzle-orm';
 import { getDb }               from '../db/client';
-import { blocks, extrinsics, validators } from '../db/schema';
+import { blocks, extrinsics, managedChains, validators } from '../db/schema';
 import { getClient, isChainConfigured } from '../indexer/substrate';
 import type { NetworkStats, ChainSlug } from '@cerulea/types';
 
@@ -44,12 +44,23 @@ const networkRoute: FastifyPluginAsync = async (app) => {
       .get();
     const totalTransactions = totalTxRow?.count ?? 0;
 
-    // Active validators
+    // Active validators (fall back to managed_chains count or public=1 for DCF chains)
     const validatorCountRow = db.select({ count: sql<number>`COUNT(*)` })
       .from(validators)
       .where(and(eq(validators.chain, chain), eq(validators.isElected, true)))
       .get();
-    const activeValidators = validatorCountRow?.count ?? 0;
+    let activeValidators = validatorCountRow?.count ?? 0;
+    if (activeValidators === 0) {
+      const managed = db.select({ validatorCount: managedChains.validatorCount, status: managedChains.status })
+        .from(managedChains)
+        .where(eq(managedChains.deploymentId, chain))
+        .get();
+      if (managed) {
+        activeValidators = managed.status === 'running' ? Math.max(1, managed.validatorCount) : 0;
+      } else if (chain === 'public' && latestBlock > 0) {
+        activeValidators = 1;
+      }
+    }
 
     // TPS: transactions in the last 60 seconds (use last 10 blocks as proxy)
     let tps = 0;

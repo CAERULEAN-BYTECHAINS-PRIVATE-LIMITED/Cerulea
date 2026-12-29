@@ -134,7 +134,6 @@ export function buildCanonicalBlueprintJson(input: {
     events: [],
     views: [],
     integrations: {
-      providers: [],
       feeds: [],
       bridges: [],
       triggers: [],
@@ -142,21 +141,30 @@ export function buildCanonicalBlueprintJson(input: {
     governance: {
       authority: {
         roles: ['owner'],
-        threshold_percent: 51,
+        threshold_percent: 67,
         minimum_voters: 1,
         multi_org: null,
       },
       quorum: [
-        { class: 'Routine', threshold_percent: 51, delay: { Milliseconds: 0 } },
-        { class: 'Financial', threshold_percent: 67, delay: { Milliseconds: 0 } },
-        { class: 'Structural', threshold_percent: 80, delay: { Milliseconds: 172_800_000 } },
-        { class: 'Constitutional', threshold_percent: 90, delay: { Milliseconds: 604_800_000 } },
+        { class: 'Structural', threshold_percent: 80, minimum_voters: 1, delay_millis: 86_400_000 },
       ],
       process: {
-        stages: [],
+        stages: [
+          {
+            id: 'review',
+            roles: ['owner'],
+            duration_millis: 86_400_000,
+            summary: 'Review proposed change before approval.',
+          },
+        ],
       },
     },
-    economics: null,
+    economics: {
+      unit: { code: 'USD', name: 'US Dollar', scale: 2 },
+      sheets: [],
+      amounts: [],
+      limits: [],
+    },
     blocks: [],
     composition: {
       outcomes: [],

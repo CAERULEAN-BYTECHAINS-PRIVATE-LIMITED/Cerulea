@@ -727,34 +727,52 @@ fn merge_domain_results_into_block(
             sp_io::storage::set(&exec_phase_key, &phase.encode());
             let ev = super::RuntimeEvent::decode(&mut &raw_ev[..])
                 .map_err(|_| b"Failed to decode domain RuntimeEvent during merge".to_vec())?;
+            // Replay each applied transaction's post-dispatch weight into
+            // `System::BlockWeight` so merged state_root matches sequential
+            // `Executive::apply_extrinsic` byte-for-byte (`CHN-002`, `CHN-003`).
+            if let super::RuntimeEvent::System(
+                frame_system::Event::ExtrinsicSuccess { dispatch_info }
+                | frame_system::Event::ExtrinsicFailed { dispatch_info, .. },
+            ) = &ev
+            {
+                frame_system::Pallet::<Runtime>::register_extra_weight_unchecked(
+                    dispatch_info.weight,
+                    dispatch_info.class,
+                );
+            }
             frame_system::Pallet::<Runtime>::deposit_event(ev);
         }
         domain_base_idx = domain_base_idx.saturating_add(res.tx_outcomes.len() as u32);
     }
 
-    // Record ordered extrinsics into frame_system::ExtrinsicData / ExtrinsicCount / AllExtrinsicsLen
-    // so Executive::finalize_block() computes the exact extrinsics_root and DCF sampling hooks read them.
-    let base_count = inherents.len() as u32;
-    let ext_count_key = storage_item_prefix(b"System", b"ExtrinsicCount");
-    let all_len_key = storage_item_prefix(b"System", b"AllExtrinsicsLen");
-    let ext_data_prefix = storage_item_prefix(b"System", b"ExtrinsicData");
-    let mut all_len: u32 = sp_io::storage::get(&all_len_key)
-        .and_then(|v| u32::decode(&mut &v[..]).ok())
-        .unwrap_or_else(|| inherents.iter().map(|e| e.encode().len() as u32).sum());
-    for (offset, ext) in ordered_extrinsics.iter().enumerate() {
-        let idx = base_count + offset as u32;
+    // Record ordered extrinsics through `frame_system::note_extrinsic` while
+    // advancing `:extrinsic_index` so `note_finished_extrinsics()` inside
+    // `Executive::finalize_block()` records the full extrinsic count and
+    // matches `Executive::apply_extrinsic` byte-for-byte (`CHN-002`, `CHN-003`).
+    let mut next_idx: u32 =
+        frame_support::storage::unhashed::get(sp_storage::well_known_keys::EXTRINSIC_INDEX)
+            .unwrap_or(inherents.len() as u32);
+    for ext in &ordered_extrinsics {
         let encoded_ext = ext.encode();
-        all_len = all_len.saturating_add(encoded_ext.len() as u32);
-        let idx_bytes = idx.encode();
-        let mut key = Vec::with_capacity(32 + 8 + idx_bytes.len());
-        key.extend_from_slice(&ext_data_prefix);
-        key.extend_from_slice(&sp_io::hashing::twox_64(&idx_bytes));
-        key.extend_from_slice(&idx_bytes);
-        sp_io::storage::set(&key, &encoded_ext.encode());
+        // `CheckWeight::pre_dispatch` adds each extrinsic's encoded byte length
+        // to `BlockWeight.proof_size` while `ExtrinsicSuccess.dispatch_info.weight`
+        // omits it (`CHN-002`, `CHN-003`).
+        let class = frame_support::dispatch::GetDispatchInfo::get_dispatch_info(&ext.function).class;
+        frame_system::Pallet::<Runtime>::register_extra_weight_unchecked(
+            frame_support::weights::Weight::from_parts(0, encoded_ext.len() as u64),
+            class,
+        );
+        frame_support::storage::unhashed::put(
+            sp_storage::well_known_keys::EXTRINSIC_INDEX,
+            &next_idx,
+        );
+        frame_system::Pallet::<Runtime>::note_extrinsic(encoded_ext);
+        next_idx = next_idx.saturating_add(1);
     }
-    let total_count = base_count.saturating_add(ordered_extrinsics.len() as u32);
-    sp_io::storage::set(&ext_count_key, &total_count.encode());
-    sp_io::storage::set(&all_len_key, &all_len.encode());
+    frame_support::storage::unhashed::put(
+        sp_storage::well_known_keys::EXTRINSIC_INDEX,
+        &next_idx,
+    );
 
     Ok(Executive::finalize_block())
 }

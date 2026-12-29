@@ -524,7 +524,7 @@ fn the_registry_interface_answers_the_finality_figures() {
         assert_eq!(
             <Api as CommitApi<Block, BlockNumber, AccountId, H256>>::get_finality_checkpoint_interval(
             ),
-            10
+            1
         );
         assert_eq!(
             <Api as CommitApi<Block, BlockNumber, AccountId, H256>>::get_vote_retention_rounds(),

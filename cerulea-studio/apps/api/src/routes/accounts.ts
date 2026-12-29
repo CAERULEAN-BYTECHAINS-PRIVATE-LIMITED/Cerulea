@@ -9,6 +9,42 @@ import type { AccountInfo, ChainSlug }      from '@cerulea/types';
 
 const accountsRoute: FastifyPluginAsync = async (app) => {
 
+  // GET /accounts?chain=public&page=1&limit=25
+  app.get('/accounts', async (req) => {
+    const query = req.query as Record<string, string>;
+    const chain = (query.chain ?? 'public') as ChainSlug;
+    const { page, limit, offset } = parsePagination(query);
+    const db = getDb();
+
+    const [rows, totalRow] = await Promise.all([
+      db.select().from(accounts)
+        .where(eq(accounts.chain, chain))
+        .orderBy(desc(accounts.lastSeenBlock), desc(accounts.updatedAt))
+        .limit(limit)
+        .offset(offset)
+        .all(),
+      db.select({ count: sql<number>`COUNT(*)` }).from(accounts)
+        .where(eq(accounts.chain, chain))
+        .get(),
+    ]);
+
+    const items: AccountInfo[] = rows.map((row) => ({
+      address: row.address,
+      evmAddress: row.evmAddress,
+      balance: {
+        free: row.freeBalance,
+        reserved: row.reservedBalance,
+        total: addStrBigInts(row.freeBalance, row.reservedBalance),
+      },
+      nonce: row.nonce,
+      isContract: row.isContract,
+      tokenBalances: [],
+      stakingInfo: null,
+    }));
+
+    return paginate(items, totalRow?.count ?? 0, page, limit);
+  });
+
   // GET /accounts/:address?chain=public
   app.get<{ Params: { address: string } }>('/accounts/:address', async (req, reply) => {
     const query   = req.query as Record<string, string>;

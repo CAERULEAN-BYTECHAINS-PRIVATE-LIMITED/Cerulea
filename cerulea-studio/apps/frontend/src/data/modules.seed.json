@@ -4337,7 +4337,7 @@
         "Talks to staking contracts or RPC endpoints and exposes hooks for custom policies and fees."
       ],
       "dependsOn": [
-        "staking"
+        "validators"
       ],
       "recommends": [
         "analytics",

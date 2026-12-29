@@ -9,7 +9,7 @@ pub const SPEC: DappModuleSpec = DappModuleSpec {
     domain: DappDomain::NftMedia,
     division: None,
     blurb: "Delegation flows, validator tables, and rewards views.",
-    depends_on: &["staking"],
+    depends_on: &["validators"],
     entity_preset_count: 0,
     has_param_schema: true,
     has_rust_handler: true,

@@ -81,7 +81,7 @@ fn a_period_above_the_cadence_runs_chain_time_away() {
     // The earlier rule, half a six second slot, against 1,500 millisecond
     // blocks gains 1,500 milliseconds a block. The arithmetic the defect
     // showed: 440 blocks in eleven minutes put chain time 660 seconds ahead.
-    let old_period = SLOT_DURATION / 2;
+    let old_period = 6_000u64 / 2;
     let gained_per_block = old_period - 1_500;
     assert_eq!(gained_per_block * 440, 660_000);
 }
