@@ -8,8 +8,8 @@ import {
   getModuleById,
   getModuleSummary,
   resolveDependencyClosure,
-} from '../lib/moduleCatalogue';
-import { runModuleBridge } from '../lib/rustModuleBridge';
+} from '../lib/blueprint/moduleCatalogue';
+import { runModuleBridge } from '../lib/schema/rustModuleBridge';
 
 const resolveSchema = z.object({
   moduleIds: z.array(z.string().min(1)).min(1),

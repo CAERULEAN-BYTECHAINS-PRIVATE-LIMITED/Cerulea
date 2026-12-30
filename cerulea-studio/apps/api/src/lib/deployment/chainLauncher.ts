@@ -31,7 +31,7 @@ function repoRootFromApi(): string {
   const candidates = [
     path.resolve(process.cwd(), '../../..'),
     path.resolve(process.cwd(), '..'),
-    path.resolve(__dirname, '../../../../..'),
+    path.resolve(__dirname, '../../../../../..'),
   ];
   for (const dir of candidates) {
     if (fs.existsSync(path.join(dir, 'Cargo.toml'))) return dir;

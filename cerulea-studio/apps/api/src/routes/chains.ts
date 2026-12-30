@@ -8,11 +8,11 @@ import {
   spawnValidatorNodes,
   stopChainProcesses,
   tailChainLogs,
-} from '../lib/chainLauncher';
+} from '../lib/deployment/chainLauncher';
 import {
   executeDeploymentPipeline,
   type DeploymentTargetMode,
-} from '../lib/deploymentPipeline';
+} from '../lib/deployment/deploymentPipeline';
 import { startDynamicChainIndexer, stopDynamicChainIndexer } from '../indexer/index';
 
 async function probeHeadBlock(rpcUrl: string): Promise<number | null> {

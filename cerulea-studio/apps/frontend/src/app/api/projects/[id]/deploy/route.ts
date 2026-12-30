@@ -278,6 +278,80 @@ export async function POST(req: Request, { params }: { params: { id: string } })
       );
     }
 
+    // Wire Step 4 Economics / DCF governance profile into `canonicalBlueprint.governance` (STU-082)
+    let savedEconomics: any = null;
+    if ((row as any).economics) {
+      try {
+        savedEconomics =
+          typeof (row as any).economics === 'string'
+            ? JSON.parse((row as any).economics)
+            : (row as any).economics;
+      } catch {
+        savedEconomics = null;
+      }
+    }
+    if (!savedEconomics || !savedEconomics.governance) {
+      try {
+        const econRes = await fetch(`${apiBase}/v1/projects/${encodeURIComponent(params.id)}/economics`, {
+          cache: 'no-store',
+        });
+        const econJson = await econRes.json().catch(() => null);
+        if (econRes.ok && econJson?.ok && econJson?.configured) {
+          savedEconomics = econJson;
+        }
+      } catch {
+        /* ignore */
+      }
+    }
+    if (savedEconomics?.governance) {
+      const g = savedEconomics.governance;
+      const existingGov = (canonicalBlueprint as any).governance ?? {};
+      const existingAuthority = existingGov.authority ?? {};
+      const existingRoles: string[] =
+        Array.isArray(existingAuthority.roles) && existingAuthority.roles.length > 0
+          ? existingAuthority.roles
+          : ['owner'];
+      const votingPeriodMs = Math.max(1, Number(g.votingPeriodDays ?? 5)) * 86_400_000;
+      const constitutionalDelayMs = Math.max(1, Number(g.constitutionalDelayHours ?? 72)) * 3_600_000;
+      const minimumVoters = Math.max(1, Number(g.minimumVoters ?? 1));
+      const thresholds = g.classThresholds ?? { Routine: 51, Financial: 67, Structural: 80, Constitutional: 90 };
+
+      (canonicalBlueprint as any).governance = {
+        ...existingGov,
+        authority: {
+          ...existingAuthority,
+          roles: existingRoles,
+          threshold_percent: Number(thresholds.Financial ?? 67),
+          minimum_voters: minimumVoters,
+          multi_org: g.multiOrg ? (existingAuthority.multi_org ?? { required_orgs: 2 }) : null,
+        },
+        quorum: [
+          { class: 'Routine', threshold_percent: Number(thresholds.Routine ?? 51), minimum_voters: minimumVoters, delay_millis: 0 },
+          { class: 'Financial', threshold_percent: Number(thresholds.Financial ?? 67), minimum_voters: minimumVoters, delay_millis: 0 },
+          { class: 'Structural', threshold_percent: Number(thresholds.Structural ?? 80), minimum_voters: minimumVoters, delay_millis: votingPeriodMs },
+          { class: 'Constitutional', threshold_percent: Number(thresholds.Constitutional ?? 90), minimum_voters: minimumVoters, delay_millis: constitutionalDelayMs },
+        ],
+        process: {
+          stages:
+            Array.isArray(existingGov.process?.stages) && existingGov.process.stages.length > 0
+              ? existingGov.process.stages.map((st: any, idx: number) =>
+                  idx === 0 ? { ...st, duration_millis: votingPeriodMs } : st,
+                )
+              : [
+                  {
+                    id: 'review',
+                    roles: existingRoles,
+                    duration_millis: votingPeriodMs,
+                    summary: `Step 4 DCF governance profile '${savedEconomics.profileId ?? g.id ?? 'balanced'}'.`,
+                  },
+                ],
+        },
+      };
+      logs.push(
+        `> Applied Step 4 governance profile '${savedEconomics.profileId ?? g.id ?? 'balanced'}' (thresholds 51/67/80/90%, voting ${g.votingPeriodDays ?? 5}d, minVoters ${minimumVoters}, multiOrg ${Boolean(g.multiOrg)}).`
+      );
+    }
+
     const compileRes = await fetch(`${apiBase}/v1/blueprints/compile`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },

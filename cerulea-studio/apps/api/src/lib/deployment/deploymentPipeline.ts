@@ -3,13 +3,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { eq } from 'drizzle-orm';
-import { getDb } from '../db/client';
+import { getDb } from '../../db/client';
 import {
   deployments,
   deploymentRuns,
   deploymentStages,
   managedChains,
-} from '../db/schema';
+} from '../../db/schema';
 import { compileCanonicalBlueprint } from './blueprintCompiler';
 import {
   cleanupChainDir,
@@ -20,8 +20,9 @@ import {
   stopChainProcesses,
   tailChainLogs,
 } from './chainLauncher';
-import { buildCollectionStorageMap, ON_CHAIN_DB_MARKER } from './storageRouter';
-import { startDynamicChainIndexer, stopDynamicChainIndexer } from '../indexer/index';
+import { buildCollectionStorageMap, ON_CHAIN_DB_MARKER } from '../schema/storageRouter';
+import { extractCollectionsFromBlueprint, provisionProjectDb } from '../schema/projectDb';
+import { startDynamicChainIndexer, stopDynamicChainIndexer } from '../../indexer/index';
 
 const execFileAsync = promisify(execFile);
 
@@ -490,6 +491,10 @@ export async function executeDeploymentPipeline(
         },
       });
     surfaceRegistered = true;
+    // OPS-002: provision dedicated per-project SQLite DB with real collection tables
+    const projectCollections = extractCollectionsFromBlueprint(input.blueprint, input.schemaEntities ?? null);
+    const provisionedDb = provisionProjectDb(input.projectId, projectCollections);
+    logs.push(`> [Stage 5/7 Publish] Provisioned per-project DB at ${provisionedDb.dbPath} (${provisionedDb.tables.length} table(s)).`);
     if (targetMode === 'local_private' && rpcUrl) {
       startDynamicChainIndexer(input.deploymentId, rpcUrl);
     }

@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
-import { convertTemplateToCanonical120 } from './canonicalBlueprint120';
-import { TemplateSector } from './blueprintConverter';
+import { convertTemplateToCanonical120 } from '../blueprint/canonicalBlueprint120';
+import { TemplateSector } from '../blueprint/blueprintConverter';
 
 export interface CompilerDiagnostic {
   stage: 1 | 2 | 3 | 4 | 5 | 6 | 7;

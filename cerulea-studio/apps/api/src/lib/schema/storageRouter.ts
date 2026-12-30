@@ -252,12 +252,14 @@ function repoRootFromApi(): string {
   const candidates = [
     path.resolve(process.cwd(), '../../..'),
     path.resolve(process.cwd(), '..'),
+    path.resolve(__dirname, '../../../../../..'),
     path.resolve(__dirname, '../../../../..'),
+    path.resolve(process.cwd()),
   ];
   for (const dir of candidates) {
     if (fs.existsSync(path.join(dir, 'Cargo.toml'))) return dir;
   }
-  return path.resolve(process.cwd(), '../../..');
+  return path.resolve(__dirname, '../../../../../..');
 }
 
 function toPosixWslPath(winPath: string): string {

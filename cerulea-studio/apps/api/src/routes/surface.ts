@@ -3,7 +3,7 @@ import type { FastifyPluginAsync } from 'fastify';
 import { and, desc, eq } from 'drizzle-orm';
 import { getDb } from '../db/client';
 import { deployments, moduleEvents, surfaceRecords } from '../db/schema';
-import { compileCanonicalBlueprint } from '../lib/blueprintCompiler';
+import { compileCanonicalBlueprint } from '../lib/deployment/blueprintCompiler';
 import {
   buildChainActionArgs,
   buildCollectionStorageMap,
@@ -11,7 +11,13 @@ import {
   ON_CHAIN_DB_MARKER,
   splitRecordByStorage,
   type CollectionStorageMap,
-} from '../lib/storageRouter';
+} from '../lib/schema/storageRouter';
+import {
+  deleteProjectDbRecord,
+  inspectProjectDb,
+  upsertProjectDbRecord,
+} from '../lib/schema/projectDb';
+import { verifyAccessKey } from '../lib/accessKeys';
 
 function getStoredMeta(dep: { manifestJson: string }): {
   manifest: Record<string, any>;
@@ -55,6 +61,40 @@ function getCollectionDef(blueprint: Record<string, any>, collection: string): R
 }
 
 const surfaceRoute: FastifyPluginAsync = async (app) => {
+  // ── Enforce scoped API key when supplied (`x-api-key` or `?apiKey=`, API-082) ─
+  app.addHook('preHandler', async (req, reply) => {
+    if (!req.url.startsWith('/v1/surface/')) return;
+    const rawKey =
+      (req.headers['x-api-key'] as string | undefined) ||
+      ((req.query as Record<string, string | undefined>)?.apiKey);
+    if (!rawKey) return;
+
+    const params = (req.params ?? {}) as { deploymentId?: string; collection?: string };
+    let projectId: string | null = null;
+    if (params.deploymentId) {
+      const [dep] = await getDb()
+        .select({ projectId: deployments.projectId })
+        .from(deployments)
+        .where(eq(deployments.deploymentId, params.deploymentId))
+        .limit(1);
+      projectId = dep?.projectId ?? null;
+    }
+
+    const method = req.method.toUpperCase();
+    const requiredScope =
+      method === 'DELETE' ? 'delete' : method === 'POST' || method === 'PUT' || method === 'PATCH' ? 'write' : 'read';
+
+    const check = verifyAccessKey({
+      rawKey,
+      projectId,
+      requiredScope,
+      collection: params.collection,
+    });
+    if (!check.ok) {
+      return reply.status(check.status).send({ ok: false, code: check.code, error: check.error });
+    }
+  });
+
   // ── Register a compiled deployment onto the live generated surface ─────────
   app.post('/v1/surface/deployments', async (req, reply) => {
     const body = (req.body ?? {}) as {
@@ -396,6 +436,13 @@ const surfaceRoute: FastifyPluginAsync = async (app) => {
         createdAt: now,
       });
 
+      // OPS-002: mirror live record into per-project SQLite collection table
+      try {
+        upsertProjectDbRecord(dep.projectId, collection, recordKey, split.localDbPayload, actor);
+      } catch {
+        /* non-fatal mirror */
+      }
+
       return reply.status(201).send({
         ok: true,
         collection,
@@ -508,6 +555,12 @@ const surfaceRoute: FastifyPluginAsync = async (app) => {
         createdAt: now,
       });
 
+      try {
+        upsertProjectDbRecord(dep.projectId, collection, key, split.localDbPayload, actor);
+      } catch {
+        /* non-fatal mirror */
+      }
+
       return { ok: true, collection, key, recordHash, data: split.localDbPayload, onChain: onChainReceipt };
     },
   );
@@ -555,6 +608,12 @@ const surfaceRoute: FastifyPluginAsync = async (app) => {
         createdAt: Date.now(),
       });
 
+      try {
+        deleteProjectDbRecord(dep.projectId, collection, key);
+      } catch {
+        /* non-fatal mirror */
+      }
+
       return { ok: true, deleted: true, collection, key };
     },
   );
@@ -594,6 +653,15 @@ const surfaceRoute: FastifyPluginAsync = async (app) => {
         expectedHash: row.recordHash,
         suppliedHash: body.recordHash,
       });
+    },
+  );
+
+  // ── Inspect per-project dynamic SQLite DB (OPS-002) ────────────────────────
+  app.get<{ Params: { projectId: string }; Querystring: { table?: string } }>(
+    '/v1/projects/:projectId/db',
+    async (req) => {
+      const info = inspectProjectDb(req.params.projectId, req.query.table);
+      return { ok: true, projectId: req.params.projectId, ...info };
     },
   );
 };

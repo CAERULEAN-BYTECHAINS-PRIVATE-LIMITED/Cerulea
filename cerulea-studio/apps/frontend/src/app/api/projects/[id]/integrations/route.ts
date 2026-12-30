@@ -3,12 +3,15 @@ import { db } from '@/db/client';
 import { projects, drafts } from '@/db/schema';
 import { eq, and } from 'drizzle-orm';
 import { getSession } from '@/lib/auth';
-import { randomUUID } from 'crypto';
 
 export const dynamic = 'force-dynamic';
 
 function draftId(projectId: string) {
   return `${projectId}::step4::integrations`;
+}
+
+function getApiBase(): string {
+  return (process.env.API_URL || process.env.NEXT_PUBLIC_API_URL || '').replace(/\/+$/, '');
 }
 
 async function verifyOwnership(projectId: string, userId: string) {
@@ -31,6 +34,21 @@ export async function GET(_req: Request, { params }: { params: { id: string } })
     return NextResponse.json({ error: 'Not found' }, { status: 404 });
   }
 
+  const apiBase = getApiBase();
+  if (apiBase) {
+    try {
+      const res = await fetch(`${apiBase}/v1/projects/${encodeURIComponent(projectId)}/integrations`, {
+        cache: 'no-store',
+      });
+      const json = await res.json().catch(() => null);
+      if (res.ok && json?.ok) {
+        return NextResponse.json(json);
+      }
+    } catch {
+      // fall through to local sanitized draft mirror
+    }
+  }
+
   const [draft] = await db
     .select()
     .from(drafts)
@@ -49,7 +67,7 @@ export async function GET(_req: Request, { params }: { params: { id: string } })
   }
 }
 
-export async function PATCH(req: Request, { params }: { params: { id: string } }) {
+async function saveIntegrations(req: Request, params: { id: string }) {
   const session = await getSession();
   if (!session?.user?.id) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
@@ -63,9 +81,29 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
   const body = await req.json().catch(() => ({}));
   const configs = body?.configs ?? body ?? {};
 
+  // Persist & encrypt secrets in Cerulea API (`project_integrations` + `project_secrets`)
+  let sanitizedConfigs = configs;
+  const apiBase = getApiBase();
+  if (apiBase) {
+    const apiRes = await fetch(`${apiBase}/v1/projects/${encodeURIComponent(projectId)}/integrations`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        configs,
+        actor: session.user.email || (session.user as any).id,
+      }),
+    });
+    const apiJson = await apiRes.json().catch(() => ({}));
+    if (!apiRes.ok || apiJson?.ok !== true) {
+      return NextResponse.json(apiJson, { status: apiRes.status || 400 });
+    }
+    sanitizedConfigs = apiJson.configs ?? {};
+  }
+
+  // Mirror only sanitized (secret-free) configs into local frontend drafts table
   const id = draftId(projectId);
   const now = new Date().toISOString();
-  const data = JSON.stringify({ step: 4, payload: { configs } });
+  const data = JSON.stringify({ step: 4, payload: { configs: sanitizedConfigs } });
 
   const [existing] = await db
     .select({ id: drafts.id })
@@ -82,5 +120,13 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
     await db.insert(drafts).values({ id, projectId, data, createdAt: now, updatedAt: now } as any);
   }
 
-  return NextResponse.json({ ok: true });
+  return NextResponse.json({ ok: true, configs: sanitizedConfigs });
+}
+
+export async function PATCH(req: Request, { params }: { params: { id: string } }) {
+  return saveIntegrations(req, params);
+}
+
+export async function PUT(req: Request, { params }: { params: { id: string } }) {
+  return saveIntegrations(req, params);
 }

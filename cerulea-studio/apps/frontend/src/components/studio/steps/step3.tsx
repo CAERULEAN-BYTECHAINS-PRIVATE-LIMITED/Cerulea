@@ -37,6 +37,7 @@ import ChainGovPanel from './step3-ChainGov';
 
 // Shared types
 import {
+  COUNTRIES,
   DappRevenue, DappAssets, DappFees, DappPayments, DappCompliance,
   ChainToken, ChainFees, ChainStaking, ChainGov,
 } from './step3-shared';
@@ -294,20 +295,115 @@ export default function Step3({ goPrev, goNext, projectId }: { goPrev?: () => vo
     return econ;
   }, [projectType, chainToken, chainFees, chainStaking, chainGov, dappRevenue, dappAssets, dappFees, dappPayments, dappCompliance]);
 
+  /* ---------- hydrate dApp economics from backend (GET /api/projects/[id]/economics) ---------- */
+  useEffect(() => {
+    if (projectType !== 'dapp') return;
+    const pid = resolvedId || (typeof window !== 'undefined' ? localStorage.getItem('cerulea.projectId') : null);
+    if (!pid) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch(`/api/projects/${pid}/economics`, { cache: 'no-store' });
+        if (!res.ok) return;
+        const json = await res.json();
+        if (cancelled || !json?.ok || !json?.configured) return;
+        if (json.revenue && typeof json.revenue === 'object') {
+          setDappRevenue((prev) => ({ ...prev, ...json.revenue }));
+        }
+        if (json.payments && typeof json.payments === 'object') {
+          const p = json.payments;
+          setDappPayments((prev) => ({
+            ...prev,
+            ...p,
+            settlementTime: p.settlementTime ?? p.settlementWindow ?? prev.settlementTime,
+            fiatProvider: typeof p.fiatProvider === 'string'
+              ? p.fiatProvider.charAt(0).toUpperCase() + p.fiatProvider.slice(1)
+              : prev.fiatProvider,
+          }));
+        }
+        if (json.assets && typeof json.assets === 'object') {
+          setDappAssets((prev) => ({
+            erc20: { ...prev.erc20, ...(json.assets.erc20 ?? {}) },
+            nft: { ...prev.nft, ...(json.assets.nft ?? {}) },
+          }));
+        }
+        if (json.fees && typeof json.fees === 'object') {
+          setDappFees((prev) => ({
+            ...prev,
+            ...json.fees,
+            splits: Array.isArray(json.fees.splits) ? json.fees.splits : prev.splits,
+          }));
+        }
+        if (json.compliance && typeof json.compliance === 'object') {
+          const c = json.compliance;
+          const mappedGeo = Array.isArray(c.geoBlock)
+            ? c.geoBlock.map((g: any) => {
+                if (g && typeof g === 'object' && g.code) return g;
+                const code = String(g).toUpperCase();
+                return COUNTRIES.find((co) => co.code === code) ?? { code, label: code };
+              })
+            : [];
+          setDappCompliance((prev) => ({
+            ...prev,
+            ...c,
+            kycProvider: typeof c.kycProvider === 'string'
+              ? c.kycProvider.charAt(0).toUpperCase() + c.kycProvider.slice(1)
+              : prev.kycProvider,
+            gdprCompliant: c.gdprCompliant ?? c.gdprConsent ?? prev.gdprCompliant,
+            geoBlock: mappedGeo,
+            apiKey: '', // secrets stay encrypted server-side only
+          }));
+        }
+      } catch (err) {
+        console.warn('economics hydrate failed', err);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [projectType, resolvedId]);
+
   const persistEconomics = useCallback(async () => {
     if (typeof window === 'undefined') return;
     const econ = buildEconomics();
-    localStorage.setItem('cerulea.economics', JSON.stringify(econ));
+    // Never write plaintext provider API keys to localStorage.
+    const safeForLs = projectType === 'dapp' && econ.dapp
+      ? {
+          ...econ,
+          dapp: {
+            ...econ.dapp,
+            compliance: { ...econ.dapp.compliance, apiKey: '' },
+          },
+        }
+      : econ;
+    localStorage.setItem('cerulea.economics', JSON.stringify(safeForLs));
     const pid = resolvedId || localStorage.getItem('cerulea.projectId');
     if (!pid) return;
     try {
-      await fetch(`/api/projects/${pid}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ economics: econ }),
-      });
+      if (projectType === 'dapp') {
+        const res = await fetch(`/api/projects/${pid}/economics`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            division: 'dapp',
+            revenue: dappRevenue,
+            payments: dappPayments,
+            assets: dappAssets,
+            fees: dappFees,
+            compliance: dappCompliance,
+          }),
+        });
+        if (!res.ok) {
+          const errJson = await res.json().catch(() => ({}));
+          console.warn('economics validation/save failed:', errJson?.error ?? res.status);
+        }
+      } else {
+        await fetch(`/api/projects/${pid}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ economics: econ }),
+        });
+      }
     } catch (err) { console.warn('economics persist failed', err); }
-  }, [buildEconomics, resolvedId]);
+  }, [buildEconomics, resolvedId, projectType, dappRevenue, dappPayments, dappAssets, dappFees, dappCompliance]);
 
   useEffect(() => {
     if (!hydratedRef.current) return;

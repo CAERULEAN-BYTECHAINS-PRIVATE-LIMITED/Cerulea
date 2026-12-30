@@ -14,6 +14,11 @@ import modulesRoute      from './routes/modules';
 import blueprintsRoute   from './routes/blueprints';
 import surfaceRoute      from './routes/surface';
 import chainsRoute       from './routes/chains';
+import foundationRoute   from './routes/foundation';
+import schemaRoute       from './routes/schema';
+import economicsRoute    from './routes/economics';
+import integrationsRoute from './routes/integrations';
+import accessKeysRoute   from './routes/accessKeys';
 
 const PORT   = parseInt(process.env.PORT  ?? '4000', 10);
 const HOST   = process.env.HOST           ?? '0.0.0.0';
@@ -52,6 +57,11 @@ async function main(): Promise<void> {
   await app.register(blueprintsRoute);
   await app.register(surfaceRoute);
   await app.register(chainsRoute);
+  await app.register(foundationRoute);
+  await app.register(schemaRoute);
+  await app.register(economicsRoute);
+  await app.register(integrationsRoute);
+  await app.register(accessKeysRoute);
 
   // ── Start ─────────────────────────────────────────────────────────────────
   await app.listen({ port: PORT, host: HOST });

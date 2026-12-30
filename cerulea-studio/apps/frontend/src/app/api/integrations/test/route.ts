@@ -6,6 +6,8 @@ export const dynamic = 'force-dynamic';
 type Category = 'Payments' | 'Auth' | 'Communication' | 'Storage' | 'Data' | 'Analytics' | 'Webhooks';
 
 interface TestRequest {
+  projectId?: string;
+  mode?: 'local' | 'live';
   integrationId: string;
   category: Category;
   credentials: Record<string, string>;
@@ -19,9 +21,30 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: false, error: 'Invalid request body' }, { status: 400 });
   }
 
-  const { integrationId, category, credentials } = body;
+  const { projectId, mode, integrationId, category, credentials } = body;
   if (!integrationId || !category) {
     return NextResponse.json({ ok: false, error: 'Missing integrationId or category' }, { status: 400 });
+  }
+
+  // Delegate to Cerulea API unified Local + Live driver when projectId + API_URL are available (STU-087)
+  const apiBase = (process.env.API_URL || process.env.NEXT_PUBLIC_API_URL || '').replace(/\/+$/, '');
+  if (apiBase && projectId) {
+    try {
+      const apiRes = await fetch(
+        `${apiBase}/v1/projects/${encodeURIComponent(projectId)}/integrations/${encodeURIComponent(integrationId)}/test`,
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ mode, credentials: credentials ?? {} }),
+        },
+      );
+      const apiJson = await apiRes.json().catch(() => null);
+      if (apiJson) {
+        return NextResponse.json({ ok: Boolean(apiJson.ok), message: apiJson.message, mode: apiJson.mode, latencyMs: apiJson.latencyMs });
+      }
+    } catch {
+      // fall through to direct probe below
+    }
   }
 
   try {

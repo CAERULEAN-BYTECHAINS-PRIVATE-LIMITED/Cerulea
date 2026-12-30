@@ -235,7 +235,93 @@ export function initDb(): void {
       error         TEXT,
       UNIQUE(deployment_id, stage_number)
     );
+
+    CREATE TABLE IF NOT EXISTS access_keys (
+      id                 TEXT    PRIMARY KEY,
+      project_id         TEXT,
+      owner_id           TEXT    NOT NULL,
+      name               TEXT    NOT NULL,
+      key_prefix         TEXT    NOT NULL,
+      key_hash           TEXT    NOT NULL UNIQUE,
+      scopes_json        TEXT    NOT NULL DEFAULT '["*"]',
+      rate_limit_per_min INTEGER NOT NULL DEFAULT 120,
+      expires_at         INTEGER,
+      revoked_at         INTEGER,
+      usage_count        INTEGER NOT NULL DEFAULT 0,
+      last_used_at       INTEGER,
+      created_at         INTEGER NOT NULL,
+      updated_at         INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS access_keys_owner_idx ON access_keys(owner_id);
+    CREATE INDEX IF NOT EXISTS access_keys_proj_idx ON access_keys(project_id);
+
+    CREATE TABLE IF NOT EXISTS project_foundations (
+      project_id     TEXT    PRIMARY KEY,
+      name           TEXT    NOT NULL DEFAULT '',
+      description    TEXT    NOT NULL DEFAULT '',
+      division       TEXT    NOT NULL DEFAULT 'dapp',
+      project_type   TEXT    NOT NULL DEFAULT 'dapp',
+      visibility     TEXT    NOT NULL DEFAULT 'public',
+      target_mode    TEXT    NOT NULL DEFAULT 'existing_network',
+      legacy_mode    TEXT    NOT NULL DEFAULT 'none',
+      templates_json TEXT    NOT NULL DEFAULT '[]',
+      chain_json     TEXT    NOT NULL DEFAULT '{}',
+      updated_at     INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS project_schemas (
+      project_id       TEXT    PRIMARY KEY,
+      entities_json    TEXT    NOT NULL DEFAULT '[]',
+      roles_json       TEXT    NOT NULL DEFAULT '[]',
+      permissions_json TEXT    NOT NULL DEFAULT '[]',
+      logic_json       TEXT    NOT NULL DEFAULT '[]',
+      summary_json     TEXT    NOT NULL DEFAULT '{}',
+      updated_at       INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS project_economics (
+      project_id      TEXT    PRIMARY KEY,
+      division        TEXT    NOT NULL DEFAULT 'dapp',
+      profile_id      TEXT    NOT NULL DEFAULT 'balanced',
+      revenue_json    TEXT    NOT NULL DEFAULT '{}',
+      payments_json   TEXT    NOT NULL DEFAULT '{}',
+      assets_json     TEXT    NOT NULL DEFAULT '{}',
+      fees_json       TEXT    NOT NULL DEFAULT '{}',
+      compliance_json TEXT    NOT NULL DEFAULT '{}',
+      governance_json TEXT    NOT NULL DEFAULT '{}',
+      updated_at      INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS project_integrations (
+      id             INTEGER PRIMARY KEY AUTOINCREMENT,
+      project_id     TEXT    NOT NULL,
+      integration_id TEXT    NOT NULL,
+      category       TEXT    NOT NULL,
+      enabled        INTEGER NOT NULL DEFAULT 0,
+      environment    TEXT    NOT NULL DEFAULT 'dev',
+      settings_json  TEXT    NOT NULL DEFAULT '{}',
+      updated_at     INTEGER NOT NULL,
+      UNIQUE(project_id, integration_id)
+    );
+    CREATE INDEX IF NOT EXISTS project_integrations_proj_idx ON project_integrations(project_id);
+
+    CREATE TABLE IF NOT EXISTS project_secrets (
+      id             INTEGER PRIMARY KEY AUTOINCREMENT,
+      project_id     TEXT    NOT NULL,
+      provider       TEXT    NOT NULL,
+      ciphertext_b64 TEXT    NOT NULL,
+      iv_b64         TEXT    NOT NULL,
+      auth_tag_b64   TEXT    NOT NULL,
+      last4          TEXT    NOT NULL DEFAULT '',
+      updated_at     INTEGER NOT NULL,
+      UNIQUE(project_id, provider)
+    );
+    CREATE INDEX IF NOT EXISTS project_secrets_proj_idx ON project_secrets(project_id);
   `);
+
+  // Safe migrations for existing project_economics tables
+  try { sqlite.exec("ALTER TABLE project_economics ADD COLUMN assets_json TEXT NOT NULL DEFAULT '{}'"); } catch { /* already exists */ }
+  try { sqlite.exec("ALTER TABLE project_economics ADD COLUMN fees_json TEXT NOT NULL DEFAULT '{}'"); } catch { /* already exists */ }
 
   _db = drizzle(sqlite, { schema });
   console.log(`[db] SQLite database ready at ${DB_PATH}`);

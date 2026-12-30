@@ -291,6 +291,81 @@ export const deploymentStages = sqliteTable(
   })
 );
 
+// ── Step 1 Foundation & Step 3 DB Schema ──────────────────────────────────────
+export const projectFoundations = sqliteTable('project_foundations', {
+  projectId:      text('project_id').primaryKey(),
+  name:           text('name').notNull().default(''),
+  description:    text('description').notNull().default(''),
+  division:       text('division').notNull().default('dapp'),
+  projectType:    text('project_type').notNull().default('dapp'),
+  visibility:     text('visibility').notNull().default('public'),
+  targetMode:     text('target_mode').notNull().default('existing_network'),
+  legacyMode:     text('legacy_mode').notNull().default('none'),
+  templatesJson:  text('templates_json').notNull().default('[]'),
+  chainJson:      text('chain_json').notNull().default('{}'),
+  updatedAt:      integer('updated_at').notNull(),
+});
+
+export const projectSchemas = sqliteTable('project_schemas', {
+  projectId:       text('project_id').primaryKey(),
+  entitiesJson:    text('entities_json').notNull().default('[]'),
+  rolesJson:       text('roles_json').notNull().default('[]'),
+  permissionsJson: text('permissions_json').notNull().default('[]'),
+  logicJson:       text('logic_json').notNull().default('[]'),
+  summaryJson:     text('summary_json').notNull().default('{}'),
+  updatedAt:       integer('updated_at').notNull(),
+});
+
+// ── Step 4 Economics / Monetization & Encrypted Provider Secrets (STU-074..082)
+export const projectEconomics = sqliteTable('project_economics', {
+  projectId:      text('project_id').primaryKey(),
+  division:       text('division').notNull().default('dapp'),
+  profileId:      text('profile_id').notNull().default('balanced'),
+  revenueJson:    text('revenue_json').notNull().default('{}'),
+  paymentsJson:   text('payments_json').notNull().default('{}'),
+  assetsJson:     text('assets_json').notNull().default('{}'),
+  feesJson:       text('fees_json').notNull().default('{}'),
+  complianceJson: text('compliance_json').notNull().default('{}'),
+  governanceJson: text('governance_json').notNull().default('{}'),
+  updatedAt:      integer('updated_at').notNull(),
+});
+
+export const projectIntegrations = sqliteTable(
+  'project_integrations',
+  {
+    id:            integer('id').primaryKey({ autoIncrement: true }),
+    projectId:     text('project_id').notNull(),
+    integrationId: text('integration_id').notNull(),
+    category:      text('category').notNull(),
+    enabled:       integer('enabled').notNull().default(0),
+    environment:   text('environment').notNull().default('dev'),
+    settingsJson:  text('settings_json').notNull().default('{}'),
+    updatedAt:     integer('updated_at').notNull(),
+  },
+  (t) => ({
+    uniqProjInteg: uniqueIndex('project_integrations_proj_integ_uniq').on(t.projectId, t.integrationId),
+    idxProj:       index('project_integrations_proj_idx').on(t.projectId),
+  })
+);
+
+export const projectSecrets = sqliteTable(
+  'project_secrets',
+  {
+    id:            integer('id').primaryKey({ autoIncrement: true }),
+    projectId:     text('project_id').notNull(),
+    provider:      text('provider').notNull(),
+    ciphertextB64: text('ciphertext_b64').notNull(),
+    ivB64:         text('iv_b64').notNull(),
+    authTagB64:    text('auth_tag_b64').notNull(),
+    last4:         text('last4').notNull().default(''),
+    updatedAt:     integer('updated_at').notNull(),
+  },
+  (t) => ({
+    uniqProjProvider: uniqueIndex('project_secrets_proj_provider_uniq').on(t.projectId, t.provider),
+    idxProj:          index('project_secrets_proj_idx').on(t.projectId),
+  })
+);
+
 export type Block             = typeof blocks.$inferSelect;
 export type Extrinsic         = typeof extrinsics.$inferSelect;
 export type Account           = typeof accounts.$inferSelect;
@@ -304,3 +379,35 @@ export type SurfaceRecord     = typeof surfaceRecords.$inferSelect;
 export type ManagedChain      = typeof managedChains.$inferSelect;
 export type DeploymentRun     = typeof deploymentRuns.$inferSelect;
 export type DeploymentStage   = typeof deploymentStages.$inferSelect;
+// ── Scoped Access Keys (API-082 / DSH-009 / STU-136) ─────────────────────────
+export const accessKeys = sqliteTable(
+  'access_keys',
+  {
+    id:              text('id').primaryKey(),
+    projectId:       text('project_id'),
+    ownerId:         text('owner_id').notNull(),
+    name:            text('name').notNull(),
+    keyPrefix:       text('key_prefix').notNull(),
+    keyHash:         text('key_hash').notNull(),
+    scopesJson:      text('scopes_json').notNull().default('["*"]'),
+    rateLimitPerMin: integer('rate_limit_per_min').notNull().default(120),
+    expiresAt:       integer('expires_at'),
+    revokedAt:       integer('revoked_at'),
+    usageCount:      integer('usage_count').notNull().default(0),
+    lastUsedAt:      integer('last_used_at'),
+    createdAt:       integer('created_at').notNull(),
+    updatedAt:       integer('updated_at').notNull(),
+  },
+  (t) => ({
+    uniqKeyHash: uniqueIndex('access_keys_hash_uniq').on(t.keyHash),
+    idxOwner:    index('access_keys_owner_idx').on(t.ownerId),
+    idxProj:     index('access_keys_proj_idx').on(t.projectId),
+  })
+);
+
+export type AccessKeyRecord    = typeof accessKeys.$inferSelect;
+export type ProjectFoundation  = typeof projectFoundations.$inferSelect;
+export type ProjectSchema      = typeof projectSchemas.$inferSelect;
+export type ProjectEconomics   = typeof projectEconomics.$inferSelect;
+export type ProjectIntegration = typeof projectIntegrations.$inferSelect;
+export type ProjectSecret      = typeof projectSecrets.$inferSelect;

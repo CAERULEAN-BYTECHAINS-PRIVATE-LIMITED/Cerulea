@@ -4,16 +4,16 @@ import {
   getBlueprintSchemaMetadata,
   hashBlueprint,
   validateBlueprint,
-} from '../lib/blueprintSchema';
+} from '../lib/blueprint/blueprintSchema';
 import {
   convertTemplateToBlueprint,
   getTemplateById,
   listTemplates,
   TemplateSector,
-} from '../lib/blueprintConverter';
-import { convertTemplateToCanonical120 } from '../lib/canonicalBlueprint120';
-import { getTemplateSpecById, getTemplateSpecsSummary } from '../lib/templateSpecs';
-import { compileCanonicalBlueprint, compileTemplateById } from '../lib/blueprintCompiler';
+} from '../lib/blueprint/blueprintConverter';
+import { convertTemplateToCanonical120 } from '../lib/blueprint/canonicalBlueprint120';
+import { getTemplateSpecById, getTemplateSpecsSummary } from '../lib/blueprint/templateSpecs';
+import { compileCanonicalBlueprint, compileTemplateById } from '../lib/deployment/blueprintCompiler';
 
 const FromTemplateBodySchema = z.object({
   templateId: z.string().min(1),
