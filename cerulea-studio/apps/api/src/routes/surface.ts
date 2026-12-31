@@ -84,7 +84,7 @@ const surfaceRoute: FastifyPluginAsync = async (app) => {
     const requiredScope =
       method === 'DELETE' ? 'delete' : method === 'POST' || method === 'PUT' || method === 'PATCH' ? 'write' : 'read';
 
-    const check = verifyAccessKey({
+    const check = await verifyAccessKey({
       rawKey,
       projectId,
       requiredScope,
@@ -358,7 +358,7 @@ const surfaceRoute: FastifyPluginAsync = async (app) => {
       const split = splitRecordByStorage(data, storageMap[collection.toLowerCase()]);
 
       // Atomic on-chain routing: if any field is marked OnChain, submit to chain first.
-      // If the chain write fails, nothing is saved to local SQLite.
+      // If the chain write fails, nothing is saved to PostgreSQL.
       let onChainReceipt: {
         txHash: string;
         blockHash: string;
@@ -436,9 +436,9 @@ const surfaceRoute: FastifyPluginAsync = async (app) => {
         createdAt: now,
       });
 
-      // OPS-002: mirror live record into per-project SQLite collection table
+      // OPS-002: mirror live record into per-project PostgreSQL collection table
       try {
-        upsertProjectDbRecord(dep.projectId, collection, recordKey, split.localDbPayload, actor);
+        await upsertProjectDbRecord(dep.projectId, collection, recordKey, split.localDbPayload, actor);
       } catch {
         /* non-fatal mirror */
       }
@@ -556,7 +556,7 @@ const surfaceRoute: FastifyPluginAsync = async (app) => {
       });
 
       try {
-        upsertProjectDbRecord(dep.projectId, collection, key, split.localDbPayload, actor);
+        await upsertProjectDbRecord(dep.projectId, collection, key, split.localDbPayload, actor);
       } catch {
         /* non-fatal mirror */
       }
@@ -609,7 +609,7 @@ const surfaceRoute: FastifyPluginAsync = async (app) => {
       });
 
       try {
-        deleteProjectDbRecord(dep.projectId, collection, key);
+        await deleteProjectDbRecord(dep.projectId, collection, key);
       } catch {
         /* non-fatal mirror */
       }
@@ -656,11 +656,11 @@ const surfaceRoute: FastifyPluginAsync = async (app) => {
     },
   );
 
-  // ── Inspect per-project dynamic SQLite DB (OPS-002) ────────────────────────
+  // ── Inspect per-project dynamic PostgreSQL schema (OPS-002) ─────────────────
   app.get<{ Params: { projectId: string }; Querystring: { table?: string } }>(
     '/v1/projects/:projectId/db',
     async (req) => {
-      const info = inspectProjectDb(req.params.projectId, req.query.table);
+      const info = await inspectProjectDb(req.params.projectId, req.query.table);
       return { ok: true, projectId: req.params.projectId, ...info };
     },
   );

@@ -307,18 +307,9 @@ pub const VERSION: RuntimeVersion = RuntimeVersion {
 - **Maximum Block Weight**: Optimized for transaction throughput
 - **Maximum Block Length**: Adjustable based on network capacity
 
-### Balance and Economic Parameters
+### Monetary Model
 
-```rust
-// Base monetary units
-pub const UNIT: Balance = 1_000_000_000_000;           // 1 CBC token
-pub const MILLIUNIT: Balance = 1_000_000_000;          // 0.001 CBC
-pub const MICROUNIT: Balance = 1_000_000;              // 0.000001 CBC
-
-// Economic parameters
-pub const EXISTENTIAL_DEPOSIT: Balance = MILLIUNIT;    // Minimum account balance
-pub const DOLLARS: Balance = UNIT;                     // 1 CBC = 1 DOLLAR equivalent
-```
+Cerulea carries no native token (`CHN-078`). Fee payment and currency hooks in the runtime use no-op implementations (`NoopCurrency` / `NoopChargeTransaction`).
 
 ### Consensus Parameters
 
@@ -327,10 +318,6 @@ pub const DOLLARS: Balance = UNIT;                     // 1 CBC = 1 DOLLAR equiv
 pub const EPOCH_DURATION: u32 = 600;                   // 600 slots per epoch (1 hour)
 pub const MIN_VALIDATORS: u32 = 4;                     // Minimum validator count
 pub const MAX_VALIDATORS: u32 = 100;                   // Maximum validator count
-
-// Trust Score Weights
-pub const POS_WEIGHT: u64 = 65;                        // 65% weight for PoS
-pub const POI_WEIGHT: u64 = 35;                        // 35% weight for PoI
 ```
 
 ### Check Runtime Version
@@ -366,13 +353,7 @@ The runtime integrates a comprehensive set of pallets for complete blockchain fu
    - **APIs**: Current timestamp, minimum period validation
    - **Integration**: Used by consensus for slot timing
 
-#### 3. **Balances (`pallet_balances`)**
-   - **Purpose**: Account balance management and token transfers
-   - **Features**: Free/reserved balance tracking, existential deposits
-   - **APIs**: Balance queries, transfer operations, account existence
-   - **Start values**: 1 MILLIUNIT existential deposit, dust handling
-
-#### 4. **Transaction Payment (`pallet_transaction_payment`)**
+#### 3. **Transaction Payment (`pallet_transaction_payment`)**
    - **Purpose**: Transaction fee handling and weight-based pricing
    - **Features**: Dynamic fee calculation, tip support, fee estimation
    - **APIs**: Fee calculation, payment info, next fee multiplier

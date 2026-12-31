@@ -1,7 +1,22 @@
+//! Chain specification builders for `cerulea-node`.
+//!
+//! Defines the shared chain properties (`tokenDecimals = 12` per `CHN-078`,
+//! `ss58Format = 42`, and `protocolId = "cerulea"` — Cerulea runs with no
+//! native token) and builds four chain specs from the runtime WASM binary:
+//!
+//! - [`development_chain_spec`]: single-node development chain (`DEV_RUNTIME_PRESET`).
+//! - [`local_chain_spec`]: local multi-node testnet (`LOCAL_TESTNET_RUNTIME_PRESET`).
+//! - [`public_access_chain_spec`]: live public-access network, gated by
+//!   `CERULEA_CONTROL_PLANE_KEY`.
+//! - [`private_chain_spec`]: live single-organisation private network, gated by
+//!   `CERULEA_CONTROL_PLANE_KEY`.
+//!
+//! Live deployment specs go through [`deployment_chain_spec`] and refuse to
+//! build without a valid, non-development control-plane licence key.
+
 use cerulea_runtime::WASM_BINARY;
 use sc_chain_spec::Properties;
 use sc_service::ChainType;
-use serde::{Deserialize, Serialize};
 
 // Chain constants (Cerulea operates with no token; decimals remain at twelve per CHN-078)
 pub const TOKEN_DECIMALS: u8 = 12;
@@ -9,28 +24,12 @@ pub const PROTOCOL_ID: &str = "cerulea";
 
 pub type ChainSpec = sc_service::GenericChainSpec;
 
-/// Chain metadata structure containing Cerulea-specific parameters
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ChainMetadata {
-    pub cerulea_epoch_length: u32,
-    pub cerulea_validator_count: u32,
-}
-
 /// Returns chain properties
 pub fn chain_properties() -> Properties {
     let mut properties = Properties::new();
     properties.insert("tokenDecimals".into(), TOKEN_DECIMALS.into());
     properties.insert("ss58Format".into(), 42.into());
     properties
-}
-
-/// Returns chain metadata with Cerulea-specific parameters
-#[allow(dead_code)]
-pub fn chain_metadata() -> ChainMetadata {
-    ChainMetadata {
-        cerulea_epoch_length: 100,
-        cerulea_validator_count: 10,
-    }
 }
 
 pub fn development_chain_spec() -> Result<ChainSpec, String> {

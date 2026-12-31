@@ -1,17 +1,27 @@
-import { sqliteTable, text, integer, real, uniqueIndex, index } from 'drizzle-orm/sqlite-core';
+import {
+  pgTable,
+  serial,
+  text,
+  integer,
+  bigint,
+  doublePrecision,
+  boolean,
+  uniqueIndex,
+  index,
+} from 'drizzle-orm/pg-core';
 
 // ── Blocks ────────────────────────────────────────────────────────────────────
-export const blocks = sqliteTable(
+export const blocks = pgTable(
   'blocks',
   {
-    id:             integer('id').primaryKey({ autoIncrement: true }),
+    id:             serial('id').primaryKey(),
     chain:          text('chain').notNull(),
     number:         integer('number').notNull(),
     hash:           text('hash').notNull(),
     parentHash:     text('parent_hash').notNull().default(''),
     stateRoot:      text('state_root').notNull().default(''),
     extrinsicsRoot: text('extrinsics_root').notNull().default(''),
-    timestampMs:    integer('timestamp_ms').notNull().default(0),
+    timestampMs:    bigint('timestamp_ms', { mode: 'number' }).notNull().default(0),
     author:         text('author'),
     txCount:        integer('tx_count').notNull().default(0),
     blockTimeMs:    integer('block_time_ms'),
@@ -26,16 +36,16 @@ export const blocks = sqliteTable(
 );
 
 // ── Extrinsics ────────────────────────────────────────────────────────────────
-export const extrinsics = sqliteTable(
+export const extrinsics = pgTable(
   'extrinsics',
   {
-    id:           integer('id').primaryKey({ autoIncrement: true }),
+    id:           serial('id').primaryKey(),
     chain:        text('chain').notNull(),
     hash:         text('hash').notNull(),
     blockNumber:  integer('block_number').notNull(),
     blockHash:    text('block_hash').notNull(),
     indexInBlock: integer('index_in_block').notNull().default(0),
-    timestampMs:  integer('timestamp_ms').notNull().default(0),
+    timestampMs:  bigint('timestamp_ms', { mode: 'number' }).notNull().default(0),
     fromAddress:  text('from_address'),
     toAddress:    text('to_address'),
     value:        text('value').notNull().default('0'),
@@ -49,28 +59,28 @@ export const extrinsics = sqliteTable(
     eventsJson:   text('events_json'),   // JSON string
   },
   (t) => ({
-    uniqChainHash:   uniqueIndex('extrinsics_chain_hash_uniq').on(t.chain, t.hash),
-    idxChainBlock:   index('extrinsics_chain_block_idx').on(t.chain, t.blockNumber),
-    idxChainFrom:    index('extrinsics_chain_from_idx').on(t.chain, t.fromAddress),
-    idxChainTo:      index('extrinsics_chain_to_idx').on(t.chain, t.toAddress),
-    idxChainStatus:  index('extrinsics_chain_status_idx').on(t.chain, t.status),
+    uniqChainHash:  uniqueIndex('extrinsics_chain_hash_uniq').on(t.chain, t.hash),
+    idxChainBlock:  index('extrinsics_chain_block_idx').on(t.chain, t.blockNumber),
+    idxChainFrom:   index('extrinsics_chain_from_idx').on(t.chain, t.fromAddress),
+    idxChainTo:     index('extrinsics_chain_to_idx').on(t.chain, t.toAddress),
+    idxChainStatus: index('extrinsics_chain_status_idx').on(t.chain, t.status),
   })
 );
 
 // ── Accounts ──────────────────────────────────────────────────────────────────
-export const accounts = sqliteTable(
+export const accounts = pgTable(
   'accounts',
   {
-    id:              integer('id').primaryKey({ autoIncrement: true }),
+    id:              serial('id').primaryKey(),
     chain:           text('chain').notNull(),
     address:         text('address').notNull(),
     evmAddress:      text('evm_address'),
     freeBalance:     text('free_balance').notNull().default('0'),
     reservedBalance: text('reserved_balance').notNull().default('0'),
     nonce:           integer('nonce').notNull().default(0),
-    isContract:      integer('is_contract', { mode: 'boolean' }).notNull().default(false),
+    isContract:      boolean('is_contract').notNull().default(false),
     lastSeenBlock:   integer('last_seen_block'),
-    updatedAt:       integer('updated_at'),
+    updatedAt:       bigint('updated_at', { mode: 'number' }),
   },
   (t) => ({
     uniqChainAddr: uniqueIndex('accounts_chain_address_uniq').on(t.chain, t.address),
@@ -78,21 +88,21 @@ export const accounts = sqliteTable(
 );
 
 // ── Validators ────────────────────────────────────────────────────────────────
-export const validators = sqliteTable(
+export const validators = pgTable(
   'validators',
   {
-    id:             integer('id').primaryKey({ autoIncrement: true }),
+    id:             serial('id').primaryKey(),
     chain:          text('chain').notNull(),
     address:        text('address').notNull(),
     identity:       text('identity'),
-    commission:     real('commission').notNull().default(0),
+    commission:     doublePrecision('commission').notNull().default(0),
     totalStake:     text('total_stake').notNull().default('0'),
     ownStake:       text('own_stake').notNull().default('0'),
     blocksProduced: integer('blocks_produced').notNull().default(0),
-    uptimePct:      real('uptime_pct').notNull().default(100),
-    isActive:       integer('is_active', { mode: 'boolean' }).notNull().default(false),
-    isElected:      integer('is_elected', { mode: 'boolean' }).notNull().default(false),
-    updatedAt:      integer('updated_at'),
+    uptimePct:      doublePrecision('uptime_pct').notNull().default(100),
+    isActive:       boolean('is_active').notNull().default(false),
+    isElected:      boolean('is_elected').notNull().default(false),
+    updatedAt:      bigint('updated_at', { mode: 'number' }),
   },
   (t) => ({
     uniqChainAddr: uniqueIndex('validators_chain_address_uniq').on(t.chain, t.address),
@@ -100,10 +110,10 @@ export const validators = sqliteTable(
 );
 
 // ── Contracts ─────────────────────────────────────────────────────────────────
-export const contracts = sqliteTable(
+export const contracts = pgTable(
   'contracts',
   {
-    id:              integer('id').primaryKey({ autoIncrement: true }),
+    id:              serial('id').primaryKey(),
     chain:           text('chain').notNull(),
     address:         text('address').notNull(),
     deployerAddress: text('deployer_address'),
@@ -111,11 +121,11 @@ export const contracts = sqliteTable(
     deployBlock:     integer('deploy_block'),
     bytecode:        text('bytecode'),
     abi:             text('abi'),           // JSON string
-    isVerified:      integer('is_verified', { mode: 'boolean' }).notNull().default(false),
+    isVerified:      boolean('is_verified').notNull().default(false),
     sourceCode:      text('source_code'),
     compilerVersion: text('compiler_version'),
     contractName:    text('contract_name'),
-    updatedAt:       integer('updated_at'),
+    updatedAt:       bigint('updated_at', { mode: 'number' }),
   },
   (t) => ({
     uniqChainAddr: uniqueIndex('contracts_chain_address_uniq').on(t.chain, t.address),
@@ -123,10 +133,10 @@ export const contracts = sqliteTable(
 );
 
 // ── Installed Project Modules ─────────────────────────────────────────────────
-export const projectModules = sqliteTable(
+export const projectModules = pgTable(
   'project_modules',
   {
-    id:         integer('id').primaryKey({ autoIncrement: true }),
+    id:         serial('id').primaryKey(),
     projectId:  text('project_id').notNull(),
     moduleId:   text('module_id').notNull(),
     rustCrate:  text('rust_crate').notNull(),
@@ -134,8 +144,8 @@ export const projectModules = sqliteTable(
     category:   text('category').notNull(),
     paramsJson: text('params_json').notNull().default('{}'),
     status:     text('status').notNull().default('installed'),
-    createdAt:  integer('created_at').notNull(),
-    updatedAt:  integer('updated_at').notNull(),
+    createdAt:  bigint('created_at', { mode: 'number' }).notNull(),
+    updatedAt:  bigint('updated_at', { mode: 'number' }).notNull(),
   },
   (t) => ({
     uniqProjMod: uniqueIndex('project_modules_proj_mod_uniq').on(t.projectId, t.moduleId),
@@ -144,18 +154,18 @@ export const projectModules = sqliteTable(
 );
 
 // ── Persistent Module State Records ───────────────────────────────────────────
-export const moduleStateRecords = sqliteTable(
+export const moduleStateRecords = pgTable(
   'module_state_records',
   {
-    id:         integer('id').primaryKey({ autoIncrement: true }),
+    id:         serial('id').primaryKey(),
     projectId:  text('project_id').notNull(),
     moduleId:   text('module_id').notNull(),
     collection: text('collection').notNull(),
     recordId:   text('record_id').notNull(),
     dataJson:   text('data_json').notNull(),
     actor:      text('actor').notNull().default('system'),
-    createdAt:  integer('created_at').notNull(),
-    updatedAt:  integer('updated_at').notNull(),
+    createdAt:  bigint('created_at', { mode: 'number' }).notNull(),
+    updatedAt:  bigint('updated_at', { mode: 'number' }).notNull(),
   },
   (t) => ({
     uniqRecord: index('module_state_proj_mod_col_idx').on(t.projectId, t.moduleId, t.collection),
@@ -164,16 +174,16 @@ export const moduleStateRecords = sqliteTable(
 );
 
 // ── Append-Only Module Audit Events ───────────────────────────────────────────
-export const moduleEvents = sqliteTable(
+export const moduleEvents = pgTable(
   'module_events',
   {
-    id:          integer('id').primaryKey({ autoIncrement: true }),
+    id:          serial('id').primaryKey(),
     projectId:   text('project_id').notNull(),
     moduleId:    text('module_id').notNull(),
     action:      text('action').notNull(),
     actor:       text('actor').notNull().default('system'),
     payloadJson: text('payload_json').notNull().default('{}'),
-    createdAt:   integer('created_at').notNull(),
+    createdAt:   bigint('created_at', { mode: 'number' }).notNull(),
   },
   (t) => ({
     idxProjMod: index('module_events_proj_mod_idx').on(t.projectId, t.moduleId),
@@ -181,10 +191,10 @@ export const moduleEvents = sqliteTable(
 );
 
 // ── Compiled Blueprint Deployments (SRS API-033 / API-037) ───────────────────
-export const deployments = sqliteTable(
+export const deployments = pgTable(
   'deployments',
   {
-    id:            integer('id').primaryKey({ autoIncrement: true }),
+    id:            serial('id').primaryKey(),
     deploymentId:  text('deployment_id').notNull(),
     projectId:     text('project_id').notNull(),
     blueprintHash: text('blueprint_hash').notNull(),
@@ -193,8 +203,8 @@ export const deployments = sqliteTable(
     manifestJson:  text('manifest_json').notNull(),
     substrate:     text('substrate').notNull().default('native'),
     status:        text('status').notNull().default('active'),
-    createdAt:     integer('created_at').notNull(),
-    updatedAt:     integer('updated_at').notNull(),
+    createdAt:     bigint('created_at', { mode: 'number' }).notNull(),
+    updatedAt:     bigint('updated_at', { mode: 'number' }).notNull(),
   },
   (t) => ({
     uniqDeploymentId: uniqueIndex('deployments_deployment_id_uniq').on(t.deploymentId),
@@ -203,18 +213,18 @@ export const deployments = sqliteTable(
 );
 
 // ── Generated Surface Collection Records (SRS API-075 / API-080) ─────────────
-export const surfaceRecords = sqliteTable(
+export const surfaceRecords = pgTable(
   'surface_records',
   {
-    id:           integer('id').primaryKey({ autoIncrement: true }),
+    id:           serial('id').primaryKey(),
     deploymentId: text('deployment_id').notNull(),
     collection:   text('collection').notNull(),
     recordKey:    text('record_key').notNull(),
     recordHash:   text('record_hash').notNull(),
     dataJson:     text('data_json').notNull(),
     actor:        text('actor').notNull().default('system'),
-    createdAt:    integer('created_at').notNull(),
-    updatedAt:    integer('updated_at').notNull(),
+    createdAt:    bigint('created_at', { mode: 'number' }).notNull(),
+    updatedAt:    bigint('updated_at', { mode: 'number' }).notNull(),
   },
   (t) => ({
     uniqDeployColKey: uniqueIndex('surface_records_uniq').on(t.deploymentId, t.collection, t.recordKey),
@@ -223,7 +233,7 @@ export const surfaceRecords = sqliteTable(
 );
 
 // ── Managed Private Chains (SRS API-039 / API-042 / API-043) ──────────────────
-export const managedChains = sqliteTable(
+export const managedChains = pgTable(
   'managed_chains',
   {
     deploymentId:   text('deployment_id').primaryKey(),
@@ -242,8 +252,8 @@ export const managedChains = sqliteTable(
     pidsJson:       text('pids_json').notNull().default('[]'),
     validatorCount: integer('validator_count').notNull().default(1),
     status:         text('status').notNull().default('provisioning'),
-    createdAt:      integer('created_at').notNull(),
-    updatedAt:      integer('updated_at').notNull(),
+    createdAt:      bigint('created_at', { mode: 'number' }).notNull(),
+    updatedAt:      bigint('updated_at', { mode: 'number' }).notNull(),
   },
   (t) => ({
     idxProj: index('managed_chains_project_idx').on(t.projectId),
@@ -251,7 +261,7 @@ export const managedChains = sqliteTable(
 );
 
 // ── 7-Stage Deployment Runs (SRS API-037 / API-041) ───────────────────────────
-export const deploymentRuns = sqliteTable(
+export const deploymentRuns = pgTable(
   'deployment_runs',
   {
     deploymentId:      text('deployment_id').primaryKey(),
@@ -265,24 +275,24 @@ export const deploymentRuns = sqliteTable(
     rpcUrl:            text('rpc_url').notNull().default(''),
     healthJson:        text('health_json').notNull().default('{}'),
     logsJson:          text('logs_json').notNull().default('[]'),
-    startedAt:         integer('started_at').notNull(),
-    endedAt:           integer('ended_at'),
+    startedAt:         bigint('started_at', { mode: 'number' }).notNull(),
+    endedAt:           bigint('ended_at', { mode: 'number' }),
   },
   (t) => ({
     idxProj: index('deployment_runs_project_idx').on(t.projectId),
   })
 );
 
-export const deploymentStages = sqliteTable(
+export const deploymentStages = pgTable(
   'deployment_stages',
   {
-    id:           integer('id').primaryKey({ autoIncrement: true }),
+    id:           serial('id').primaryKey(),
     deploymentId: text('deployment_id').notNull(),
     stageNumber:  integer('stage_number').notNull(),
     name:         text('name').notNull(),
     status:       text('status').notNull().default('pending'),
-    startedAt:    integer('started_at'),
-    endedAt:      integer('ended_at'),
+    startedAt:    bigint('started_at', { mode: 'number' }),
+    endedAt:      bigint('ended_at', { mode: 'number' }),
     detail:       text('detail').notNull().default(''),
     error:        text('error'),
   },
@@ -292,32 +302,32 @@ export const deploymentStages = sqliteTable(
 );
 
 // ── Step 1 Foundation & Step 3 DB Schema ──────────────────────────────────────
-export const projectFoundations = sqliteTable('project_foundations', {
-  projectId:      text('project_id').primaryKey(),
-  name:           text('name').notNull().default(''),
-  description:    text('description').notNull().default(''),
-  division:       text('division').notNull().default('dapp'),
-  projectType:    text('project_type').notNull().default('dapp'),
-  visibility:     text('visibility').notNull().default('public'),
-  targetMode:     text('target_mode').notNull().default('existing_network'),
-  legacyMode:     text('legacy_mode').notNull().default('none'),
-  templatesJson:  text('templates_json').notNull().default('[]'),
-  chainJson:      text('chain_json').notNull().default('{}'),
-  updatedAt:      integer('updated_at').notNull(),
+export const projectFoundations = pgTable('project_foundations', {
+  projectId:     text('project_id').primaryKey(),
+  name:          text('name').notNull().default(''),
+  description:   text('description').notNull().default(''),
+  division:      text('division').notNull().default('dapp'),
+  projectType:   text('project_type').notNull().default('dapp'),
+  visibility:    text('visibility').notNull().default('public'),
+  targetMode:    text('target_mode').notNull().default('existing_network'),
+  legacyMode:    text('legacy_mode').notNull().default('none'),
+  templatesJson: text('templates_json').notNull().default('[]'),
+  chainJson:     text('chain_json').notNull().default('{}'),
+  updatedAt:     bigint('updated_at', { mode: 'number' }).notNull(),
 });
 
-export const projectSchemas = sqliteTable('project_schemas', {
+export const projectSchemas = pgTable('project_schemas', {
   projectId:       text('project_id').primaryKey(),
   entitiesJson:    text('entities_json').notNull().default('[]'),
   rolesJson:       text('roles_json').notNull().default('[]'),
   permissionsJson: text('permissions_json').notNull().default('[]'),
   logicJson:       text('logic_json').notNull().default('[]'),
   summaryJson:     text('summary_json').notNull().default('{}'),
-  updatedAt:       integer('updated_at').notNull(),
+  updatedAt:       bigint('updated_at', { mode: 'number' }).notNull(),
 });
 
 // ── Step 4 Economics / Monetization & Encrypted Provider Secrets (STU-074..082)
-export const projectEconomics = sqliteTable('project_economics', {
+export const projectEconomics = pgTable('project_economics', {
   projectId:      text('project_id').primaryKey(),
   division:       text('division').notNull().default('dapp'),
   profileId:      text('profile_id').notNull().default('balanced'),
@@ -327,20 +337,20 @@ export const projectEconomics = sqliteTable('project_economics', {
   feesJson:       text('fees_json').notNull().default('{}'),
   complianceJson: text('compliance_json').notNull().default('{}'),
   governanceJson: text('governance_json').notNull().default('{}'),
-  updatedAt:      integer('updated_at').notNull(),
+  updatedAt:      bigint('updated_at', { mode: 'number' }).notNull(),
 });
 
-export const projectIntegrations = sqliteTable(
+export const projectIntegrations = pgTable(
   'project_integrations',
   {
-    id:            integer('id').primaryKey({ autoIncrement: true }),
+    id:            serial('id').primaryKey(),
     projectId:     text('project_id').notNull(),
     integrationId: text('integration_id').notNull(),
     category:      text('category').notNull(),
     enabled:       integer('enabled').notNull().default(0),
     environment:   text('environment').notNull().default('dev'),
     settingsJson:  text('settings_json').notNull().default('{}'),
-    updatedAt:     integer('updated_at').notNull(),
+    updatedAt:     bigint('updated_at', { mode: 'number' }).notNull(),
   },
   (t) => ({
     uniqProjInteg: uniqueIndex('project_integrations_proj_integ_uniq').on(t.projectId, t.integrationId),
@@ -348,17 +358,17 @@ export const projectIntegrations = sqliteTable(
   })
 );
 
-export const projectSecrets = sqliteTable(
+export const projectSecrets = pgTable(
   'project_secrets',
   {
-    id:            integer('id').primaryKey({ autoIncrement: true }),
+    id:            serial('id').primaryKey(),
     projectId:     text('project_id').notNull(),
     provider:      text('provider').notNull(),
     ciphertextB64: text('ciphertext_b64').notNull(),
     ivB64:         text('iv_b64').notNull(),
     authTagB64:    text('auth_tag_b64').notNull(),
     last4:         text('last4').notNull().default(''),
-    updatedAt:     integer('updated_at').notNull(),
+    updatedAt:     bigint('updated_at', { mode: 'number' }).notNull(),
   },
   (t) => ({
     uniqProjProvider: uniqueIndex('project_secrets_proj_provider_uniq').on(t.projectId, t.provider),
@@ -366,21 +376,8 @@ export const projectSecrets = sqliteTable(
   })
 );
 
-export type Block             = typeof blocks.$inferSelect;
-export type Extrinsic         = typeof extrinsics.$inferSelect;
-export type Account           = typeof accounts.$inferSelect;
-export type Validator         = typeof validators.$inferSelect;
-export type Contract          = typeof contracts.$inferSelect;
-export type ProjectModule     = typeof projectModules.$inferSelect;
-export type ModuleStateRecord = typeof moduleStateRecords.$inferSelect;
-export type ModuleEvent       = typeof moduleEvents.$inferSelect;
-export type Deployment        = typeof deployments.$inferSelect;
-export type SurfaceRecord     = typeof surfaceRecords.$inferSelect;
-export type ManagedChain      = typeof managedChains.$inferSelect;
-export type DeploymentRun     = typeof deploymentRuns.$inferSelect;
-export type DeploymentStage   = typeof deploymentStages.$inferSelect;
 // ── Scoped Access Keys (API-082 / DSH-009 / STU-136) ─────────────────────────
-export const accessKeys = sqliteTable(
+export const accessKeys = pgTable(
   'access_keys',
   {
     id:              text('id').primaryKey(),
@@ -391,12 +388,12 @@ export const accessKeys = sqliteTable(
     keyHash:         text('key_hash').notNull(),
     scopesJson:      text('scopes_json').notNull().default('["*"]'),
     rateLimitPerMin: integer('rate_limit_per_min').notNull().default(120),
-    expiresAt:       integer('expires_at'),
-    revokedAt:       integer('revoked_at'),
+    expiresAt:       bigint('expires_at', { mode: 'number' }),
+    revokedAt:       bigint('revoked_at', { mode: 'number' }),
     usageCount:      integer('usage_count').notNull().default(0),
-    lastUsedAt:      integer('last_used_at'),
-    createdAt:       integer('created_at').notNull(),
-    updatedAt:       integer('updated_at').notNull(),
+    lastUsedAt:      bigint('last_used_at', { mode: 'number' }),
+    createdAt:       bigint('created_at', { mode: 'number' }).notNull(),
+    updatedAt:       bigint('updated_at', { mode: 'number' }).notNull(),
   },
   (t) => ({
     uniqKeyHash: uniqueIndex('access_keys_hash_uniq').on(t.keyHash),
@@ -405,6 +402,19 @@ export const accessKeys = sqliteTable(
   })
 );
 
+export type Block              = typeof blocks.$inferSelect;
+export type Extrinsic          = typeof extrinsics.$inferSelect;
+export type Account            = typeof accounts.$inferSelect;
+export type Validator          = typeof validators.$inferSelect;
+export type Contract           = typeof contracts.$inferSelect;
+export type ProjectModule      = typeof projectModules.$inferSelect;
+export type ModuleStateRecord  = typeof moduleStateRecords.$inferSelect;
+export type ModuleEvent        = typeof moduleEvents.$inferSelect;
+export type Deployment         = typeof deployments.$inferSelect;
+export type SurfaceRecord      = typeof surfaceRecords.$inferSelect;
+export type ManagedChain       = typeof managedChains.$inferSelect;
+export type DeploymentRun      = typeof deploymentRuns.$inferSelect;
+export type DeploymentStage    = typeof deploymentStages.$inferSelect;
 export type AccessKeyRecord    = typeof accessKeys.$inferSelect;
 export type ProjectFoundation  = typeof projectFoundations.$inferSelect;
 export type ProjectSchema      = typeof projectSchemas.$inferSelect;

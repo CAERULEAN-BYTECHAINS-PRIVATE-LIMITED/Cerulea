@@ -56,12 +56,12 @@ export interface VerifyKeyResult {
   scopes?: string[];
 }
 
-export function verifyAccessKey(input: {
+export async function verifyAccessKey(input: {
   rawKey: string;
   projectId?: string | null;
   requiredScope?: string;
   collection?: string;
-}): VerifyKeyResult {
+}): Promise<VerifyKeyResult> {
   const raw = (input.rawKey || '').trim();
   if (!raw) {
     return { ok: false, status: 401, code: 'MISSING_KEY', error: 'API key is required.' };
@@ -69,7 +69,7 @@ export function verifyAccessKey(input: {
 
   const db = getDb();
   const keyHash = hashAccessKey(raw);
-  const row = db.select().from(accessKeys).where(eq(accessKeys.keyHash, keyHash)).get();
+  const [row] = await db.select().from(accessKeys).where(eq(accessKeys.keyHash, keyHash));
   if (!row) {
     return { ok: false, status: 401, code: 'INVALID_KEY', error: 'Invalid API key.' };
   }
@@ -115,10 +115,9 @@ export function verifyAccessKey(input: {
   }
 
   // Update usage count & last used timestamp
-  db.update(accessKeys)
+  await db.update(accessKeys)
     .set({ usageCount: (row.usageCount || 0) + 1, lastUsedAt: now, updatedAt: now })
-    .where(eq(accessKeys.id, row.id))
-    .run();
+    .where(eq(accessKeys.id, row.id));
 
   return { ok: true, status: 200, keyId: row.id, projectId: row.projectId, scopes };
 }

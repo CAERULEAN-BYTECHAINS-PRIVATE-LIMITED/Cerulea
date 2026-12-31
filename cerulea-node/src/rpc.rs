@@ -1,3 +1,14 @@
+//! Core JSON-RPC server assembly and DCF/system RPC methods for `cerulea-node`.
+//!
+//! Wires together Substrate's standard RPC modules (`system`,
+//! `transaction_payment`), Cerulea's rate limiter and security config
+//! ([`RateLimiter`], [`RpcSecurityConfig`]), and the DCF/validator/consensus
+//! RPC methods (epoch, validator profiles, participation, finality, and fork
+//! reports).
+//!
+//! The read-only `cerulea_*` platform surface used by Explorer, Dashboard, and
+//! Cerulea APIs lives separately in [`crate::platform_rpc`].
+
 #![allow(dead_code, missing_docs)]
 
 use std::collections::HashMap;

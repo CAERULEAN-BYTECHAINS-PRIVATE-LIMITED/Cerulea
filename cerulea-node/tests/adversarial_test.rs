@@ -1862,7 +1862,7 @@ fn early_rank_three_block_published_in_the_rank_one_window_fails_import() {
     assert!(ARRIVAL_ALLOWANCE_MS < network.policy.rank_timeout_ms);
 
     // The import queue runs the arrival check on every block it imports.
-    let import_queue = include_str!("../src/cerulea-consensus/src/import_queue.rs");
+    let import_queue = include_str!("../../cerulea-consensus/src/import_queue.rs");
     assert!(
         import_queue
             .contains("verify_seal_on_arrival(header, &seal, &context, &registry, arrival_ms)"),

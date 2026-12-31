@@ -18,11 +18,11 @@ const schemaRoute: FastifyPluginAsync = async (app) => {
     '/v1/projects/:projectId/schema',
     async (req) => {
       const db = getDb();
-      const row = db
+      const row = (await db
         .select()
         .from(projectSchemas)
         .where(eq(projectSchemas.projectId, req.params.projectId))
-        .get();
+        )[0];
 
       if (!row) {
         return {
@@ -71,7 +71,7 @@ const schemaRoute: FastifyPluginAsync = async (app) => {
       const now = Date.now();
       const actor = d.actor ?? 'studio';
 
-      db.insert(projectSchemas)
+      await db.insert(projectSchemas)
         .values({
           projectId,
           entitiesJson: JSON.stringify(d.entities),
@@ -92,9 +92,9 @@ const schemaRoute: FastifyPluginAsync = async (app) => {
             updatedAt: now,
           },
         })
-        .run();
+        ;
 
-      db.insert(moduleEvents)
+      await db.insert(moduleEvents)
         .values({
           projectId,
           moduleId: 'schema',
@@ -103,7 +103,7 @@ const schemaRoute: FastifyPluginAsync = async (app) => {
           payloadJson: JSON.stringify(summary),
           createdAt: now,
         })
-        .run();
+        ;
 
       return {
         ok: true,

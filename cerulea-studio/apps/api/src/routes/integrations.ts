@@ -58,13 +58,13 @@ const integrationsRoute: FastifyPluginAsync = async (app) => {
       const db = getDb();
       const { projectId } = req.params;
 
-      const rows = db
+      const rows = (await db
         .select()
         .from(projectIntegrations)
         .where(eq(projectIntegrations.projectId, projectId))
-        .all();
+        );
 
-      const secrets = db
+      const secrets = (await db
         .select({
           provider: projectSecrets.provider,
           last4: projectSecrets.last4,
@@ -72,7 +72,7 @@ const integrationsRoute: FastifyPluginAsync = async (app) => {
         })
         .from(projectSecrets)
         .where(and(eq(projectSecrets.projectId, projectId), like(projectSecrets.provider, 'integration:%')))
-        .all();
+        );
 
       const credsByInteg: Record<string, Record<string, { configured: true; last4: string; updatedAt: number }>> = {};
       for (const s of secrets) {
@@ -152,13 +152,13 @@ const integrationsRoute: FastifyPluginAsync = async (app) => {
             if (val.length > 0) {
               const provider = secretProviderKey(integrationId, k);
               const enc = encryptSecret(val);
-              db.insert(projectSecrets)
+              await db.insert(projectSecrets)
                 .values({ projectId, provider, ...enc, updatedAt: now })
                 .onConflictDoUpdate({
                   target: [projectSecrets.projectId, projectSecrets.provider],
                   set: { ...enc, updatedAt: now },
                 })
-                .run();
+                ;
               storedSecrets.push(provider);
             }
           } else {
@@ -166,7 +166,7 @@ const integrationsRoute: FastifyPluginAsync = async (app) => {
           }
         }
 
-        db.insert(projectIntegrations)
+        await db.insert(projectIntegrations)
           .values({
             projectId,
             integrationId,
@@ -186,7 +186,7 @@ const integrationsRoute: FastifyPluginAsync = async (app) => {
               updatedAt: now,
             },
           })
-          .run();
+          ;
 
         sanitizedConfigs[integrationId] = {
           category: meta.category,
@@ -198,7 +198,7 @@ const integrationsRoute: FastifyPluginAsync = async (app) => {
         };
       }
 
-      db.insert(moduleEvents)
+      await db.insert(moduleEvents)
         .values({
           projectId,
           moduleId: 'integrations',
@@ -211,7 +211,7 @@ const integrationsRoute: FastifyPluginAsync = async (app) => {
           }),
           createdAt: now,
         })
-        .run();
+        ;
 
       return {
         ok: true,
@@ -230,23 +230,23 @@ const integrationsRoute: FastifyPluginAsync = async (app) => {
       const db = getDb();
       const { projectId, integrationId } = req.params;
 
-      db.delete(projectIntegrations)
+      await db.delete(projectIntegrations)
         .where(
           and(
             eq(projectIntegrations.projectId, projectId),
             eq(projectIntegrations.integrationId, integrationId),
           ),
         )
-        .run();
+        ;
 
-      db.delete(projectSecrets)
+      await db.delete(projectSecrets)
         .where(
           and(
             eq(projectSecrets.projectId, projectId),
             like(projectSecrets.provider, `integration:${integrationId}:%`),
           ),
         )
-        .run();
+        ;
 
       return { ok: true, deleted: true, integrationId };
     },
@@ -298,7 +298,7 @@ const integrationsRoute: FastifyPluginAsync = async (app) => {
     '/v1/projects/:projectId/integrations/:integrationId/inbound',
     async (req, reply) => {
       const { projectId, integrationId } = req.params;
-      const loaded = loadDecryptedCredentials(projectId, integrationId);
+      const loaded = await loadDecryptedCredentials(projectId, integrationId);
       const secret = loaded.credentials.webhookSecret || loaded.credentials.secret || '';
       const rawBody = typeof req.body === 'string' ? req.body : JSON.stringify(req.body ?? {});
       const sigHeader = String(req.headers['x-cerulea-signature'] ?? '');

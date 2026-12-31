@@ -46,15 +46,15 @@ const txsRoute: FastifyPluginAsync = async (app) => {
     const where = and(...conditions)!;
 
     const [rows, totalRow] = await Promise.all([
-      db.select().from(extrinsics)
+      (await db.select().from(extrinsics)
         .where(where)
         .orderBy(desc(extrinsics.blockNumber), desc(extrinsics.indexInBlock))
         .limit(limit)
         .offset(offset)
-        .all(),
-      db.select({ count: sql<number>`COUNT(*)` }).from(extrinsics)
+        ),
+      (await db.select({ count: sql<number>`COUNT(*)` }).from(extrinsics)
         .where(where)
-        .get(),
+        )[0],
     ]);
 
     const items: ExtrinsicSummary[] = rows.map(rowToSummary);
@@ -68,9 +68,9 @@ const txsRoute: FastifyPluginAsync = async (app) => {
     const { hash } = req.params;
     const db = getDb();
 
-    const row = db.select().from(extrinsics)
+    const row = (await db.select().from(extrinsics)
       .where(and(eq(extrinsics.chain, chain), eq(extrinsics.hash, hash)))
-      .get();
+      )[0];
     if (!row) return reply.status(404).send({ message: `Transaction ${hash} not found` });
 
     return rowToDetail(row);

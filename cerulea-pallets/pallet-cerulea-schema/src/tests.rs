@@ -354,12 +354,11 @@ fn a_plan_removing_a_field_carries_no_reverse() {
             bounded(plan.encode())
         ));
         let name = name_of("parcel").expect("the name fits");
-        assert_ok!(Schema::apply_migration(
-            RuntimeOrigin::signed(STEWARD),
-            DEPLOYMENT,
-            name.clone(),
-            1
-        ));
+        assert_noop!(
+            Schema::apply_migration(RuntimeOrigin::signed(STEWARD), DEPLOYMENT, name.clone(), 1),
+            Error::<Test>::BreakingMigrationRequiresApproval
+        );
+        assert_ok!(Schema::run_migration(DEPLOYMENT, name.clone(), 1));
         assert_noop!(
             Schema::revert_migration(RuntimeOrigin::signed(STEWARD), DEPLOYMENT, name, 1),
             Error::<Test>::MigrationNotReversible

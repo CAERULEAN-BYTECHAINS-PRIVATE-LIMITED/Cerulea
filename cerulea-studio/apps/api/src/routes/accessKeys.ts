@@ -61,8 +61,8 @@ const accessKeysRoute: FastifyPluginAsync = async (app) => {
       if (req.query.includeRevoked !== 'true') conds.push(isNull(accessKeys.revokedAt));
 
       const rows = conds.length > 0
-        ? db.select().from(accessKeys).where(and(...conds)).orderBy(desc(accessKeys.createdAt)).all()
-        : db.select().from(accessKeys).orderBy(desc(accessKeys.createdAt)).all();
+        ? (await db.select().from(accessKeys).where(and(...conds)).orderBy(desc(accessKeys.createdAt)))
+        : (await db.select().from(accessKeys).orderBy(desc(accessKeys.createdAt)));
 
       return { ok: true, keys: rows.map(serializeKey) };
     },
@@ -86,7 +86,7 @@ const accessKeysRoute: FastifyPluginAsync = async (app) => {
     const { rawKey, keyPrefix, keyHash } = generateRawAccessKey();
 
     const db = getDb();
-    db.insert(accessKeys)
+    await db.insert(accessKeys)
       .values({
         id,
         projectId: d.projectId ?? null,
@@ -103,9 +103,9 @@ const accessKeysRoute: FastifyPluginAsync = async (app) => {
         createdAt: now,
         updatedAt: now,
       })
-      .run();
+      ;
 
-    db.insert(moduleEvents)
+    await db.insert(moduleEvents)
       .values({
         projectId: d.projectId ?? 'workspace',
         moduleId: 'access-keys',
@@ -114,9 +114,9 @@ const accessKeysRoute: FastifyPluginAsync = async (app) => {
         payloadJson: JSON.stringify({ keyId: id, name: d.name, scopes: d.scopes, rateLimitPerMin: d.rateLimitPerMin }),
         createdAt: now,
       })
-      .run();
+      ;
 
-    const saved = db.select().from(accessKeys).where(eq(accessKeys.id, id)).get()!;
+    const saved = (await db.select().from(accessKeys).where(eq(accessKeys.id, id)))[0]!;
     return reply.status(201).send({
       ok: true,
       key: {
@@ -130,7 +130,7 @@ const accessKeysRoute: FastifyPluginAsync = async (app) => {
   // ── POST /v1/access-keys/:id/rotate (DSH-009 / API-082) ────────────────────
   app.post<{ Params: { id: string } }>('/v1/access-keys/:id/rotate', async (req, reply) => {
     const db = getDb();
-    const existing = db.select().from(accessKeys).where(eq(accessKeys.id, req.params.id)).get();
+    const existing = (await db.select().from(accessKeys).where(eq(accessKeys.id, req.params.id)))[0];
     if (!existing) return reply.status(404).send({ ok: false, error: 'Access key not found.' });
     if (existing.revokedAt !== null) {
       return reply.status(400).send({ ok: false, error: 'Cannot rotate a revoked key.' });
@@ -138,12 +138,12 @@ const accessKeysRoute: FastifyPluginAsync = async (app) => {
 
     const now = Date.now();
     const { rawKey, keyPrefix, keyHash } = generateRawAccessKey();
-    db.update(accessKeys)
+    await db.update(accessKeys)
       .set({ keyPrefix, keyHash, updatedAt: now })
       .where(eq(accessKeys.id, existing.id))
-      .run();
+      ;
 
-    db.insert(moduleEvents)
+    await db.insert(moduleEvents)
       .values({
         projectId: existing.projectId ?? 'workspace',
         moduleId: 'access-keys',
@@ -152,9 +152,9 @@ const accessKeysRoute: FastifyPluginAsync = async (app) => {
         payloadJson: JSON.stringify({ keyId: existing.id }),
         createdAt: now,
       })
-      .run();
+      ;
 
-    const updated = db.select().from(accessKeys).where(eq(accessKeys.id, existing.id)).get()!;
+    const updated = (await db.select().from(accessKeys).where(eq(accessKeys.id, existing.id)))[0]!;
     return {
       ok: true,
       key: {
@@ -168,16 +168,16 @@ const accessKeysRoute: FastifyPluginAsync = async (app) => {
   // ── DELETE /v1/access-keys/:id (instant revoke, API-082) ───────────────────
   app.delete<{ Params: { id: string } }>('/v1/access-keys/:id', async (req, reply) => {
     const db = getDb();
-    const existing = db.select().from(accessKeys).where(eq(accessKeys.id, req.params.id)).get();
+    const existing = (await db.select().from(accessKeys).where(eq(accessKeys.id, req.params.id)))[0];
     if (!existing) return reply.status(404).send({ ok: false, error: 'Access key not found.' });
 
     const now = Date.now();
-    db.update(accessKeys)
+    await db.update(accessKeys)
       .set({ revokedAt: now, updatedAt: now })
       .where(eq(accessKeys.id, existing.id))
-      .run();
+      ;
 
-    db.insert(moduleEvents)
+    await db.insert(moduleEvents)
       .values({
         projectId: existing.projectId ?? 'workspace',
         moduleId: 'access-keys',
@@ -186,7 +186,7 @@ const accessKeysRoute: FastifyPluginAsync = async (app) => {
         payloadJson: JSON.stringify({ keyId: existing.id }),
         createdAt: now,
       })
-      .run();
+      ;
 
     return { ok: true, revoked: true, id: existing.id, revokedAt: new Date(now).toISOString() };
   });
@@ -197,7 +197,7 @@ const accessKeysRoute: FastifyPluginAsync = async (app) => {
     if (!parsed.success) {
       return reply.status(400).send({ ok: false, error: 'rawKey is required.' });
     }
-    const res = verifyAccessKey(parsed.data);
+    const res = await verifyAccessKey(parsed.data);
     return reply.status(res.status).send(res);
   });
 };

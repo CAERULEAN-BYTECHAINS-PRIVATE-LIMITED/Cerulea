@@ -1479,6 +1479,7 @@ fn genesis_seeds_five_validators() {
 
     crate::GenesisConfig::<Test> {
         initial_validator_keys: Vec::new(),
+        initial_validator_bls_keys: Vec::new(),
         initial_validator_weights: validators.clone(),
         strict_validation: true,
         validator_licence_key: None,
@@ -1523,6 +1524,7 @@ fn genesis_seeds_ten_validators() {
 
     crate::GenesisConfig::<Test> {
         initial_validator_keys: Vec::new(),
+        initial_validator_bls_keys: Vec::new(),
         initial_validator_weights: validators.clone(),
         strict_validation: true,
         validator_licence_key: None,
@@ -1560,6 +1562,7 @@ fn genesis_rejects_a_strict_spec_naming_no_validator() {
 
     crate::GenesisConfig::<Test> {
         initial_validator_keys: Vec::new(),
+        initial_validator_bls_keys: Vec::new(),
         initial_validator_weights: vec![],
         strict_validation: true,
         validator_licence_key: None,
@@ -1582,6 +1585,7 @@ fn genesis_accepts_an_open_spec_naming_no_validator() {
 
     crate::GenesisConfig::<Test> {
         initial_validator_keys: Vec::new(),
+        initial_validator_bls_keys: Vec::new(),
         initial_validator_weights: vec![],
         strict_validation: false,
         validator_licence_key: None,
@@ -1616,6 +1620,7 @@ fn test_genesis_accepts_zero_stake() {
     // CHN-015: Stake enters no part of the weight; genesis validates Trust Score only.
     crate::GenesisConfig::<Test> {
         initial_validator_keys: Vec::new(),
+        initial_validator_bls_keys: Vec::new(),
         initial_validator_weights: vec![
             (account_key("Alice"), 0, 80), // Zero stake
         ],
@@ -1637,6 +1642,7 @@ fn test_genesis_rejects_invalid_score() {
 
     crate::GenesisConfig::<Test> {
         initial_validator_keys: Vec::new(),
+        initial_validator_bls_keys: Vec::new(),
         initial_validator_weights: vec![(
             account_key("Alice"),
             1000,
@@ -1659,6 +1665,7 @@ fn genesis_accepts_a_trust_score_at_the_ceiling() {
 
     crate::GenesisConfig::<Test> {
         initial_validator_keys: Vec::new(),
+        initial_validator_bls_keys: Vec::new(),
         initial_validator_weights: vec![(account_key("Alice"), 1000, crate::TRUST_SCORE_CEILING)],
         strict_validation: true,
         validator_licence_key: None,

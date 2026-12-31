@@ -36,7 +36,7 @@ export async function upsertAccountFromClient(
     if (!raw) return;
 
     const { nonce, free, reserved } = decodeAccountInfo(raw);
-    db.insert(accounts).values({
+    await db.insert(accounts).values({
       chain, address,
       freeBalance:     free.toString(),
       reservedBalance: reserved.toString(),
@@ -52,7 +52,7 @@ export async function upsertAccountFromClient(
         lastSeenBlock:   blockNumber,
         updatedAt:       Date.now(),
       },
-    }).run();
+    });
   } catch {
     // Silently skip
   }

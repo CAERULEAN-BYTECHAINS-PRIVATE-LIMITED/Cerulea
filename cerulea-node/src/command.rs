@@ -1,3 +1,17 @@
+//! CLI entry point and subcommand dispatcher for `cerulea-node`.
+//!
+//! Implements [`SubstrateCli`] for [`NodeCommand`] (chain spec loading for
+//! `dev`, `local`, `public_access`, and `private` networks) and dispatches all
+//! node subcommands via [`run`] / [`run_with`]:
+//!
+//! - Standard Substrate commands: `key`, `build-spec`, `purge-chain`,
+//!   `benchmark`, and `chain-info`.
+//! - Cerulea operational commands: `info`, `health`, `runtime-upgrade`,
+//!   `fork-check`, and `query-authors`.
+//!
+//! Also provides small CLI parsing helpers ([`parse_author`],
+//! [`state_cache_flag_passed`], [`state_cache_bytes`]).
+
 use crate::{
     benchmarking::{inherent_benchmark_data, RemarkBuilder, TransferKeepAliveBuilder},
     chain_spec,

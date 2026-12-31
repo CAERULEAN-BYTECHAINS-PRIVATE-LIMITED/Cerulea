@@ -1,10 +1,10 @@
 /**
- * Dev/demo seed — populates the SQLite DB with realistic Cerulea chain data so
+ * Dev/demo seed — populates PostgreSQL with realistic Cerulea chain data so
  * the REST API (and therefore the Explorer) has something to serve WITHOUT a
  * live chain node. Safe to re-run: every insert is idempotent on its unique key.
  *
- *   npm run seed            # seeds ./data/cerulea.db (default)
- *   DB_PATH=... npm run seed
+ *   npm run seed            # seeds DATABASE_URL (default localhost:5432/cerulea)
+ *   DATABASE_URL=... npm run seed
  *
  * This is demo data, not production data — the indexer overwrites/extends it
  * once a real node is connected.
@@ -93,7 +93,7 @@ function plancks(whole: number, frac = 0): string {
 }
 
 async function main() {
-  initDb();
+  await initDb();
   const db = getDb();
   const now = Date.now();
 
@@ -193,7 +193,7 @@ async function main() {
       }
     }
     await db.insert(blocks).values(blockRows).onConflictDoNothing();
-    // insert extrinsics in chunks (SQLite variable limit)
+    // insert extrinsics in chunks
     for (let i = 0; i < txRows.length; i += 200) {
       await db.insert(extrinsics).values(txRows.slice(i, i + 200)).onConflictDoNothing();
     }

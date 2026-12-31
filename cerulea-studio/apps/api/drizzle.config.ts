@@ -2,8 +2,8 @@ import { defineConfig } from 'drizzle-kit';
 
 export default defineConfig({
   schema: './src/db/schema.ts',
-  dialect: 'sqlite',
+  dialect: 'postgresql',
   dbCredentials: {
-    url: process.env.DB_PATH ?? './data/cerulea.db',
+    url: process.env.DATABASE_URL ?? 'postgresql://cerulea:cerulea@127.0.0.1:5432/cerulea',
   },
 });

@@ -1,6 +1,6 @@
 /**
  * Block indexer — connects to chain nodes, processes every block,
- * and persists decoded data into SQLite.
+ * and persists decoded data into PostgreSQL.
  *
  * Lifecycle per chain:
  *  1. startIndexer()  → attempt to connect each configured chain
@@ -41,15 +41,15 @@ export function stopDynamicChainIndexer(chain: string): void {
   console.log(`[indexer] ${chain} stopped`);
 }
 
-function isManagedChainStillRunning(chain: string): boolean {
+async function isManagedChainStillRunning(chain: string): Promise<boolean> {
   if (CHAINS.includes(chain)) return true;
   try {
     const db = getDb();
-    const row = db
+    const row = (await db
       .select({ status: managedChains.status })
       .from(managedChains)
       .where(eq(managedChains.deploymentId, chain))
-      .get();
+      )[0];
     return row?.status === 'running';
   } catch {
     return false;
@@ -76,7 +76,7 @@ export async function startIndexer(): Promise<void> {
   // Re-attach indexers for any running managed private chains
   try {
     const db = getDb();
-    const running = db.select().from(managedChains).where(eq(managedChains.status, 'running')).all();
+    const running = (await db.select().from(managedChains).where(eq(managedChains.status, 'running')));
     for (const c of running) {
       if (c.rpcUrl) {
         console.log(`[indexer] attaching managed private chain ${c.deploymentId} (${c.rpcUrl})`);
@@ -94,7 +94,7 @@ export async function startIndexer(): Promise<void> {
 async function indexChain(chain: ChainKey): Promise<void> {
   let backfillDone = false;
 
-  while (activeIndexers.has(chain) && isManagedChainStillRunning(chain)) {
+  while (activeIndexers.has(chain) && await isManagedChainStillRunning(chain)) {
     try {
       const client = await getClient(chain);
 
@@ -106,9 +106,9 @@ async function indexChain(chain: ChainKey): Promise<void> {
       let lastBlock = -1;
       console.log(`[indexer] ${chain} — polling for new blocks every ${POLL_MS} ms`);
 
-      while (activeIndexers.has(chain) && isManagedChainStillRunning(chain)) {
+      while (activeIndexers.has(chain) && await isManagedChainStillRunning(chain)) {
         await sleep(POLL_MS);
-        if (!activeIndexers.has(chain) || !isManagedChainStillRunning(chain)) break;
+        if (!activeIndexers.has(chain) || !(await isManagedChainStillRunning(chain))) break;
         if (!client.isConnected) break; // reconnecting; exit inner loop
 
         try {
@@ -135,11 +135,11 @@ async function indexChain(chain: ChainKey): Promise<void> {
         }
       }
     } catch (err) {
-      if (!activeIndexers.has(chain) || !isManagedChainStillRunning(chain)) break;
+      if (!activeIndexers.has(chain) || !(await isManagedChainStillRunning(chain))) break;
       console.warn(`[indexer] ${chain} connection error:`, err);
     }
 
-    if (!activeIndexers.has(chain) || !isManagedChainStillRunning(chain)) break;
+    if (!activeIndexers.has(chain) || !(await isManagedChainStillRunning(chain))) break;
     await sleep(10_000);
   }
 
@@ -164,26 +164,26 @@ async function backfillChain(
   const headNum    = parseInt(headHeader.number, 16);
 
   // Detect chain wipe / reset (different genesis hash or head lower than indexed max)
-  const storedGenesis = db.select({ hash: blocks.hash })
+  const storedGenesis = (await db.select({ hash: blocks.hash })
     .from(blocks)
     .where(and(eq(blocks.chain, chain), eq(blocks.number, 0)))
-    .get();
+    )[0];
   const liveGenesisHash = await client.getBlockHash(0);
-  const existingRowBefore = db.select({ max: sql<number>`MAX(number)` })
-    .from(blocks).where(eq(blocks.chain, chain)).get();
+  const existingRowBefore = (await db.select({ max: sql<number>`MAX(number)` })
+    .from(blocks).where(eq(blocks.chain, chain)))[0];
   const prevMax = existingRowBefore?.max ?? -1;
 
   if ((storedGenesis && storedGenesis.hash !== liveGenesisHash) || (prevMax >= 0 && headNum < prevMax)) {
     console.log(`[indexer] ${chain} — detected chain reset (prev max #${prevMax}, live head #${headNum}); clearing stale rows`);
-    db.delete(extrinsics).where(eq(extrinsics.chain, chain)).run();
-    db.delete(blocks).where(eq(blocks.chain, chain)).run();
-    db.delete(accounts).where(eq(accounts.chain, chain)).run();
-    db.delete(validators).where(eq(validators.chain, chain)).run();
-    db.delete(contracts).where(eq(contracts.chain, chain)).run();
+    await db.delete(extrinsics).where(eq(extrinsics.chain, chain));
+    await db.delete(blocks).where(eq(blocks.chain, chain));
+    await db.delete(accounts).where(eq(accounts.chain, chain));
+    await db.delete(validators).where(eq(validators.chain, chain));
+    await db.delete(contracts).where(eq(contracts.chain, chain));
   }
 
-  const existingRow = db.select({ max: sql<number>`MAX(number)` })
-    .from(blocks).where(eq(blocks.chain, chain)).get();
+  const existingRow = (await db.select({ max: sql<number>`MAX(number)` })
+    .from(blocks).where(eq(blocks.chain, chain)))[0];
   const latestIndexed = existingRow?.max ?? -1;
 
   const startBlock = Math.max(0, headNum - count + 1);
@@ -229,7 +229,7 @@ async function markFinalizedExtrinsics(
     if (finNum < 0) return;
 
     const db = getDb();
-    db.update(extrinsics)
+    await db.update(extrinsics)
       .set({ status: 'success' })
       .where(
         and(
@@ -238,7 +238,7 @@ async function markFinalizedExtrinsics(
           lte(extrinsics.blockNumber, finNum),
         ),
       )
-      .run();
+      ;
   } catch (err) {
     console.warn(`[indexer] ${chain} finalized status update error:`, err);
   }
@@ -256,19 +256,19 @@ async function processBlock(
   const db = getDb();
 
   // Skip if already indexed
-  if (db.select({ id: blocks.id }).from(blocks)
-    .where(and(eq(blocks.chain, chain), eq(blocks.number, number))).get()) return;
+  if ((await db.select({ id: blocks.id }).from(blocks)
+    .where(and(eq(blocks.chain, chain), eq(blocks.number, number))))[0]) return;
 
   const raw = await client.getBlock(hash);
 
-  const prevRow = db.select({ timestampMs: blocks.timestampMs })
+  const prevRow = (await db.select({ timestampMs: blocks.timestampMs })
     .from(blocks)
     .where(and(eq(blocks.chain, chain), eq(blocks.number, number - 1)))
-    .get();
+    )[0];
 
   const parsed = parseBlock(hash, raw, null, prevRow?.timestampMs ?? null);
 
-  db.insert(blocks).values({
+  await db.insert(blocks).values({
     chain,
     number:         parsed.number,
     hash:           parsed.hash,
@@ -282,12 +282,12 @@ async function processBlock(
     weight:         parsed.weight,
     sizeBytes:      parsed.sizeBytes,
     eventsCount:    parsed.eventsCount,
-  }).onConflictDoNothing().run();
+  }).onConflictDoNothing();
 
   for (const [idx, extHex] of raw.block.extrinsics.entries()) {
     try {
       const p = parseExtrinsic(extHex, idx, number, hash, parsed.timestampMs);
-      db.insert(extrinsics).values({
+      await db.insert(extrinsics).values({
         chain,
         hash:         p.hash,
         blockNumber:  p.blockNumber,
@@ -305,7 +305,7 @@ async function processBlock(
         callData:     p.callData,
         decodedCall:  p.decodedCall,
         eventsJson:   p.eventsJson,
-      }).onConflictDoNothing().run();
+      }).onConflictDoNothing();
 
       if (p.fromAddress) {
         upsertAccountFromChain(client, chain, p.fromAddress, number).catch(() => {});
@@ -336,7 +336,7 @@ async function upsertAccountFromChain(
     if (!raw) return;
 
     const { nonce, free, reserved } = decodeAccountInfo(raw);
-    db.insert(accounts).values({
+    await db.insert(accounts).values({
       chain, address,
       freeBalance:     free.toString(),
       reservedBalance: reserved.toString(),
@@ -352,7 +352,7 @@ async function upsertAccountFromChain(
         lastSeenBlock:   blockNumber,
         updatedAt:       Date.now(),
       },
-    }).run();
+    });
   } catch {
     // Non-critical — skip
   }
@@ -371,12 +371,12 @@ async function refreshValidators(client: CeruleaNodeClient, chain: ChainKey): Pr
     const elected = accountIds.map(id => ss58Encode(id));
 
     for (const address of elected) {
-      const blocksRow = db.select({ count: sql<number>`COUNT(*)` })
+      const blocksRow = (await db.select({ count: sql<number>`COUNT(*)` })
         .from(blocks)
         .where(and(eq(blocks.chain, chain), eq(blocks.author, address)))
-        .get();
+        )[0];
 
-      db.insert(validators).values({
+      await db.insert(validators).values({
         chain, address,
         identity:       null,
         commission:     0,
@@ -395,12 +395,12 @@ async function refreshValidators(client: CeruleaNodeClient, chain: ChainKey): Pr
           isElected:      true,
           updatedAt:      Date.now(),
         },
-      }).run();
+      });
     }
 
     // Mark previously-elected validators no longer in the set
     if (elected.length > 0) {
-      db.update(validators)
+      await db.update(validators)
         .set({ isElected: false, updatedAt: Date.now() })
         .where(
           and(
@@ -409,7 +409,7 @@ async function refreshValidators(client: CeruleaNodeClient, chain: ChainKey): Pr
             sql`address NOT IN (${sql.raw(elected.map(() => '?').join(','))})`,
           )
         )
-        .run();
+        ;
     }
 
     console.log(`[indexer] ${chain} — refreshed ${elected.length} validators`);

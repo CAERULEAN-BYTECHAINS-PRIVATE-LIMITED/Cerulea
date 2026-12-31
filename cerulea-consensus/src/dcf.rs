@@ -1,7 +1,9 @@
-//! DCF (Dynamic Consensus Framework) implementation
+//! Node-side authoring loop (`DcfConsensus`).
 //!
-//! This module provides the core consensus engine implementation for the Cerulea chain.
-//! It handles block production, validation, and author selection.
+//! `DcfConsensus` drives the Authoring Engine on a running node: slot timing,
+//! keystore-gated author ticket checks, block proposal/sealing, optional
+//! `SCHEME_BLS_V2` aggregate digests, and periodic participation/health logging.
+//! The remaining engines live in `crate::engines` and the DCF pallets.
 
 use crate::engines::authoring::draw::{derive_slot_seed, DrawInput};
 use crate::engines::authoring::fallback::{AuthoringPolicy, FallbackTracker, SlotSchedule};
@@ -32,7 +34,6 @@ use sp_keystore::KeystorePtr;
 use sp_runtime::traits::{Block as BlockTrait, Header as HeaderT, NumberFor, SaturatedConversion};
 use std::{sync::Arc, time::Duration};
 use tokio::time::sleep;
-// Import lifecycle tracer
 
 /// DCF consensus engine implementation
 pub struct DcfConsensus<B, C, P, TP>
@@ -383,17 +384,22 @@ where
         if let Ok(scores) = api.get_validator_scores(best_hash) {
             for (account_id, final_score) in scores {
                 let public_key = Public::from_raw(*account_id.as_ref());
-                let (participation_rate, missed_blocks) =
-                    self.get_validator_participation_metrics(&account_id);
+                let participation = self.get_validator_participation_metrics(&account_id);
 
                 self.metrics
                     .update_validator_score(public_key, final_score.try_into().unwrap_or(0));
 
                 if self.current_slot % self.params.detailed_logging_interval == 0 {
-                    info!(
-                        "DCF: Validator {:?} - TrustScore: {}, Participation: {}%, Missed: {}",
-                        account_id, final_score, participation_rate, missed_blocks
-                    );
+                    match participation {
+                        Some((participation_rate, missed_blocks)) => info!(
+                            "DCF: Validator {:?} - TrustScore: {}, Participation: {}%, Missed: {}",
+                            account_id, final_score, participation_rate, missed_blocks
+                        ),
+                        None => info!(
+                            "DCF: Validator {:?} - TrustScore: {}, Participation: unavailable",
+                            account_id, final_score
+                        ),
+                    }
                 }
             }
         }
@@ -423,8 +429,8 @@ where
         }
     }
 
-    /// Get validator participation rate and missed blocks
-    fn get_validator_participation_metrics(&self, validator: &AccountId) -> (u32, u32) {
+    /// Get validator participation rate and missed blocks, or `None` when runtime data is unavailable.
+    fn get_validator_participation_metrics(&self, validator: &AccountId) -> Option<(u32, u32)> {
         let api = self.client.runtime_api();
         let best_hash = self.client.info().best_hash;
 
@@ -440,18 +446,14 @@ where
                     // produced or missed any block yet.
                     100
                 };
-                (participation_rate, missed)
+                Some((participation_rate, missed))
             }
             Err(e) => {
                 debug!(
                     "Failed to get participation metrics for validator {:?}: {:?}",
                     validator, e
                 );
-                // FB-10: Return u32::MAX as a sentinel meaning "data unavailable".
-                // Callers that use this value for health checks or scoring should treat
-                // u32::MAX as "skip / no data" rather than 0% participation.
-                // TODO: refactor return type to Option<(u32,u32)> in the metrics refactor.
-                (u32::MAX, u32::MAX)
+                None
             }
         }
     }
@@ -552,7 +554,6 @@ where
 
     /// Build a `SCHEME_BLS_V2` fixed-size (96-byte) BLS12-381 aggregate digest
     /// item for a sealed block using the validator's keystore-derived BLS key.
-    #[allow(dead_code)]
     pub fn build_bls_seal_digest(
         keystore: &sp_keystore::KeystorePtr,
         seal_public: &sp_core::ed25519::Public,
@@ -794,17 +795,22 @@ where
         if let Ok(Some(profile)) = api.get_validator_profile(best_hash, author.clone()) {
             let trust_score = profile.trust_score;
             let uptime = self.calculate_validator_uptime(author);
-            let (participation_rate, missed_blocks) =
-                self.get_validator_participation_metrics(author);
+            let participation = self.get_validator_participation_metrics(author);
 
             debug!(
                 "Block #{} produced successfully by {:?}",
                 block_number, author
             );
-            debug!(
-                "Validator stats - TrustScore: {}, Uptime: {}, Participation: {}%, Missed: {}",
-                trust_score, uptime, participation_rate, missed_blocks
-            );
+            match participation {
+                Some((participation_rate, missed_blocks)) => debug!(
+                    "Validator stats - TrustScore: {}, Uptime: {}, Participation: {}%, Missed: {}",
+                    trust_score, uptime, participation_rate, missed_blocks
+                ),
+                None => debug!(
+                    "Validator stats - TrustScore: {}, Uptime: {}, Participation: unavailable",
+                    trust_score, uptime
+                ),
+            }
 
             self.metrics
                 .update_validator_score(author_public, trust_score.try_into().unwrap_or(0));
@@ -872,14 +878,16 @@ where
                     let combined_score = profile.final_score;
                     let _trust_score = profile.trust_score;
                     let _inference_count = profile.inference_count;
-                    let (participation_rate, missed_blocks) =
-                        self.get_validator_participation_metrics(validator);
                     total_score += combined_score;
-                    if combined_score >= self.params.healthy_validator_score
-                        && participation_rate >= (self.params.healthy_participation_rate - 10)
-                        && missed_blocks <= self.params.max_missed_blocks
+                    if let Some((participation_rate, missed_blocks)) =
+                        self.get_validator_participation_metrics(validator)
                     {
-                        healthy_validators += 1;
+                        if combined_score >= self.params.healthy_validator_score
+                            && participation_rate >= (self.params.healthy_participation_rate - 10)
+                            && missed_blocks <= self.params.max_missed_blocks
+                        {
+                            healthy_validators += 1;
+                        }
                     }
                 }
             }
@@ -948,278 +956,19 @@ where
         );
 
         if let Ok(Some(profile)) = api.get_validator_profile(best_hash, author.clone()) {
-            let (participation_rate, missed_blocks) =
-                self.get_validator_participation_metrics(author);
-
-            info!(
-                "DCF: Validator {:?} missed block - TrustScore: {}, Participation: {}%, Total Missed: {}",
-                author, profile.trust_score, participation_rate, missed_blocks
-            );
+            match self.get_validator_participation_metrics(author) {
+                Some((participation_rate, missed_blocks)) => info!(
+                    "DCF: Validator {:?} missed block - TrustScore: {}, Participation: {}%, Total Missed: {}",
+                    author, profile.trust_score, participation_rate, missed_blocks
+                ),
+                None => info!(
+                    "DCF: Validator {:?} missed block - TrustScore: {}, Participation: unavailable",
+                    author, profile.trust_score
+                ),
+            }
         }
 
         Ok(())
-    }
-}
-
-/// Block import implementation that actually imports blocks to chain state
-pub struct RealBlockImport<B, C>
-where
-    B: BlockTrait,
-    C: ProvideRuntimeApi<B> + HeaderBackend<B> + Send + Sync + 'static,
-    C::Api: RuntimeDcfApi<B, AccountId, u128, NumberFor<B>>,
-{
-    client: Arc<C>,
-    _phantom: std::marker::PhantomData<B>,
-}
-
-impl<B, C> RealBlockImport<B, C>
-where
-    B: BlockTrait,
-    C: ProvideRuntimeApi<B> + HeaderBackend<B> + Send + Sync + 'static,
-    C::Api: RuntimeDcfApi<B, AccountId, u128, NumberFor<B>>,
-{
-    /// Create a new RealBlockImport instance
-    pub fn new(client: Arc<C>) -> Self {
-        Self {
-            client,
-            _phantom: std::marker::PhantomData,
-        }
-    }
-}
-
-#[async_trait::async_trait]
-impl<B, C> BlockImport<B> for RealBlockImport<B, C>
-where
-    B: BlockTrait,
-    C: ProvideRuntimeApi<B> + HeaderBackend<B> + BlockImport<B> + Send + Sync + 'static,
-    C::Api: RuntimeDcfApi<B, AccountId, u128, NumberFor<B>>,
-{
-    type Error = sp_consensus::Error;
-
-    async fn check_block(
-        &self,
-        block: sc_consensus::BlockCheckParams<B>,
-    ) -> std::result::Result<ImportResult, Self::Error> {
-        let block_number = block.number.saturated_into::<u32>();
-
-        debug!("Checking block #{}", block_number);
-
-        // Basic validation - check if we have active validators
-        let api = self.client.runtime_api();
-        let best_hash = self.client.info().best_hash;
-
-        let active_validators = api.get_active_validators(best_hash).map_err(|e| {
-            sp_consensus::Error::ClientImport(format!("Failed to get active validators: {:?}", e))
-        })?;
-
-        if active_validators.is_empty() {
-            error!(
-                "DCF: Block check failed for block #{}: No active validators",
-                block_number
-            );
-            // FB-03: hard reject — imported(false) is NOT a rejection, it silently accepts the block.
-            return Err(sp_consensus::Error::ClientImport(format!(
-                "No active validators at block #{}",
-                block_number
-            )));
-        }
-
-        debug!("Block #{} check passed", block_number);
-        Ok(ImportResult::imported(true))
-    }
-
-    async fn import_block(
-        &self,
-        block: BlockImportParams<B>,
-    ) -> std::result::Result<ImportResult, Self::Error> {
-        let block_number = (*block.header.number()).saturated_into::<u32>();
-        let block_hash = block.header.hash();
-
-        debug!("Importing block #{} ({:?})", block_number, block_hash);
-
-        // Validate that we have active validators
-        let api = self.client.runtime_api();
-        let best_hash = self.client.info().best_hash;
-
-        let active_validators = api.get_active_validators(best_hash).map_err(|e| {
-            sp_consensus::Error::ClientImport(format!("Failed to get active validators: {:?}", e))
-        })?;
-
-        if active_validators.is_empty() {
-            error!(
-                "DCF: Block import failed for block #{}: No active validators",
-                block_number
-            );
-            // FB-03: hard reject — imported(false) is NOT a rejection, it silently accepts the block.
-            return Err(sp_consensus::Error::ClientImport(format!(
-                "No active validators at block #{}",
-                block_number
-            )));
-        }
-
-        // Extract block author from digest before importing
-        let block_author = self.extract_block_author_from_digest(&block.header);
-
-        // Validate block authorship if we have an author
-        if let Some(author) = &block_author {
-            // Validate that the author is an active validator
-            if !active_validators.contains(author) {
-                warn!(
-                    "Block #{} authored by inactive validator {:?}",
-                    block_number, author
-                );
-            }
-
-            // Check if this matches the expected author — hard reject on mismatch (FB-04)
-            if let Ok(Some(expected_author)) = api.get_expected_author(best_hash, block_number) {
-                if *author != expected_author {
-                    error!(
-                        "DCF: Block #{} author mismatch: expected {:?}, got {:?}. Rejecting block.",
-                        block_number, expected_author, author
-                    );
-                    // Report the mismatch and record missed block for expected author
-                    let _ = api.report_author_mismatch(
-                        best_hash,
-                        block_number,
-                        Some(expected_author.clone()),
-                        author.clone(),
-                    );
-                    let _ = api.report_missed_block(best_hash, block_number, expected_author);
-                    // Hard reject — do not import a block from the wrong author
-                    return Err(sp_consensus::Error::InvalidAuthoritiesSet);
-                } else {
-                    // Correct author, record successful authorship
-                    let _ = api.report_successful_block_authorship(
-                        best_hash,
-                        block_number,
-                        author.clone(),
-                    );
-                }
-            } else {
-                // No expected author, still record the authorship
-                let _ =
-                    api.report_successful_block_authorship(best_hash, block_number, author.clone());
-            }
-        } else {
-            // No author found in block, check if we expected one
-            if let Ok(Some(expected_author)) = api.get_expected_author(best_hash, block_number) {
-                warn!(
-                    "Block #{} has no author but expected {:?}",
-                    block_number, expected_author
-                );
-                let _ = api.report_missed_block(best_hash, block_number, expected_author);
-            }
-        }
-
-        // Actually import the block using the client's import functionality
-        let import_result = self.client.import_block(block).await.map_err(|e| {
-            sp_consensus::Error::ClientImport(format!("Client import failed: {:?}", e))
-        })?;
-
-        // Log periodic statistics
-        if block_number % 10u32 == 0 {
-            let current_epoch = api.get_current_epoch(best_hash).unwrap_or(0);
-            info!(
-                "Block #{} processed - {} active validators, epoch {}",
-                block_number,
-                active_validators.len(),
-                current_epoch
-            );
-        }
-
-        debug!(
-            "Block #{} ({:?}) successfully imported to chain",
-            block_number, block_hash
-        );
-
-        Ok(import_result)
-    }
-}
-
-impl<B, C> RealBlockImport<B, C>
-where
-    B: BlockTrait,
-    C: ProvideRuntimeApi<B> + HeaderBackend<B> + Send + Sync + 'static,
-    C::Api: RuntimeDcfApi<B, AccountId, u128, NumberFor<B>>,
-{
-    /// Extract block author from block header digest
-    fn extract_block_author_from_digest(&self, header: &B::Header) -> Option<AccountId> {
-        use sp_core::Decode;
-        use sp_runtime::DigestItem;
-
-        // Look for consensus digest items that might contain author information
-        for log in header.digest().logs() {
-            match log {
-                DigestItem::Seal(engine_id, data) => {
-                    // Check if this is a Cerulea consensus seal
-                    if engine_id == b"ceru" {
-                        // Try to extract author from seal data
-                        // The seal should contain author information
-                        if data.len() >= 32 {
-                            // First 32 bytes should be the author's public key
-                            if let Ok(author) = AccountId::decode(&mut &data[0..32]) {
-                                return Some(author);
-                            }
-                        }
-                    }
-                }
-                DigestItem::PreRuntime(engine_id, data) => {
-                    // Check for pre-runtime digest with author info
-                    if engine_id == b"ceru" {
-                        if let Ok(author) = AccountId::decode(&mut &data[..]) {
-                            return Some(author);
-                        }
-                    }
-                }
-                DigestItem::Consensus(engine_id, data) => {
-                    // Check for consensus digest with author info
-                    if engine_id == b"ceru" {
-                        if let Ok(author) = AccountId::decode(&mut &data[..]) {
-                            return Some(author);
-                        }
-                    }
-                }
-                _ => {}
-            }
-        }
-
-        None
-    }
-
-    /// Update validator scores based on block authorship
-    pub fn update_block_authorship_scores(&self, block_number: u32) {
-        let api = self.client.runtime_api();
-        let best_hash = self.client.info().best_hash;
-
-        // Get the expected author for this block
-        if let Ok(Some(expected_author)) = api.get_expected_author(best_hash, block_number) {
-            // Record successful block authorship
-            debug!(
-                "Recording block authorship for validator {:?} at block #{}",
-                expected_author, block_number
-            );
-
-            // Update validator metrics
-            if let Ok(Some(profile)) = api.get_validator_profile(best_hash, expected_author.clone())
-            {
-                let trust_score = profile.trust_score;
-                let uptime = api
-                    .get_validator_uptime(best_hash, expected_author.clone())
-                    .unwrap_or(None)
-                    .map(|stats| stats.participation_rate)
-                    .unwrap_or(0);
-
-                debug!(
-                    "Validator {:?} metrics - TrustScore: {}, Uptime: {}",
-                    expected_author, trust_score, uptime
-                );
-
-                debug!(
-                    "Block #{} successfully produced by validator {:?} (TrustScore: {})",
-                    block_number, expected_author, trust_score
-                );
-            }
-        }
     }
 }
 

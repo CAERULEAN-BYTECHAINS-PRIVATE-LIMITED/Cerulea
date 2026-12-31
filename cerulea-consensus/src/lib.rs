@@ -475,7 +475,7 @@ where
     )?;
     Ok((manifest_count, roots))
 }
-pub use dcf::{DcfConsensus, RealBlockImport};
+pub use dcf::DcfConsensus;
 pub use commit_config_validator::{CommitPolicyConfig, ConfigValidationError};
 pub use error::{ConsensusError, ConsensusResult};
 pub use finality::{CommitLedger, CommitRecord};

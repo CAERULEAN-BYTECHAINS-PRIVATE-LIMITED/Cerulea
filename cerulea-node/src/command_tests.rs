@@ -143,8 +143,19 @@ fn the_info_and_the_health_subcommands_answer() {
         outcome(&["--cerulea-mode", "testing", "info", "--format", "json"]),
         Ok(())
     );
-    assert_eq!(outcome(&["health"]), Ok(()));
-    assert_eq!(outcome(&["health", "--format", "json"]), Ok(()));
+    // `health` probes the live local RPC (default 127.0.0.1:9944) and reports
+    // failure honestly when no node is listening.
+    let plain_health = outcome(&["health"]).expect_err("unreachable RPC reports unhealthy");
+    assert!(
+        plain_health.contains("Node health check failed"),
+        "{plain_health}"
+    );
+    let json_health = outcome(&["health", "--format", "json"])
+        .expect_err("unreachable RPC reports unhealthy in json mode");
+    assert!(
+        json_health.contains("Node health check failed"),
+        "{json_health}"
+    );
 }
 
 #[test]
@@ -193,7 +204,10 @@ fn the_runtime_upgrade_subcommand_checks_the_file_before_preparing() {
     std::fs::write(&empty, b"").unwrap();
     let reason = outcome(&["runtime-upgrade", "--wasm", empty.to_str().unwrap()])
         .expect_err("an empty file fails");
-    assert!(reason.contains("WASM file is empty"));
+    assert!(
+        reason.contains("missing \\0asm magic header"),
+        "{reason}"
+    );
 
     let reason = outcome(&["runtime-upgrade", "--wasm", folder.path().to_str().unwrap()])
         .expect_err("a folder fails to read");

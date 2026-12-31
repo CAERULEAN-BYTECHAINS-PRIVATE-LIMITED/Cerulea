@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "cerulea:blueprint:1",
-  "title": "Cerulea Blueprint",
-  "description": "One complete Cerulea Blueprint in the canonical serde form.",
+  "$id": "cerulea:blueprint:fragment:1",
+  "title": "Cerulea Blueprint fragment",
+  "description": "One module fragment of the Cerulea module catalogue. A fragment is the serde form of the Blueprint type set, with the catalogue entry and the declared module dependencies beside it.",
   "x-cerulea": {
     "schemaVersion": "1.2.0",
     "sections": [
@@ -25,6 +25,15 @@
   },
   "type": "object",
   "properties": {
+    "module": {
+      "$ref": "#/$defs/ModuleEntry"
+    },
+    "dependencies": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Dependency"
+      }
+    },
     "meta": {
       "$ref": "#/$defs/BlueprintMeta"
     },
@@ -116,6 +125,8 @@
     }
   },
   "required": [
+    "module",
+    "dependencies",
     "meta",
     "types",
     "collections",
@@ -461,6 +472,15 @@
       ],
       "additionalProperties": false
     },
+    "SubstrateTarget": {
+      "description": "The explicit target execution substrate for a Blueprint deployment.",
+      "type": "string",
+      "enum": [
+        "Native",
+        "Wasm",
+        "Evm"
+      ]
+    },
     "BlueprintMeta": {
       "type": "object",
       "description": "The descriptive header of a fragment.",
@@ -482,6 +502,9 @@
         },
         "version": {
           "$ref": "#/$defs/VersionStamp"
+        },
+        "substrate": {
+          "$ref": "#/$defs/SubstrateTarget"
         }
       },
       "required": [
@@ -2262,6 +2285,44 @@
       ],
       "additionalProperties": false
     },
+    "LegitimateUseCategory": {
+      "description": "The Section 7 legitimate-use categories under the Digital Personal Data Protection Act, 2023.",
+      "type": "string",
+      "enum": [
+        "VoluntaryProvision",
+        "StateSubsidyOrService",
+        "LegalFunction",
+        "LegalObligation",
+        "JudicialOrder",
+        "MedicalEmergency",
+        "PublicHealthEmergency",
+        "DisasterOrSafety",
+        "Employment"
+      ]
+    },
+    "LawfulBasis": {
+      "description": "The lawful basis for processing personal data under the DPDP Act, 2023 (Section 4).",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "Consent"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "LegitimateUse": {
+              "$ref": "#/$defs/LegitimateUseCategory"
+            }
+          },
+          "required": [
+            "LegitimateUse"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
     "Collection": {
       "type": "object",
       "description": "A collection holding records of one declared type.",
@@ -2294,6 +2355,40 @@
           "type": "string",
           "minLength": 1,
           "description": "One plain sentence stating what the collection holds."
+        },
+        "personal_data": {
+          "type": "boolean",
+          "description": "Schema-owner classification indicating whether the collection holds personal data."
+        },
+        "lawful_basis": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/LawfulBasis"
+            }
+          ]
+        },
+        "consent_tracking": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Identifier"
+            }
+          ]
+        },
+        "erasure_rule": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Identifier"
+            }
+          ]
         }
       },
       "required": [
@@ -4051,6 +4146,56 @@
       ],
       "additionalProperties": false
     },
+    "OrgAuthority": {
+      "type": "object",
+      "description": "One independent organisation participating in multi-organisation upgrade governance.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Identifier of the independent organisation."
+        },
+        "roles": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Identifier"
+          }
+        },
+        "minimum_approvals": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Minimum approvals required from this organisation."
+        }
+      },
+      "required": [
+        "id",
+        "roles",
+        "minimum_approvals"
+      ],
+      "additionalProperties": false
+    },
+    "MultiOrgGovernance": {
+      "type": "object",
+      "description": "Multi-organisation governance requiring independent authorisation across multiple institutions.",
+      "properties": {
+        "organisations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/OrgAuthority"
+          }
+        },
+        "required_organisations": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Minimum number of distinct organisations whose approval is required."
+        }
+      },
+      "required": [
+        "organisations",
+        "required_organisations"
+      ],
+      "additionalProperties": false
+    },
     "UpgradeAuthority": {
       "type": "object",
       "description": "The parties that change the deployment.",
@@ -4071,6 +4216,16 @@
           "type": "integer",
           "minimum": 1,
           "description": "The count of approvals a change collects."
+        },
+        "multi_org": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/MultiOrgGovernance"
+            }
+          ]
         }
       },
       "required": [

@@ -1,3 +1,13 @@
+//! Service assembly and background task wiring for `cerulea-node`.
+//!
+//! Builds the Substrate client, backend, keystore, transaction pool, and
+//! `DcfImportQueue` (`new_partial`), then starts the full node (`new_full`):
+//!
+//! - libp2p networking with commit-vote and equivocation gossip protocols.
+//! - Eclipse/diversity policy (`DiversityPolicy` relaxed for local/dev loopback).
+//! - DCF authoring loop, commit vote aggregator, and `BlockTracker` logging task.
+//! - JSON-RPC server combining [`crate::rpc`] and [`crate::platform_rpc`].
+
 #![allow(unused_variables, static_mut_refs)]
 use crate::block_tracker::{BlockTracker, BlockTrackerConfig};
 use cerulea_consensus::commit_gossip::{CommitGossipValidator, CommitVotePool, COMMIT_PROTOCOL_NAME};

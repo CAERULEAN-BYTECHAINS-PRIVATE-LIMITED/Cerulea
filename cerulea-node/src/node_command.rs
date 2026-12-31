@@ -1,3 +1,18 @@
+//! Command-line argument definitions for `cerulea-node`.
+//!
+//! Defines the top-level [`NodeCommand`] parser (wrapping Substrate's
+//! [`RunCmd`] with Cerulea flags for mode, RPC extensions, logging, and
+//! security), the [`Subcommand`] enum, shared [`OutputFormat`], and the
+//! argument structs for Cerulea's operational subcommands:
+//!
+//! - [`InfoCmd`]: print node and chain metadata.
+//! - [`HealthCmd`]: report node health status.
+//! - [`RuntimeUpgradeCmd`]: validate and prepare a runtime WASM upgrade.
+//! - [`ForkCheckCmd`]: compare local and peer chain headers for forks.
+//! - [`QueryAuthorsCmd`]: query expected/recent block authors over RPC.
+//!
+//! Dispatch lives in [`crate::command`].
+
 use clap::Args;
 use clap::Parser;
 use sc_cli::RunCmd;

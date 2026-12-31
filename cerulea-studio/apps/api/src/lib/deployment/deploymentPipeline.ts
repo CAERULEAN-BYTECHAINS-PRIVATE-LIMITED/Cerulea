@@ -491,9 +491,9 @@ export async function executeDeploymentPipeline(
         },
       });
     surfaceRegistered = true;
-    // OPS-002: provision dedicated per-project SQLite DB with real collection tables
+    // OPS-002: provision dedicated per-project PostgreSQL schema with real collection tables
     const projectCollections = extractCollectionsFromBlueprint(input.blueprint, input.schemaEntities ?? null);
-    const provisionedDb = provisionProjectDb(input.projectId, projectCollections);
+    const provisionedDb = await provisionProjectDb(input.projectId, projectCollections);
     logs.push(`> [Stage 5/7 Publish] Provisioned per-project DB at ${provisionedDb.dbPath} (${provisionedDb.tables.length} table(s)).`);
     if (targetMode === 'local_private' && rpcUrl) {
       startDynamicChainIndexer(input.deploymentId, rpcUrl);

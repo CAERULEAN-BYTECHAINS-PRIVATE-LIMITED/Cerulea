@@ -15,15 +15,15 @@ const blocksRoute: FastifyPluginAsync = async (app) => {
     const db = getDb();
 
     const [rows, totalRow] = await Promise.all([
-      db.select().from(blocks)
+      (await db.select().from(blocks)
         .where(eq(blocks.chain, chain))
         .orderBy(desc(blocks.number))
         .limit(limit)
         .offset(offset)
-        .all(),
-      db.select({ count: sql<number>`COUNT(*)` }).from(blocks)
+        ),
+      (await db.select({ count: sql<number>`COUNT(*)` }).from(blocks)
         .where(eq(blocks.chain, chain))
-        .get(),
+        )[0],
     ]);
 
     const items: BlockSummary[] = rows.map(rowToSummary);
@@ -38,15 +38,15 @@ const blocksRoute: FastifyPluginAsync = async (app) => {
     if (isNaN(number)) return reply.status(400).send({ message: 'Invalid block number' });
 
     const db = getDb();
-    const block = db.select().from(blocks)
+    const block = (await db.select().from(blocks)
       .where(and(eq(blocks.chain, chain), eq(blocks.number, number)))
-      .get();
+      )[0];
     if (!block) return reply.status(404).send({ message: `Block #${number} not found` });
 
-    const txRows = db.select().from(extrinsics)
+    const txRows = (await db.select().from(extrinsics)
       .where(and(eq(extrinsics.chain, chain), eq(extrinsics.blockNumber, number)))
       .orderBy(extrinsics.indexInBlock)
-      .all();
+      );
 
     return rowToDetail(block, txRows);
   });
@@ -58,15 +58,15 @@ const blocksRoute: FastifyPluginAsync = async (app) => {
     const hash  = req.params.hash;
     const db = getDb();
 
-    const block = db.select().from(blocks)
+    const block = (await db.select().from(blocks)
       .where(and(eq(blocks.chain, chain), eq(blocks.hash, hash)))
-      .get();
+      )[0];
     if (!block) return reply.status(404).send({ message: `Block ${hash} not found` });
 
-    const txRows = db.select().from(extrinsics)
+    const txRows = (await db.select().from(extrinsics)
       .where(and(eq(extrinsics.chain, chain), eq(extrinsics.blockNumber, block.number)))
       .orderBy(extrinsics.indexInBlock)
-      .all();
+      );
 
     return rowToDetail(block, txRows);
   });

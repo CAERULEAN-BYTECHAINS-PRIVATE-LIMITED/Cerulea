@@ -337,32 +337,32 @@ where
     }
 
     /// Get statistics for a specific validator
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn get_validator_stats(&self, validator: &AccountId) -> Option<&ValidatorBlockStats> {
         self.validator_stats.get(validator)
     }
 
     /// Get all validator statistics
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn get_all_stats(&self) -> &HashMap<AccountId, ValidatorBlockStats> {
         &self.validator_stats
     }
 
     /// Get service uptime
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn get_uptime(&self) -> Duration {
         self.service_start_time.elapsed()
     }
 
     /// Get total blocks tracked
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn get_total_blocks_tracked(&self) -> u32 {
         self.total_blocks_tracked
     }
 }
 
 /// Start the block tracking service
-#[allow(dead_code)]
+#[cfg(test)]
 pub async fn start_block_tracker<B, C>(client: Arc<C>, config: Option<BlockTrackerConfig>)
 where
     B: BlockTrait,

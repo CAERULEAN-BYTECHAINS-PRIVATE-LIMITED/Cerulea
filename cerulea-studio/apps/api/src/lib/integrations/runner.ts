@@ -24,7 +24,7 @@ export async function runIntegrationTest(input: {
     };
   }
 
-  const loaded = loadDecryptedCredentials(input.projectId, input.integrationId, input.credentials);
+  const loaded = await loadDecryptedCredentials(input.projectId, input.integrationId, input.credentials);
   const mode: DriverMode = input.mode ?? (loaded.environment === 'prod' ? 'live' : 'local');
   const formatErr = validateIntegrationCredentials(input.integrationId, loaded.credentials);
   if (formatErr) {
@@ -77,7 +77,7 @@ export async function dispatchIntegrationEvent(input: {
     };
   }
 
-  const loaded = loadDecryptedCredentials(input.projectId, input.integrationId);
+  const loaded = await loadDecryptedCredentials(input.projectId, input.integrationId);
   const mode: DriverMode = input.mode ?? (loaded.environment === 'prod' ? 'live' : 'local');
   const deliveryId = `dlv-${crypto.randomUUID().slice(0, 8)}`;
   const rawBody = JSON.stringify({

@@ -46,9 +46,6 @@ const SEAT_BOUND: u32 = 100;
 /// The leave cooldown the mock runtime sets, in blocks.
 const COOLDOWN: u32 = 1_000;
 
-/// The stake one validator reserves on joining.
-const MIN_STAKE: u128 = 1_000;
-
 fn bounded(accounts: Vec<AccountId>) -> BoundedVec<AccountId, ConstU32<SEAT_BOUND>> {
     BoundedVec::try_from(accounts).expect("the list fits the validator bound")
 }
@@ -740,6 +737,7 @@ fn a_genesis_licence_key_gates_every_later_join() {
         required_licence_class: 1,
         initial_validator_weights: vec![(account_key("Alice"), 1_000, 500_000_000)],
         initial_validator_keys: Vec::new(),
+        initial_validator_bls_keys: Vec::new(),
         strict_validation: true,
     };
     ext_from(genesis).execute_with(|| {
@@ -764,6 +762,7 @@ fn a_genesis_naming_an_unknown_licence_class_stops() {
         required_licence_class: 3,
         initial_validator_weights: Vec::new(),
         initial_validator_keys: Vec::new(),
+        initial_validator_bls_keys: Vec::new(),
         strict_validation: false,
     };
     let _ = ext_from(genesis);
@@ -921,6 +920,7 @@ fn a_chain_with_no_active_keys_moves_pending_keys_at_once() {
         required_licence_class: 0,
         initial_validator_weights: Vec::new(),
         initial_validator_keys: Vec::new(),
+        initial_validator_bls_keys: Vec::new(),
         strict_validation: false,
     };
     ext_from(genesis).execute_with(|| {

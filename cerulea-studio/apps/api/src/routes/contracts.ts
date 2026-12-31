@@ -15,15 +15,15 @@ const contractsRoute: FastifyPluginAsync = async (app) => {
     const db = getDb();
 
     const [rows, totalRow] = await Promise.all([
-      db.select().from(contracts)
+      (await db.select().from(contracts)
         .where(eq(contracts.chain, chain))
         .orderBy(desc(contracts.updatedAt))
         .limit(limit)
         .offset(offset)
-        .all(),
-      db.select({ count: sql<number>`COUNT(*)` }).from(contracts)
+        ),
+      (await db.select({ count: sql<number>`COUNT(*)` }).from(contracts)
         .where(eq(contracts.chain, chain))
-        .get(),
+        )[0],
     ]);
 
     const items: ContractInfo[] = rows.map(rowToInfo);
@@ -37,9 +37,9 @@ const contractsRoute: FastifyPluginAsync = async (app) => {
     const { address } = req.params;
     const db = getDb();
 
-    const row = db.select().from(contracts)
+    const row = (await db.select().from(contracts)
       .where(and(eq(contracts.chain, chain), eq(contracts.address, address)))
-      .get();
+      )[0];
     if (!row) return reply.status(404).send({ message: `Contract ${address} not found` });
     return rowToInfo(row);
   });
@@ -71,7 +71,7 @@ const contractsRoute: FastifyPluginAsync = async (app) => {
     const now = Date.now();
 
     // Upsert contract record with verified source
-    db.insert(contracts)
+    await db.insert(contracts)
       .values({
         chain: chain as ChainSlug,
         address,
@@ -93,16 +93,16 @@ const contractsRoute: FastifyPluginAsync = async (app) => {
           updatedAt: now,
         },
       })
-      .run();
+      ;
 
     // Mark account as contract
-    db.insert(accounts)
+    await db.insert(accounts)
       .values({ chain: chain as ChainSlug, address, isContract: true, updatedAt: now })
       .onConflictDoUpdate({
         target: [accounts.chain, accounts.address],
         set: { isContract: true, updatedAt: now },
       })
-      .run();
+      ;
 
     return { verified: true, message: 'Contract verified and source code saved' };
   });

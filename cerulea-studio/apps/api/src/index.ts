@@ -1,7 +1,7 @@
 import 'dotenv/config';
 import Fastify           from 'fastify';
 import cors              from '@fastify/cors';
-import { initDb }        from './db/client';
+import { initDb, closeDb } from './db/client';
 import { startIndexer }  from './indexer/index';
 import { disconnectAll } from './indexer/substrate';
 import blocksRoute       from './routes/blocks';
@@ -35,7 +35,7 @@ const app = Fastify({
 
 async function main(): Promise<void> {
   // ── Database ──────────────────────────────────────────────────────────────
-  initDb();
+  await initDb();
 
   // ── CORS ──────────────────────────────────────────────────────────────────
   await app.register(cors, {
@@ -78,6 +78,7 @@ async function shutdown(): Promise<void> {
   console.log('[api] Shutting down…');
   await disconnectAll();
   await app.close();
+  await closeDb();
   process.exit(0);
 }
 

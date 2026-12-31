@@ -298,7 +298,7 @@ async fn the_unified_methods_compose_the_validator_profile() {
         .await
         .unwrap();
     assert_eq!(trust.total, profile.trust_score);
-    let (stake_part, inference_part) = api.get_consensus_weights(best).unwrap();
+    let (stake_part, _inference_part) = api.get_consensus_weights(best).unwrap();
     assert_eq!(
         trust.standing_component,
         u64::from(profile.standing_score) * stake_part

@@ -18,11 +18,11 @@ const foundationRoute: FastifyPluginAsync = async (app) => {
     '/v1/projects/:projectId/foundation',
     async (req) => {
       const db = getDb();
-      const row = db
+      const row = (await db
         .select()
         .from(projectFoundations)
         .where(eq(projectFoundations.projectId, req.params.projectId))
-        .get();
+        )[0];
 
       if (!row) {
         return { ok: true, projectId: req.params.projectId, configured: false };
@@ -65,7 +65,7 @@ const foundationRoute: FastifyPluginAsync = async (app) => {
       const now = Date.now();
       const actor = d.actor ?? 'studio';
 
-      db.insert(projectFoundations)
+      await db.insert(projectFoundations)
         .values({
           projectId,
           name: d.name,
@@ -94,9 +94,9 @@ const foundationRoute: FastifyPluginAsync = async (app) => {
             updatedAt: now,
           },
         })
-        .run();
+        ;
 
-      db.insert(moduleEvents)
+      await db.insert(moduleEvents)
         .values({
           projectId,
           moduleId: 'foundation',
@@ -111,7 +111,7 @@ const foundationRoute: FastifyPluginAsync = async (app) => {
           }),
           createdAt: now,
         })
-        .run();
+        ;
 
       return { ok: true, projectId, ...d, updatedAt: now };
     },

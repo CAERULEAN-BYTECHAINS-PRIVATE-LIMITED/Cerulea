@@ -17,15 +17,15 @@ const accountsRoute: FastifyPluginAsync = async (app) => {
     const db = getDb();
 
     const [rows, totalRow] = await Promise.all([
-      db.select().from(accounts)
+      (await db.select().from(accounts)
         .where(eq(accounts.chain, chain))
         .orderBy(desc(accounts.lastSeenBlock), desc(accounts.updatedAt))
         .limit(limit)
         .offset(offset)
-        .all(),
-      db.select({ count: sql<number>`COUNT(*)` }).from(accounts)
+        ),
+      (await db.select({ count: sql<number>`COUNT(*)` }).from(accounts)
         .where(eq(accounts.chain, chain))
-        .get(),
+        )[0],
     ]);
 
     const items: AccountInfo[] = rows.map((row) => ({
@@ -60,9 +60,9 @@ const accountsRoute: FastifyPluginAsync = async (app) => {
       } catch {}
     }
 
-    let row = db.select().from(accounts)
+    let row = (await db.select().from(accounts)
       .where(and(eq(accounts.chain, chain), eq(accounts.address, address)))
-      .get();
+      )[0];
 
     // If not in DB at all, return a minimal "not found" object rather than 404
     // (the address might exist on-chain but not transacted yet)
@@ -82,9 +82,9 @@ const accountsRoute: FastifyPluginAsync = async (app) => {
     }
 
     // Check contract table
-    const contract = db.select().from(contracts)
+    const contract = (await db.select().from(contracts)
       .where(and(eq(contracts.chain, chain), eq(contracts.address, address)))
-      .get();
+      )[0];
 
     const info: AccountInfo = {
       address:     row.address,
@@ -120,15 +120,15 @@ const accountsRoute: FastifyPluginAsync = async (app) => {
     )!;
 
     const [rows, totalRow] = await Promise.all([
-      db.select().from(extrinsics)
+      (await db.select().from(extrinsics)
         .where(where)
         .orderBy(desc(extrinsics.blockNumber), desc(extrinsics.indexInBlock))
         .limit(limit)
         .offset(offset)
-        .all(),
-      db.select({ count: sql<number>`COUNT(*)` }).from(extrinsics)
+        ),
+      (await db.select({ count: sql<number>`COUNT(*)` }).from(extrinsics)
         .where(where)
-        .get(),
+        )[0],
     ]);
 
     const items = rows.map((row) => ({

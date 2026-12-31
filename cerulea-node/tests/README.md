@@ -1,213 +1,82 @@
-# CBC RPC API Test Suite
+# Cerulea Node Integration Test Suite
 
-This directory contains comprehensive tests for all 19 CBC RPC APIs.
+This directory holds end-to-end, multi-node, consensus, security, recovery, and acceptance integration tests for `cerulea-node` (DCF no-token consensus, Blueprint execution, and RPC surfaces).
 
-## Test Files
-
-### 1. `rpc_api_tests.rs`
-**Comprehensive RPC API Tests**
-
-Tests all 19 RPC APIs with mock runtime:
-- **CBC Unified APIs (7)**: getCurrentEpoch, getValidatorProfile, getTrustScore, listValidators, getStatus, describe, health
-- **Author & Block APIs (3)**: getCurrentAuthor, getExpectedAuthor, getBlockAuthor
-- **Validator Score APIs (3)**: getValidatorScore, getScoreBreakdown, getValidatorStatus
-- **Participation & History APIs (4)**: getEpochParticipation, getValidatorUptime, getSlashingHistory, isValidator
-- **System APIs (2)**: getRuntimeVersion, checkFork
-
-Additional tests:
-- Error handling (invalid methods and parameters)
-- Security controls (CBC extensions disabled scenarios)
-- Performance tests (multiple rapid calls, concurrent requests)
-- Method registration verification
-
-### 2. `integration_rpc_tests.rs`
-**Advanced Integration Tests**
-
-Realistic scenario testing with comprehensive mock data:
-- Individual API tests for all 19 APIs with realistic data
-- Validator lifecycle test (complete validator journey)
-- Slashed validator scenario (slashing detection and status changes)
-- System health monitoring (comprehensive health check workflow)
-- Block authoring sequence (deterministic round-robin authoring)
-- Performance ranking (validator score ordering)
-- All 19 APIs comprehensive test (sequential execution)
-
-**Mock Data Features:**
-- 5 validators with varying scores (95, 92, 88, 83, 76)
-- Realistic stakes (2800-5000 tokens)
-- Slashing scenarios (validator 4 has been slashed)
-- Challenge scenarios (low-performing validators get challenged)
-- Round-robin block authoring (deterministic author selection)
-- Trust score calculations (65% PoS, 35% PoI weights)
-
-### 3. Unit Tests in `../src/rpc.rs`
-**RPC Module Unit Tests**
-
-Located in the main RPC module (`cerulea-node/src/rpc.rs`):
-- Rate limiter tests
-- Security config tests
-- Data structure tests (ValidatorProfile, TrustScore, SystemStatus, etc.)
-- Serialization tests (JSON serialization)
-- Calculation tests (trust score, consensus health logic)
-- Edge case tests (empty validators, division by zero, overflow)
-- Account validation tests (AccountId32 handling)
-- RPC handler creation tests
+Single-module unit tests live beside the source files under `../src/*_tests.rs`.
 
 ## Running Tests
 
-### Run All Tests
+On WSL, `/tmp` is typically a small `tmpfs` (~3.8 GB). Linking multiple Substrate/Polkadot test binaries in parallel can fill `/tmp`, so set `TMPDIR` to a directory on `/` and limit concurrency when running integration suites:
+
 ```bash
-cargo test --package cerulea-node
+mkdir -p ~/tmp
+
+# Unit tests in ../src/
+TMPDIR=~/tmp cargo test -p cerulea-node --lib
+
+# A single integration test suite
+TMPDIR=~/tmp cargo test -p cerulea-node --test acceptance_suite
+
+# All integration tests with bounded parallelism
+TMPDIR=~/tmp cargo test -p cerulea-node --tests -j 2
+
+# Long-running 72-hour soak test (ignored by default)
+TMPDIR=~/tmp cargo test --release -p cerulea-node --test soak_test -- --ignored --nocapture
 ```
 
-### Run Specific Test Suites
-```bash
-# Run comprehensive RPC API tests
-cargo test --package cerulea-node --test rpc_api_tests
+## Suite Overview
 
-# Run integration tests
-cargo test --package cerulea-node --test integration_rpc_tests
+### Consensus, Finality & Engine Behavior
+- `consensus_safety_test.rs` — finality safety invariants and conflicting-vote rejection
+- `consensus_property_test.rs` — randomized property checks over DCF consensus transitions
+- `engine_agreement_test.rs` — agreement across validator engines
+- `engine_determinism_test.rs` — deterministic execution across nodes
+- `engine_partition_test.rs` — safety and recovery across network partitions
+- `finality_from_genesis_test.rs` — finality progression starting from genesis
+- `checkpoint_test.rs` — checkpoint and class-threshold finality checks
+- `commitment_catch_up_test.rs` — commitment catch-up for lagging nodes
+- `vote_lock_test.rs` — vote locking and round transitions
+- `deterministic_authoring_test.rs` — deterministic block authoring slot selection
+- `clock_skew_test.rs` — resilience under clock skew
 
-# Run unit tests in RPC module
-cargo test --package cerulea-node --lib rpc::tests
-```
+### Security & Fault Tolerance
+- `adversarial_test.rs` — adversarial peer and message scenarios
+- `chaos_test.rs` — fault injection and node churn
+- `eclipse_test.rs` — `DiversityPolicy` and eclipse-attack protection
+- `equivocation_test.rs` — equivocation detection and reporting
+- `fork_detection_test.rs`, `fork_detection_cli_test.rs` — fork detection logic and CLI output
+- `access_control_test.rs`, `operator_gate_test.rs` — authorization and operator gating
+- `network_bounds_test.rs` — network limit enforcement
+- `recovery_test.rs` — crash and state recovery
 
-### Run Specific Test
-```bash
-# Run a specific test by name
-cargo test --package cerulea-node test_cbc_get_current_epoch
+### Multi-Node, Blueprint & Node Interfaces
+- `acceptance_suite.rs` — release acceptance suite (falls back to `platform/apps/studio/src/data/modules.seed.json` if `content/modules` is absent)
+- `blueprint_e2e_test.rs` — end-to-end Blueprint installation and execution
+- `commit_multi_node_test.rs` — multi-node commit flow
+- `multi_node_harness_test.rs`, `multi_node_integration_test.rs` — multi-node harness tests
+- `dev_mode_integration_test.rs`, `deployment_spec_test.rs` — chain spec and dev mode startup
+- `node_interface_test.rs`, `node_runner_test.rs` — CLI and runner interfaces
+- `custody_answer_test.rs`, `custody_state_test.rs` — custody challenge and answer paths
+- `relayed_write_test.rs` — relayed write execution
+- `rpc_api_tests.rs` — RPC endpoint integration tests
+- `log_file_management_test.rs` — log rotation and file management
+- `module_coverage_test.rs` — module fragment coverage (requires external `content/modules` checkout)
+- `upgrade_test.rs` — runtime upgrade behavior
+- `test_infrastructure.rs` — test harness sanity checks
 
-# Run tests matching a pattern
-cargo test --package cerulea-node integration_test
-```
+### Performance & Soak
+- `performance_test.rs` — release-mode performance benchmark suite (nightly CI)
+- `soak_test.rs` — 72-hour stability soak test (`#[ignore]` by default; weekly CI)
 
-### Run with Output
-```bash
-# Show println! output
-cargo test --package cerulea-node -- --nocapture
+### Shared Helpers
+- `common/` — shared test helpers
+- `loopback/` — loopback multi-node helpers
+- `support/` — fixture and Blueprint loading helpers
 
-# Show test names as they run
-cargo test --package cerulea-node -- --show-output
-```
+## CI Workflow Mapping
 
-## Test Coverage
-
-### API Coverage: 19/19 (100%)
-
-**CBC Unified APIs (7/7)**
-1. `cbc_getCurrentEpoch` - Get current epoch number
-2. `cbc_getValidatorProfile` - Get comprehensive validator profile
-3. `cbc_getTrustScore` - Get validator trust score with components
-4. `cbc_listValidators` - Get list of all active validators
-5. `cbc_getStatus` - Get system-wide status
-6. `cbc_describe` - List all available CBC RPC methods
-7. `cbc_health` - Get health check status
-
-**Author & Block APIs (3/3)**
-8. `dcf_getCurrentAuthor` - Get current block author
-9. `dcf_getExpectedAuthor` - Get expected author for specific block
-10. `dcf_getBlockAuthor` - Same as getCurrentAuthor
-
-**Validator Score APIs (3/3)**
-11. `pos_getValidatorScore` - Get validator PoS performance score
-12. `pos_getValidatorStatus` - Get validator status (Active/Inactive/Slashed)
-13. Score breakdown - Available via DCF runtime API
-
-**Participation & History APIs (4/4)**
-14. Epoch participation - Available via DCF runtime API
-15. Validator uptime - Available via DCF runtime API
-16. Slashing history - Available via DCF runtime API
-17. Is validator - Available via DCF runtime API
-
-**System APIs (2/2)**
-18. Runtime version - Standard Substrate API
-19. Check fork - Available via DCF runtime API validation
-
-### Test Type Coverage
-
-- Unit Tests (30+ tests)
-- Integration Tests (25+ tests)
-- Error Handling Tests
-- Security Tests
-- Performance Tests
-- Concurrent Request Tests
-- Edge Case Tests
-- Scenario Tests
-
-## Test Features
-
-### Mock Runtime API
-- Realistic validator data (5 validators)
-- Varying performance scores (76-95)
-- Realistic stakes (2800-5000 tokens)
-- Slashing records (validator 4 slashed)
-- Challenge scenarios (low performers challenged)
-- Round-robin block authoring
-- Trust score calculations (65% PoS, 35% PoI)
-
-### Security Testing
-- CBC extensions flag enforcement
-- Rate limiting (adjustable windows)
-- Unsafe method controls
-- Invalid parameter handling
-
-### Performance Testing
-- Multiple rapid calls (10+ sequential)
-- Concurrent requests (5+ simultaneous)
-- Response time validation
-- Thread safety verification
-
-### Edge Case Testing
-- Empty validator lists
-- Division by zero handling
-- Integer overflow protection
-- Invalid account IDs
-- Missing data scenarios
-
-## Test Maintenance
-
-### Adding New Tests
-1. Add test function to appropriate file
-2. Use `#[tokio::test]` for async tests
-3. Use `#[test]` for sync tests
-4. Follow naming convention: `test_<api_name>` or `integration_test_<scenario>`
-
-### Updating Mock Data
-- Update `IntegrationMockClient` in `integration_rpc_tests.rs`
-- Update `MockRuntimeApi` in `rpc_api_tests.rs`
-- Update unit test mocks in `rpc.rs`
-
-### Test Naming Conventions
-- Unit tests: `test_<component>_<behavior>`
-- Integration tests: `integration_test_<api_name>`
-- Scenario tests: `integration_test_<scenario_name>`
-
-## CI/CD Integration
-
-These tests are designed to run in CI/CD pipelines:
-- Fast execution (< 5 seconds total)
-- No external dependencies
-- Deterministic results
-- Clear failure messages
-
-## Troubleshooting
-
-### Common Issues
-
-**Issue: Tests fail to compile**
-- Ensure all dependencies are up to date: `cargo update`
-- Check Rust version: `rustc --version` (requires 1.70+)
-
-**Issue: Async tests timeout**
-- Increase timeout in test attributes
-- Check for deadlocks in concurrent tests
-
-**Issue: Mock data inconsistencies**
-- Verify mock implementations match runtime API signatures
-- Check that all required trait methods are implemented
-
-## Documentation
-
-For more information:
-- [API Documentation](../../docs/rpc-endpoints.md)
-- [Testing Guide](../../docs/TESTING_GUIDE.md)
+| Workflow | Targets |
+|---|---|
+| `.github/workflows/nightly.yml` | `performance_test` (`--release`) |
+| `.github/workflows/pre-release.yml` | `recovery_test`, `acceptance_suite` |
+| `.github/workflows/weekly.yml` | `adversarial_test`, `chaos_test`, `engine_partition_test`, `eclipse_test`, `equivocation_test`, `acceptance_suite`, `soak_test` (`--release`) |

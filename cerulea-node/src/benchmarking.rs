@@ -61,8 +61,10 @@ impl frame_benchmarking_cli::ExtrinsicBuilder for RemarkBuilder {
     }
 }
 
-/// Generates `Balances::TransferKeepAlive` extrinsics for the benchmarks.
+/// Generates `System::remark` extrinsics for the benchmarks.
 ///
+/// Historically named for `Balances::TransferKeepAlive`; the runtime carries
+/// no native token (`CHN-078`), so `build` emits a signed `System::remark`.
 /// Note: Should only be used for benchmarking.
 pub struct TransferKeepAliveBuilder {
     client: Arc<FullClient>, // Shared reference to the blockchain client

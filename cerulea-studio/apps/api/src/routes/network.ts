@@ -14,22 +14,22 @@ const networkRoute: FastifyPluginAsync = async (app) => {
     const db = getDb();
 
     // Latest block
-    const latestBlockRow = db.select({ number: blocks.number, timestampMs: blocks.timestampMs })
+    const latestBlockRow = (await db.select({ number: blocks.number, timestampMs: blocks.timestampMs })
       .from(blocks)
       .where(eq(blocks.chain, chain))
       .orderBy(desc(blocks.number))
       .limit(1)
-      .get();
+      )[0];
 
     const latestBlock = latestBlockRow?.number ?? 0;
 
     // Avg block time over last 50 blocks
-    const recentBlocks = db.select({ blockTimeMs: blocks.blockTimeMs })
+    const recentBlocks = (await db.select({ blockTimeMs: blocks.blockTimeMs })
       .from(blocks)
       .where(and(eq(blocks.chain, chain), sql`block_time_ms IS NOT NULL`))
       .orderBy(desc(blocks.number))
       .limit(50)
-      .all();
+      );
 
     let avgBlockTime = 6000; // default 6 s
     if (recentBlocks.length > 0) {
@@ -38,23 +38,23 @@ const networkRoute: FastifyPluginAsync = async (app) => {
     }
 
     // Total transactions
-    const totalTxRow = db.select({ count: sql<number>`COUNT(*)` })
+    const totalTxRow = (await db.select({ count: sql<number>`COUNT(*)` })
       .from(extrinsics)
       .where(eq(extrinsics.chain, chain))
-      .get();
+      )[0];
     const totalTransactions = totalTxRow?.count ?? 0;
 
     // Active validators (fall back to managed_chains count or public=1 for DCF chains)
-    const validatorCountRow = db.select({ count: sql<number>`COUNT(*)` })
+    const validatorCountRow = (await db.select({ count: sql<number>`COUNT(*)` })
       .from(validators)
       .where(and(eq(validators.chain, chain), eq(validators.isElected, true)))
-      .get();
+      )[0];
     let activeValidators = validatorCountRow?.count ?? 0;
     if (activeValidators === 0) {
-      const managed = db.select({ validatorCount: managedChains.validatorCount, status: managedChains.status })
+      const managed = (await db.select({ validatorCount: managedChains.validatorCount, status: managedChains.status })
         .from(managedChains)
         .where(eq(managedChains.deploymentId, chain))
-        .get();
+        )[0];
       if (managed) {
         activeValidators = managed.status === 'running' ? Math.max(1, managed.validatorCount) : 0;
       } else if (chain === 'public' && latestBlock > 0) {
@@ -66,13 +66,13 @@ const networkRoute: FastifyPluginAsync = async (app) => {
     let tps = 0;
     const nowMs = Date.now();
     const cutoffMs = nowMs - 60_000;
-    const recentTxRow = db.select({ count: sql<number>`COUNT(*)` })
+    const recentTxRow = (await db.select({ count: sql<number>`COUNT(*)` })
       .from(extrinsics)
       .where(and(
         eq(extrinsics.chain, chain),
         gte(extrinsics.timestampMs, cutoffMs),
       ))
-      .get();
+      )[0];
     if (recentTxRow?.count) {
       tps = parseFloat((recentTxRow.count / 60).toFixed(2));
     }

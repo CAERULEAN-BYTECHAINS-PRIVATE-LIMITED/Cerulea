@@ -30,8 +30,8 @@ fn main() {
     let schema = pretty(&blueprint_document());
     let copies = [
         root.join("cerulea-blueprint/schema/blueprint.schema.json"),
-        root.join("platform/apps/studio/src/schema/blueprint.schema.json"),
-        root.join("platform/apps/apis/src/schema/blueprint.schema.json"),
+        root.join("cerulea-studio/apps/api/schema/blueprint.schema.json"),
+        root.join("cerulea-studio/apps/frontend/schema/blueprint.schema.json"),
     ];
     for target in copies {
         if check {
@@ -492,8 +492,15 @@ fn definitions() -> Vec<(String, Json)> {
         ),
     );
     push(
+        "SubstrateTarget",
+        names(
+            "The explicit target execution substrate for a Blueprint deployment.",
+            &["Native", "Wasm", "Evm"],
+        ),
+    );
+    push(
         "BlueprintMeta",
-        record(
+        record_with_optional(
             "The descriptive header of a fragment.",
             vec![
                 ("name", sentence("The name of the deployment part.")),
@@ -506,7 +513,9 @@ fn definitions() -> Vec<(String, Json)> {
                     sentence("The organisation that owns the deployment part."),
                 ),
                 ("version", r("VersionStamp")),
+                ("substrate", r("SubstrateTarget")),
             ],
+            &["name", "summary", "owner", "version"],
         ),
     );
 
@@ -1180,8 +1189,33 @@ fn definitions() -> Vec<(String, Json)> {
         ),
     );
     push(
+        "LegitimateUseCategory",
+        names(
+            "The Section 7 legitimate-use categories under the Digital Personal Data Protection Act, 2023.",
+            &[
+                "VoluntaryProvision",
+                "StateSubsidyOrService",
+                "LegalFunction",
+                "LegalObligation",
+                "JudicialOrder",
+                "MedicalEmergency",
+                "PublicHealthEmergency",
+                "DisasterOrSafety",
+                "Employment",
+            ],
+        ),
+    );
+    push(
+        "LawfulBasis",
+        choice(
+            "The lawful basis for processing personal data under the DPDP Act, 2023 (Section 4).",
+            &["Consent"],
+            vec![carried("LegitimateUse", r("LegitimateUseCategory"))],
+        ),
+    );
+    push(
         "Collection",
-        record(
+        record_with_optional(
             "A collection holding records of one declared type.",
             vec![
                 ("id", r("Identifier")),
@@ -1195,6 +1229,23 @@ fn definitions() -> Vec<(String, Json)> {
                     "summary",
                     sentence("One plain sentence stating what the collection holds."),
                 ),
+                (
+                    "personal_data",
+                    truth("Schema-owner classification indicating whether the collection holds personal data."),
+                ),
+                ("lawful_basis", nullable(r("LawfulBasis"))),
+                ("consent_tracking", nullable(r("Identifier"))),
+                ("erasure_rule", nullable(r("Identifier"))),
+            ],
+            &[
+                "id",
+                "record_type",
+                "primary_key",
+                "indexes",
+                "privacy",
+                "retention",
+                "purpose",
+                "summary",
             ],
         ),
     );
@@ -1973,8 +2024,41 @@ fn definitions() -> Vec<(String, Json)> {
     );
 
     push(
-        "UpgradeAuthority",
+        "OrgAuthority",
         record(
+            "One independent organisation participating in multi-organisation upgrade governance.",
+            vec![
+                (
+                    "id",
+                    sentence("Identifier of the independent organisation."),
+                ),
+                ("roles", arr(r("Identifier"))),
+                (
+                    "minimum_approvals",
+                    counted("Minimum approvals required from this organisation.", 0),
+                ),
+            ],
+        ),
+    );
+    push(
+        "MultiOrgGovernance",
+        record(
+            "Multi-organisation governance requiring independent authorisation across multiple institutions.",
+            vec![
+                ("organisations", arr(r("OrgAuthority"))),
+                (
+                    "required_organisations",
+                    counted(
+                        "Minimum number of distinct organisations whose approval is required.",
+                        0,
+                    ),
+                ),
+            ],
+        ),
+    );
+    push(
+        "UpgradeAuthority",
+        record_with_optional(
             "The parties that change the deployment.",
             vec![
                 (
@@ -1997,7 +2081,9 @@ fn definitions() -> Vec<(String, Json)> {
                     "minimum_voters",
                     counted("The count of approvals a change collects.", 1),
                 ),
+                ("multi_org", nullable(r("MultiOrgGovernance"))),
             ],
+            &["roles", "threshold_percent", "minimum_voters"],
         ),
     );
     push(

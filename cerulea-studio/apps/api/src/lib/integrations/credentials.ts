@@ -4,13 +4,13 @@ import { moduleEvents, projectIntegrations, projectSecrets } from '../../db/sche
 import { decryptSecret } from '../secrets';
 import { LIVE_TIMEOUT_MS } from './types';
 
-export function loadDecryptedCredentials(
+export async function loadDecryptedCredentials(
   projectId: string,
   integrationId: string,
   overrides?: Record<string, string>,
-): { environment: 'dev' | 'prod'; credentials: Record<string, string> } {
+): Promise<{ environment: 'dev' | 'prod'; credentials: Record<string, string> }> {
   const db = getDb();
-  const row = db
+  const [row] = await db
     .select()
     .from(projectIntegrations)
     .where(
@@ -18,8 +18,7 @@ export function loadDecryptedCredentials(
         eq(projectIntegrations.projectId, projectId),
         eq(projectIntegrations.integrationId, integrationId),
       ),
-    )
-    .get();
+    );
 
   let environment: 'dev' | 'prod' = 'dev';
   const credentials: Record<string, string> = {};
@@ -34,7 +33,7 @@ export function loadDecryptedCredentials(
     }
   }
 
-  const secretRows = db
+  const secretRows = await db
     .select()
     .from(projectSecrets)
     .where(
@@ -42,8 +41,7 @@ export function loadDecryptedCredentials(
         eq(projectSecrets.projectId, projectId),
         like(projectSecrets.provider, `integration:${integrationId}:%`),
       ),
-    )
-    .all();
+    );
 
   for (const s of secretRows) {
     const fieldKey = s.provider.split(':').slice(2).join(':');
@@ -97,19 +95,17 @@ export function logDriverEvent(
   action: string,
   payload: Record<string, unknown>,
 ) {
-  try {
-    getDb()
-      .insert(moduleEvents)
-      .values({
-        projectId,
-        moduleId: `integration:${integrationId}`,
-        action,
-        actor: 'driver',
-        payloadJson: JSON.stringify(payload),
-        createdAt: Date.now(),
-      })
-      .run();
-  } catch {
-    /* non-fatal audit log */
-  }
+  getDb()
+    .insert(moduleEvents)
+    .values({
+      projectId,
+      moduleId: `integration:${integrationId}`,
+      action,
+      actor: 'driver',
+      payloadJson: JSON.stringify(payload),
+      createdAt: Date.now(),
+    })
+    .catch(() => {
+      /* non-fatal audit log */
+    });
 }

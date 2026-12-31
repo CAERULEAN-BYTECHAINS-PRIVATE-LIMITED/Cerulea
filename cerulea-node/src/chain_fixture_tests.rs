@@ -9,9 +9,8 @@
 //!
 //! The chain carries real work. Block one installs a land registry Blueprint
 //! through the logic module, registers the registrar, grants the role and
-//! opens one governance proposal. Block two runs the Blueprint action, moves
-//! a balance, casts a vote, challenges an inference result and records one
-//! slashing. Every later block carries no author digest, so the framework
+//! opens one governance proposal. Block two runs the Blueprint action and
+//! casts a vote. Every later block carries no author digest, so the framework
 //! pallet records a missed slot against the scheduled author.
 
 use std::sync::{Arc, OnceLock};

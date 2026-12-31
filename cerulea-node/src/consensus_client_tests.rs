@@ -363,28 +363,4 @@ async fn the_proposer_reports_a_failed_author_read() {
         matches!(&refused, ConsensusError::AuthorSelection(reason) if reason.starts_with("Runtime API error: ")),
         "{refused:?}"
     );
-    let refused = factory
-        .create_block(chain.blocks[0].hash, 5)
-        .expect_err("the older path reads the same author");
-    assert!(
-        matches!(&refused, ConsensusError::AuthorSelection(reason) if reason.starts_with("Runtime API error: "))
-    );
-}
-
-#[tokio::test]
-async fn the_older_header_paths_carry_placeholder_roots() {
-    let chain = fixture();
-    let mut factory = factory(Duration::ZERO);
-    let (header, author) = factory
-        .create_block(chain.blocks[0].hash, 6)
-        .expect("the older path answers");
-    assert_eq!(author, seal_key());
-    assert_eq!(*header.number(), 0);
-    assert_eq!(*header.parent_hash(), chain.blocks[0].hash);
-    assert_eq!(*header.state_root(), H256::zero());
-
-    let placeholder = factory.create_proposer().expect("the header answers");
-    assert_eq!(*placeholder.number(), 0);
-    assert_eq!(*placeholder.parent_hash(), H256::zero());
-    assert_eq!(*placeholder.extrinsics_root(), H256::zero());
 }

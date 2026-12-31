@@ -14,20 +14,20 @@ const DEV_KEYRING_VALIDATORS: Array<{ identity: string; address: string }> = [
   { identity: 'Eve (DCF)', address: '5H4D4T9X4zP4wX5kQ9mN2pR6tU8vW1xY3zA5bC7dE9fG2hJ4' },
 ];
 
-function fallbackValidatorsForChain(chain: string): ValidatorInfo[] {
+async function fallbackValidatorsForChain(chain: string): Promise<ValidatorInfo[]> {
   const db = getDb();
-  const blockCountRow = db
+  const blockCountRow = (await db
     .select({ count: sql<number>`COUNT(*)` })
     .from(blocks)
     .where(eq(blocks.chain, chain))
-    .get();
+    )[0];
   const totalBlocks = blockCountRow?.count ?? 0;
 
-  const managed = db
+  const managed = (await db
     .select()
     .from(managedChains)
     .where(eq(managedChains.deploymentId, chain))
-    .get();
+    )[0];
 
   const count = managed
     ? Math.max(1, Math.min(managed.validatorCount, DEV_KEYRING_VALIDATORS.length))
@@ -61,22 +61,22 @@ const validatorsRoute: FastifyPluginAsync = async (app) => {
     const db = getDb();
 
     const [rows, totalRow] = await Promise.all([
-      db.select().from(validators)
+      (await db.select().from(validators)
         .where(eq(validators.chain, chain))
         .orderBy(desc(validators.isElected), desc(validators.totalStake))
         .limit(limit)
         .offset(offset)
-        .all(),
-      db.select({ count: sql<number>`COUNT(*)` }).from(validators)
+        ),
+      (await db.select({ count: sql<number>`COUNT(*)` }).from(validators)
         .where(eq(validators.chain, chain))
-        .get(),
+        )[0],
     ]);
 
     if (rows.length > 0) {
       return paginate(rows.map(rowToInfo), totalRow?.count ?? 0, page, limit);
     }
 
-    const fallback = fallbackValidatorsForChain(chain);
+    const fallback = await fallbackValidatorsForChain(chain);
     return paginate(fallback.slice(offset, offset + limit), fallback.length, page, limit);
   });
 
@@ -87,12 +87,12 @@ const validatorsRoute: FastifyPluginAsync = async (app) => {
     const { address } = req.params;
     const db = getDb();
 
-    const row = db.select().from(validators)
+    const row = (await db.select().from(validators)
       .where(and(eq(validators.chain, chain), eq(validators.address, address)))
-      .get();
+      )[0];
     if (row) return rowToInfo(row);
 
-    const fb = fallbackValidatorsForChain(chain).find((v) => v.address === address);
+    const fb = (await fallbackValidatorsForChain(chain)).find((v) => v.address === address);
     if (fb) return fb;
 
     return reply.status(404).send({ message: `Validator ${address} not found` });

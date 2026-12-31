@@ -80,12 +80,12 @@ const economicsRoute: FastifyPluginAsync = async (app) => {
     async (req) => {
       const db = getDb();
       const { projectId } = req.params;
-      const row = db
+      const row = (await db
         .select()
         .from(projectEconomics)
         .where(eq(projectEconomics.projectId, projectId))
-        .get();
-      const secrets = db
+        )[0];
+      const secrets = (await db
         .select({
           provider: projectSecrets.provider,
           last4: projectSecrets.last4,
@@ -93,7 +93,7 @@ const economicsRoute: FastifyPluginAsync = async (app) => {
         })
         .from(projectSecrets)
         .where(eq(projectSecrets.projectId, projectId))
-        .all();
+        );
 
       const credentials: Record<string, { configured: true; last4: string; updatedAt: number }> = {};
       for (const s of secrets) {
@@ -186,13 +186,13 @@ const economicsRoute: FastifyPluginAsync = async (app) => {
       if (typeof paymentsClean.apiKey === 'string' && paymentsClean.apiKey.trim()) {
         const provider = `payments:${String(paymentsClean.fiatProvider || 'stripe')}`;
         const enc = encryptSecret(paymentsClean.apiKey.trim());
-        db.insert(projectSecrets)
+        await db.insert(projectSecrets)
           .values({ projectId, provider, ...enc, updatedAt: now })
           .onConflictDoUpdate({
             target: [projectSecrets.projectId, projectSecrets.provider],
             set: { ...enc, updatedAt: now },
           })
-          .run();
+          ;
         storedSecrets.push(provider);
       }
       delete paymentsClean.apiKey;
@@ -200,13 +200,13 @@ const economicsRoute: FastifyPluginAsync = async (app) => {
       if (typeof complianceClean.apiKey === 'string' && complianceClean.apiKey.trim()) {
         const provider = `compliance:${String(complianceClean.kycProvider || 'none')}`;
         const enc = encryptSecret(complianceClean.apiKey.trim());
-        db.insert(projectSecrets)
+        await db.insert(projectSecrets)
           .values({ projectId, provider, ...enc, updatedAt: now })
           .onConflictDoUpdate({
             target: [projectSecrets.projectId, projectSecrets.provider],
             set: { ...enc, updatedAt: now },
           })
-          .run();
+          ;
         storedSecrets.push(provider);
       }
       delete complianceClean.apiKey;
@@ -223,7 +223,7 @@ const economicsRoute: FastifyPluginAsync = async (app) => {
       const feesObj = data.fees ?? defaultFees();
       const splitTotalPct = feesObj.splits.reduce((sum, s) => sum + s.pct, 0);
 
-      db.insert(projectEconomics)
+      await db.insert(projectEconomics)
         .values({
           projectId,
           division: data.division,
@@ -250,9 +250,9 @@ const economicsRoute: FastifyPluginAsync = async (app) => {
             updatedAt: now,
           },
         })
-        .run();
+        ;
 
-      db.insert(moduleEvents)
+      await db.insert(moduleEvents)
         .values({
           projectId,
           moduleId: 'economics',
@@ -275,9 +275,9 @@ const economicsRoute: FastifyPluginAsync = async (app) => {
           }),
           createdAt: now,
         })
-        .run();
+        ;
 
-      const secrets = db
+      const secrets = (await db
         .select({
           provider: projectSecrets.provider,
           last4: projectSecrets.last4,
@@ -285,7 +285,7 @@ const economicsRoute: FastifyPluginAsync = async (app) => {
         })
         .from(projectSecrets)
         .where(eq(projectSecrets.projectId, projectId))
-        .all();
+        );
       const credentials: Record<string, { configured: true; last4: string; updatedAt: number }> = {};
       for (const s of secrets) {
         credentials[s.provider] = { configured: true, last4: s.last4, updatedAt: s.updatedAt };
@@ -321,13 +321,13 @@ const economicsRoute: FastifyPluginAsync = async (app) => {
       const db = getDb();
       const now = Date.now();
       const enc = encryptSecret(parsed.data.value);
-      db.insert(projectSecrets)
+      await db.insert(projectSecrets)
         .values({ projectId, provider: parsed.data.provider, ...enc, updatedAt: now })
         .onConflictDoUpdate({
           target: [projectSecrets.projectId, projectSecrets.provider],
           set: { ...enc, updatedAt: now },
         })
-        .run();
+        ;
       return reply.status(201).send({
         ok: true,
         projectId,
@@ -344,14 +344,14 @@ const economicsRoute: FastifyPluginAsync = async (app) => {
     '/v1/projects/:projectId/economics/secrets/:provider',
     async (req) => {
       const db = getDb();
-      db.delete(projectSecrets)
+      await db.delete(projectSecrets)
         .where(
           and(
             eq(projectSecrets.projectId, req.params.projectId),
             eq(projectSecrets.provider, req.params.provider),
           ),
         )
-        .run();
+        ;
       return { ok: true, deleted: true, provider: req.params.provider };
     },
   );

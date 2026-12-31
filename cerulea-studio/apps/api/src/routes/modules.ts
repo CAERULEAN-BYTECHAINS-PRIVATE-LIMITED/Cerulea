@@ -110,11 +110,11 @@ export default async function modulesRoute(app: FastifyInstance): Promise<void> 
   app.get('/v1/projects/:projectId/modules', async (req) => {
     const { projectId } = req.params as { projectId: string };
     const db = getDb();
-    const rows = db
+    const rows = (await db
       .select()
       .from(projectModules)
       .where(eq(projectModules.projectId, projectId))
-      .all();
+      );
 
     return {
       ok: true,
@@ -161,19 +161,19 @@ export default async function modulesRoute(app: FastifyInstance): Promise<void> 
       const spec = getModuleById(moduleId)!;
       const paramsJson = JSON.stringify(parsed.data.params?.[moduleId] ?? {});
 
-      const existing = db
+      const existing = (await db
         .select()
         .from(projectModules)
         .where(and(eq(projectModules.projectId, projectId), eq(projectModules.moduleId, moduleId)))
-        .get();
+        )[0];
 
       if (existing) {
-        db.update(projectModules)
+        await db.update(projectModules)
           .set({ paramsJson, updatedAt: now })
           .where(eq(projectModules.id, existing.id))
-          .run();
+          ;
       } else {
-        db.insert(projectModules)
+        await db.insert(projectModules)
           .values({
             projectId,
             moduleId,
@@ -185,10 +185,10 @@ export default async function modulesRoute(app: FastifyInstance): Promise<void> 
             createdAt: now,
             updatedAt: now,
           })
-          .run();
+          ;
       }
 
-      db.insert(moduleEvents)
+      await db.insert(moduleEvents)
         .values({
           projectId,
           moduleId,
@@ -197,7 +197,7 @@ export default async function modulesRoute(app: FastifyInstance): Promise<void> 
           payloadJson: paramsJson,
           createdAt: now,
         })
-        .run();
+        ;
 
       installed.push(moduleId);
     }
@@ -212,11 +212,11 @@ export default async function modulesRoute(app: FastifyInstance): Promise<void> 
     const force = q.force === 'true';
     const db = getDb();
 
-    const current = db
+    const current = (await db
       .select()
       .from(projectModules)
       .where(eq(projectModules.projectId, projectId))
-      .all();
+      );
 
     const target = current.find((r) => r.moduleId === moduleId);
     if (!target) {
@@ -236,8 +236,8 @@ export default async function modulesRoute(app: FastifyInstance): Promise<void> 
       });
     }
 
-    db.delete(projectModules).where(eq(projectModules.id, target.id)).run();
-    db.insert(moduleEvents)
+    await db.delete(projectModules).where(eq(projectModules.id, target.id));
+    await db.insert(moduleEvents)
       .values({
         projectId,
         moduleId,
@@ -246,7 +246,7 @@ export default async function modulesRoute(app: FastifyInstance): Promise<void> 
         payloadJson: JSON.stringify({ force }),
         createdAt: Date.now(),
       })
-      .run();
+      ;
 
     return { ok: true, projectId, removed: moduleId };
   });
@@ -267,7 +267,7 @@ export default async function modulesRoute(app: FastifyInstance): Promise<void> 
     const actor = parsed.data.actor ?? 'api';
     const dataJson = JSON.stringify(parsed.data.data);
 
-    const existing = db
+    const existing = (await db
       .select()
       .from(moduleStateRecords)
       .where(
@@ -278,15 +278,15 @@ export default async function modulesRoute(app: FastifyInstance): Promise<void> 
           eq(moduleStateRecords.recordId, parsed.data.recordId)
         )
       )
-      .get();
+      )[0];
 
     if (existing) {
-      db.update(moduleStateRecords)
+      await db.update(moduleStateRecords)
         .set({ dataJson, actor, updatedAt: now })
         .where(eq(moduleStateRecords.id, existing.id))
-        .run();
+        ;
     } else {
-      db.insert(moduleStateRecords)
+      await db.insert(moduleStateRecords)
         .values({
           projectId,
           moduleId,
@@ -297,10 +297,10 @@ export default async function modulesRoute(app: FastifyInstance): Promise<void> 
           createdAt: now,
           updatedAt: now,
         })
-        .run();
+        ;
     }
 
-    db.insert(moduleEvents)
+    await db.insert(moduleEvents)
       .values({
         projectId,
         moduleId,
@@ -312,7 +312,7 @@ export default async function modulesRoute(app: FastifyInstance): Promise<void> 
         }),
         createdAt: now,
       })
-      .run();
+      ;
 
     return reply.code(existing ? 200 : 201).send({
       ok: true,
@@ -331,7 +331,7 @@ export default async function modulesRoute(app: FastifyInstance): Promise<void> 
     const db = getDb();
 
     const rows = q.collection
-      ? db
+      ? (await db
           .select()
           .from(moduleStateRecords)
           .where(
@@ -341,12 +341,12 @@ export default async function modulesRoute(app: FastifyInstance): Promise<void> 
               eq(moduleStateRecords.collection, q.collection)
             )
           )
-          .all()
-      : db
+          )
+      : (await db
           .select()
           .from(moduleStateRecords)
           .where(and(eq(moduleStateRecords.projectId, projectId), eq(moduleStateRecords.moduleId, moduleId)))
-          .all();
+          );
 
     return {
       ok: true,
@@ -360,12 +360,12 @@ export default async function modulesRoute(app: FastifyInstance): Promise<void> 
     const { projectId, moduleId } = req.params as { projectId: string; moduleId: string };
     const db = getDb();
 
-    const rows = db
+    const rows = (await db
       .select()
       .from(moduleEvents)
       .where(and(eq(moduleEvents.projectId, projectId), eq(moduleEvents.moduleId, moduleId)))
       .orderBy(desc(moduleEvents.createdAt))
-      .all();
+      );
 
     return {
       ok: true,
